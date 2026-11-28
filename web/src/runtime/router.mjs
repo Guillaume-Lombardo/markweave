@@ -195,7 +195,8 @@ export function createProductionRouter({
     // the rest of it, and Node may never emit `drain` for that request again.
     // Keep counting the client body so the ceiling still wins, but stop
     // forwarding it, suspend the upstream timeout while waiting for the
-    // client, and never reuse the half-written upstream connection.
+    // client, never time out a response that is already complete, and never
+    // reuse the half-written upstream connection.
     let upstreamBodyAbandoned = false;
     const upstreamFinished = () =>
       upstreamBodyAbandoned && upstreamResponse?.complete === true;
@@ -250,6 +251,7 @@ export function createProductionRouter({
           upstreamResponse.on("aborted", failUpstream);
           upstreamResponse.on("error", failUpstream);
           upstreamResponse.setTimeout(upstreamTimeoutMs, () => {
+            if (upstreamFinished()) return;
             upstreamResponse.destroy(new Error("upstream response timed out"));
           });
           if (!requestBodyAccepted) {
@@ -268,6 +270,7 @@ export function createProductionRouter({
         upstreamResponse?.destroy();
       });
       upstream.setTimeout(upstreamTimeoutMs, () => {
+        if (upstreamFinished()) return;
         upstream.destroy(new Error("upstream request timed out"));
       });
       let receivedBytes = 0;
