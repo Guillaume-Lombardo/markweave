@@ -622,7 +622,10 @@ test("request ceiling wins when an upstream responds before the full body", asyn
   );
 });
 
-async function earlyResponseRouter(upstreamTimeoutMs: number) {
+async function earlyResponseRouter(
+  upstreamTimeoutMs: number,
+  { earlyBody = "early", reset = false } = {},
+) {
   let upstreamConnections = 0;
   const upstream = createServer((incoming, response) => {
     if (incoming.url === "/ok") {
@@ -634,7 +637,9 @@ async function earlyResponseRouter(upstreamTimeoutMs: number) {
       // Answer at once and stop reading, as an authentication guard does.
       incoming.pause();
       response.writeHead(401, { "Content-Type": "text/plain" });
-      response.end("early");
+      response.end(earlyBody, () => {
+        if (reset) incoming.socket.resetAndDestroy();
+      });
     });
   });
   upstream.on("connection", () => (upstreamConnections += 1));
@@ -718,6 +723,26 @@ test("early upstream responses survive client bodies slower than the upstream ti
   const fixture = await earlyResponseRouter(200);
   await expect(
     fixture.post([Buffer.from("1234"), Buffer.from("5678")], 600),
+  ).resolves.toEqual({ body: "early", status: 401 });
+  await fixture.close();
+});
+
+test("large early upstream responses survive client bodies slower than the upstream timeout", async () => {
+  const earlyBody = "x".repeat(256 * 1024);
+  const fixture = await earlyResponseRouter(200, { earlyBody });
+  const result = await fixture.post(
+    [Buffer.from("1234"), Buffer.from("5678")],
+    600,
+  );
+  expect(result.status).toBe(401);
+  expect(result.body).toBe(earlyBody);
+  await fixture.close();
+});
+
+test("early upstream responses survive an upstream reset after completion", async () => {
+  const fixture = await earlyResponseRouter(2_000, { reset: true });
+  await expect(
+    fixture.post([Buffer.from("1234"), Buffer.from("5678")], 300),
   ).resolves.toEqual({ body: "early", status: 401 });
   await fixture.close();
 });

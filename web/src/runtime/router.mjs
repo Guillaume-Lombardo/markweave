@@ -194,7 +194,8 @@ export function createProductionRouter({
     // An upstream that answers before the request body ends no longer needs
     // the rest of it, and Node may never emit `drain` for that request again.
     // Keep counting the client body so the ceiling still wins, but stop
-    // forwarding it, and never reuse the half-written upstream connection.
+    // forwarding it, suspend the upstream timeout while waiting for the
+    // client, and never reuse the half-written upstream connection.
     let upstreamBodyAbandoned = false;
     const upstreamFinished = () =>
       upstreamBodyAbandoned && upstreamResponse?.complete === true;
@@ -228,8 +229,10 @@ export function createProductionRouter({
       securityHeaders(clientResponse, secure);
       clientResponse.writeHead(upstreamResponse.statusCode ?? 502);
       upstreamResponse.pipe(clientResponse);
-      if (upstreamBodyAbandoned)
+      if (upstreamBodyAbandoned) {
+        upstream.setTimeout(upstreamTimeoutMs);
         upstreamResponse.once("end", () => upstream.destroy());
+      }
     };
     try {
       upstream = (destination.protocol === "https:" ? sendHttps : sendHttp)(
@@ -247,11 +250,11 @@ export function createProductionRouter({
           upstreamResponse.on("aborted", failUpstream);
           upstreamResponse.on("error", failUpstream);
           upstreamResponse.setTimeout(upstreamTimeoutMs, () => {
-            if (upstreamFinished()) return;
             upstreamResponse.destroy(new Error("upstream response timed out"));
           });
           if (!requestBodyAccepted) {
             upstreamBodyAbandoned = true;
+            upstream.setTimeout(0);
             clientRequest.resume();
           }
           forwardUpstreamResponse();
@@ -265,7 +268,6 @@ export function createProductionRouter({
         upstreamResponse?.destroy();
       });
       upstream.setTimeout(upstreamTimeoutMs, () => {
-        if (upstreamFinished()) return;
         upstream.destroy(new Error("upstream request timed out"));
       });
       let receivedBytes = 0;
@@ -294,7 +296,9 @@ export function createProductionRouter({
       failUpstream();
       return;
     }
-    upstream.on("error", failUpstream);
+    upstream.on("error", () => {
+      if (!upstreamFinished()) failUpstream();
+    });
   };
   const options = { maxHeaderSize: 16_384 };
   const server = secure
