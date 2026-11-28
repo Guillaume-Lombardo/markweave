@@ -233,10 +233,20 @@ Verify application readiness, representative stable objects, and an authorized c
 before reopening traffic. Require broker `READY` and an authenticated reverse smoke check
 before reopening reverse admission.
 
-### Document structure options
+## Upgrading to 0.9.1
 
-Migration `20261127_29` adds a table for template document defaults and a nullable column for
-the frozen options of conversion jobs.
+When upgrading from `0.9.0`, migration `20261127_29` follows `20261126_28`. It adds a table for
+template document defaults and a nullable column for the frozen options of conversion jobs.
+Close admission, drain jobs, and stop all application writers before creating the
+profile-consistent database and object backup with `0.9.0`. Prove the backup can be restored with
+`0.9.0` into isolated targets, deploy the matched images from the verified `0.9.1` receipts, then
+let one controlled component migrate the database and report readiness before starting the rest.
+
+Each API process now admits at most `MARKWEAVE_CONVERSION_UPLOAD_MAX_IN_FLIGHT` concurrent
+authenticated forward uploads (default 4) and allows `MARKWEAVE_CONVERSION_UPLOAD_BODY_TIMEOUT_SECONDS`
+(default 120) to receive each body. Review both against expected traffic and client upload speed
+before reopening admission. The production router now returns early API responses, such as `401`
+or `503`, for large uploads instead of `502`; no configuration change is required.
 Existing jobs keep their original conversion settings. Before downgrading to `20261126_28`,
 stop admission and drain running and queued jobs, then take a coordinated database and object
 backup. Downgrading removes the template defaults and the effective settings from job records.
@@ -251,6 +261,7 @@ Restore the backup to recover those settings if you upgrade again.
 - [Upgrading to 0.7.5](#upgrading-to-075)
 - [Upgrading to 0.8.0](#upgrading-to-080)
 - [Upgrading to 0.9.0](#upgrading-to-090)
+- [Upgrading to 0.9.1](#upgrading-to-091)
 - [Configuration migration for 0.8.0](#configuration-compatibility)
 
 ## Related guidance

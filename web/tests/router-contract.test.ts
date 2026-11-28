@@ -2,6 +2,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, request } from "node:http";
+import { connect as connectTcp } from "node:net";
 import { request as secureRequest } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -615,6 +616,192 @@ test("request ceiling wins when an upstream responds before the full body", asyn
     cookies: [],
     status: 202,
   });
+  await Promise.all(
+    [router, upstream].map(
+      (server) => new Promise((resolve) => server.close(resolve)),
+    ),
+  );
+});
+
+async function earlyResponseRouter(
+  upstreamTimeoutMs: number,
+  { earlyBody = "early", reset = false } = {},
+) {
+  let upstreamConnections = 0;
+  const upstream = createServer((incoming, response) => {
+    if (incoming.url === "/ok") {
+      response.writeHead(200, { "Content-Type": "text/plain" });
+      response.end("ok");
+      return;
+    }
+    incoming.once("data", () => {
+      // Answer at once and stop reading, as an authentication guard does.
+      incoming.pause();
+      response.writeHead(401, { "Content-Type": "text/plain" });
+      response.end(earlyBody, () => {
+        if (reset) incoming.socket.resetAndDestroy();
+      });
+    });
+  });
+  upstream.on("connection", () => (upstreamConnections += 1));
+  const upstreamOrigin = await listen(upstream);
+  const router = createProductionRouter({
+    backend: upstreamOrigin,
+    frontend: upstreamOrigin,
+    maxRequestBytes: 64 * 1024 * 1024,
+    publicHosts: ["converter.example"],
+    upstreamTimeoutMs,
+  });
+  const routerOrigin = await listen(router);
+  const post = (chunks: Buffer[], delayBeforeEndMs: number) =>
+    new Promise<{ body: string; status: number }>((resolve, reject) => {
+      const destination = new URL(routerOrigin);
+      const outbound = request(
+        {
+          headers: {
+            host: "converter.example",
+            "transfer-encoding": "chunked",
+          },
+          host: destination.hostname,
+          method: "POST",
+          path: "/api/v1/conversions",
+          port: destination.port,
+        },
+        (response) => {
+          let body = "";
+          response.setEncoding("utf8");
+          response.on("data", (chunk) => (body += chunk));
+          response.on("end", () =>
+            resolve({ body, status: response.statusCode! }),
+          );
+        },
+      );
+      outbound.on("error", reject);
+      const [first, ...rest] = chunks;
+      outbound.write(first);
+      setTimeout(() => {
+        for (const chunk of rest) outbound.write(chunk);
+        outbound.end();
+      }, delayBeforeEndMs);
+    });
+  const close = () => {
+    // The paused upstream never reads the router's close of the abandoned
+    // connection, so end it here.
+    upstream.closeAllConnections();
+    return Promise.all(
+      [router, upstream].map(
+        (server) => new Promise((resolve) => server.close(resolve)),
+      ),
+    );
+  };
+  return {
+    close,
+    connections: () => upstreamConnections,
+    post,
+    routerOrigin,
+  };
+}
+
+test("early upstream responses return without waiting for upstream drain", async () => {
+  const fixture = await earlyResponseRouter(2_000);
+  const chunks = Array.from({ length: 64 }, () => Buffer.alloc(128 * 1024, 97));
+  const started = Date.now();
+  await expect(fixture.post(chunks, 0)).resolves.toEqual({
+    body: "early",
+    status: 401,
+  });
+  expect(Date.now() - started).toBeLessThan(2_000);
+  await expect(call(fixture.routerOrigin, "GET", "/ok")).resolves.toEqual({
+    body: "ok",
+    cookies: [],
+    status: 200,
+  });
+  expect(fixture.connections()).toBe(2);
+  await fixture.close();
+});
+
+test("early upstream responses survive client bodies slower than the upstream timeout", async () => {
+  const fixture = await earlyResponseRouter(200);
+  await expect(
+    fixture.post([Buffer.from("1234"), Buffer.from("5678")], 600),
+  ).resolves.toEqual({ body: "early", status: 401 });
+  await fixture.close();
+});
+
+test("large early upstream responses survive client bodies slower than the upstream timeout", async () => {
+  const earlyBody = "x".repeat(256 * 1024);
+  const fixture = await earlyResponseRouter(200, { earlyBody });
+  const result = await fixture.post(
+    [Buffer.from("1234"), Buffer.from("5678")],
+    600,
+  );
+  expect(result.status).toBe(401);
+  expect(result.body).toBe(earlyBody);
+  await fixture.close();
+});
+
+test("early upstream responses survive an upstream reset after completion", async () => {
+  const fixture = await earlyResponseRouter(2_000, { reset: true });
+  await expect(
+    fixture.post([Buffer.from("1234"), Buffer.from("5678")], 300),
+  ).resolves.toEqual({ body: "early", status: 401 });
+  await fixture.close();
+});
+
+test("complete early upstream responses survive a slow client reader", async () => {
+  // A pipelined slow response holds the client socket, so the router buffers
+  // the complete early response past its write threshold for longer than the
+  // upstream timeout. That timeout must not truncate the buffered response.
+  let releaseSlow = () => {};
+  const upstream = createServer((incoming, response) => {
+    if (incoming.url === "/slow") {
+      response.writeHead(200, { "Content-Type": "text/plain" });
+      const ticker = setInterval(() => response.write("g"), 30);
+      releaseSlow = () => {
+        clearInterval(ticker);
+        response.end();
+      };
+      return;
+    }
+    incoming.once("data", () => {
+      incoming.pause();
+      response.writeHead(401, {
+        "Content-Type": "text/plain",
+        "X-Padding": "p".repeat(12 * 1024),
+      });
+      response.write("z".repeat(56 * 1024));
+      response.end("z".repeat(6 * 1024));
+    });
+  });
+  const upstreamOrigin = await listen(upstream);
+  const router = createProductionRouter({
+    backend: upstreamOrigin,
+    frontend: upstreamOrigin,
+    publicHosts: ["converter.example"],
+    upstreamTimeoutMs: 200,
+  });
+  const routerOrigin = new URL(await listen(router));
+  const socket = connectTcp(Number(routerOrigin.port), routerOrigin.hostname);
+  const received: Buffer[] = [];
+  socket.on("data", (chunk: Buffer) => received.push(chunk));
+  const closed = new Promise((resolve) => socket.once("close", resolve));
+  socket.write(
+    "GET /slow HTTP/1.1\r\nHost: converter.example\r\n\r\n" +
+      "POST /api/v1/conversions HTTP/1.1\r\nHost: converter.example\r\n" +
+      "Connection: close\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n1234\r\n",
+  );
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  socket.write("4\r\n5678\r\n0\r\n\r\n");
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  releaseSlow();
+  await closed;
+  const raw = Buffer.concat(received).toString("latin1");
+  const early = raw.slice(raw.indexOf("HTTP/1.1 401"));
+  expect(early).toMatch(/^HTTP\/1\.1 401 /);
+  const body = early.slice(early.indexOf("\r\n\r\n"));
+  expect(body.match(/z/g)?.length).toBe(62 * 1024);
+  expect(early.endsWith("\r\n0\r\n\r\n")).toBe(true);
+  upstream.closeAllConnections();
   await Promise.all(
     [router, upstream].map(
       (server) => new Promise((resolve) => server.close(resolve)),
