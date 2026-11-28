@@ -12,6 +12,10 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ## [Unreleased]
 
+<a id="release-0-9-1"></a>
+
+## [0.9.1] - 2026-11-28
+
 ### Added
 
 - Word and PDF conversions support tables of contents, numbered sections, and explicit page
@@ -20,6 +24,9 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Fixed
 
+- The production router returns an API response that arrives before a large request body has
+  finished uploading, such as `401` for an expired session, instead of answering `502` after the
+  upstream timeout. The request ceiling still answers `413`.
 - Distributed restore preserves retained conversions that reference superseded template versions.
 - Routine pull request CI checks release metadata locally and contacts public release services
   only when the source version, release attempt, or deployment pins change.
@@ -33,6 +40,13 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 - Each API process limits concurrent authenticated forward-conversion uploads before reading
   multipart data. Saturated requests return HTTP 503 with `Retry-After` and leave no job or spool.
   Forward upload bodies also have a configurable deadline to release stalled slots.
+
+### Release notes
+
+- Migration `20261127_29` follows `20261126_28`. See the
+  [upgrade guide](docs/upgrading.md#upgrading-to-091) before upgrading.
+- Repository Compose and quickstart defaults use the verified `0.9.0` backend and frontend
+  digests until the `0.9.1` images are published and their exact receipts are adopted.
 
 <a id="release-0-9-0"></a>
 

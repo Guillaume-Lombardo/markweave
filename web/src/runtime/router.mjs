@@ -191,6 +191,13 @@ export function createProductionRouter({
     let upstreamResponse;
     let requestBodyAccepted = false;
     let responseForwarded = false;
+    // An upstream that answers before the request body ends no longer needs
+    // the rest of it, and Node may never emit `drain` for that request again.
+    // Keep counting the client body so the ceiling still wins, but stop
+    // forwarding it, and never reuse the half-written upstream connection.
+    let upstreamBodyAbandoned = false;
+    const upstreamFinished = () =>
+      upstreamBodyAbandoned && upstreamResponse?.complete === true;
     const forwardUpstreamResponse = () => {
       if (
         !requestBodyAccepted ||
@@ -221,6 +228,8 @@ export function createProductionRouter({
       securityHeaders(clientResponse, secure);
       clientResponse.writeHead(upstreamResponse.statusCode ?? 502);
       upstreamResponse.pipe(clientResponse);
+      if (upstreamBodyAbandoned)
+        upstreamResponse.once("end", () => upstream.destroy());
     };
     try {
       upstream = (destination.protocol === "https:" ? sendHttps : sendHttp)(
@@ -238,8 +247,13 @@ export function createProductionRouter({
           upstreamResponse.on("aborted", failUpstream);
           upstreamResponse.on("error", failUpstream);
           upstreamResponse.setTimeout(upstreamTimeoutMs, () => {
+            if (upstreamFinished()) return;
             upstreamResponse.destroy(new Error("upstream response timed out"));
           });
+          if (!requestBodyAccepted) {
+            upstreamBodyAbandoned = true;
+            clientRequest.resume();
+          }
           forwardUpstreamResponse();
         },
       );
@@ -251,6 +265,7 @@ export function createProductionRouter({
         upstreamResponse?.destroy();
       });
       upstream.setTimeout(upstreamTimeoutMs, () => {
+        if (upstreamFinished()) return;
         upstream.destroy(new Error("upstream request timed out"));
       });
       let receivedBytes = 0;
@@ -264,13 +279,14 @@ export function createProductionRouter({
           empty(clientResponse, 413, secure);
           return;
         }
+        if (upstreamBodyAbandoned) return;
         if (!upstream.write(chunk)) clientRequest.pause();
       });
       upstream.on("drain", () => clientRequest.resume());
       clientRequest.on("end", () => {
         if (!rejected) {
           requestBodyAccepted = true;
-          upstream.end();
+          if (!upstreamBodyAbandoned) upstream.end();
           forwardUpstreamResponse();
         }
       });

@@ -622,6 +622,106 @@ test("request ceiling wins when an upstream responds before the full body", asyn
   );
 });
 
+async function earlyResponseRouter(upstreamTimeoutMs: number) {
+  let upstreamConnections = 0;
+  const upstream = createServer((incoming, response) => {
+    if (incoming.url === "/ok") {
+      response.writeHead(200, { "Content-Type": "text/plain" });
+      response.end("ok");
+      return;
+    }
+    incoming.once("data", () => {
+      // Answer at once and stop reading, as an authentication guard does.
+      incoming.pause();
+      response.writeHead(401, { "Content-Type": "text/plain" });
+      response.end("early");
+    });
+  });
+  upstream.on("connection", () => (upstreamConnections += 1));
+  const upstreamOrigin = await listen(upstream);
+  const router = createProductionRouter({
+    backend: upstreamOrigin,
+    frontend: upstreamOrigin,
+    maxRequestBytes: 64 * 1024 * 1024,
+    publicHosts: ["converter.example"],
+    upstreamTimeoutMs,
+  });
+  const routerOrigin = await listen(router);
+  const post = (chunks: Buffer[], delayBeforeEndMs: number) =>
+    new Promise<{ body: string; status: number }>((resolve, reject) => {
+      const destination = new URL(routerOrigin);
+      const outbound = request(
+        {
+          headers: {
+            host: "converter.example",
+            "transfer-encoding": "chunked",
+          },
+          host: destination.hostname,
+          method: "POST",
+          path: "/api/v1/conversions",
+          port: destination.port,
+        },
+        (response) => {
+          let body = "";
+          response.setEncoding("utf8");
+          response.on("data", (chunk) => (body += chunk));
+          response.on("end", () =>
+            resolve({ body, status: response.statusCode! }),
+          );
+        },
+      );
+      outbound.on("error", reject);
+      const [first, ...rest] = chunks;
+      outbound.write(first);
+      setTimeout(() => {
+        for (const chunk of rest) outbound.write(chunk);
+        outbound.end();
+      }, delayBeforeEndMs);
+    });
+  const close = () => {
+    // The paused upstream never reads the router's close of the abandoned
+    // connection, so end it here.
+    upstream.closeAllConnections();
+    return Promise.all(
+      [router, upstream].map(
+        (server) => new Promise((resolve) => server.close(resolve)),
+      ),
+    );
+  };
+  return {
+    close,
+    connections: () => upstreamConnections,
+    post,
+    routerOrigin,
+  };
+}
+
+test("early upstream responses return without waiting for upstream drain", async () => {
+  const fixture = await earlyResponseRouter(2_000);
+  const chunks = Array.from({ length: 64 }, () => Buffer.alloc(128 * 1024, 97));
+  const started = Date.now();
+  await expect(fixture.post(chunks, 0)).resolves.toEqual({
+    body: "early",
+    status: 401,
+  });
+  expect(Date.now() - started).toBeLessThan(2_000);
+  await expect(call(fixture.routerOrigin, "GET", "/ok")).resolves.toEqual({
+    body: "ok",
+    cookies: [],
+    status: 200,
+  });
+  expect(fixture.connections()).toBe(2);
+  await fixture.close();
+});
+
+test("early upstream responses survive client bodies slower than the upstream timeout", async () => {
+  const fixture = await earlyResponseRouter(200);
+  await expect(
+    fixture.post([Buffer.from("1234"), Buffer.from("5678")], 600),
+  ).resolves.toEqual({ body: "early", status: 401 });
+  await fixture.close();
+});
+
 test("stalled upstreams time out and downstream disconnects abort upstream work", async () => {
   let activeUpstreamRequests = 0;
   let observeDisconnect: (() => void) | undefined;
