@@ -2,6 +2,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, request } from "node:http";
+import { connect as connectTcp } from "node:net";
 import { request as secureRequest } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -745,6 +746,67 @@ test("early upstream responses survive an upstream reset after completion", asyn
     fixture.post([Buffer.from("1234"), Buffer.from("5678")], 300),
   ).resolves.toEqual({ body: "early", status: 401 });
   await fixture.close();
+});
+
+test("complete early upstream responses survive a slow client reader", async () => {
+  // A pipelined slow response holds the client socket, so the router buffers
+  // the complete early response past its write threshold for longer than the
+  // upstream timeout. That timeout must not truncate the buffered response.
+  let releaseSlow = () => {};
+  const upstream = createServer((incoming, response) => {
+    if (incoming.url === "/slow") {
+      response.writeHead(200, { "Content-Type": "text/plain" });
+      const ticker = setInterval(() => response.write("g"), 30);
+      releaseSlow = () => {
+        clearInterval(ticker);
+        response.end();
+      };
+      return;
+    }
+    incoming.once("data", () => {
+      incoming.pause();
+      response.writeHead(401, {
+        "Content-Type": "text/plain",
+        "X-Padding": "p".repeat(12 * 1024),
+      });
+      response.write("z".repeat(56 * 1024));
+      response.end("z".repeat(6 * 1024));
+    });
+  });
+  const upstreamOrigin = await listen(upstream);
+  const router = createProductionRouter({
+    backend: upstreamOrigin,
+    frontend: upstreamOrigin,
+    publicHosts: ["converter.example"],
+    upstreamTimeoutMs: 200,
+  });
+  const routerOrigin = new URL(await listen(router));
+  const socket = connectTcp(Number(routerOrigin.port), routerOrigin.hostname);
+  const received: Buffer[] = [];
+  socket.on("data", (chunk: Buffer) => received.push(chunk));
+  const closed = new Promise((resolve) => socket.once("close", resolve));
+  socket.write(
+    "GET /slow HTTP/1.1\r\nHost: converter.example\r\n\r\n" +
+      "POST /api/v1/conversions HTTP/1.1\r\nHost: converter.example\r\n" +
+      "Connection: close\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n1234\r\n",
+  );
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  socket.write("4\r\n5678\r\n0\r\n\r\n");
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  releaseSlow();
+  await closed;
+  const raw = Buffer.concat(received).toString("latin1");
+  const early = raw.slice(raw.indexOf("HTTP/1.1 401"));
+  expect(early).toMatch(/^HTTP\/1\.1 401 /);
+  const body = early.slice(early.indexOf("\r\n\r\n"));
+  expect(body.match(/z/g)?.length).toBe(62 * 1024);
+  expect(early.endsWith("\r\n0\r\n\r\n")).toBe(true);
+  upstream.closeAllConnections();
+  await Promise.all(
+    [router, upstream].map(
+      (server) => new Promise((resolve) => server.close(resolve)),
+    ),
+  );
 });
 
 test("stalled upstreams time out and downstream disconnects abort upstream work", async () => {

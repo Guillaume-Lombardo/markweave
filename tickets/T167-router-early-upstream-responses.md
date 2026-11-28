@@ -51,6 +51,10 @@ never forwarded, and the upstream socket times out.
   destroys the half-written upstream connection after forwarding. Two router contract tests fail
   with `502` without the fix and pass with it. The change ships in `0.9.1` with the unreleased
   `main` work.
+- 2026-11-28: Review hardening: a complete early response survives an upstream reset, a client
+  body slower than the upstream timeout, and a slow client reader. The upstream timeout is
+  suspended while the client body uploads and never truncates a response that is already
+  complete. Contract tests cover each case.
 
 ## Synchronization
 
