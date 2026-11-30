@@ -144,14 +144,12 @@ export function ComposerOfficeStructurePanel({
     setError("");
     try {
       const operations: OfficeStructureOperation[] = [
-        ...styleChanges.map(
-          (item): OfficeStructureOperation => ({
-            op: "set_paragraph_style",
-            target: item.target,
-            expected_style: item.style,
-            style: styles[item.target] as string,
-          }),
-        ),
+        ...styleChanges.map((item): OfficeStructureOperation => ({
+          op: "set_paragraph_style",
+          target: item.target,
+          expected_style: item.style,
+          style: styles[item.target] as string,
+        })),
         ...moves,
       ];
       for (const item of imageChanges) {

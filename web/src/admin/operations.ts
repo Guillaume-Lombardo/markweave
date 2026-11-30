@@ -25,8 +25,7 @@ export class RequestFence {
   }
 
   startMutation():
-    | { controller: AbortController; generation: number }
-    | undefined {
+    { controller: AbortController; generation: number } | undefined {
     if (this.mutationPending) return undefined;
     this.mutationPending = true;
     return this.startRead();

@@ -179,8 +179,7 @@ async function get(
           resolve({
             body,
             csp: result.headers["content-security-policy"] as
-              | string
-              | undefined,
+              string | undefined,
             status: result.statusCode!,
           }),
         );

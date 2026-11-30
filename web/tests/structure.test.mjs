@@ -26,7 +26,7 @@ test("direct dependencies and package manager use exact reviewed versions", asyn
   assert.equal(workspaceManifest.engines.node, manifest.engines.node);
   assert.equal(manifest.dependencies.next, "16.4.6");
   assert.equal(manifest.devDependencies.typescript, "6.0.3");
-  assert.equal(manifest.devDependencies.tailwindcss, "4.3.3");
+  assert.equal(manifest.devDependencies.tailwindcss, "4.3.5");
   for (const dependencies of [
     manifest.dependencies,
     manifest.devDependencies,

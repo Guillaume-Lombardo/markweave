@@ -456,7 +456,7 @@ function isRemote(destination: string): boolean {
 function percentDecode(value: string, fatal: boolean): string | undefined {
   const encoder = new TextEncoder();
   const bytes: number[] = [];
-  for (let index = 0; index < value.length; ) {
+  for (let index = 0; index < value.length;) {
     const escape = /^%[0-9a-f]{2}/i.exec(value.slice(index, index + 3));
     if (escape) {
       bytes.push(Number.parseInt(value.slice(index + 1, index + 3), 16));
