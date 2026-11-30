@@ -196,6 +196,9 @@ test(
       });
       await alicePage.getByLabel("Search active templates").fill(query);
       assert.equal((await templateSearch).status(), 200);
+      await alicePage
+        .getByText("No active templates match your search.")
+        .waitFor();
       assert.ok(
         await retryWarning.isVisible(),
         "template search hid the retry warning",
