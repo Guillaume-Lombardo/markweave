@@ -457,6 +457,9 @@ export function ConversionWorkspace({
                 >
                   {state.searching ? "Searching templates…" : null}
                 </div>
+                {state.templateSearchError && (
+                  <Alert tone="danger">{state.templateSearchError}</Alert>
+                )}
                 {!state.searching && state.templates.length === 0 && query && (
                   <p>No active templates match your search.</p>
                 )}

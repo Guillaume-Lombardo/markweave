@@ -58,6 +58,7 @@ export type ConversionState = {
   selection?: TemplateSelection;
   templates: TemplateResponse[];
   searching: boolean;
+  templateSearchError?: string;
   recent: ConversionResponse[];
   active?: ConversionResponse;
   submitting: boolean;
@@ -405,7 +406,11 @@ export class ConversionController {
     const request = new AbortController();
     this.searchRequest = request;
     const generation = ++this.searchGeneration;
-    this.publish({ ...this.state, searching: true, error: undefined });
+    this.publish({
+      ...this.state,
+      searching: true,
+      templateSearchError: undefined,
+    });
     const parameters = new URLSearchParams({
       status: "active",
       kind: this.presentation ? "pptx" : "docx",
@@ -427,7 +432,7 @@ export class ConversionController {
       this.publish({
         ...this.state,
         searching: false,
-        error: errorMessage(
+        templateSearchError: errorMessage(
           error,
           "Templates could not be loaded. Try the search again.",
         ),

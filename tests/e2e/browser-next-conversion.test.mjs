@@ -180,11 +180,26 @@ test(
       await alicePage.route("**/api/v1/conversions", interceptAccepted);
 
       await alicePage.getByRole("button", { name: "Start conversion" }).click();
-      await alicePage
+      const retryWarning = alicePage
         .getByRole("alert")
-        .getByText(/same request key/)
-        .waitFor();
+        .getByText(/same request key/);
+      await retryWarning.waitFor();
       assert.equal(failedAcceptedResponses, 1);
+      const query = "no matching retry template";
+      const templateSearch = alicePage.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === "/api/v1/templates" &&
+          url.searchParams.get("name") === query &&
+          response.request().method() === "GET"
+        );
+      });
+      await alicePage.getByLabel("Search active templates").fill(query);
+      assert.equal((await templateSearch).status(), 200);
+      assert.ok(
+        await retryWarning.isVisible(),
+        "template search hid the retry warning",
+      );
       await alicePage.unroute("**/api/v1/conversions", interceptAccepted);
       const submissionAccepted = alicePage.waitForResponse(
         (response) =>

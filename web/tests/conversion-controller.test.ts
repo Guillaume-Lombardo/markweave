@@ -267,7 +267,7 @@ test("template search maps backend loss safely and delegates authoritative expir
   const transport = api({ json });
   const controller = await loadedController(transport, [transport, expire]);
   await controller.searchTemplates("");
-  expect(controller.snapshot().error).toBe(
+  expect(controller.snapshot().templateSearchError).toBe(
     "Templates could not be loaded. Try the search again.",
   );
   await controller.searchTemplates("again");
@@ -300,7 +300,9 @@ test("ambiguous and server-failed submissions reuse one key while client rejecti
     json: vi
       .fn()
       .mockResolvedValueOnce(options())
-      .mockResolvedValueOnce({ items: [], limit: 10, offset: 0, total: 0 }),
+      .mockResolvedValueOnce({ items: [], limit: 10, offset: 0, total: 0 })
+      .mockResolvedValueOnce({ items: [], limit: 20, offset: 0, total: 0 })
+      .mockRejectedValueOnce(new TypeError("template search offline")),
     multipartWithMetadata:
       multipart as unknown as ApiTransport["multipartWithMetadata"],
   });
@@ -313,6 +315,15 @@ test("ambiguous and server-failed submissions reuse one key while client rejecti
   controller.setSource([new File(["# source"], "source.md")]);
   await controller.submit();
   expect(controller.snapshot().error).toMatch(/same request key/);
+  const search = controller.searchTemplates("");
+  expect(controller.snapshot().error).toMatch(/same request key/);
+  await search;
+  expect(controller.snapshot().error).toMatch(/same request key/);
+  await controller.searchTemplates("unavailable");
+  expect(controller.snapshot().error).toMatch(/same request key/);
+  expect(controller.snapshot().templateSearchError).toBe(
+    "Templates could not be loaded. Try the search again.",
+  );
   await controller.submit();
   expect(controller.snapshot().error).toBe(
     "Try later. Retrying will reuse the same request key.",
