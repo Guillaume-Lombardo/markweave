@@ -25,8 +25,10 @@ pnpm run workspace:check
 ```
 
 The root overrides and explicit WASM fallback development dependencies preserved the npm baseline
-during the migration. Keep the WASM pins aligned with the CPU-specific optional package so pnpm
-retains its fallback dependencies in the cross-platform lock. Install scripts remain disabled.
+during the migration. When updating Tailwind, verify the integrity of the locked
+`@tailwindcss/oxide-wasm32-wasi` tarball and read its bundled `node_modules` package manifests.
+Keep the five direct WASM pins aligned to those versions so pnpm retains their identities in the
+cross-platform lock. Install scripts remain disabled.
 
 For dependency updates, review the lock delta against `main`, verify each new package's registry
 integrity and license, and compare the vulnerability audit. Then refresh the package count and

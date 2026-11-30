@@ -25,9 +25,18 @@ updates:
       # Match the Node.js 24 CI and production runtime.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
-      # @emnapi/core uses the 1.x WASI fallback. Move both pins together when core moves to 2.x.
+      # These audit pins mirror Tailwind's bundled WASI packages. Refresh them when reviewing
+      # an update to Tailwind's @tailwindcss/oxide-wasm32-wasi archive.
+      - dependency-name: "@emnapi/core"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "@emnapi/runtime"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
       - dependency-name: "@emnapi/wasi-threads"
-        update-types: ["version-update:semver-major"]
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "@napi-rs/wasm-runtime"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "@tybys/wasm-util"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
       # Next's import, React and JSX accessibility plugins still require ESLint 9 or earlier.
       - dependency-name: eslint
         update-types: ["version-update:semver-major"]
