@@ -21,6 +21,25 @@ updates:
       time: "04:21"
       timezone: Etc/UTC
     open-pull-requests-limit: 5
+    ignore:
+      # Match the Node.js 24 CI and production runtime.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # @emnapi/core uses the 1.x WASI fallback. Move both pins together when core moves to 2.x.
+      - dependency-name: "@emnapi/wasi-threads"
+        update-types: ["version-update:semver-major"]
+      # Next's import, React and JSX accessibility plugins still require ESLint 9 or earlier.
+      - dependency-name: eslint
+        update-types: ["version-update:semver-major"]
+      # typescript-eslint 8.69 requires TypeScript <6.1. Review the TypeScript 7 migration separately.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # The two packages require identical peer versions. The updater resolves each candidate
+      # separately, so even patch updates must be proposed together in a manual PR.
+      - dependency-name: vitest
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "@vitest/coverage-v8"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
     groups:
       pnpm-workspace-dependencies:
         patterns: ["*"]

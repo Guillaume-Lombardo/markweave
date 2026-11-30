@@ -64,7 +64,7 @@ parts remain rejected. This preserves text without allowing a floating shape to 
 but changes placement. Approximate pagination, floating-object layout, footnote/endnote placement,
 and fonts can differ from Office. Users are told to inspect the downloaded revision for final layout.
 
-`@aiden0z/pptx-renderer` 1.3.0 parses the complete PPTX but mounts one editable-source slide
+`@aiden0z/pptx-renderer` 1.4.0 parses the complete PPTX but mounts one editable-source slide
 preview at a time. Previous/next navigation replaces the visible slide and keeps the slide number
 across revisions. Its built-in windowed list produced empty slots in this production child during
 qualification, so the one-slide mode is used. The main viewer plus thumbnail viewers for the
@@ -82,7 +82,7 @@ document links inert, including keyboard, auxiliary-click, and context-menu acti
 rendered markup cap does not bound the renderer's internal model, decoded images, or object-URL
 contents. PPTX parsing can still load the complete archive before the first slide appears.
 
-PDF.js 6.3.289 renders PDF pages on a canvas in the parent, with a main-thread handler because
+PDF.js 6.5.438 renders PDF pages on a canvas in the parent, with a main-thread handler because
 the parent CSP forbids workers. It shows one page, requests adjacent pages, and progressively
 builds a maximum of ten nearby thumbnail data URLs. The thumbnail strings together cannot exceed
 the caller's `maxBytes` artifact budget; a page canvas is limited to 16 million pixels. The
@@ -90,7 +90,7 @@ complete PDF is fetched and parsed. Main-thread responsiveness and complex-file 
 need browser and final-image proof.
 
 The self-hosted dependency versions are exact in `pnpm-lock.yaml`: `docx-preview` 0.4.1,
-`@aiden0z/pptx-renderer` 1.3.0, PDF.js 6.3.289, and JSZip 3.10.2. The first three declare
+`@aiden0z/pptx-renderer` 1.4.0, PDF.js 6.5.438, and JSZip 3.10.2. The first three declare
 Apache-2.0; JSZip declares MIT or GPL-3.0-or-later. The PPTX package also includes MPL-2.0
 decompressor and ECMA text notices. Build-time esbuild 0.28.2 produces classic child bundles and
 copies the full package notices into ignored `web/public/composer-preview/licenses/`, indexed by

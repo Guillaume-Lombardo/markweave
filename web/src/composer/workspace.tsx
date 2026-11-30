@@ -2637,9 +2637,7 @@ function ComposerWorkspaceInner({
                       value={output}
                       onChange={(event) => {
                         const next = event.target.value as
-                          | "docx"
-                          | "pdf"
-                          | "pptx";
+                          "docx" | "pdf" | "pptx";
                         setOutput(next);
                         setTemplateError("");
                         setTemplateId("");
@@ -2687,9 +2685,7 @@ function ComposerWorkspaceInner({
                         value={dialect}
                         onChange={(event) => {
                           const next = event.target.value as
-                            | "auto"
-                            | "markdown"
-                            | "marp";
+                            "auto" | "markdown" | "marp";
                           setDialect(next);
                           if (ownerId)
                             remember(

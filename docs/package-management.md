@@ -24,10 +24,16 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run workspace:check
 ```
 
-The root overrides preserve the exact npm-baseline transitive versions. Five exact WASM fallback
-packages are explicit development dependencies because pnpm otherwise omits dependencies of the
-CPU-specific optional package from its cross-platform lock. This keeps the package/version set
-identical to the two retired npm locks. Install scripts remain disabled.
+The root overrides and explicit WASM fallback development dependencies preserved the npm baseline
+during the migration. Keep the WASM pins aligned with the CPU-specific optional package so pnpm
+retains its fallback dependencies in the cross-platform lock. Install scripts remain disabled.
+
+For dependency updates, review the lock delta against `main`, verify each new package's registry
+integrity and license, and compare the vulnerability audit. Then refresh the package count and
+sorted package/version digest in `tests/test_pnpm_workspace.py`. Keep preview notice assertions
+aligned with the exact versions and verify the build copies the complete upstream license files.
+Update Vitest and `@vitest/coverage-v8` together in a reviewed PR. Their peer versions must match
+exactly, and even within a group Dependabot tries each package individually before combining updates.
 
 CI caches only pnpm's content-addressable store. Keys contain the runner OS, exact Node and pnpm
 versions, and the root lock digest. Pull requests and merge queues restore caches but cannot write
@@ -67,14 +73,14 @@ T104 (owner decision B2, 2026-10-10) adds these exact production dependencies to
 
 | Package | Version | Licence | Reason |
 | --- | --- | --- | --- |
-| `markdown-it` | 15.0.2 | MIT | JavaScript original of the service's markdown-it-py parser. 15.0.2 is the first release whose entity decoding matches the service (14.x decodes legacy entity prefixes such as `&not` inside `&notanentity;`). Ships its own types. |
+| `markdown-it` | 15.0.3 | MIT | JavaScript original of the service's markdown-it-py parser. Since 15.0.2 its entity decoding matches the service (14.x decodes legacy entity prefixes such as `&not` inside `&notanentity;`). Ships its own types. |
 | `markdown-it-footnote` | 4.0.0 | MIT | Original of the service's footnote plugin; images inside footnote definitions are validated by the service. |
-| `yaml` | 2.9.0 | ISC | Reads front-matter metadata as a node graph without constructing tagged values, like PyYAML's `compose`, so images in metadata scalars are found. |
+| `yaml` | 2.9.1 | ISC | Reads front-matter metadata as a node graph without constructing tagged values, like PyYAML's `compose`, so images in metadata scalars are found. |
 
 The service's front-matter rule (mdit-py-plugins) is ported in `web/src/conversion/packaging.ts`
 instead of adding `markdown-it-front-matter`, whose unclosed-block handling differs from the
-service. markdown-it's own transitive dependencies are `argparse` 3.0.2 (PSF-2.0, used only by its
-command-line entry point), `entities` 8.0.0 (BSD-2-Clause), `linkify-it` 6.1.0, `mdurl` 2.1.0,
+service. markdown-it's own transitive dependencies are `argparse` 3.0.4 (PSF-2.0, used only by its
+command-line entry point), `entities` 8.1.0 (BSD-2-Clause), `linkify-it` 6.1.0, `mdurl` 2.1.0,
 `punycode.js` 2.3.1, and `uc.micro` 3.0.0 (MIT). Every version was published at least two weeks
 before adoption. Parity is enforced by `web/tests/conversion-packaging.test.ts` against
 `tests/fixtures/markdown-image-references.json`, which `tests/markdown_image_references.py`

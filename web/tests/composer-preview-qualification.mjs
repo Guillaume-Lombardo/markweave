@@ -115,8 +115,8 @@ assert.equal(
 for (const name of [
   "docx-preview@0.4.1",
   "jszip@3.10.2",
-  "pdfjs-dist@6.3.289",
-  "@aiden0z/pptx-renderer@1.3.0",
+  "pdfjs-dist@6.5.438",
+  "@aiden0z/pptx-renderer@1.4.0",
 ])
   assert.ok(notice.includes(name), `Missing ${name} license notice.`);
 for (const [name, license] of [

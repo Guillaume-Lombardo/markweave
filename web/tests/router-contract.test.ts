@@ -93,8 +93,7 @@ test("real router preserves backend credentials and isolates frontend credential
         origin: incoming.headers.origin,
         path: incoming.url!,
         xForwardedHost: incoming.headers["x-forwarded-host"] as
-          | string
-          | undefined,
+          string | undefined,
       });
       response.setHeader("Set-Cookie", ["session=one; HttpOnly", "csrf=two"]);
       response.end(label);

@@ -464,8 +464,8 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
     const noticeText = await notices.text();
     for (const dependency of [
       "docx-preview@0.4.1",
-      "@aiden0z/pptx-renderer@1.3.0",
-      "pdfjs-dist@6.3.289",
+      "@aiden0z/pptx-renderer@1.4.0",
+      "pdfjs-dist@6.5.438",
       "jszip@3.10.2",
     ])
       assert.ok(

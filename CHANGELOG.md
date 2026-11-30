@@ -12,6 +12,11 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ## [Unreleased]
 
+### Changed
+
+- Refresh the browser interface libraries, including the Markdown parser and native Composer
+  PDF and PowerPoint renderers. The preview continues to ship the full upstream license notices.
+
 <a id="release-0-9-1"></a>
 
 ## [0.9.1] - 2026-11-28

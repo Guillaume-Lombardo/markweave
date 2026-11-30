@@ -1217,13 +1217,7 @@ export type ComposerOfficeStructureEditRequest = {
     /**
      * Operations
      */
-    operations: Array<({
-        op: 'set_paragraph_style';
-    } & ComposerSetParagraphStyleOperation) | ({
-        op: 'move_slide';
-    } & ComposerMoveSlideOperation) | ({
-        op: 'replace_image';
-    } & ComposerReplaceImageOperation)>;
+    operations: Array<ComposerSetParagraphStyleOperation | ComposerMoveSlideOperation | ComposerReplaceImageOperation>;
 };
 
 /**
