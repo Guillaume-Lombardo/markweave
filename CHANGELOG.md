@@ -21,6 +21,12 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 - Keep the conversion retry warning visible when a template search starts or fails.
 
+### Security
+
+- Update Zod to 4.6.7 in the Mermaid toolchain of the backend image and in the frontend
+  development tooling. This fixes the high-severity memory exhaustion advisory for oversized
+  constrained collections. The Mermaid toolchain also moves to Puppeteer 25.19.0.
+
 <a id="release-0-9-1"></a>
 
 ## [0.9.1] - 2026-11-28

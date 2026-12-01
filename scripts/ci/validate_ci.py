@@ -483,7 +483,7 @@ READ_ONLY_WORKFLOW_POLICIES = {
             ),
             ("mutation", "Retain mutation evidence"): "${{ always() }}",
         },
-        canonical_digest="443373b31c77e6a0470459bc967aaee2f5550894ebe663797ea8519495d1c15c",
+        canonical_digest="831354b0a31183efc33ef1575cadf072afbd1723ccc78afadc10b2ba924b01e4",
     ),
     "mutation.yml": WorkflowPolicy(
         triggers=frozenset({"schedule", "workflow_dispatch"}),

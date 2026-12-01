@@ -31,12 +31,12 @@ def test_lock_preserves_the_audited_npm_package_versions_and_integrities() -> No
     )
     assert len(package_versions) == 639
     assert hashlib.sha256(serialized.encode()).hexdigest() == (
-        "2aaddf2665f1898a4f63e38fa68a2f4f2557270f8ed499f91788f65de6e22c3c"
+        "d204ea0373dd879c98448c8c438e1d8b2ad2e02ea7ca886d69599880900be8ae"
     )
     assert hashlib.sha256(
         Path("toolchain/document-engines/package-lock.json").read_bytes()
     ).hexdigest() == (
-        "60b798232d7e331f8e8d5245fdc7ef6f188f2554e4987515e9773ed1f578a8d8"
+        "b50019087249bbe07c12936b2a5cfd1195fad5760c2200d6159421b9e26b5d2a"
     )
 
 
