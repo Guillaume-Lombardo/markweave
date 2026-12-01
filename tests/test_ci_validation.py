@@ -530,7 +530,7 @@ def test_document_engine_job_installs_checksum_locked_document_engines() -> None
         "878e5ab495b8a694980fca61bc09b37e651ccedce2291c73434d16e48a2646fd" in workflow
     )
     assert (
-        "60b798232d7e331f8e8d5245fdc7ef6f188f2554e4987515e9773ed1f578a8d8" in workflow
+        "b50019087249bbe07c12936b2a5cfd1195fad5760c2200d6159421b9e26b5d2a" in workflow
     )
     assert 'PUPPETEER_SKIP_DOWNLOAD: "true"' in workflow
     assert _action_pin(workflow, "actions/setup-node")
