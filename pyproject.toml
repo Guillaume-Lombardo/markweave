@@ -83,7 +83,7 @@ build = ["hatchling==1.33.0"]
 dev = [
     "httpx>=0.28,<1",
     "markweave[all,reverse-attempt]",
-    "mutmut==3.8.1",
+    "mutmut==3.9.0",
     "pypdfium2>=5.13,<6",
     "pytest>=9.0,<10",
     "pytest-cov>=7.0,<8",
