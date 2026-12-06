@@ -34,8 +34,6 @@ METRICS_REQUEST_TIMEOUT_SECONDS = 1.0
 SHUTDOWN_BOUND_SECONDS = (
     CONNECT_TIMEOUT_SECONDS + 2 * METRICS_REQUEST_TIMEOUT_SECONDS + 1.0
 )
-# Interpreter exit after the worker loop and runtime close.
-EXIT_SLACK_SECONDS = 1.0
 # Diagnostic wait only: lets a slow exit be measured instead of killed.
 DIAGNOSTIC_WAIT_SECONDS = 30.0
 STARTUP_TIMEOUT_SECONDS = 60.0
@@ -266,7 +264,7 @@ def test_worker_blocked_on_unanswered_database_connect_exits_on_sigterm(
 
     output = log_path.read_text(errors="replace")
     assert worker.returncode == 0, output[-4_000:]
-    assert elapsed <= SHUTDOWN_BOUND_SECONDS + EXIT_SLACK_SECONDS, (
+    assert elapsed <= SHUTDOWN_BOUND_SECONDS, (
         f"worker exited {elapsed:.2f} s after SIGTERM; "
         f"documented bound is {SHUTDOWN_BOUND_SECONDS:.0f} s"
     )

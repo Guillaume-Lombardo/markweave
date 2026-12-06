@@ -2192,7 +2192,7 @@ podman() {
       && running "$TWO_RUNNING" "$TWO_STALLS" || echo "$TWO_EXIT" ;;
     "wait "*)
       touch "$PODMAN_LOG.waited"
-      [[ "$ONE_STALLS" != true && "$TWO_STALLS" != true ]] ;;
+      [[ "$ONE_STALLS" != true && "$TWO_STALLS" != true && "$LATE" != true ]] ;;
     *) return 0 ;;
   esac
 }
@@ -2212,6 +2212,7 @@ def _run_worker_stop(tmp_path: Path, **state: str) -> tuple[int, list[str], str]
         "ONE_STALLS": "false",
         "TWO_STALLS": "false",
         "INSPECT_FAILS": "false",
+        "LATE": "false",
         **state,
     }
     result = subprocess.run(
@@ -2255,6 +2256,12 @@ def test_distributed_worker_stop_requires_a_graceful_sigterm_exit(
     assert "kill --signal ABRT final-worker-2" in calls
     assert "logs --tail 200 final-worker-2" in calls
     assert "kill --signal ABRT final-worker-1" not in calls
+
+    # A worker that exits only after the grace period expired still fails.
+    code, calls, stderr = _run_worker_stop(tmp_path / "late", LATE="true")
+    assert code == 1
+    assert "did not all stop within 15 seconds of SIGTERM" in stderr
+    assert not any("ABRT" in call for call in calls)
 
     code, calls, _stderr = _run_worker_stop(tmp_path / "inspect", INSPECT_FAILS="true")
     assert code == 1

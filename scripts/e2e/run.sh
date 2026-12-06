@@ -863,7 +863,7 @@ restart_backend_and_router() {
 # PYTHONFAULTHANDLER, then the run fails. Scenarios that need an abrupt stop use
 # an explicit `podman kill --signal KILL` instead.
 stop_distributed_workers() {
-  local worker state
+  local worker state timed_out=false
   local -a running=() stalled=()
   for worker in "$worker_one_name" "$worker_two_name"; do
     state="$(podman inspect "$worker" --format '{{.State.Running}}')" || return 1
@@ -877,6 +877,9 @@ stop_distributed_workers() {
   podman kill --signal TERM "${running[@]}" >/dev/null
   # One shared grace period, measured from the signal, covers every worker.
   if ! timeout 15 podman wait "${running[@]}" >/dev/null; then
+    # Missing the grace period fails even when the worker exits just after it.
+    timed_out=true
+    echo "Distributed workers did not all stop within 15 seconds of SIGTERM." >&2
     for worker in "${running[@]}"; do
       state="$(podman inspect "$worker" --format '{{.State.Running}}')" || return 1
       if [[ "$state" != false ]]; then
@@ -891,7 +894,7 @@ stop_distributed_workers() {
       || podman kill --signal KILL "$worker" >/dev/null
     podman logs --tail 200 "$worker" >&2 || true
   done
-  if ((${#stalled[@]} > 0)); then
+  if [[ "$timed_out" == true ]]; then
     return 1
   fi
   for worker in "${running[@]}"; do
