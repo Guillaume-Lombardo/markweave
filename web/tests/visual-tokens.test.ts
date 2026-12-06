@@ -48,4 +48,10 @@ test.each(
       `${foreground} on ${background}`,
     ).toBeGreaterThanOrEqual(4.5);
   }
+  const control = luminance(tokens["control-line"]!);
+  const surface = luminance(tokens.surface!);
+  expect(
+    (Math.max(control, surface) + 0.05) / (Math.min(control, surface) + 0.05),
+    "control border on surface",
+  ).toBeGreaterThanOrEqual(3);
 });

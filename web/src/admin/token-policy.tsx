@@ -66,7 +66,7 @@ export function TokenPolicy({
   }
 
   return (
-    <Card className="space-y-3 p-4">
+    <Card className="space-y-3 p-4" id="api-token-policy">
       <h2>API token policy</h2>
       <p className="text-muted">Allow accounts to create and use API tokens.</p>
       {problem && <Alert tone="danger">{problem}</Alert>}

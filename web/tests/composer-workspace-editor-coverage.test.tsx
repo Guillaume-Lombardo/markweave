@@ -244,11 +244,11 @@ test.each([
       expect(
         screen.queryByRole("textbox", { name: "Editable Markdown" }),
       ).toBeNull();
-      expect(screen.queryByText("new.md (12 bytes)")).toBeNull();
+      expect(screen.queryByText("new.md (12 B)")).toBeNull();
     } else {
       expect(await screen.findByText(message)).toBeVisible();
       expect(editor).toHaveValue("# Unsent human edit");
-      expect(screen.getByText("new.md (12 bytes)")).toBeVisible();
+      expect(screen.getByText("new.md (12 B)")).toBeVisible();
       expect(button).toBeEnabled();
       expect(
         sessionStorage.getItem(`composer:content:${owner.id}:${draft.id}`),

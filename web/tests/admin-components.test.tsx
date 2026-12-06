@@ -130,21 +130,24 @@ test("template library loads all entries and filters locally without markup inte
   );
   expect(await screen.findByText("Fallback body")).toBeVisible();
   expect(screen.getAllByText("Preferred body")).toHaveLength(2);
-  fireEvent.change(screen.getByRole("textbox", { name: /search name/i }), {
+  fireEvent.change(screen.getByRole("searchbox", { name: /search name/i }), {
     target: { value: "Admin" },
   });
   expect(screen.queryByText("Fallback body")).toBeNull();
   expect(screen.getAllByText("Preferred body")).toHaveLength(2);
-  fireEvent.click(screen.getByRole("checkbox", { name: /My templates/ }));
+  const mine = screen.getByRole("button", { name: "Mine" });
+  expect(mine).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(mine);
+  expect(mine).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText("No templates match these filters.")).toBeVisible();
-  fireEvent.change(screen.getByRole("textbox", { name: /search name/i }), {
+  fireEvent.change(screen.getByRole("searchbox", { name: /search name/i }), {
     target: { value: "<img src=x>" },
   });
   expect(container.querySelector("img")).toBeNull();
-  fireEvent.change(screen.getByRole("textbox", { name: /search name/i }), {
+  fireEvent.change(screen.getByRole("searchbox", { name: /search name/i }), {
     target: { value: "" },
   });
-  fireEvent.click(screen.getByRole("checkbox", { name: /My templates/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Mine" }));
   fireEvent.change(screen.getByRole("combobox", { name: "Status" }), {
     target: { value: "archived" },
   });
@@ -522,7 +525,7 @@ test("template download controls preserve server filenames for current and histo
   const preferredItem = screen.getByText("Preferred template").closest("li")!;
   fireEvent.click(
     within(preferredItem).getByRole("button", {
-      name: "Download current DOCX",
+      name: /^Download current DOCX for /,
     }),
   );
   await waitFor(() => expect(api.templateContent).toHaveBeenCalledOnce());
@@ -566,7 +569,7 @@ test("an authoritative 401 during a rendered template download expires the sessi
   fireEvent.click(
     within(screen.getByText("Preferred template").closest("li")!).getByRole(
       "button",
-      { name: "Download current DOCX" },
+      { name: /^Download current DOCX for / },
     ),
   );
   expect(
@@ -627,7 +630,11 @@ test("template preference, fallback, restore, confirmation, stale writes, and se
     ),
   );
   await screen.findByRole("heading", { name: "Manage Preferred template" });
-  fireEvent.click(screen.getByRole("button", { name: "Archive template" }));
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: "Manage Preferred template" }),
+    ).getByRole("button", { name: "Archive template" }),
+  );
   expect(
     screen.getByRole("dialog", { name: "Archive template?" }),
   ).toBeVisible();
@@ -635,7 +642,11 @@ test("template preference, fallback, restore, confirmation, stale writes, and se
   expect(
     screen.queryByRole("dialog", { name: "Archive template?" }),
   ).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Archive template" }));
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: "Manage Preferred template" }),
+    ).getByRole("button", { name: "Archive template" }),
+  );
   fireEvent.click(
     within(screen.getByRole("dialog", { name: "Archive template?" })).getByRole(
       "button",
@@ -656,7 +667,10 @@ test("template preference, fallback, restore, confirmation, stale writes, and se
   );
   await screen.findByRole("heading", { name: "Manage Archived style" });
   fireEvent.click(
-    screen.getByRole("button", { name: "Delete template permanently" }),
+    within(screen.getByRole("dialog", { name: /^Manage / })).getByRole(
+      "button",
+      { name: "Delete template permanently" },
+    ),
   );
   expect(
     screen.getByRole("dialog", { name: "Delete template permanently?" }),
@@ -720,7 +734,10 @@ test("guarded template deletion refreshes after 412 and requires an explicit ret
   );
   await screen.findByRole("heading", { name: "Manage Archived style" });
   fireEvent.click(
-    screen.getByRole("button", { name: "Delete template permanently" }),
+    within(screen.getByRole("dialog", { name: /^Manage / })).getByRole(
+      "button",
+      { name: "Delete template permanently" },
+    ),
   );
   fireEvent.click(
     within(
@@ -738,7 +755,10 @@ test("guarded template deletion refreshes after 412 and requires an explicit ret
   expect(api.template).toHaveBeenCalledTimes(2);
 
   fireEvent.click(
-    screen.getByRole("button", { name: "Delete template permanently" }),
+    within(screen.getByRole("dialog", { name: /^Manage / })).getByRole(
+      "button",
+      { name: "Delete template permanently" },
+    ),
   );
   fireEvent.click(
     within(

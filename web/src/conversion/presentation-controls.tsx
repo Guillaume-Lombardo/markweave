@@ -1,5 +1,9 @@
 import { Button } from "../../components/primitives";
-import type { PresentationDialect } from "../api/generated/types.gen";
+import { ConversionWarnings, slideLayoutHint } from "./warnings";
+import type {
+  PresentationDialect,
+  PresentationPlanResponse,
+} from "../api/generated/types.gen";
 import type { ConversionController, ConversionState } from "./controller";
 
 export function PresentationControls({
@@ -60,24 +64,40 @@ export function PresentationControls({
           </Button>
         </div>
       )}
-      {state.plan && (
-        <div aria-live="polite" className="space-y-2">
-          <h3 className="font-semibold">Slide outline</h3>
-          <ol className="list-inside list-decimal divide-y divide-line rounded-card border border-line [&>li]:p-2">
-            {state.plan.titles.map((title, index) => (
-              <li key={index}>{title}</li>
-            ))}
-          </ol>
-          <p className="text-sm text-muted">
-            Check slide overflow before presenting.
-          </p>
-          <ul aria-label="Presentation warnings">
-            {state.plan.warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
-            ))}
-          </ul>
-        </div>
-      )}
     </div>
+  );
+}
+
+export function PresentationOutline({
+  plan,
+}: {
+  plan: PresentationPlanResponse;
+}) {
+  return (
+    <section aria-live="polite" className="ui-card grid gap-2 p-4">
+      <h2>Slide outline</h2>
+      <ol className="max-h-64 list-inside list-decimal divide-y divide-line overflow-auto rounded-card border border-line [&>li]:p-2">
+        {plan.titles.map((title, index) => (
+          <li className="wrap-anywhere" key={index}>
+            {title}
+          </li>
+        ))}
+      </ol>
+      <p
+        className="text-sm text-muted"
+        title={
+          plan.warnings.some((warning) => warning.startsWith("[slide_layout]"))
+            ? "slide_layout"
+            : undefined
+        }
+      >
+        {slideLayoutHint}
+      </p>
+      <ConversionWarnings
+        label="Presentation warnings"
+        warnings={plan.warnings}
+        hideSlideLayout
+      />
+    </section>
   );
 }

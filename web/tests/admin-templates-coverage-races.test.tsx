@@ -141,7 +141,7 @@ test("format, owner, status, and trimmed description filters narrow the visible 
   expect(screen.queryByRole("heading", { name: "Owned classic" })).toBeNull();
   expect(screen.getByRole("heading", { name: "Shared slides" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Old slides" })).toBeVisible();
-  fireEvent.click(screen.getByRole("checkbox", { name: /My templates/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Mine" }));
   expect(screen.queryByRole("heading", { name: "Shared slides" })).toBeNull();
   fireEvent.change(screen.getByRole("combobox", { name: "Status" }), {
     target: { value: "active" },
@@ -151,11 +151,11 @@ test("format, owner, status, and trimmed description filters narrow the visible 
     target: { value: "archived" },
   });
   expect(screen.getByRole("heading", { name: "Old slides" })).toBeVisible();
-  fireEvent.change(screen.getByRole("textbox", { name: /Search name/ }), {
+  fireEvent.change(screen.getByRole("searchbox", { name: /Search name/ }), {
     target: { value: "  QUARTERLY  " },
   });
   expect(screen.getByText("No templates match these filters.")).toBeVisible();
-  fireEvent.click(screen.getByRole("checkbox", { name: /My templates/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Mine" }));
   fireEvent.change(screen.getByRole("combobox", { name: "Status" }), {
     target: { value: "active" },
   });
@@ -395,7 +395,9 @@ test.each(["success", "401"] as const)(
     ).toBeVisible();
     expect(api.template).toHaveBeenCalledTimes(3);
     expect(
-      screen.getByRole("button", { name: "Delete template permanently" }),
+      within(
+        screen.getByRole("dialog", { name: "Manage Old slides" }),
+      ).getByRole("button", { name: "Delete template permanently" }),
     ).toBeEnabled();
     await act(async () => {
       if (outcome === "401")

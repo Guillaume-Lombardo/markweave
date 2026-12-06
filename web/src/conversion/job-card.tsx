@@ -1,12 +1,11 @@
-import {
-  Alert,
-  Badge,
-  Button,
-  Card,
-  Progress,
-} from "../../components/primitives";
+import { Alert, Button, Card, Progress } from "../../components/primitives";
 import type { ConversionResponse } from "../api/generated/types.gen";
-import { isCancellable, statusPresentation } from "./controller";
+import { ConversionWarnings } from "./warnings";
+import {
+  isCancellable,
+  statusPresentation,
+  type ConversionState,
+} from "./controller";
 
 const tones = {
   succeeded: "success",
@@ -20,10 +19,13 @@ const tones = {
 export function StatusPill({ state }: { state: string }) {
   const tone = tones[state as keyof typeof tones];
   return (
-    <Badge tone={tone}>
+    <span
+      className="inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap text-muted"
+      data-tone={tone}
+    >
       <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
       <span className="capitalize">{state}</span>
-    </Badge>
+    </span>
   );
 }
 
@@ -37,13 +39,35 @@ export function JobCard({
   onCancel,
   onDownload,
   composerAction,
+  submittingFilename,
+  actionError,
+  hideSlideLayout,
 }: {
   job?: ConversionResponse;
   cancelling: boolean;
   onCancel: () => void;
   onDownload: () => void;
   composerAction?: React.ReactNode;
+  submittingFilename?: string;
+  actionError?: ConversionState["actionError"];
+  hideSlideLayout?: boolean;
 }) {
+  if (submittingFilename !== undefined) {
+    return (
+      <Card className="grid gap-3 p-4">
+        <h2>Conversion status</h2>
+        <div aria-live="polite" className="grid gap-2">
+          <span
+            className="min-w-0 truncate font-mono text-sm"
+            title={submittingFilename}
+          >
+            {submittingFilename}
+          </span>
+          <p className="text-sm text-muted">Submitting…</p>
+        </div>
+      </Card>
+    );
+  }
   const inProgress = job?.state === "queued" || job?.state === "running";
   const failed = job && ["failed", "cancelled", "expired"].includes(job.state);
   return (
@@ -53,7 +77,10 @@ export function JobCard({
         {job ? (
           <>
             <div className="flex items-start justify-between gap-2">
-              <span className="min-w-0 font-mono text-sm wrap-anywhere">
+              <span
+                className="min-w-0 truncate font-mono text-sm"
+                title={jobFilename(job)}
+              >
                 {jobFilename(job)}
               </span>
               <StatusPill state={job.state} />
@@ -88,18 +115,14 @@ export function JobCard({
           {cancelling ? "Requesting cancellation…" : "Cancel conversion"}
         </Button>
       )}
-      {!!job?.warnings?.length && (
-        <Alert tone="warning">
-          <ul
-            aria-label="Conversion warnings"
-            className="list-disc space-y-1 pl-4 text-sm"
-          >
-            {job.warnings.map((warning, index) => (
-              <li key={index}>{warning}</li>
-            ))}
-          </ul>
-        </Alert>
+      {actionError?.action === "cancel" && (
+        <Alert tone="danger">{actionError.message}</Alert>
       )}
+      <ConversionWarnings
+        label="Conversion warnings"
+        warnings={job?.warnings ?? []}
+        hideSlideLayout={hideSlideLayout}
+      />
       {job?.state === "succeeded" && (
         <div className="grid gap-1.5">
           <Button onClick={onDownload} variant="primary">
@@ -108,6 +131,9 @@ export function JobCard({
               ? "zip"
               : job.output}
           </Button>
+          {actionError?.action === "download" && (
+            <Alert tone="danger">{actionError.message}</Alert>
+          )}
           {composerAction}
         </div>
       )}

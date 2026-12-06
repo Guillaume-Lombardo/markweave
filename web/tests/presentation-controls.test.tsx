@@ -1,6 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ConversionController } from "../src/conversion/controller";
-import { PresentationControls } from "../src/conversion/presentation-controls";
+import {
+  PresentationControls,
+  PresentationOutline,
+} from "../src/conversion/presentation-controls";
 
 test("presentation controls expose slide settings, outline and warnings", () => {
   const controller = new ConversionController(
@@ -34,22 +37,28 @@ test("presentation controls expose slide settings, outline and warnings", () => 
   rerender(
     <PresentationControls
       controller={controller}
-      state={{
-        ...controller.snapshot(),
-        planning: true,
-        plan: {
-          dialect: "marp",
-          slide_level: 2,
-          explicit_breaks: true,
-          titles: ["First", "Second"],
-          warnings: ["Review layout"],
-        },
+      state={{ ...controller.snapshot(), planning: true }}
+    />,
+  );
+  expect(
+    screen.getByRole("button", { name: "Preparing outline…" }),
+  ).toBeDisabled();
+  render(
+    <PresentationOutline
+      plan={{
+        dialect: "marp",
+        slide_level: 2,
+        explicit_breaks: true,
+        titles: ["First", "Second"],
+        warnings: [
+          "[slide_layout] Review layout",
+          "[slide_layout] Review again",
+        ],
       }}
     />,
   );
   expect(screen.getByText("First")).toBeVisible();
-  expect(screen.getByText("Review layout")).toBeVisible();
   expect(
-    screen.getByRole("button", { name: "Preparing outline…" }),
-  ).toBeDisabled();
+    screen.getByText("Check slide overflow before presenting."),
+  ).toHaveAttribute("title", "slide_layout");
 });

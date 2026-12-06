@@ -12,6 +12,7 @@ import {
   ListRow,
   LoadingStatus,
   Progress,
+  RowMenu,
   TextField,
 } from "../components/primitives";
 import GlobalError from "../app/global-error";
@@ -75,10 +76,22 @@ test.each([
     "page",
   );
   expect(
-    screen.getByRole("link", {
-      name: current.startsWith("Composer") ? "Composer" : "Convert",
-    }),
-  ).toHaveAttribute("aria-current", "page");
+    screen
+      .getByRole("link", {
+        name: current.startsWith("Composer") ? "Composer" : "Convert",
+      })
+      .getAttribute("aria-current"),
+  ).toBe(
+    ["Convert", "Presentations", "Revert"].includes(current) ||
+      current.startsWith("Composer")
+      ? "page"
+      : null,
+  );
+  expect(
+    screen
+      .getByRole("button", { name: "Admin" })
+      .classList.contains("bg-subtle"),
+  ).toBe(["Admin", "Users", "API tokens"].includes(current));
   const groups = screen.getAllByRole("group");
   for (const group of groups) {
     expect(
@@ -201,8 +214,10 @@ test("dialog is modal, handles Escape, closes, and restores focus", () => {
   );
   const dialog = screen.getByRole("dialog");
   expect(dialog).toHaveAttribute("open");
-  fireEvent(dialog, new Event("cancel", { bubbles: false, cancelable: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(onClose).toHaveBeenCalledOnce();
+  fireEvent(dialog, new Event("cancel", { bubbles: false, cancelable: true }));
+  expect(onClose).toHaveBeenCalledTimes(2);
   rerender(
     <Dialog onClose={onClose} open={false} title="Confirm">
       Body
@@ -211,6 +226,41 @@ test("dialog is modal, handles Escape, closes, and restores focus", () => {
   expect(dialog).not.toHaveAttribute("open");
   expect(trigger).toHaveFocus();
   trigger.remove();
+});
+
+test("row menus share an action column and return focus when dismissed", () => {
+  const manage = vi.fn();
+  render(
+    <ItemList label="Templates">
+      <ListRow title="Shared" actions={<Button>Download shared</Button>} />
+      <ListRow
+        title="Owned"
+        actions={<Button>Download owned</Button>}
+        menu={
+          <RowMenu label="More actions for Owned">
+            <Button onClick={manage}>Manage</Button>
+          </RowMenu>
+        }
+      />
+    </ItemList>,
+  );
+  const [shared, owned] = screen.getAllByRole("listitem");
+  expect(shared!.querySelector('[aria-hidden="true"]')).toHaveClass("w-8");
+  const summary = screen.getByLabelText("More actions for Owned");
+  const details = summary.closest("details")!;
+  const action = screen.getByRole("button", { name: "Manage" });
+  fireEvent.click(summary);
+  expect(owned).toContainElement(summary);
+  expect(details).toHaveAttribute("open");
+  action.focus();
+  fireEvent.keyDown(action, { key: "Escape" });
+  expect(details).not.toHaveAttribute("open");
+  expect(summary).toHaveFocus();
+  fireEvent.click(summary);
+  fireEvent.click(action);
+  expect(manage).toHaveBeenCalledOnce();
+  expect(details).not.toHaveAttribute("open");
+  expect(summary).toHaveFocus();
 });
 
 test("informational and settled loading states render", () => {

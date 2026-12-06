@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Alert } from "../../components/primitives";
+import { Alert, FilePick } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import type { OfficeFormat } from "./office-edit-api";
 import {
@@ -274,13 +274,13 @@ export function ComposerOfficeStructurePanel({
           <ul className="space-y-2">
             {structure.images.map((item) => (
               <li key={item.target}>
-                <label className="grid gap-1">
+                <div className="grid gap-1">
                   <span>
                     {item.target.split("/").pop()} ({item.media_type}, used by{" "}
                     {item.used_by.length} part
                     {item.used_by.length === 1 ? "" : "s"})
                   </span>
-                  <input
+                  <FilePick
                     accept={item.media_type}
                     aria-label={`Replacement for ${item.target}`}
                     disabled={busy}
@@ -293,9 +293,10 @@ export function ComposerOfficeStructurePanel({
                         return next;
                       });
                     }}
-                    type="file"
+                    choose="Choose replacement image"
+                    showFilename
                   />
-                </label>
+                </div>
               </li>
             ))}
           </ul>

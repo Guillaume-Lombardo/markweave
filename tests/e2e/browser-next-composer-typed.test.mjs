@@ -1687,7 +1687,7 @@ test(`typed Composer shares, human decisions, and exact regeneration in ${profil
       .waitFor();
     await alice.goto(`${baseURL}/composer/fill-templates`);
     await alice
-      .getByRole("heading", { name: "Typed filling templates" })
+      .getByRole("heading", { name: "Typed templates", exact: true })
       .waitFor();
     await alice
       .getByRole("button", { name: `${template.name} (shared)` })

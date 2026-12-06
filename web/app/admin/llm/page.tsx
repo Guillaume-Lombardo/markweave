@@ -27,7 +27,7 @@ function AuthenticatedLlm() {
       user={state.user}
     >
       {state.user.role === "admin" ? (
-        <div className="space-y-8">
+        <div className="frozen-workspace space-y-8">
           <nav aria-label="Administration breadcrumb">
             <Link className="text-accent underline" href="/admin">
               Administration

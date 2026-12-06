@@ -77,9 +77,10 @@ test("administrator sees direct section links without mounting user or policy co
     "href",
     "/templates",
   );
-  expect(
-    links.getByRole("link", { name: /Typed filling templates/ }),
-  ).toHaveAttribute("href", "/composer/fill-templates");
+  expect(links.getByRole("link", { name: /Typed templates/ })).toHaveAttribute(
+    "href",
+    "/composer/fill-templates",
+  );
   expect(links.getByRole("link", { name: /LLM settings/ })).toHaveAttribute(
     "href",
     "/admin/llm",

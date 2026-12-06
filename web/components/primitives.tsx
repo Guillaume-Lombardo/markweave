@@ -122,6 +122,7 @@ export function AppShell({
   const accountId = useId();
   const composer = composerLinks.some(([key]) => current === key);
   const unlocked = user && !user.password_change_required;
+  const accountActive = ["Admin", "Users", "API tokens"].includes(current);
   const closePanels = () => {
     setMobileOpen(false);
     setAccountOpen(false);
@@ -135,7 +136,7 @@ export function AppShell({
       <header className="relative z-30 border-b border-line bg-surface">
         <nav
           aria-label="Primary"
-          className="relative mx-auto flex min-h-14 max-w-7xl flex-wrap items-center gap-x-2 px-3 text-sm/5 sm:px-4 lg:gap-x-5 lg:px-8"
+          className="relative mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-1 px-4 text-sm/5 lg:gap-x-5 lg:px-8"
           onKeyDown={(event) => {
             if (event.key !== "Escape") return;
             if (mobileOpen) mobileTrigger.current?.focus();
@@ -150,7 +151,11 @@ export function AppShell({
             role="group"
           >
             <NavigationLink
-              aria-current={!composer && unlocked ? "page" : undefined}
+              aria-current={
+                ["Convert", "Presentations", "Revert"].includes(current)
+                  ? "page"
+                  : undefined
+              }
               href="/convert"
             >
               Convert
@@ -197,6 +202,7 @@ export function AppShell({
               {(composer ? composerLinks : conversionLinks).map(
                 ([key, href, label]) => {
                   const experimental = key === "Revert";
+                  const SectionLink = experimental ? "a" : NavigationLink;
                   const content = (
                     <>
                       {label}
@@ -206,7 +212,7 @@ export function AppShell({
                     </>
                   );
                   return unlocked || key === "Convert" ? (
-                    <NavigationLink
+                    <SectionLink
                       aria-current={current === key ? "page" : undefined}
                       aria-label={
                         experimental ? "2md, Experimental" : undefined
@@ -217,7 +223,7 @@ export function AppShell({
                       onClick={closePanels}
                     >
                       {content}
-                    </NavigationLink>
+                    </SectionLink>
                   ) : (
                     <span aria-disabled="true" className="nav-tab" key={key}>
                       {content}
@@ -231,7 +237,7 @@ export function AppShell({
                 <button
                   aria-controls={accountId}
                   aria-expanded={accountOpen}
-                  className="ui-button hidden max-w-36 lg:inline-flex"
+                  className={`ui-button hidden max-w-36 lg:inline-flex ${accountActive ? "bg-subtle text-ink" : ""}`}
                   data-size="sm"
                   data-variant="ghost"
                   onClick={() => setAccountOpen((value) => !value)}
@@ -239,7 +245,7 @@ export function AppShell({
                   type="button"
                 >
                   <span className="truncate">{user.username}</span>
-                  <span aria-hidden="true">⌄</span>
+                  <Chevron />
                 </button>
                 <div
                   aria-label="Account options"
@@ -319,48 +325,141 @@ export function Badge({
   );
 }
 
+export function Chevron({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      className={className}
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+    >
+      <path d="m4 6 4 4 4-4" />
+    </svg>
+  );
+}
+
+export function RowMenu({
+  label,
+  children,
+}: {
+  label: string;
+  children?: ReactNode;
+}) {
+  if (!children) return <span aria-hidden="true" className="w-8" />;
+  return (
+    <details
+      className="relative"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && event.currentTarget.open) {
+          event.stopPropagation();
+          event.currentTarget.querySelector("summary")?.focus();
+          event.currentTarget.open = false;
+        }
+      }}
+    >
+      <summary
+        aria-label={label}
+        className="ui-button w-8 list-none"
+        data-variant="ghost"
+        data-size="sm"
+      >
+        ⋯
+      </summary>
+      <div
+        className="nav-panel absolute top-full right-0 z-10 grid w-max max-w-[calc(100vw-4rem)] gap-1 rounded-card border border-line bg-surface p-2"
+        onClick={(event) => {
+          if (
+            !(event.target instanceof Element) ||
+            !event.target.closest("button")
+          )
+            return;
+          const details = event.currentTarget.closest("details");
+          if (details?.open) {
+            details.querySelector("summary")?.focus();
+            details.open = false;
+          }
+        }}
+      >
+        {children}
+      </div>
+    </details>
+  );
+}
+
 export function ListRow({
   title,
   meta,
   tag,
   actions,
+  menu,
 }: {
   title: ReactNode;
   meta?: ReactNode;
   tag?: ReactNode;
   actions?: ReactNode;
+  menu?: ReactNode;
 }) {
   return (
-    <li className="flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:flex-nowrap">
-      <div className="min-w-0 flex-1">
+    <li className="grid min-h-16 grid-cols-1 items-start gap-3 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+      <div className="min-w-0">
         <div className="font-medium wrap-anywhere">{title}</div>
         {meta && (
-          <div className="text-[13px]/[18px] wrap-anywhere text-muted">
+          <div className="text-[13px]/[18px] wrap-break-word text-muted">
             {meta}
           </div>
         )}
       </div>
-      {tag}
-      {actions && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {actions}
+      <div className="flex max-w-full flex-wrap items-center justify-between gap-2 sm:justify-end">
+        {tag && <div className="flex flex-wrap items-center gap-2">{tag}</div>}
+        <div className="ml-auto grid max-w-full grid-cols-[8rem_2rem] items-center gap-2">
+          <div className="min-w-0 justify-self-end">{actions}</div>
+          {menu ?? <span aria-hidden="true" className="w-8" />}
         </div>
-      )}
+      </div>
     </li>
   );
 }
 
 export const FilePick = forwardRef<
   HTMLInputElement,
-  ComponentPropsWithoutRef<"input"> & { choose: string }
->(function FilePick({ choose, className, ...props }, ref) {
-  const id = useId();
+  ComponentPropsWithoutRef<"input"> & { choose: string; showFilename?: boolean }
+>(function FilePick(
+  {
+    choose,
+    className,
+    id: providedId,
+    onChange,
+    showFilename = false,
+    ...props
+  },
+  ref,
+) {
+  const generatedId = useId();
+  const id = providedId ?? generatedId;
+  const [filename, setFilename] = useState("");
+  const picker = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!showFilename) return;
+    const form = picker.current?.closest("form");
+    const clear = () => setFilename("");
+    form?.addEventListener("reset", clear);
+    return () => form?.removeEventListener("reset", clear);
+  }, [showFilename]);
   return (
-    <span className={className}>
+    <span className={className} ref={picker}>
       <input
         {...props}
         className="peer sr-only"
         id={id}
+        onChange={(event) => {
+          if (showFilename)
+            setFilename(event.currentTarget.files?.[0]?.name ?? "");
+          onChange?.(event);
+        }}
         ref={ref}
         type="file"
       />
@@ -371,6 +470,9 @@ export const FilePick = forwardRef<
       >
         {choose}
       </label>
+      {showFilename && filename && (
+        <span className="ml-2 font-mono text-xs wrap-anywhere">{filename}</span>
+      )}
     </span>
   );
 });
@@ -396,12 +498,12 @@ export function StatePage({
 
 export const TextField = forwardRef<
   HTMLInputElement,
-  { label: string } & ComponentPropsWithoutRef<"input">
->(function TextField({ label, ...props }, ref) {
+  { label: string; hideLabel?: boolean } & ComponentPropsWithoutRef<"input">
+>(function TextField({ hideLabel, label, ...props }, ref) {
   const id = props.id ?? props.name;
   return (
     <label className="grid gap-1.5 text-sm/5 font-medium" htmlFor={id}>
-      {label}
+      <span className={hideLabel ? "sr-only" : undefined}>{label}</span>
       <input {...props} className={props.className} id={id} ref={ref} />
     </label>
   );
@@ -437,8 +539,8 @@ export function LoadingStatus({
 
 export function Progress({ label, value }: { label: string; value?: number }) {
   return (
-    <label className="grid gap-2">
-      {label}
+    <label className="ui-progress-track block">
+      <span className="sr-only">{label}</span>
       <progress
         className="ui-progress"
         data-indeterminate={value === undefined ? "" : undefined}
@@ -492,15 +594,29 @@ export function Dialog({
   return (
     <dialog
       aria-labelledby={titleId}
-      className={`ui-dialog ${wide ? "max-w-[35rem]" : ""}`}
+      className="ui-dialog"
+      data-side-sheet={wide ? "" : undefined}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
       }}
       ref={dialogRef}
     >
-      <h2 id={titleId}>{title}</h2>
-      <div className="mt-4">{children}</div>
+      <header className="flex items-start justify-between gap-3">
+        <h2 className="min-w-0 wrap-anywhere" id={titleId}>
+          {title}
+        </h2>
+        <Button
+          aria-label="Close"
+          className="size-8 shrink-0"
+          onClick={onClose}
+          size="sm"
+          variant="ghost"
+        >
+          ×
+        </Button>
+      </header>
+      <div className="mt-4 grid gap-5">{children}</div>
     </dialog>
   );
 }

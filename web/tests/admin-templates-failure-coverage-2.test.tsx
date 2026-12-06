@@ -237,7 +237,7 @@ test("closing management leaves a current-library download pending until its ver
   show(api);
   const item = await manageReport();
   fireEvent.click(
-    within(item).getByRole("button", { name: "Download current DOCX" }),
+    within(item).getByRole("button", { name: /^Download current DOCX for / }),
   );
   await waitFor(() => expect(api.templateContent).toHaveBeenCalledOnce());
   expect(api.templateContent).toHaveBeenCalledWith(
@@ -312,16 +312,48 @@ test("a historical download canceled by Close cannot save a late response or exp
 test("management keeps the trigger mounted while loading and returns focus after Escape", async () => {
   const details = deferred<{ data: typeof template; etag: string }>();
   show(service({ template: vi.fn().mockReturnValue(details.promise) }));
-  const manage = await screen.findByRole("button", { name: "Manage" });
-  manage.focus();
-  fireEvent.click(manage);
-  expect(manage).toHaveFocus();
+  const menu = await screen.findByLabelText("More actions for Classic report");
+  fireEvent.click(menu);
+  fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+  expect(menu).toHaveFocus();
   expect(screen.getByRole("button", { name: "New template" })).toBeDisabled();
   await act(async () => details.resolve({ data: template, etag: '"managed"' }));
   const dialog = screen.getByRole("dialog", { name: "Manage Classic report" });
   fireEvent(dialog, new Event("cancel", { cancelable: true }));
   expect(dialog).not.toHaveAttribute("open");
-  expect(manage).toHaveFocus();
+  expect(menu).toHaveFocus();
+});
+
+test("deleting directly from the row menu returns focus to template search", async () => {
+  const archived = { ...template, status: "archived" };
+  const remove = vi.fn().mockResolvedValue(undefined);
+  show(
+    service({
+      allTemplates: vi
+        .fn()
+        .mockResolvedValueOnce([archived])
+        .mockResolvedValue([]),
+      template: vi
+        .fn()
+        .mockResolvedValue({ data: archived, etag: '"managed"' }),
+      delete: remove,
+    }),
+  );
+  const menu = await screen.findByLabelText("More actions for Classic report");
+  fireEvent.click(menu);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Delete template permanently" }),
+  );
+  const confirmation = await screen.findByRole("dialog", {
+    name: "Delete template permanently?",
+  });
+  fireEvent.click(
+    within(confirmation).getByRole("button", { name: "Delete permanently" }),
+  );
+  await screen.findByText("Template deleted.");
+  expect(remove).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("searchbox", { name: /Search name/ })).toHaveFocus();
 });
 
 test("Escape cannot leave a template write or its catalog refresh halfway through", async () => {

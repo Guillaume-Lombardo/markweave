@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import type {
   TemplateAdministrationContextResponse,
   DocumentOptions,
@@ -24,8 +25,10 @@ import {
   Badge,
   Button,
   Dialog,
+  FilePick,
   ItemList,
   ListRow,
+  RowMenu,
   LoadingStatus,
   TextField,
 } from "../../components/primitives";
@@ -61,6 +64,8 @@ export function TemplatesWorkspace({
   const fence = useRef(new RequestFence());
   const managementIntent = useRef(0);
   const activeOperationScope = useRef<"management" | "library" | null>(null);
+  const managementTrigger = useRef<HTMLElement | null>(null);
+  const searchField = useRef<HTMLInputElement>(null);
   const expireSession = useStableVoidCallback(expire);
   const [templates, setTemplates] = useState<TemplateResponse[]>([]);
   const [context, setContext] =
@@ -79,6 +84,13 @@ export function TemplatesWorkspace({
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [confirmation, setConfirmation] = useState<Confirmation>();
+
+  useEffect(() => {
+    if (managed || managing || !managementTrigger.current) return;
+    const trigger = managementTrigger.current;
+    managementTrigger.current = null;
+    (trigger.isConnected ? trigger : searchField.current)?.focus();
+  }, [managed, managing]);
 
   const load = useCallback(
     async (activeRequest?: {
@@ -154,10 +166,16 @@ export function TemplatesWorkspace({
     return { etag: snapshot.etag, template: snapshot.data, versions };
   }
 
-  async function manage(template: TemplateResponse): Promise<void> {
+  async function manage(
+    template: TemplateResponse,
+    actionButton: HTMLButtonElement,
+    action?: Confirmation,
+  ): Promise<void> {
     const intent = ++managementIntent.current;
     const request = fence.current.startRead();
     activeOperationScope.current = "management";
+    managementTrigger.current =
+      actionButton.closest("details")?.querySelector("summary") ?? null;
     setManaging(true);
     setError(undefined);
     try {
@@ -178,6 +196,7 @@ export function TemplatesWorkspace({
         return;
       }
       setManaged(snapshot);
+      setConfirmation(action);
     } catch (reason) {
       if (
         !fence.current.current(request.generation) ||
@@ -222,9 +241,9 @@ export function TemplatesWorkspace({
       }
       afterReload?.();
       if (!fence.current.finishMutation(request.generation)) return false;
+      if (confirmation) flushSync(() => setConfirmation(undefined));
       setPending(false);
       setManaged(undefined);
-      setConfirmation(undefined);
       setNotice(success);
       return true;
     } catch (reason) {
@@ -430,7 +449,7 @@ export function TemplatesWorkspace({
           <label className="grid gap-2 font-medium">
             Description
             <textarea
-              className="rounded-control border border-muted bg-surface px-3 py-2 font-normal"
+              className="font-normal"
               disabled={pending}
               name="description"
               required
@@ -441,16 +460,15 @@ export function TemplatesWorkspace({
             label="Expected fonts (comma separated)"
             name="expected-fonts"
           />
-          <label className="grid gap-2 font-medium">
-            {createKind.toUpperCase()} file
-            <input
-              accept={`.${createKind}`}
-              disabled={pending}
-              name="content"
-              required
-              type="file"
-            />
-          </label>
+          <FilePick
+            accept={`.${createKind}`}
+            aria-label={`${createKind.toUpperCase()} file`}
+            choose={`Choose ${createKind.toUpperCase()} file`}
+            disabled={pending}
+            name="content"
+            required
+            showFilename
+          />
           {createKind === "docx" && (
             <details>
               <summary className="text-sm font-medium">
@@ -467,7 +485,7 @@ export function TemplatesWorkspace({
               Maximum upload: {formatBytes(context.template_max_archive_bytes)}.
             </p>
           )}
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="dialog-actions">
             <Button disabled={pending} onClick={() => setCreating(false)}>
               Cancel
             </Button>
@@ -481,17 +499,21 @@ export function TemplatesWorkspace({
         <h2 className="sr-only" id="library-title">
           Template library
         </h2>
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="min-w-[13rem] flex-1">
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="w-full sm:w-auto sm:flex-1">
             <TextField
               label="Search name, description, or owner"
+              hideLabel
+              placeholder="Search templates"
+              type="search"
               name="template-search"
+              ref={searchField}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
           </div>
           <label className="grid gap-1 text-sm font-medium">
-            Format
+            <span className="sr-only">Format</span>
             <select
               aria-label="Filter template format"
               value={kindFilter}
@@ -503,7 +525,7 @@ export function TemplatesWorkspace({
             </select>
           </label>
           <label className="grid gap-1 text-sm font-medium">
-            Status
+            <span className="sr-only">Status</span>
             <select
               value={status}
               onChange={(event) =>
@@ -515,14 +537,13 @@ export function TemplatesWorkspace({
               <option value="archived">Archived</option>
             </select>
           </label>
-          <label className="ui-button cursor-pointer" data-variant="secondary">
-            <input
-              checked={mine}
-              onChange={(event) => setMine(event.target.checked)}
-              type="checkbox"
-            />
-            Mine<span className="sr-only"> (My templates)</span>
-          </label>
+          <Button
+            aria-pressed={mine}
+            className={mine ? "bg-accent-wash text-accent" : ""}
+            onClick={() => setMine((value) => !value)}
+          >
+            Mine
+          </Button>
         </div>
         <LoadingStatus loading={loading && templates.length === 0}>
           {visible.length === 0 ? (
@@ -555,40 +576,60 @@ export function TemplatesWorkspace({
                     </>
                   }
                   actions={
-                    <>
-                      {template.status === "active" && (
-                        <Button
-                          disabled={pending}
-                          onClick={() => void downloadTemplate(template.id)}
-                          type="button"
-                        >
-                          Download current{" "}
-                          {(template.kind ?? "docx").toUpperCase()}
-                        </Button>
-                      )}
-                      {(template.owner_id === user.id ||
-                        user.role === "admin") && (
-                        <Button
-                          disabled={pending}
-                          onClick={() => void manage(template)}
-                          size="sm"
-                          variant="ghost"
-                        >
-                          Manage
-                        </Button>
-                      )}
-                      {template.status === "active" &&
-                        template.kind !== "pptx" && (
-                          <details className="relative">
-                            <summary
-                              aria-label={`More actions for ${template.name}`}
-                              className="ui-button list-none"
-                              data-variant="ghost"
-                              data-size="sm"
+                    template.status === "active" && (
+                      <Button
+                        disabled={pending}
+                        onClick={() => void downloadTemplate(template.id)}
+                        size="sm"
+                        aria-label={`Download current ${(template.kind ?? "docx").toUpperCase()} for ${template.name}`}
+                      >
+                        Download
+                      </Button>
+                    )
+                  }
+                  menu={
+                    (template.owner_id === user.id ||
+                      user.role === "admin" ||
+                      (template.status === "active" &&
+                        template.kind !== "pptx")) && (
+                      <RowMenu label={`More actions for ${template.name}`}>
+                        {(template.owner_id === user.id ||
+                          user.role === "admin") && (
+                          <>
+                            <Button
+                              disabled={pending}
+                              onClick={(event) =>
+                                void manage(template, event.currentTarget)
+                              }
+                              size="sm"
+                              variant="ghost"
                             >
-                              ⋯
-                            </summary>
-                            <div className="nav-panel absolute top-full right-0 z-10 grid w-max gap-1 rounded-card border border-line bg-surface p-2">
+                              Manage
+                            </Button>
+                            <Button
+                              disabled={pending}
+                              className="text-danger"
+                              onClick={(event) =>
+                                void manage(
+                                  template,
+                                  event.currentTarget,
+                                  template.status === "active"
+                                    ? "archive"
+                                    : "delete",
+                                )
+                              }
+                              size="sm"
+                              variant="ghost"
+                            >
+                              {template.status === "active"
+                                ? "Archive template"
+                                : "Delete template permanently"}
+                            </Button>
+                          </>
+                        )}
+                        {template.status === "active" &&
+                          template.kind !== "pptx" && (
+                            <>
                               <Button
                                 disabled={pending}
                                 onClick={() =>
@@ -624,10 +665,10 @@ export function TemplatesWorkspace({
                                     : "Set system fallback"}
                                 </Button>
                               )}
-                            </div>
-                          </details>
-                        )}
-                    </>
+                            </>
+                          )}
+                      </RowMenu>
+                    )
                   }
                 />
               ))}
@@ -664,7 +705,7 @@ export function TemplatesWorkspace({
         {managed && canManage && (
           <div className="space-y-5">
             {error && !confirmation && <Alert tone="danger">{error}</Alert>}
-            <h3 className="font-semibold">Details</h3>
+            <h3 className="dialog-group">Details</h3>
             <MetadataForm
               disabled={pending}
               key={`metadata-${managed.etag}`}
@@ -691,7 +732,7 @@ export function TemplatesWorkspace({
             />
             {managed.template.status === "active" && (
               <>
-                <h3 className="font-semibold">Replace file</h3>
+                <h3 className="dialog-group">Replace file</h3>
                 <ReplacementForm
                   disabled={pending}
                   invalid={setError}
@@ -718,10 +759,13 @@ export function TemplatesWorkspace({
                 />
               </>
             )}
-            <h3 className="font-semibold">Version history</h3>
+            <h3 className="dialog-group">Version history</h3>
             <ItemList label="Template versions">
               {managed.versions.map((version) => (
-                <li className="flex flex-wrap gap-3 py-3" key={version.id}>
+                <li
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                  key={version.id}
+                >
                   <span>
                     Version {version.number} · {formatBytes(version.size)}
                   </span>
@@ -804,7 +848,7 @@ export function TemplatesWorkspace({
             : `Archive ${managed?.template.name}? Archived templates cannot be selected for new conversions.`}
         </p>
         {error && confirmation && <Alert tone="danger">{error}</Alert>}
-        <div className="mt-4 flex flex-wrap justify-end gap-2">
+        <div className="dialog-actions">
           <Button
             data-initial-focus
             disabled={pending}
@@ -938,15 +982,15 @@ function ReplacementForm({
         label="Replacement expected fonts (comma separated)"
         name="replacement-fonts"
       />
-      <label className="grid gap-2 font-medium">
-        Replacement {(managed.template.kind ?? "docx").toUpperCase()}
-        <input
-          accept={`.${managed.template.kind ?? "docx"}`}
-          name="replacement"
-          required
-          type="file"
-        />
-      </label>
+      <FilePick
+        accept={`.${managed.template.kind ?? "docx"}`}
+        aria-label={`Replacement ${(managed.template.kind ?? "docx").toUpperCase()}`}
+        choose="Choose replacement file"
+        disabled={disabled}
+        name="replacement"
+        required
+        showFilename
+      />
       <Button disabled={disabled} type="submit">
         Replace content
       </Button>

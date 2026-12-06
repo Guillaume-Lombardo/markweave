@@ -10,6 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { formatBytes } from "../format";
 import { Alert, AppShell } from "../../components/primitives";
 import { useAuth } from "../auth/context";
 import {
@@ -272,8 +273,8 @@ export function ReversionWorkspace({
                   {dragging
                     ? "Drop the document now."
                     : state.source
-                      ? `Selected ${state.source.name} (${state.source.size} bytes).`
-                      : `Choose or drop exactly one supported document (maximum ${state.capabilities?.maximum_upload_bytes} bytes).`}
+                      ? `Selected ${state.source.name} (${formatBytes(state.source.size)}).`
+                      : `Choose or drop exactly one supported document (maximum ${formatBytes(state.capabilities?.maximum_upload_bytes ?? 0)}).`}
                 </span>
                 <span
                   aria-hidden="true"

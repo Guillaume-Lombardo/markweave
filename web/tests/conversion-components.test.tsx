@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach } from "vitest";
 import { AuthProvider } from "../src/auth/context";
 import { AuthController } from "../src/auth/controller";
@@ -120,9 +120,7 @@ test("workspace loads authoritative defaults and exposes accessible conversion c
   );
   expect(screen.getByLabelText(/Source file/)).not.toHaveAttribute("required");
   expect(screen.getByRole("radio", { name: "DOCX" })).toBeChecked();
-  expect(
-    screen.getByText("Pandoc default", { selector: "summary" }),
-  ).toBeVisible();
+  expect(screen.getByText("Pandoc default")).toBeVisible();
   expect(screen.getByText("No recent conversions.")).toBeVisible();
   expect(screen.getByText(/Up to 1 MB/)).toBeVisible();
 });
@@ -150,9 +148,7 @@ test("template search displays text safely and supports selection and reset", as
     .mockResolvedValue({ items: [selected], limit: 20, offset: 0, total: 1 });
   const { container } = renderWorkspace({ json });
   expect(await screen.findByText("Preferred template")).toBeInTheDocument();
-  fireEvent.click(
-    screen.getByText("Preferred <script>", { selector: "summary" }),
-  );
+  fireEvent.click(screen.getByText("Preferred <script>"));
   fireEvent.change(
     screen.getByRole("searchbox", { name: "Search active templates" }),
     {
@@ -165,13 +161,9 @@ test("template search displays text safely and supports selection and reset", as
   fireEvent.click(result);
   expect(screen.getByText("Selected template")).toBeVisible();
   expect(container.querySelector("script")).toBeNull();
-  fireEvent.click(
-    screen.getByText("Preferred <script>", { selector: "summary" }),
-  );
+  fireEvent.click(screen.getByText("Preferred <script>"));
   fireEvent.click(screen.getByRole("button", { name: "Use Pandoc default" }));
-  expect(
-    screen.getByText("Pandoc default", { selector: "summary" }),
-  ).toBeVisible();
+  expect(screen.getByText("Pandoc default")).toBeVisible();
 });
 
 test("file validation, drop cardinality, output changes, and duplicate submit are deterministic", async () => {
@@ -219,9 +211,12 @@ test("file validation, drop cardinality, output changes, and duplicate submit ar
   });
   fireEvent.click(screen.getByRole("radio", { name: "PDF" }));
   fireEvent.submit(form);
-  fireEvent.click(
-    screen.getByRole("button", { name: "Submitting conversion…" }),
+  expect(submit).toBeDisabled();
+  expect(screen.getByText("Submitting…").parentElement).toHaveAttribute(
+    "aria-live",
+    "polite",
   );
+  fireEvent.click(submit);
   expect(multipart).toHaveBeenCalledOnce();
   resolveSubmission(accepted);
   expect(
@@ -284,15 +279,16 @@ test("validated downloads use the server filename and dropped files reach submis
     .spyOn(HTMLAnchorElement.prototype, "click")
     .mockImplementation(() => undefined);
   const multipart = vi.fn().mockResolvedValue(accepted);
-  const download = vi.fn().mockResolvedValue(
-    new Response("document", {
-      headers: {
-        "Cache-Control": "private, no-store",
-        "Content-Disposition": 'attachment; filename="dropped.docx"',
-        "Content-Type": "application/octet-stream",
-        "X-Content-Type-Options": "nosniff",
-      },
-    }),
+  const download = vi.fn().mockImplementation(
+    async () =>
+      new Response("document", {
+        headers: {
+          "Cache-Control": "private, no-store",
+          "Content-Disposition": 'attachment; filename="dropped.docx"',
+          "Content-Type": "application/octet-stream",
+          "X-Content-Type-Options": "nosniff",
+        },
+      }),
   );
   const json = vi
     .fn()
@@ -380,10 +376,25 @@ test("validated downloads use the server filename and dropped files reach submis
   fireEvent.click(
     screen.getByRole("button", { name: /Download \.(docx|pdf|zip|pptx)/ }),
   );
-  expect(
-    await screen.findByText("The result could not be downloaded."),
-  ).toBeVisible();
+  const message = "The result could not be downloaded.";
+  const jobCard = screen.getByRole("heading", {
+    name: "Conversion status",
+  }).parentElement!;
+  expect(await within(jobCard).findByText(message)).toBeVisible();
   expect(anchorClick).toHaveBeenCalledOnce();
+
+  download.mockResolvedValueOnce(unreadable);
+  const downloadFromHistory = screen.getByRole("button", {
+    name: /^Download .+\.md$/,
+  });
+  fireEvent.click(downloadFromHistory);
+  expect(
+    await within(downloadFromHistory.closest("li")!).findByText(message),
+  ).toBeVisible();
+  expect(within(jobCard).queryByText(message)).toBeNull();
+  fireEvent.click(within(jobCard).getByRole("button", { name: /Download \./ }));
+  await vi.waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(2));
+  expect(screen.queryByText(message)).toBeNull();
 });
 
 test("download saving defers object URL revocation", () => {
@@ -473,7 +484,9 @@ test("selected Markdown opens an explicit scanned Composer draft without startin
   });
   await vi.waitFor(() =>
     expect(
-      screen.getByRole("button", { name: "Open selected source in Composer" }),
+      screen.getByRole("button", {
+        name: "Open in Composer (selected source)",
+      }),
     ).toBeEnabled(),
   );
   let releaseSave!: () => void;
@@ -484,7 +497,7 @@ test("selected Markdown opens an explicit scanned Composer draft without startin
       }),
   );
   fireEvent.click(
-    screen.getByRole("button", { name: "Open selected source in Composer" }),
+    screen.getByRole("button", { name: "Open in Composer (selected source)" }),
   );
   await vi.waitFor(() => expect(releaseSave).toBeTypeOf("function"));
   expect(multipartWithMetadata).not.toHaveBeenCalled();
@@ -566,7 +579,7 @@ test("browser quota failure keeps the selected source visible and blocks navigat
     await screen.findByText(/could not be saved in this browser/),
   ).toBeVisible();
   expect(
-    screen.getByRole("button", { name: "Open selected source in Composer" }),
+    screen.getByRole("button", { name: "Open in Composer (selected source)" }),
   ).toBeDisabled();
 });
 
@@ -608,7 +621,7 @@ test("failed saved-input read never autosaves defaults and retries without repla
   expect(writeConversionInputs).not.toHaveBeenCalled();
   expect(screen.getByText("current.md")).toBeVisible();
   expect(
-    screen.getByRole("button", { name: "Open selected source in Composer" }),
+    screen.getByRole("button", { name: "Open in Composer (selected source)" }),
   ).toBeDisabled();
   fireEvent.click(
     screen.getByRole("button", { name: "Try loading saved inputs" }),
@@ -686,14 +699,19 @@ test("a recent conversion opened during a deferred read wins over saved history"
 test.each(["upload", "decompressed"] as const)(
   "the workspace confirms the %s limit before creating the job",
   async (dimension) => {
-    const warning = "Image 'assets/photo.png' resized from 120×80 to 60×40.";
+    const warning = "assets/photo.png was resized from 120 × 80 to 60 × 40 px.";
     const sizeMessage =
       dimension === "upload"
         ? "Upload is 11 B. The standard limit is 10 B and the hard limit is 40 B."
         : "Uncompressed archive is 70 bytes. The standard limit is 50 bytes and the hard limit is 100 bytes.";
     const multipart = vi.fn().mockResolvedValue({
       ...accepted,
-      data: { ...conversionJob, warnings: [warning] },
+      data: {
+        ...conversionJob,
+        warnings: [
+          "[image_resized] Image 'assets/photo.png' resized from 120×80 to 60×40.",
+        ],
+      },
     });
     if (dimension === "decompressed") {
       multipart.mockRejectedValueOnce(

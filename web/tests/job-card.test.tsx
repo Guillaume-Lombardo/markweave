@@ -54,7 +54,8 @@ test.each([
 );
 
 test("preserves image warnings and displays a ZIP download for a combined result", () => {
-  const warning = "Image diagram.png resized from 2600 × 1000 to 2000 × 769.";
+  const warning =
+    "[image_resized] Image 'diagram.png' resized from 2600 × 1000 to 2000 × 769.";
   render(
     <JobCard
       cancelling={false}
@@ -63,6 +64,58 @@ test("preserves image warnings and displays a ZIP download for a combined result
       onDownload={vi.fn()}
     />,
   );
-  expect(screen.getByRole("alert")).toHaveTextContent(warning);
+  expect(
+    screen.getByText(
+      "diagram.png was resized from 2600 × 1000 to 2000 × 769 px.",
+    ),
+  ).toHaveAttribute("title", "image_resized");
+  expect(screen.queryByRole("list")).toBeNull();
   expect(screen.getByRole("button", { name: "Download .zip" })).toBeVisible();
+});
+
+test("submitting has one live status and hides the previous result", () => {
+  render(
+    <JobCard
+      cancelling={false}
+      job={{ ...job, state: "succeeded" }}
+      submittingFilename="next.md"
+      onCancel={vi.fn()}
+      onDownload={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("Submitting…").parentElement).toHaveAttribute(
+    "aria-live",
+    "polite",
+  );
+  expect(screen.getByText("next.md")).toHaveAttribute("title", "next.md");
+  expect(screen.queryByText("report.md")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Download/ })).toBeNull();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
+test("combines multiple warnings in a list and suppresses slide hints shown in the outline", () => {
+  render(
+    <JobCard
+      cancelling={false}
+      job={{
+        ...job,
+        state: "succeeded",
+        warnings: [
+          "[slide_layout] Long slide",
+          "[slide_layout] Another long slide",
+          "[missing_image] Logo could not be found.",
+          "Check the document headings.",
+        ],
+      }}
+      hideSlideLayout
+      onCancel={vi.fn()}
+      onDownload={vi.fn()}
+    />,
+  );
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  expect(screen.getByText("Logo could not be found.")).toHaveAttribute(
+    "title",
+    "missing_image",
+  );
+  expect(screen.queryByText(/slide overflow/)).toBeNull();
 });

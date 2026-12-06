@@ -214,9 +214,7 @@ test("template fallback and unavailable search results are explained before sele
   });
   renderWorkspace({ json });
   expect(await screen.findByText("System fallback template")).toBeVisible();
-  expect(
-    screen.getByText("System styles", { selector: "summary" }),
-  ).toBeVisible();
+  expect(screen.getByText("System styles")).toBeVisible();
 
   fireEvent.change(
     screen.getByRole("searchbox", { name: "Search active templates" }),
@@ -231,9 +229,7 @@ test("template fallback and unavailable search results are explained before sele
   fireEvent.click(screen.getByRole("button", { name: /System styles/ }));
   expect(screen.getByText("Selected template")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Use Pandoc default" }));
-  expect(
-    screen.getByText("Pandoc default", { selector: "summary" }),
-  ).toBeVisible();
+  expect(screen.getByText("Pandoc default")).toBeVisible();
 });
 
 test("a failed final source save blocks Composer upload while retaining the source", async () => {
@@ -249,7 +245,7 @@ test("a failed final source save blocks Composer upload while retaining the sour
     ),
   );
   const open = screen.getByRole("button", {
-    name: "Open selected source in Composer",
+    name: "Open in Composer (selected source)",
   });
   expect(open).toBeEnabled();
   vi.mocked(writeConversionInputs).mockRejectedValueOnce(
@@ -296,7 +292,7 @@ test("a recent unnamed result can hand off once despite browser storage failure"
   });
   fireEvent.click(recent);
   const open = await screen.findByRole("button", {
-    name: "Open result in Composer",
+    name: "Open in Composer (result)",
   });
   fireEvent.click(open);
   await waitFor(() => expect(jsonWithMetadata).toHaveBeenCalledOnce());

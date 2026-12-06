@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { Alert } from "../../components/primitives";
+import { Alert, FilePick } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import type { EffectiveUser } from "../auth/controller";
 import {
@@ -506,10 +506,10 @@ export function FillTemplatesWorkspace({
         <Link className="text-accent underline" href="/composer">
           Composer
         </Link>
-        {" / Typed filling templates"}
+        {" / Typed templates"}
       </nav>
       <div>
-        <h1>Typed filling templates</h1>
+        <h1>Typed templates</h1>
         <p>
           These DOCX templates contain named fields for Composer filling. They
           are separate from the Pandoc style-reference catalog.
@@ -578,7 +578,10 @@ export function FillTemplatesWorkspace({
               >
                 {versions.map((item) => (
                   <option key={item.id} value={item.id}>
-                    Version {item.number} · {item.id}
+                    Version {item.number} ·{" "}
+                    <span className="font-mono break-all text-muted">
+                      {item.id}
+                    </span>
                   </option>
                 ))}
               </select>
@@ -635,16 +638,16 @@ export function FillTemplatesWorkspace({
               schema={schema}
               onChange={setSchema}
             />
-            <label className="grid gap-1">
-              DOCX file
-              <input
-                accept=".docx"
-                disabled={busy}
-                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-                required
-                type="file"
-              />
-            </label>
+            <FilePick
+              accept=".docx"
+              aria-label="DOCX file"
+              choose="Choose DOCX file"
+              disabled={busy}
+              onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+              required
+              showFilename
+            />
+
             <button disabled={busy} type="submit">
               {selected ? "Create new version" : "Create typed template"}
             </button>

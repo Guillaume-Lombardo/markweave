@@ -619,9 +619,7 @@ test("selected PPTX and extraction settings return after Revert remounts", async
   );
   first.unmount();
   renderWorkspace({ json: json() });
-  expect(
-    await screen.findByText("Selected deck.pptx (6 bytes)."),
-  ).toBeVisible();
+  expect(await screen.findByText("Selected deck.pptx (6 B).")).toBeVisible();
   expect(screen.getByLabelText("Marp Markdown")).toBeChecked();
 });
 
@@ -654,7 +652,7 @@ test("unsupported Composer source remains selected and storage failure keeps it 
   expect(
     await screen.findByText(/Composer accepts selected DOCX/),
   ).toBeVisible();
-  expect(screen.getByText("Selected report.docm (5 bytes).")).toBeVisible();
+  expect(screen.getByText("Selected report.docm (5 B).")).toBeVisible();
   expect(multipartWithMetadata).not.toHaveBeenCalled();
 });
 
@@ -687,9 +685,7 @@ test("unsupported Composer format remains selected after leaving and returning t
   );
   first.unmount();
   renderWorkspace({ json: json() });
-  expect(
-    await screen.findByText("Selected report.docm (5 bytes)."),
-  ).toBeVisible();
+  expect(await screen.findByText("Selected report.docm (5 B).")).toBeVisible();
   expect(
     screen.getByRole("button", { name: "Open selected source in Composer" }),
   ).toBeEnabled();
@@ -711,7 +707,7 @@ test("browser quota failure does not discard Revert's in-memory source", async (
   expect(
     await screen.findByText(/could not be saved in this browser/),
   ).toBeVisible();
-  expect(screen.getByText("Selected report.pdf (6 bytes).")).toBeVisible();
+  expect(screen.getByText("Selected report.pdf (6 B).")).toBeVisible();
   expect(
     screen.getByRole("button", { name: "Open selected source in Composer" }),
   ).toBeDisabled();
@@ -748,7 +744,7 @@ test("failed Revert input read never autosaves defaults and retries without repl
     await screen.findByText(/Saved browser inputs could not be loaded/),
   ).toBeVisible();
   expect(writeReversionInputs).not.toHaveBeenCalled();
-  expect(screen.getByText("Selected current.docx (7 bytes).")).toBeVisible();
+  expect(screen.getByText("Selected current.docx (7 B).")).toBeVisible();
   expect(
     screen.getByRole("button", { name: "Open selected source in Composer" }),
   ).toBeDisabled();
@@ -763,7 +759,7 @@ test("failed Revert input read never autosaves defaults and retries without repl
   expect(
     screen.queryByText(/Saved browser inputs could not be loaded/),
   ).toBeNull();
-  expect(screen.getByText("Selected current.docx (7 bytes).")).toBeVisible();
+  expect(screen.getByText("Selected current.docx (7 B).")).toBeVisible();
   expect(vi.mocked(writeReversionInputs).mock.lastCall?.[1].source).toBe(
     chosen,
   );

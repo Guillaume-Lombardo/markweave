@@ -43,9 +43,16 @@ test(
       await page
         .getByRole("heading", { name: "Source", exact: true })
         .waitFor();
-      await page
-        .getByRole("button", { name: "Use Pandoc default", exact: true })
-        .click();
+      const template = page.locator(
+        'section[aria-labelledby="template-heading"] summary',
+      );
+      if ((await template.innerText()).trim() !== "Pandoc default") {
+        await template.click();
+        await page
+          .getByRole("button", { name: "Use Pandoc default", exact: true })
+          .click();
+      }
+      await template.getByText("Pandoc default", { exact: true }).waitFor();
       await page.getByLabel(/Source file/).setInputFiles({
         name: "restart-recovery.md",
         mimeType: "text/markdown",
@@ -64,6 +71,7 @@ test(
       await page.getByRole("button", { name: "Convert", exact: true }).click();
       const job = await (await accepted).json();
       assert.match(job.id, /^[0-9a-f-]{36}$/);
+      assert.equal(job.template_mode, "pandoc-default");
       await page
         .getByText("Your conversion is ready to download.")
         .waitFor({ timeout: 180_000 });

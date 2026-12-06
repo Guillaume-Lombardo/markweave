@@ -1,12 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import {
-  AccessDenied,
-  AppShell,
-  ItemList,
-  ListRow,
-} from "../../components/primitives";
+import { AccessDenied, AppShell, ItemList } from "../../components/primitives";
 import { Protected, useAuth } from "../../src/auth/context";
 
 const sections = [
@@ -17,7 +12,7 @@ const sections = [
   ],
   ["Templates", "Word and PowerPoint style references", "/templates"],
   [
-    "Typed filling templates",
+    "Typed templates",
     "DOCX fields and versions for Composer",
     "/composer/fill-templates",
   ],
@@ -51,20 +46,18 @@ function AuthenticatedAdmin() {
           <h1>Administration</h1>
           <ItemList label="Administration sections">
             {sections.map(([title, meta, href]) => (
-              <ListRow
-                key={href}
-                title={
-                  <Link className="group grid gap-1" href={href}>
-                    <span className="flex items-center justify-between group-hover:text-accent">
-                      {title}
-                      <span aria-hidden="true">›</span>
-                    </span>
-                    <span className="text-[13px]/[18px] font-normal text-muted">
-                      {meta}
-                    </span>
-                  </Link>
-                }
-              />
+              <li key={href}>
+                <Link
+                  className="group grid gap-1 px-4 py-3 hover:bg-subtle"
+                  href={href}
+                >
+                  <span className="flex items-center justify-between font-medium group-hover:text-accent">
+                    {title}
+                    <span aria-hidden="true">›</span>
+                  </span>
+                  <span className="text-[13px]/[18px] text-muted">{meta}</span>
+                </Link>
+              </li>
             ))}
           </ItemList>
         </section>

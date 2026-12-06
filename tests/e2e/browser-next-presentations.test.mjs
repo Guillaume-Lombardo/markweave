@@ -72,10 +72,16 @@ test(
       await page.getByRole("button", { name: "Preview slide outline" }).click();
       await page.getByRole("heading", { name: "Slide outline" }).waitFor();
       assert.equal(await page.getByText("First", { exact: true }).count(), 1);
-      await page
-        .getByRole("list", { name: "Presentation warnings" })
-        .getByText(/presentation_div at 6:1/)
-        .waitFor();
+      const planWarning = page
+        .getByRole("group", { name: "Presentation warnings" })
+        .getByText(
+          "Unsupported fenced div was unwrapped. Its content was kept.",
+        );
+      await planWarning.waitFor();
+      assert.equal(
+        await planWarning.getAttribute("title"),
+        "presentation_div at 6:1",
+      );
       const submitted = page.waitForResponse(
         (response) =>
           response.url().endsWith("/api/v1/conversions") &&
@@ -90,10 +96,16 @@ test(
       await page
         .getByText("Your conversion is ready to download.")
         .waitFor({ timeout: 60000 });
-      await page
-        .getByRole("list", { name: "Conversion warnings" })
-        .getByText(/presentation_div at 6:1/)
-        .waitFor();
+      const resultWarning = page
+        .getByRole("group", { name: "Conversion warnings" })
+        .getByText(
+          "Unsupported fenced div was unwrapped. Its content was kept.",
+        );
+      await resultWarning.waitFor();
+      assert.equal(
+        await resultWarning.getAttribute("title"),
+        "presentation_div at 6:1",
+      );
       const downloadEvent = page.waitForEvent("download");
       await page
         .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })

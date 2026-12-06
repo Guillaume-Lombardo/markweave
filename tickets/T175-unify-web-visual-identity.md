@@ -200,3 +200,35 @@ shadow-lg), full-width 40–44px primary "Sign in", "or" hairline divider, full-
 ## Synchronization
 
 Keep status, scope, acceptance criteria, dependencies, and progress aligned with G1L-940.
+
+## Design council round 2 follow-up
+
+| Round | Opus | Sol | Neon |
+| --- | ---: | ---: | ---: |
+| 1 | 3.5 | 6.8 | 3.2 |
+| 2 | 7.0 | 8.3 | 7.7 |
+| 3 | Pending | Pending | Pending |
+
+- Stack management rows on mobile with wrapping text and a stable trailing action grid. Keep
+  Download, Reset password, and Revoke visible. Put other actions in a keyboard-accessible menu.
+  Reserve the menu slot on rows without one and align the version history actions.
+- Center native dialogs on desktop and use full-height mobile sheets. Template management uses a
+  560 px desktop side sheet with a separate confirmation dialog. Give dialogs a Close button,
+  a consistent body grid, and sticky action footers.
+- Meet non-text contrast on form and drop-zone borders in both palettes. Use an accent border,
+  a three-pixel ring, and a forced-colors outline for focused text controls. Unify file pickers,
+  underline active segments, focus search when the template picker opens, and put the Mine
+  filter on the same row as the format and status filters at 390 px.
+- Link directly to the session and API token policies from Users. Use compact numeric fields and
+  aligned policy values. Keep Convert selected only on conversion routes and highlight the
+  account trigger on administrative and account pages.
+- Keep the primary conversion action visible with a fixed mobile bar and a sticky desktop row.
+  Show one submitting state with the source filename. Keep previous jobs in Recent and locate
+  action errors beside their controls. Move the slide outline to the status rail, format and
+  deduplicate warnings, and align history rows with a reserved download column.
+- Apply shared styling to Composer, LLM settings, and 2md within D15 and D16. Keep the existing
+  routes and strict production CSP, including nonce-bearing scripts and the ban on style
+  attributes.
+- Verify the original capture matrix at 1440 × 900 and 390 × 844 in both palettes. Include
+  the settled conversion failure, selected history job, loaded LLM settings, both navigation
+  menus, and the Convert and Slides action bars. Check for horizontal overflow at 390 px.

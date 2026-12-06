@@ -185,6 +185,7 @@ export function SessionPolicyWorkspace({
     <section
       className="ui-card space-y-4 p-4 sm:p-6"
       aria-labelledby="session-policy-title"
+      id="session-policy"
     >
       <Heading id="session-policy-title">Session policy</Heading>
       {error && <Alert tone="danger">{error}</Alert>}
@@ -195,8 +196,12 @@ export function SessionPolicyWorkspace({
       </Alert>
       <LoadingStatus loading={loading}>
         {policy ? (
-          <form className="space-y-6" onSubmit={(event) => void save(event)}>
-            <dl className="grid gap-2">
+          <form
+            className="space-y-6"
+            noValidate
+            onSubmit={(event) => void save(event)}
+          >
+            <dl className="grid grid-cols-[minmax(0,12rem)_1fr] gap-x-4 gap-y-2 [&>div]:contents">
               <div>
                 <dt className="font-medium">Absolute session lifetime</dt>
                 <dd>{formatDuration(policy.absolute_lifetime_seconds)}</dd>
@@ -210,7 +215,9 @@ export function SessionPolicyWorkspace({
               <legend className="text-xl font-semibold">Role durations</legend>
               <div>
                 <TextField
+                  className="w-28 tabular-nums"
                   inputMode="numeric"
+                  type="number"
                   label="User inactivity duration (minutes)"
                   name="user-idle-minutes"
                   onChange={(event) => setUserMinutes(event.target.value)}
@@ -229,7 +236,9 @@ export function SessionPolicyWorkspace({
               </div>
               <div>
                 <TextField
+                  className="w-28 tabular-nums"
                   inputMode="numeric"
+                  type="number"
                   label="Administrator inactivity duration (minutes)"
                   name="admin-idle-minutes"
                   onChange={(event) => setAdminMinutes(event.target.value)}

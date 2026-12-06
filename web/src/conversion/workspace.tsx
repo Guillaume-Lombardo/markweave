@@ -11,10 +11,14 @@ import {
   useSyncExternalStore,
 } from "react";
 import { DocumentOptionFields } from "./document-options";
-import { PresentationControls } from "./presentation-controls";
+import {
+  PresentationControls,
+  PresentationOutline,
+} from "./presentation-controls";
 import {
   Alert,
   AppShell,
+  Chevron,
   Button,
   FilePick,
   ItemList,
@@ -280,6 +284,17 @@ export function ConversionWorkspace({
       ? Number(dialect !== "auto") + Number(slideLevel !== 2)
       : Object.values(documentOptions ?? {}).filter((value) => value != null)
           .length) + Number(state.strict ?? false);
+  const recent = state.recent.slice(0, 8);
+  const actionError = state.actionError;
+  const errorInJobCard =
+    actionError &&
+    actionError.action !== "recent-download" &&
+    !state.submitting &&
+    actionError.jobId === activeJobId;
+  const errorInRecent =
+    actionError &&
+    !errorInJobCard &&
+    recent.some((job) => job.id === actionError.jobId);
 
   const pickFiles = (event: ChangeEvent<HTMLInputElement>) => {
     void controller.selectFiles(selectedFiles(event.target.files ?? []));
@@ -336,7 +351,7 @@ export function ConversionWorkspace({
         </section>
       )}
       {state.phase === "ready" && (
-        <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="grid items-start gap-8 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:grid-cols-[minmax(0,1fr)_320px] lg:pb-0">
           <form
             aria-busy={state.submitting}
             className="min-w-0 space-y-4"
@@ -346,10 +361,13 @@ export function ConversionWorkspace({
             }}
           >
             {state.error && <Alert tone="danger">{state.error}</Alert>}
+            {actionError && !errorInJobCard && !errorInRecent && (
+              <Alert tone="danger">{actionError.message}</Alert>
+            )}
             <section className="grid gap-2" aria-labelledby="source-heading">
               <h2 id="source-heading">Source</h2>
               <div
-                className={`grid gap-2 rounded-card border-[1.5px] border-dashed p-4 ${dragging ? "border-accent bg-accent-wash" : "border-line-strong bg-surface"} ${source ? "" : "min-h-36 content-center"}`}
+                className={`grid gap-2 rounded-card border-[1.5px] border-dashed p-4 ${dragging ? "border-accent bg-accent-wash" : "border-control-line bg-surface"} ${source ? "" : "min-h-36 content-center"}`}
                 data-source-dropzone
                 onDragEnter={(event) => {
                   event.preventDefault();
@@ -460,11 +478,18 @@ export function ConversionWorkspace({
                 Template
               </h2>
               <details
-                className="rounded-control border border-line-strong bg-surface"
+                className="rounded-control border border-control-line bg-surface"
+                onToggle={(event) => {
+                  if (event.currentTarget.open)
+                    event.currentTarget.querySelector("input")?.focus();
+                }}
                 ref={templatePicker}
               >
-                <summary className="min-h-10 px-3 py-2 text-sm/5 font-medium">
-                  {selection?.name ?? "Pandoc default"}
+                <summary className="flex h-10 list-none items-center justify-between gap-2 px-3 text-sm/5 font-medium">
+                  <span className="truncate">
+                    {selection?.name ?? "Pandoc default"}
+                  </span>
+                  <Chevron className="disclosure-chevron shrink-0" />
                 </summary>
                 <div
                   className="grid gap-2 border-t border-line p-3"
@@ -564,11 +589,12 @@ export function ConversionWorkspace({
                       : ""}
               </span>
             </section>
-            <details className="rounded-control border border-line bg-surface">
-              <summary className="min-h-10 px-3 py-2 text-sm font-medium">
-                Advanced{" "}
+            <details>
+              <summary className="flex min-h-10 list-none items-center gap-2 text-sm font-medium text-muted hover:text-ink">
+                <Chevron className="disclosure-chevron" />
+                <span>Advanced</span>
                 {changed > 0 && (
-                  <span className="ml-1 text-muted">({changed} changed)</span>
+                  <span className="text-muted">{changed} changed</span>
                 )}
               </summary>
               <div className="space-y-4 border-t border-line p-3">
@@ -600,38 +626,42 @@ export function ConversionWorkspace({
             {state.archiveConfirmation && (
               <Alert tone="warning">{state.archiveConfirmation}</Alert>
             )}
-            <div
-              className={`flex flex-wrap items-center gap-2 ${source ? "sticky bottom-0 z-10 -mx-4 border-t border-line bg-canvas px-4 py-2 lg:static lg:mx-0 lg:border-0 lg:p-0" : ""}`}
-            >
+            {source && (
+              <Button
+                disabled={state.composerPending || storageError || !restored}
+                onClick={() =>
+                  void openComposer(() => controller.createComposerDraft())
+                }
+                size="sm"
+                variant="ghost"
+                aria-label={
+                  state.composerPending
+                    ? undefined
+                    : "Open in Composer (selected source)"
+                }
+              >
+                {state.composerPending
+                  ? "Creating Composer draft…"
+                  : "Open in Composer"}
+              </Button>
+            )}
+            <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-canvas px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:sticky lg:bottom-4 lg:w-fit lg:rounded-control lg:border-0 lg:bg-transparent lg:p-0">
               {state.archiveConfirmation ? (
-                <Button onClick={() => void submit(true)} variant="primary">
+                <Button
+                  className="h-11 w-full lg:h-10 lg:w-auto"
+                  onClick={() => void submit(true)}
+                  variant="primary"
+                >
                   Confirm and start conversion
                 </Button>
               ) : (
                 <Button
+                  className="h-11 w-full lg:h-10 lg:w-auto"
                   disabled={state.submitting || state.packaging}
                   type="submit"
                   variant="primary"
                 >
-                  {state.submitting
-                    ? "Submitting conversion…"
-                    : presentation
-                      ? "Create slides"
-                      : "Convert"}
-                </Button>
-              )}
-              {source && (
-                <Button
-                  disabled={state.composerPending || storageError || !restored}
-                  onClick={() =>
-                    void openComposer(() => controller.createComposerDraft())
-                  }
-                  size="sm"
-                  variant="ghost"
-                >
-                  {state.composerPending
-                    ? "Creating Composer draft…"
-                    : "Open selected source in Composer"}
+                  {presentation ? "Create slides" : "Convert"}
                 </Button>
               )}
             </div>
@@ -644,6 +674,9 @@ export function ConversionWorkspace({
           >
             <JobCard
               cancelling={state.cancelling}
+              submittingFilename={state.submitting ? source?.name : undefined}
+              actionError={errorInJobCard ? actionError : undefined}
+              hideSlideLayout={Boolean(state.plan)}
               composerAction={
                 active &&
                 ["docx", "pdf", "pptx"].includes(active.output) && (
@@ -656,10 +689,15 @@ export function ConversionWorkspace({
                       void openComposer(() => controller.handoffActiveResult())
                     }
                     variant="ghost"
+                    aria-label={
+                      state.composerPending
+                        ? undefined
+                        : "Open in Composer (result)"
+                    }
                   >
                     {state.composerPending
                       ? "Creating Composer draft…"
-                      : "Open result in Composer"}
+                      : "Open in Composer"}
                   </Button>
                 )
               }
@@ -667,19 +705,20 @@ export function ConversionWorkspace({
               onCancel={() => void controller.cancel()}
               onDownload={() => void download()}
             />
+            {state.plan && <PresentationOutline plan={state.plan} />}
             <section aria-labelledby="recent-heading" className="space-y-2">
               <h2 id="recent-heading">Recent</h2>
-              {state.recent.length ? (
+              {recent.length ? (
                 <ItemList label="Recent conversions">
-                  {state.recent.slice(0, 8).map((job) => (
+                  {recent.map((job) => (
                     <li
-                      className={`flex min-h-10 gap-1 px-2 ${job.id === activeJobId ? "bg-accent-wash" : ""}`}
+                      className={`grid min-h-10 grid-cols-[minmax(0,1fr)_auto_4.5rem_2rem] items-center gap-3 px-2 ${job.id === activeJobId ? "bg-accent-wash" : ""}`}
                       key={job.id}
                     >
                       <Button
                         aria-label={`${jobFilename(job)} · ${job.state}`}
                         aria-pressed={job.id === activeJobId}
-                        className="min-w-0 flex-1 gap-1.5 px-0 text-left"
+                        className="col-span-3 grid min-w-0 grid-cols-subgrid items-center px-0 text-left"
                         onClick={() => void controller.openJob(job.id)}
                         size="sm"
                         title={job.id}
@@ -693,13 +732,13 @@ export function ConversionWorkspace({
                         </span>
                         <StatusPill state={job.state} />
                         <time
-                          className="text-xs whitespace-nowrap text-muted"
+                          className="text-right text-xs whitespace-nowrap text-muted tabular-nums"
                           dateTime={job.created_at}
                         >
                           {formatRecent(job.created_at)}
                         </time>
                       </Button>
-                      {job.state === "succeeded" && (
+                      {job.state === "succeeded" ? (
                         <Button
                           aria-label={`Download ${jobFilename(job)}`}
                           className="self-center"
@@ -709,6 +748,13 @@ export function ConversionWorkspace({
                         >
                           <span aria-hidden="true">↓</span>
                         </Button>
+                      ) : (
+                        <span aria-hidden="true" />
+                      )}
+                      {errorInRecent && actionError?.jobId === job.id && (
+                        <div className="col-span-full pb-2">
+                          <Alert tone="danger">{actionError.message}</Alert>
+                        </div>
                       )}
                     </li>
                   ))}

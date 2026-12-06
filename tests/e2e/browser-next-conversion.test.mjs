@@ -114,6 +114,29 @@ test(
       await alicePage
         .locator('section[aria-labelledby="template-heading"] summary')
         .click();
+      const search = alicePage.getByRole("searchbox", {
+        name: "Search active templates",
+      });
+      await search.and(alicePage.locator(":focus")).waitFor();
+      const focus = await search.evaluate((input) => {
+        const styles = getComputedStyle(input);
+        const sample = document.createElement("span");
+        sample.className = "text-accent";
+        input.parentElement.append(sample);
+        const accent = getComputedStyle(sample).color;
+        sample.remove();
+        return {
+          accent,
+          border: styles.borderTopColor,
+          outline: styles.outlineColor,
+          offset: styles.outlineOffset,
+          ring: styles.boxShadow,
+        };
+      });
+      assert.equal(focus.border, focus.accent);
+      assert.equal(focus.outline, "rgba(0, 0, 0, 0)");
+      assert.equal(focus.offset, "0px");
+      assert.match(focus.ring, /0px 0px 0px 3px/);
       await alicePage
         .getByRole("button", { name: "Use Pandoc default" })
         .click();
@@ -268,10 +291,39 @@ test(
       assert.equal(browserDownload.suggestedFilename(), "browser-source.docx");
 
       await alicePage.reload({ waitUntil: "networkidle" });
+      const desktop = alicePage.viewportSize();
+      await alicePage.setViewportSize({ width: 390, height: 844 });
+      const imagePath = `assets/${"harbor-map".repeat(18)}.png`;
+      const warning = `[image_resized] Image '${imagePath}' resized from 2600×1000 to 2000×769.`;
+      await alicePage.route(
+        `**/api/v1/conversions/${completed.id}`,
+        async (route) => {
+          const response = await route.fetch();
+          const conversion = await response.json();
+          await route.fulfill({
+            response,
+            json: { ...conversion, warnings: [warning] },
+          });
+        },
+        { times: 1 },
+      );
       await alicePage.locator(`button[title="${completed.id}"]`).click();
       await alicePage
         .getByText("Your conversion is ready to download.")
         .waitFor();
+      const resized = alicePage.getByText(
+        `${imagePath} was resized from 2600 × 1000 to 2000 × 769 px.`,
+      );
+      await resized.waitFor();
+      assert.equal(await resized.getAttribute("title"), "image_resized");
+      assert.equal(
+        await alicePage.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+        true,
+        "A warning with a long image path fits at 390px",
+      );
+      if (desktop) await alicePage.setViewportSize(desktop);
 
       await login(bobPage, bob.username, bob.password);
       assert.equal(

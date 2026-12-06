@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { AppShell, Alert } from "../../components/primitives";
+import { AppShell, Alert, FilePick } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import { useAuth } from "../auth/context";
 import { type ComposerCapabilities, type ComposerConnection } from "./api";
@@ -26,6 +26,7 @@ import {
   ComposerPreview,
   type ActivePreviewRevision,
 } from "./preview/composer-preview";
+import { formatBytes } from "../format";
 import { readBoundedResponse, verifySha256 } from "./preview/bytes";
 import {
   ComposerWorkspaceApi,
@@ -1583,20 +1584,6 @@ function ComposerWorkspaceInner({
             Prepare a document with reviewed suggestions and exact revisions.
           </p>
         </div>
-        <nav aria-label="Composer tools" className="flex flex-wrap gap-3">
-          <a className="text-accent underline" href="/composer/authors">
-            Author directory
-          </a>
-          <a className="text-accent underline" href="/composer/fill-templates">
-            Typed filling templates
-          </a>
-          <a className="text-accent underline" href="/composer/library">
-            Reference library
-          </a>
-          <a className="text-accent underline" href="/composer/connections">
-            My connections
-          </a>
-        </nav>
       </div>
       {loading && <p aria-live="polite">Loading Composer…</p>}
       {error && <Alert tone="danger">{error}</Alert>}
@@ -1657,7 +1644,7 @@ function ComposerWorkspaceInner({
             {loadingMore === "drafts" ? "Loading drafts…" : "Load older drafts"}
           </button>
         )}
-        <label
+        <div
           className="grid gap-1 rounded-control border border-muted p-2"
           onDragOver={(event) => event.preventDefault()}
           onDragEnter={(event) => {
@@ -1668,27 +1655,27 @@ function ComposerWorkspaceInner({
             event.preventDefault();
             setDragging(false);
           }}
-          onDrop={(event: DragEvent<HTMLLabelElement>) => {
+          onDrop={(event: DragEvent<HTMLDivElement>) => {
             event.preventDefault();
             setDragging(false);
             setFile(event.dataTransfer.files[0] ?? null);
           }}
         >
           Markdown or Office source
-          <input
+          <FilePick
             accept=".md,.zip,.docx,.pptx,.pdf"
             aria-label="Markdown or Office source"
             onChange={chooseFile}
-            type="file"
+            choose="Choose source file"
           />
           <span>
             {dragging
               ? "Drop the file now."
               : file
-                ? `${file.name} (${file.size} bytes)`
+                ? `${file.name} (${formatBytes(file.size)})`
                 : "Choose or drop a source file."}
           </span>
-        </label>
+        </div>
         <button
           type="button"
           disabled={
@@ -1710,7 +1697,8 @@ function ComposerWorkspaceInner({
           >
             <div className="rounded-control border border-muted p-4">
               <p className="text-sm text-muted">
-                Draft {draft.id} · {draft.source_media_type}
+                Draft <span className="font-mono break-all">{draft.id}</span> ·{" "}
+                {draft.source_media_type}
               </p>
               <label className="grid gap-1">
                 Draft title{" "}

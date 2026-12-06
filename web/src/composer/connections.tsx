@@ -8,7 +8,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { Alert, LoadingStatus, TextField } from "../../components/primitives";
+import { formatBytes } from "../format";
+import {
+  Alert,
+  Badge,
+  LoadingStatus,
+  TextField,
+} from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import type { EffectiveUser } from "../auth/controller";
 import {
@@ -192,13 +198,13 @@ export function ComposerConnectionsWorkspace({
       {notice && <Alert>{notice}</Alert>}
       {capabilities && (
         <Alert>
-          Composer status: <strong>{capabilities.status}</strong>
+          Composer status: <Badge>{capabilities.status}</Badge>
           {capabilities.status_message
             ? ` — ${capabilities.status_message}`
             : ""}
           {capabilities.maximum_upload_bytes === null
             ? " — Source uploads disabled"
-            : ` — Source upload limit ${capabilities.maximum_upload_bytes} bytes`}
+            : ` — Source upload limit ${formatBytes(capabilities.maximum_upload_bytes)}`}
         </Alert>
       )}
 
@@ -519,7 +525,8 @@ function ConnectionCard({
       <div>
         <h2>{connection.name}</h2>
         <p>
-          {connection.scope} · {connection.identity_mode} · {connection.status}
+          {connection.scope} · {connection.identity_mode} ·{" "}
+          <Badge>{connection.status}</Badge>
         </p>
         <p>{connection.endpoint}</p>
         {connection.status_message && (

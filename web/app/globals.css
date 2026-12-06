@@ -7,6 +7,7 @@
   --subtle: #efede7;
   --line: #e2e0d8;
   --line-strong: #c9c6bb;
+  --control-line: #827d70;
   --ink: #1b2125;
   --muted: #59636a;
   --accent: #1d548c;
@@ -32,6 +33,7 @@
     --subtle: #20252a;
     --line: #2a3036;
     --line-strong: #3a424a;
+    --control-line: #68727b;
     --ink: #e8e6e1;
     --muted: #9aa3aa;
     --accent: #6ea6dd;
@@ -56,6 +58,7 @@
   --color-subtle: var(--subtle);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
+  --color-control-line: var(--control-line);
   --color-ink: var(--ink);
   --color-muted: var(--muted);
   --color-accent: var(--accent);
@@ -111,7 +114,7 @@
     min-width: 0;
     min-height: 40px;
     padding: 8px 12px;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--control-line);
     border-radius: 6px;
     background: var(--surface);
     font-size: 16px;
@@ -139,6 +142,8 @@
   select:focus,
   textarea:focus {
     border-color: var(--accent);
+    outline: 2px solid transparent;
+    outline-offset: 0;
     box-shadow: 0 0 0 3px var(--accent-wash);
   }
 
@@ -155,7 +160,7 @@
   input::file-selector-button {
     min-height: 32px;
     padding: 4px 12px;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--control-line);
     border-radius: 6px;
     background: var(--surface);
     font-size: 14px;
@@ -184,7 +189,7 @@
   }
 
   .state-page {
-    @apply mx-auto mt-24 grid max-w-[432px] justify-items-start gap-4 px-4;
+    @apply mx-auto mt-24 grid max-w-[400px] justify-items-center gap-4 px-4 text-center;
   }
 
   .ui-button,
@@ -212,7 +217,7 @@
   }
 
   .ui-button[data-variant="secondary"] {
-    border-color: var(--line-strong);
+    border-color: var(--control-line);
     background: var(--surface);
     color: var(--ink);
   }
@@ -242,8 +247,20 @@
   }
 
   .ui-dialog {
-    @apply m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[30rem] overflow-auto rounded-dialog border border-line bg-surface p-6 text-ink;
+    @apply fixed inset-0 h-dvh max-h-[100dvh] w-full max-w-none overflow-auto border border-line bg-surface p-4 text-ink sm:h-fit sm:max-h-[calc(100dvh-2rem)] sm:w-[calc(100%-2rem)] sm:max-w-[30rem] sm:rounded-dialog sm:p-6;
     box-shadow: var(--shadow-overlay);
+  }
+
+  .dialog-actions {
+    @apply sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-line bg-surface py-3;
+  }
+
+  .ui-dialog form label {
+    @apply text-sm font-medium;
+  }
+
+  .dialog-group {
+    @apply text-xs font-medium tracking-wide text-muted uppercase;
   }
 
   .ui-dialog[open] {
@@ -279,22 +296,20 @@
   }
 
   .ui-progress {
-    @apply relative block h-1 w-full overflow-hidden rounded-full bg-line;
+    @apply relative block h-1 w-full appearance-none overflow-hidden rounded-full bg-line;
   }
 
-  .ui-progress > span {
-    @apply block h-full rounded-full bg-accent;
-    transition: width 300ms;
+  .ui-progress-track {
+    @apply relative overflow-hidden rounded-full;
   }
 
-  .ui-progress[data-indeterminate] {
-    background-image: repeating-linear-gradient(
-      110deg,
-      var(--line) 0 8px,
-      var(--accent) 8px 16px
-    );
-    background-size: 32px 100%;
-    animation: progress-stripe 750ms linear infinite;
+  .ui-progress-track:has([data-indeterminate])::after {
+    @apply pointer-events-none absolute inset-y-0 left-0 w-[30%] rounded-full bg-accent content-[''];
+    animation: progress-slide 1.2s ease-in-out infinite alternate;
+  }
+
+  .ui-progress[data-indeterminate]::-moz-progress-bar {
+    background: transparent;
   }
 
   .experimental-stamp {
@@ -326,9 +341,9 @@
   }
 }
 
-@keyframes progress-stripe {
+@keyframes progress-slide {
   to {
-    background-position: 32px 0;
+    transform: translateX(233.333%);
   }
 }
 
@@ -343,7 +358,7 @@
 
 @layer components {
   .segmented {
-    @apply inline-flex w-fit max-w-full items-center gap-0.5 rounded-control bg-subtle p-0.5 text-sm/5 font-medium text-muted;
+    @apply inline-flex min-h-10 w-fit max-w-full items-center gap-0.5 rounded-control bg-subtle p-0.5 text-sm/5 font-medium text-muted;
   }
 
   .segmented > :is(a, span, label) {
@@ -356,7 +371,7 @@
 
   .segmented > :is([aria-current="page"], label:has(:checked)) {
     @apply bg-surface text-ink;
-    box-shadow: var(--shadow-card);
+    box-shadow: inset 0 -2px var(--accent);
   }
 
   .segmented > label:has(:focus-visible) {
@@ -379,5 +394,52 @@
   progress.ui-progress::-moz-progress-bar {
     border-radius: 999px;
     background: var(--accent);
+  }
+}
+
+dialog.ui-dialog {
+  margin: auto;
+}
+
+@media (min-width: 640px) {
+  dialog.ui-dialog[data-side-sheet] {
+    inset: 0 0 0 auto;
+    margin: 0;
+    width: min(100%, 35rem);
+    height: 100dvh;
+    max-height: 100dvh;
+    max-width: none;
+    border-radius: 0;
+  }
+}
+
+.frozen-workspace fieldset {
+  border-color: var(--line);
+  border-radius: var(--radius-card);
+}
+
+.disclosure-chevron {
+  transition: transform 120ms;
+}
+
+details[open] > summary .disclosure-chevron {
+  transform: rotate(180deg);
+}
+
+[data-tone="success"].text-muted {
+  color: var(--success);
+}
+
+[data-tone="danger"].text-muted {
+  color: var(--danger);
+}
+
+.frozen-workspace h1 {
+  margin-bottom: 0.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-progress-track:has([data-indeterminate])::after {
+    animation: none;
   }
 }

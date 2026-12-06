@@ -26,6 +26,19 @@ function AuthenticatedUsers() {
       pending={state.pending}
       user={state.user}
     >
+      {state.user.role === "admin" && (
+        <nav
+          aria-label="User settings"
+          className="flex flex-wrap gap-4 text-sm"
+        >
+          <a className="text-accent underline" href="#session-policy">
+            Session policy
+          </a>
+          <a className="text-accent underline" href="#api-token-policy">
+            API token policy
+          </a>
+        </nav>
+      )}
       <UsersWorkspace expire={expire} user={state.user} />
       {state.user.role === "admin" && (
         <>

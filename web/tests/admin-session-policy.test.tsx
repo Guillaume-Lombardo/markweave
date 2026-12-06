@@ -99,7 +99,7 @@ test("dynamic validation rejects malformed, out-of-range, and off-step values wi
       user={admin}
     />,
   );
-  const userInput = await screen.findByRole("textbox", {
+  const userInput = await screen.findByRole("spinbutton", {
     name: "User inactivity duration (minutes)",
   });
   const form = screen
@@ -116,7 +116,7 @@ test("dynamic validation rejects malformed, out-of-range, and off-step values wi
   expect(screen.getByText(/must use 2-minute increments/)).toBeVisible();
   fireEvent.change(userInput, { target: { value: "27" } });
   fireEvent.change(
-    screen.getByRole("textbox", {
+    screen.getByRole("spinbutton", {
       name: "Administrator inactivity duration (minutes)",
     }),
     { target: { value: "14" } },

@@ -68,6 +68,11 @@ export type ConversionState = {
   cancelling: boolean;
   composerPending: boolean;
   error?: string;
+  actionError?: {
+    action: "cancel" | "download" | "recent-download";
+    jobId: string;
+    message: string;
+  };
   notice?: string;
 };
 
@@ -608,7 +613,7 @@ export class ConversionController {
       submitting: true,
       archiveConfirmation: undefined,
       error: undefined,
-      notice: "Submitting your conversion…",
+      notice: undefined,
     });
     try {
       const accepted = await this.api.multipartWithMetadata(
@@ -692,7 +697,16 @@ export class ConversionController {
     const request = new AbortController();
     this.cancellationRequest = request;
     const generation = this.jobGeneration;
-    this.publish({ ...this.state, cancelling: true, error: undefined });
+    const previousError = this.state.actionError;
+    this.publish({
+      ...this.state,
+      cancelling: true,
+      error: undefined,
+      actionError:
+        previousError?.action === "cancel" && previousError.jobId === active.id
+          ? undefined
+          : previousError,
+    });
     try {
       const job = await this.api.cancel(
         `/api/v1/conversions/${active.id}`,
@@ -705,13 +719,14 @@ export class ConversionController {
     } catch (error) {
       if (generation !== this.jobGeneration || isAbort(error)) return;
       if (this.authoritativeExpiry(error)) return;
+      const message = errorMessage(
+        error,
+        "Cancellation could not be requested. Try again.",
+      );
       this.publish({
         ...this.state,
         cancelling: false,
-        error: errorMessage(
-          error,
-          "Cancellation could not be requested. Try again.",
-        ),
+        actionError: { action: "cancel", jobId: active.id, message },
       });
       this.schedulePoll(active.id, generation);
     }
@@ -724,18 +739,32 @@ export class ConversionController {
       ? this.state.recent.find((job) => job.id === id)
       : this.state.active;
     if (!active || active.state !== "succeeded") return undefined;
+    const action = id ? "recent-download" : "download";
     try {
       const response = await this.api.download(
         `/api/v1/conversions/${active.id}/result`,
       );
       const filename = validatedDownloadFilename(response);
       const blob = await response.blob();
+      if (
+        this.state.actionError?.jobId === active.id &&
+        this.state.actionError.action !== "cancel"
+      )
+        this.publish({ ...this.state, actionError: undefined });
       return { blob, filename };
     } catch (error) {
       if (this.authoritativeExpiry(error)) return undefined;
+      const message = errorMessage(
+        error,
+        "The result could not be downloaded.",
+      );
       this.publish({
         ...this.state,
-        error: errorMessage(error, "The result could not be downloaded."),
+        actionError: {
+          action,
+          jobId: active.id,
+          message,
+        },
       });
       return undefined;
     }
@@ -830,8 +859,15 @@ export class ConversionController {
     job: ConversionResponse,
     extra: Partial<ConversionState>,
   ): void {
+    const previousError = this.state.actionError;
     this.publish({
       ...this.state,
+      actionError:
+        previousError?.action === "cancel" &&
+        previousError.jobId === job.id &&
+        isTerminal(job)
+          ? undefined
+          : previousError,
       ...extra,
       active: job,
       recent: upsertRecent(this.state.recent, job),

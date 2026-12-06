@@ -148,9 +148,9 @@ function alternateDuration(policy, role, excluded = []) {
 }
 
 async function manage(page, name) {
-  await templateCard(page, name)
-    .getByRole("button", { name: "Manage", exact: true })
-    .click();
+  const row = templateCard(page, name);
+  await row.getByLabel(`More actions for ${name}`).click();
+  await row.getByRole("button", { name: "Manage", exact: true }).click();
   await page
     .getByRole("heading", { name: `Manage ${name}`, exact: true })
     .waitFor();
@@ -268,9 +268,20 @@ test(
       await adminPage
         .getByRole("heading", { name: "Session policy", exact: true })
         .waitFor();
+      const usersViewport = adminPage.viewportSize();
+      await adminPage.setViewportSize({ width: 390, height: 844 });
+      await adminPage.getByRole("list", { name: "Local accounts" }).waitFor();
+      assert.equal(
+        await adminPage.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+        true,
+        "Users and policy controls fit a 390px viewport",
+      );
+      if (usersViewport) await adminPage.setViewportSize(usersViewport);
       assert.equal(
         await adminPage
-          .getByRole("textbox", {
+          .getByRole("spinbutton", {
             name: "User inactivity duration (minutes)",
             exact: true,
           })
@@ -279,7 +290,7 @@ test(
       );
       assert.equal(
         await adminPage
-          .getByRole("textbox", {
+          .getByRole("spinbutton", {
             name: "Administrator inactivity duration (minutes)",
             exact: true,
           })
@@ -333,13 +344,13 @@ test(
         externalAdmin,
       ]);
       await adminPage
-        .getByRole("textbox", {
+        .getByRole("spinbutton", {
           name: "User inactivity duration (minutes)",
           exact: true,
         })
         .fill(String(desiredUser));
       await adminPage
-        .getByRole("textbox", {
+        .getByRole("spinbutton", {
           name: "Administrator inactivity duration (minutes)",
           exact: true,
         })
@@ -357,7 +368,7 @@ test(
       await adminPage.getByText(/changed on the server/).waitFor();
       assert.equal(
         await adminPage
-          .getByRole("textbox", {
+          .getByRole("spinbutton", {
             name: "User inactivity duration (minutes)",
             exact: true,
           })
@@ -365,13 +376,13 @@ test(
         String(externalUser),
       );
       await adminPage
-        .getByRole("textbox", {
+        .getByRole("spinbutton", {
           name: "User inactivity duration (minutes)",
           exact: true,
         })
         .fill(String(desiredUser));
       await adminPage
-        .getByRole("textbox", {
+        .getByRole("spinbutton", {
           name: "Administrator inactivity duration (minutes)",
           exact: true,
         })
@@ -402,7 +413,7 @@ test(
       await adminPage.getByText("Session policy updated.").waitFor();
       assert.equal(
         await adminPage
-          .getByRole("textbox", {
+          .getByRole("spinbutton", {
             name: "User inactivity duration (minutes)",
             exact: true,
           })
@@ -609,7 +620,7 @@ test(
       await assertRenderedTemplateDownload(
         alicePage,
         templateCard(alicePage, templateName).getByRole("button", {
-          name: "Download current DOCX",
+          name: `Download current DOCX for ${templateName}`,
           exact: true,
         }),
         new RegExp(`^template-${template.id}-v1\\.docx$`),
@@ -874,6 +885,10 @@ test(
       assert.equal(deleteRequests, 2);
       adminPage.off("request", countDeleteRequests);
       await adminPage.getByText("Template deleted.").waitFor();
+      await adminPage
+        .getByRole("searchbox", { name: "Search name, description, or owner" })
+        .and(adminPage.locator(":focus"))
+        .waitFor();
 
       await adminPage.goto(`${baseURL}/users`, { waitUntil: "networkidle" });
       await adminPage
@@ -914,7 +929,10 @@ test(
           response.status() === 401,
       );
       await templateCard(alicePage, renamedTemplate)
-        .getByRole("button", { name: "Download current DOCX", exact: true })
+        .getByRole("button", {
+          name: `Download current DOCX for ${renamedTemplate}`,
+          exact: true,
+        })
         .click();
       await expiredDownload;
       await alicePage.waitForURL("**/login");
@@ -927,6 +945,9 @@ test(
       await adminPage
         .getByRole("textbox", { name: "Search by username", exact: true })
         .fill(bob.username);
+      await userCard(adminPage, bob.username)
+        .getByLabel(`More actions for ${bob.username}`)
+        .click();
       await userCard(adminPage, bob.username)
         .getByRole("button", {
           name: `Deactivate ${bob.username}`,

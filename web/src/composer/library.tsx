@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { Alert } from "../../components/primitives";
+import { formatBytes } from "../format";
+import { Alert, FilePick } from "../../components/primitives";
 import { saveTemplateDownload } from "../admin/operations";
 import { ApiError } from "../api/transport";
 import type { EffectiveUser } from "../auth/controller";
@@ -151,15 +152,14 @@ export function LibraryWorkspace({
       <section aria-label="Upload a library document" className="space-y-3">
         <h2>Upload a document</h2>
         <form className="space-y-3" onSubmit={upload}>
-          <label className="grid gap-1">
-            Source (.md, .txt, .docx, .pptx)
-            <input
-              accept={LIBRARY_ACCEPT}
-              key={uploadKey}
-              onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-              type="file"
-            />
-          </label>
+          <FilePick
+            accept={LIBRARY_ACCEPT}
+            aria-label="Source (.md, .txt, .docx, .pptx)"
+            choose="Choose source file"
+            key={uploadKey}
+            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+            showFilename
+          />
           <label className="grid gap-1">
             Title (optional)
             <input
@@ -278,7 +278,7 @@ export function LibraryWorkspace({
             {versions.map((version) => (
               <li key={version.id}>
                 Version {version.number} · {version.chunk_count} excerpts ·{" "}
-                {version.size} bytes{" "}
+                {formatBytes(version.size)}{" "}
                 <button
                   disabled={busy}
                   onClick={() =>
@@ -311,16 +311,16 @@ export function LibraryWorkspace({
                   }, "New library version published.");
                 }}
               >
-                <label className="grid gap-1">
-                  Replacement source
-                  <input
-                    accept={LIBRARY_ACCEPT}
-                    onChange={(event) =>
-                      setReplacement(event.target.files?.[0] ?? null)
-                    }
-                    type="file"
-                  />
-                </label>
+                <FilePick
+                  accept={LIBRARY_ACCEPT}
+                  aria-label="Replacement source"
+                  choose="Choose replacement file"
+                  onChange={(event) =>
+                    setReplacement(event.target.files?.[0] ?? null)
+                  }
+                  showFilename
+                />
+
                 <button disabled={busy || !replacement} type="submit">
                   Publish new version
                 </button>

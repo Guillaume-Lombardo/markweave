@@ -215,7 +215,8 @@ export function ApiTokensWorkspace({
                           setRevocation({ id: token.id, name: token.name });
                         }}
                         size="sm"
-                        variant="danger-outline"
+                        variant="ghost"
+                        className="text-muted"
                       >
                         Revoke
                       </Button>
@@ -321,7 +322,7 @@ export function ApiTokensWorkspace({
                 ))}
             </div>
           </fieldset>
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="dialog-actions">
             <Button disabled={pending} onClick={() => setCreating(false)}>
               Cancel
             </Button>
@@ -348,7 +349,7 @@ export function ApiTokensWorkspace({
             ? `Requests using ${revocation.name} will lose access immediately.`
             : "Requests using your tokens will lose access immediately."}
         </p>
-        <div className="mt-4 flex flex-wrap justify-end gap-2">
+        <div className="dialog-actions">
           <Button
             data-initial-focus
             disabled={pending}

@@ -18,6 +18,7 @@ import {
   Dialog,
   ItemList,
   ListRow,
+  RowMenu,
   LoadingStatus,
   TextField,
 } from "../../components/primitives";
@@ -207,7 +208,7 @@ export function UsersWorkspace({
             <input disabled={pending} name="renewal" type="checkbox" /> Require
             password change at next sign-in
           </label>
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="dialog-actions">
             <Button disabled={pending} onClick={() => setCreating(false)}>
               Cancel
             </Button>
@@ -239,48 +240,26 @@ export function UsersWorkspace({
                   meta={`${account.role === "admin" ? "Administrator" : "User"} · Password renewal ${account.password_change_required ? "required" : "not required"}`}
                   tag={!account.active && <Badge>Inactive</Badge>}
                   actions={
-                    <>
-                      {account.role !== "admin" && (
-                        <Button
-                          aria-label={`${account.active ? "Deactivate" : "Reactivate"} ${account.username}`}
-                          size="sm"
-                          variant={
-                            account.active ? "danger-outline" : "secondary"
-                          }
-                          disabled={pending}
-                          onClick={() =>
-                            void mutation(
-                              (signal) =>
-                                api.setActive(
-                                  account.id,
-                                  !account.active,
-                                  signal,
-                                ),
-                              account.active
-                                ? "Account deactivated and sessions revoked."
-                                : "Account reactivated.",
-                            )
-                          }
-                          type="button"
-                        >
-                          {account.active ? "Deactivate" : "Reactivate"}
-                        </Button>
-                      )}
-                      <Button
-                        aria-label={`Reset password for ${account.username}`}
-                        size="sm"
-                        disabled={pending}
-                        onClick={() => {
-                          setError(undefined);
-                          setResetTarget(account);
-                        }}
-                        type="button"
-                      >
-                        Reset password
-                      </Button>
+                    <Button
+                      aria-label={`Reset password for ${account.username}`}
+                      size="sm"
+                      variant="ghost"
+                      disabled={pending}
+                      onClick={() => {
+                        setError(undefined);
+                        setResetTarget(account);
+                      }}
+                      type="button"
+                    >
+                      Reset password
+                    </Button>
+                  }
+                  menu={
+                    <RowMenu label={`More actions for ${account.username}`}>
                       <Button
                         aria-label={`${account.password_change_required ? "Cancel password renewal" : "Require password renewal"} for ${account.username}`}
                         size="sm"
+                        variant="ghost"
                         disabled={pending}
                         onClick={() =>
                           void mutation(
@@ -301,7 +280,32 @@ export function UsersWorkspace({
                           ? "Cancel renewal"
                           : "Require renewal"}
                       </Button>
-                    </>
+                      {account.role !== "admin" && (
+                        <Button
+                          aria-label={`${account.active ? "Deactivate" : "Reactivate"} ${account.username}`}
+                          size="sm"
+                          variant="ghost"
+                          className={account.active ? "text-danger" : ""}
+                          disabled={pending}
+                          onClick={() =>
+                            void mutation(
+                              (signal) =>
+                                api.setActive(
+                                  account.id,
+                                  !account.active,
+                                  signal,
+                                ),
+                              account.active
+                                ? "Account deactivated and sessions revoked."
+                                : "Account reactivated.",
+                            )
+                          }
+                          type="button"
+                        >
+                          {account.active ? "Deactivate" : "Reactivate"}
+                        </Button>
+                      )}
+                    </RowMenu>
                   }
                 />
               ))}
@@ -351,7 +355,7 @@ export function UsersWorkspace({
             <input name="renewal" type="checkbox" /> Require password change at
             next sign-in
           </label>
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="dialog-actions">
             <Button
               data-initial-focus
               disabled={pending}
