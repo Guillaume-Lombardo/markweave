@@ -1,6 +1,7 @@
 """Defensive policy tests for literal text and approved HTML translations."""
 
 import json
+import time
 from pathlib import PurePosixPath
 
 import ijson
@@ -166,6 +167,99 @@ def test_native_math_comparisons_pass_both_html_policy_modes(operand: str) -> No
 def test_native_math_does_not_hide_active_markup() -> None:
     with pytest.raises(ConversionError, match=r"html_active_markup at 1:2"):
         validate_markdown("$<script>sample</script>$")
+
+
+@pytest.mark.parametrize("fragment", ["!-- draft", "?draft", "![CDATA[draft", "!draft"])
+def test_joined_declarations_in_math_are_classified_by_prefix(
+    fragment: str, mocker
+) -> None:
+    parse = mocker.spy(html_policy, "_parse_tag")
+    source = f"$x<<!-- editorial -->{fragment}$"
+
+    approved = validate_markdown(source)
+
+    parse.assert_not_called()
+    assert approved.text == f"$x&lt;{fragment}$"
+    assert approved.warnings[0].startswith("html_literal at 1:3")
+    with pytest.raises(ConversionError, match="html_literal"):
+        validate_markdown(source, strict=True)
+    assert validate_markdown(approved.text, html_policy="reject").text == approved.text
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("$a<<!---->!--x b$", "$a&lt;!--x b$"),
+        ("$x<<!---->b c$ d>", "$x&lt;b c$ d>"),
+        ("$x<<!---->/b c$ d>", "$x&lt;/b c$ d>"),
+        ("$x<<!-- editorial -->note words$ tail>", "$x&lt;note words$ tail>"),
+        ('$x<<!---->note-tag title="1<2">$', '$x&lt;note-tag title="1<2">$'),
+        ("$a<<!---->x1- [[$$>", "$a&lt;x1- [[$$>"),
+        ("$a<<!---->b- onx$", "$a&lt;b- onx$"),
+        ("$a<<!---->script+1$", "$a&lt;script+1$"),
+    ],
+)
+def test_joined_tags_in_math_are_literal_before_revalidation(
+    source: str, expected: str
+) -> None:
+    approved = validate_markdown(source)
+
+    assert approved.text == expected
+    assert any(w.startswith("html_literal at 1:3") for w in approved.warnings)
+    with pytest.raises(ConversionError, match="html_literal"):
+        validate_markdown(source, strict=True)
+    assert validate_markdown(approved.text, html_policy="reject").text == expected
+
+
+def test_joined_math_comparisons_parse_disjoint_windows(mocker) -> None:
+    parse = mocker.spy(html_policy, "_parse_tag")
+    operands = [f"v{index}<<!-- units -->a-b" for index in range(12)]
+    source = "$" + " + ".join(operands) + "$"
+
+    approved = validate_markdown(source, strict=True)
+
+    assert approved.text == source.replace("<!-- units -->", "")
+    windows = [call.args[0] for call in parse.call_args_list if call.args[2] == ""]
+    assert windows == [
+        "<a-b + v1",
+        *[f"<a-b + v{index}" for index in range(2, 12)],
+        "<a-b$",
+    ]
+
+
+_MATH_ANGLE_PAYLOADS = {
+    "comment": "a<<!---->!--x ",
+    "processing-instruction": "a<<!---->?x ",
+    "cdata": "a<<!---->![CDATA[x ",
+}
+
+
+def _math_angle_seconds(unit: str, count: int) -> float:
+    source = "$" + unit * count + "b$"
+    started = time.perf_counter()
+    validate_markdown(source)
+    return time.perf_counter() - started
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "unit", _MATH_ANGLE_PAYLOADS.values(), ids=_MATH_ANGLE_PAYLOADS
+)
+def test_joined_math_angles_scale_linearly(unit: str) -> None:
+    # Eight times the input costs about eight times the work when linear and
+    # about sixty-four times when each angle rescans the document.
+    small = min(_math_angle_seconds(unit, 2_000) for _ in range(2))
+    large = _math_angle_seconds(unit, 16_000)
+
+    assert large < small * 24 + 0.5
+
+
+@pytest.mark.slow
+def test_joined_math_angles_near_the_size_limit_stay_fast() -> None:
+    unit = _MATH_ANGLE_PAYLOADS["comment"]
+    assert len("$" + unit * 64_000 + "b$") < 1_000_000
+
+    assert _math_angle_seconds(unit, 64_000) < 30
 
 
 @pytest.mark.parametrize(

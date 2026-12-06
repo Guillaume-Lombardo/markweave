@@ -24,7 +24,7 @@ from mdit_py_plugins.footnote.index import footnote_inline
 from mdit_py_plugins.front_matter import front_matter_plugin
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
-from markweave.conversion.errors import validation_error
+from markweave.conversion.errors import ConversionError, validation_error
 from markweave.conversion.image_references import MARKDOWN, decoded_destination_variants
 
 HtmlPolicy = Literal["sanitize", "reject"]
@@ -128,6 +128,9 @@ _ANGLE_CONTENT = re.compile(r"[^<>\s]*$")
 _INDENT_MARGIN = re.compile(r"[ \t]+")
 _MATH_END_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*")
 _MATH_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*(?=[$+*^_=,.)}\]\\-])")
+_MATH_OPERAND_BEFORE_CLOSE = re.compile(r"<[A-Za-z][A-Za-z0-9]*\s*\$")
+# Characters that can close a tag or carry a quoted value past the next '<'.
+_MATH_TAG_MARKS = re.compile("[\"'>]")
 _INLINE_MATH = math_inline_dollar(allow_space=False, allow_double=True)
 _ESCAPED_PIPE = re.compile(r"\\(?=\|)")
 _ENTITY_PUNCTUATION = re.compile(r"[!-/:-@\[-`{-~]")
@@ -996,9 +999,8 @@ def _keep_code_boundaries(
 
 
 def _tag_or_autolink_after_angle(text: str, angle: int, *, in_math: bool) -> bool:
-    if (not in_math and _AFTER_ANGLE.match(text, angle + 1)) or (
-        in_math
-        and (HTML_TAG_RE.match(text, angle) or _ACTIVE_DECLARATION.match(text, angle))
+    if _AFTER_ANGLE.match(text, angle + 1) and (
+        not in_math or _tag_after_math_angle(text, angle)
     ):
         return True
     match = _ANGLE_DESTINATION.match(text, angle + 1)
@@ -1006,6 +1008,28 @@ def _tag_or_autolink_after_angle(text: str, angle: int, *, in_math: bool) -> boo
         EMAIL_RE.fullmatch(match[0]) is not None
         or AUTOLINK_RE.fullmatch(match[0]) is not None
     )
+
+
+def _tag_after_math_angle(text: str, angle: int) -> bool:
+    """Classify a joined angle in math without searching for a terminator."""
+    if text.startswith(("<!", "<?", "</"), angle):
+        return True
+    # Every candidate is a literal '<', so windows ending at the next '<' never
+    # overlap and the whole pass stays linear, even when no '>' follows.
+    next_angle = text.find("<", angle + 1)
+    window = text[angle : len(text) if next_angle == -1 else next_angle]
+    if not (
+        _MATH_OPERAND.match(window) or _MATH_OPERAND_BEFORE_CLOSE.match(window)
+    ) or _MATH_TAG_MARKS.search(window):
+        return True
+    # Without quotes or '>', no tag can close and the service parser reads
+    # exactly the window. Keep the comparison unless its name or attributes
+    # would make the reject re-validation refuse it.
+    try:
+        _parse_tag(window, 0, "")
+    except ConversionError:
+        return True
+    return False
 
 
 def _is_escaped(text: str, offset: int) -> bool:
