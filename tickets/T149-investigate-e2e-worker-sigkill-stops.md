@@ -57,14 +57,17 @@ OpenShift and Compose use a termination grace period.
   connection attempt returns. This is a product defect: an unreachable database delays shutdown
   past any reasonable termination grace period.
 - 2026-12-06: Fix. `MARKWEAVE_DATABASE_CONNECT_TIMEOUT_SECONDS` (default 5, minimum 2) bounds
-  each connection attempt of the main PostgreSQL engine. The documented shutdown bound is that
+  each connection attempt of the main PostgreSQL engine. A mixed forward and reverse worker also
+  checks the stop signal before each operation, so a failed recovery no longer chains several
+  connection attempts in one turn. The documented shutdown bound is that
   timeout plus twice `MARKWEAVE_WORKER_METRICS_REQUEST_TIMEOUT_SECONDS` plus one second (about
   10 s with the defaults). The integration test
   `tests/integration/postgres/test_external_worker_shutdown.py` runs a real external worker behind
   a TCP proxy, silences PostgreSQL during the worker's in-flight connection attempt, and requires
   a clean exit within the bound on SIGTERM. It fails without the fix.
-- 2026-12-06: Harness. The E2E worker stops now send SIGTERM and fail the run if a worker needs
-  more than 15 s or exits nonzero, after dumping its Python stacks. No step needs an abrupt stop.
+- 2026-12-06: Harness. The E2E worker stops now send SIGTERM, give both workers one shared 15 s
+  grace, and fail the run if it expires or a worker exits nonzero, after dumping the stalled
+  worker's Python stacks. No step needs an abrupt stop, so no explicit kill remains.
 - 2026-12-06: Pending: three consecutive full hosted runs without SIGKILL (the PR run and the next
   main runs), to be recorded here.
 
