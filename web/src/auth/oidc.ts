@@ -16,13 +16,16 @@ export function useOidcAvailability() {
   });
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    const url = new URL(window.location.href);
-    if (url.searchParams.get("sso") === "failed") {
-      setFailed(true);
-      url.searchParams.delete("sso");
-      window.history.replaceState(window.history.state, "", url);
-    }
     const abort = new AbortController();
+    queueMicrotask(() => {
+      if (abort.signal.aborted) return;
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("sso") === "failed") {
+        url.searchParams.delete("sso");
+        window.history.replaceState(window.history.state, "", url);
+        setFailed(true);
+      }
+    });
     void api
       .json("/api/v1/auth/oidc", vOidcAvailability, { signal: abort.signal })
       .then((data) => {
