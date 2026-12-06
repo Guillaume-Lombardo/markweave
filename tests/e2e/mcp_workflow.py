@@ -102,6 +102,16 @@ async def _check_download(
         "download_job_result", {"job_id": job_id, "output_path": "../outside.docx"}
     )
     assert escaped.isError
+    for path, error in (
+        (".hidden.docx", "path_hidden"),
+        ("report.pdf", "result_type_mismatch"),
+        ("authorized_keys", "output_path must end in"),
+    ):
+        blocked = await client.call_tool(
+            "download_job_result",
+            {"job_id": job_id, "output_path": path, "overwrite": True},
+        )
+        assert blocked.isError and error in str(blocked.content)
     args = {"job_id": job_id, "output_path": "result.docx"}
     written = await client.call_tool("download_job_result", args)
     assert not written.isError, written.content

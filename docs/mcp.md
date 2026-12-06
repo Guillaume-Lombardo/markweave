@@ -59,8 +59,17 @@ If the wait expires, use the returned job ID with `get_job_status`.
 If status polling fails after submission, the error includes the existing job ID.
 
 Call `download_job_result` with `job_id` and `output_path` to receive the saved path, size
-in bytes, and SHA-256. Set `overwrite: true` to replace an existing file. Absolute and relative
-file paths must stay within the working directory. Repeat `--allow-dir` to use explicit roots
-in place of the working directory. Relative paths still start at the working directory.
-Use existing directories with no symlink or parent traversal components.
-Tools cannot read or replace the CLI profile files, the configured token file, or process files.
+in bytes, and SHA-256. Use the result's extension (`.docx`, `.pdf`, `.pptx`, or `.zip`).
+Set `overwrite: true` to replace an existing file. Downloads are limited to 256 MiB by
+default. Set `--max-download-bytes BYTES` to change this limit.
+
+## Local file access
+
+Grant a project or documents directory with `--allow-dir`. Repeat it to grant multiple
+directories. With no flags, the working directory is the grant. If it is your home directory
+or an ancestor of your home directory, including `/`, pass an explicit directory to start
+the server. Relative paths start at the working directory.
+
+Inputs must be regular `.md`, `.markdown`, `.mkd`, or `.zip` files. Paths below a granted
+directory cannot contain hidden components, symlinks, or parent traversal. The CLI profile
+directory, configured token file, and process files are protected separately.

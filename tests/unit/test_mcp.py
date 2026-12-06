@@ -125,12 +125,12 @@ def test_protected_identity_blocks_alternate_directory_and_file_names(
         with ToolFiles((), protected_paths=(credential, profile_directory)) as files:
             # Renaming keeps the inode, like opening an existing path by an
             # alternate spelling on a case-insensitive filesystem.
-            credential.rename(workspace / "renamed-token")
+            credential.rename(workspace / "renamed-token.docx")
             profile_directory.rename(workspace / "renamed-profiles")
             with pytest.raises(CliError, match="credential or process files"):
-                files.read("renamed-token", 100)
+                files.read("renamed-token.docx", 100)
             tools = ConversionTools(client, files)
-            for path in ("renamed-token", "renamed-profiles/result.docx"):
+            for path in ("renamed-token.docx", "renamed-profiles/result.docx"):
                 with pytest.raises(ToolError, match="path_protected"):
                     await tools.download_job_result(uuid4(), path, overwrite=True)
             open_http.assert_not_called()
@@ -159,12 +159,86 @@ def test_refuse_symlink_components_and_special_or_hardlinked_inputs(
         pytest.fail("A symlink cannot be an allowed directory")
 
 
+@pytest.mark.parametrize("location", ["/", "home", "parent"])
+def test_implicit_broad_grants_require_explicit_directory(
+    tmp_path, monkeypatch, location
+):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    directory = {"/": Path("/"), "home": home, "parent": tmp_path}[location]
+    monkeypatch.chdir(directory)
+    with pytest.raises(CliError, match="Pass --allow-dir <project dir>"), ToolFiles(()):
+        pytest.fail("A broad root must be selected explicitly")
+    with ToolFiles((directory,)):
+        pass
+
+
+def test_hidden_paths_are_blocked_below_each_grant(workspace):
+    hidden = workspace / ".explicit"
+    hidden.mkdir()
+    (hidden / "report.md").write_bytes(b"report")
+    with ToolFiles(()) as files:
+        for path in (".secret.md", ".explicit/report.md", "sub/.report.docx"):
+            with pytest.raises(CliError, match="path_hidden"):
+                files.open_parent(path)
+    with ToolFiles((hidden,)) as files:
+        assert files.read(".explicit/report.md", 8) == b"report"
+
+
+def test_implicit_home_alias_is_rejected_by_directory_identity(
+    workspace, monkeypatch, mocker
+):
+    home = workspace.with_name("WORKSPACE")
+    monkeypatch.setenv("HOME", str(home))
+    samefile = mocker.patch.object(Path, "samefile", autospec=True, return_value=True)
+    with pytest.raises(CliError, match="allow_dir_required"), ToolFiles(()):
+        pytest.fail("A home directory alias must be selected explicitly")
+    samefile.assert_called_once_with(workspace, home)
+
+
+def test_nonregular_input_is_rejected_before_open(workspace, mocker):
+    os.mkfifo(workspace / "pipe.md")
+    with ToolFiles(()) as files:
+        opened = mocker.spy(os, "open")
+        with pytest.raises(CliError, match="source_unsafe"):
+            files.read("pipe.md", 8)
+        opened.assert_not_called()
+
+
+def test_input_replaced_before_open_is_rejected_before_reading(workspace, mocker):
+    source = workspace / "source.md"
+    source.write_bytes(b"before")
+    replacement = workspace / "replacement.md"
+    replacement.write_bytes(b"after")
+    original_open = os.open
+
+    def replace_before_open(name, flags, **kwargs):
+        if name == source.name:
+            replacement.replace(source)
+        return original_open(name, flags, **kwargs)
+
+    with ToolFiles(()) as files:
+        mocker.patch.object(os, "open", side_effect=replace_before_open)
+        fdopen = mocker.spy(os, "fdopen")
+        with pytest.raises(CliError, match="source_unsafe"):
+            files.read(source.name, 8)
+        fdopen.assert_not_called()
+
+
 class _Result(io.BytesIO):
     status = 200
 
-    def __init__(self, value: bytes, length: int):
+    def __init__(
+        self,
+        value: bytes,
+        length: int | None,
+        disposition: str = 'attachment; filename="result.docx"',
+    ):
         super().__init__(value)
-        self.headers = {"Content-Length": str(length)}
+        self.headers = {"Content-Disposition": disposition}
+        if length is not None:
+            self.headers["Content-Length"] = str(length)
 
 
 def test_download_is_atomic_confined_and_returns_size_and_digest(
@@ -207,6 +281,44 @@ def test_download_is_atomic_confined_and_returns_size_and_digest(
                 == expected
             )
             assert output.read_bytes() == b"docx"
+
+    anyio.run(exercise)
+
+
+def test_document_extensions_and_download_limit(client, workspace, mocker):
+    result = workspace / "existing.DOCX"
+    result.write_bytes(b"keep")
+    open_http = mocker.patch.object(client, "_open")
+    job = uuid4()
+
+    async def exercise():
+        with ToolFiles(()) as files:
+            tools = ConversionTools(client, files, max_download_bytes=4)
+            with pytest.raises(ToolError, match="input_path must end"):
+                await tools.convert_markdown(input_path="script.sh", wait=False)
+            with pytest.raises(ToolError, match="output_path must end"):
+                await tools.download_job_result(job, "authorized_keys", overwrite=True)
+            open_http.assert_not_called()
+            open_http.return_value = _Result(
+                b"pdf", 3, 'attachment; filename="report.pdf"'
+            )
+            with pytest.raises(ToolError, match="result_type_mismatch"):
+                await tools.download_job_result(job, result.name, overwrite=True)
+            for length in (None, 5):
+                open_http.return_value = _Result(b"large", length)
+                with pytest.raises(ToolError, match="download_too_large"):
+                    await tools.download_job_result(job, result.name, overwrite=True)
+            assert result.read_bytes() == b"keep"
+            assert not list(workspace.glob(".markweave-download-*"))
+            open_http.return_value = _Result(
+                b"docx", 4, "attachment; filename*=UTF-8''%C3%A9.docx"
+            )
+            updated = await tools.download_job_result(job, result.name, overwrite=True)
+            assert updated["size"] == 4
+            assert result.read_bytes() == b"docx"
+            open_http.return_value = _Result(b"word", 4, 'attachment; filename=".docx"')
+            await tools.download_job_result(job, result.name, overwrite=True)
+            assert result.read_bytes() == b"word"
 
     anyio.run(exercise)
 
@@ -410,3 +522,8 @@ def test_base_install_reports_missing_extra(mocker, capsys):
     output = capsys.readouterr()
     assert output.out == ""
     assert "Install markweave[mcp]" in output.err
+
+
+def test_mcp_requires_a_positive_download_limit(capsys):
+    assert main(("mcp", "--max-download-bytes", "0")) == 1
+    assert "--max-download-bytes must be positive" in capsys.readouterr().err

@@ -48,6 +48,8 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-12-06: Aligned acceptance and sequencing with amended D10 under T170 and D21.
 - 2026-12-06: Implemented the optional stdio command, added live HTTP tests in both profiles
   and a final-image workflow, and documented client configuration.
+- 2026-12-06: Restricted local access to visible document paths, required explicit broad grants,
+  matched download extensions to the service result, and bounded downloaded bytes.
 
 ## Synchronization
 

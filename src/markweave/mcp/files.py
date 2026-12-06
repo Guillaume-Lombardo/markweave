@@ -14,6 +14,8 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from types import TracebackType
 
+DEFAULT_DOWNLOAD_MAX_BYTES = 256 * 1024 * 1024
+
 
 def _file_id(metadata: os.stat_result) -> tuple[int, int]:
     return metadata.st_dev, metadata.st_ino
@@ -55,6 +57,21 @@ def _absolute_path(cwd: Path, filename: str | Path) -> Path:
     return Path("/", *path.parts[1:])
 
 
+def _is_broad_root(cwd: Path) -> bool:
+    home = Path.home().resolve()
+    if home.is_relative_to(cwd):
+        return True
+    # A differently spelled directory on a case-insensitive volume can
+    # still be the user's home or one of its ancestors.
+    for ancestor in (home, *home.parents):
+        try:
+            if cwd.samefile(ancestor):
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
 class ToolFiles:
     """File access granted by the launcher, independent of paths from tools."""
 
@@ -82,6 +99,11 @@ class ToolFiles:
             raise CliError(
                 "platform_unsupported",
                 "The MCP server requires POSIX file descriptor support.",
+            )
+        if not self.allow_dirs and _is_broad_root(self.cwd):
+            raise CliError(
+                "allow_dir_required",
+                "The working directory is too broad. Pass --allow-dir <project dir> to grant file access.",
             )
         with ExitStack() as stack:
             try:
@@ -129,10 +151,16 @@ class ToolFiles:
         # Choose the most specific grant if allowed directories overlap.
         for root in sorted(self.roots, key=lambda root: -len(root.parts)):
             if path != root and path.is_relative_to(root):
+                parts = path.relative_to(root).parts
+                if any(part.startswith(".") for part in parts):
+                    raise CliError(
+                        "path_hidden",
+                        "MCP tools cannot access hidden paths below an allowed directory.",
+                    )
                 try:
                     fd = _open_directory(
                         self.roots[root],
-                        path.relative_to(root).parts[:-1],
+                        parts[:-1],
                         self._protected_ids,
                     )
                 except OSError:
@@ -147,13 +175,20 @@ class ToolFiles:
     def read(self, filename: str, limit: int) -> bytes:
         path, parent_fd = self.open_parent(filename)
         try:
+            expected = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
+            if not stat.S_ISREG(expected.st_mode):
+                raise OSError
             fd = os.open(
                 path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd
             )
             try:
                 metadata = os.fstat(fd)
                 _check_file_id(metadata, self._protected_ids)
-                if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+                if (
+                    not stat.S_ISREG(metadata.st_mode)
+                    or metadata.st_nlink != 1
+                    or _file_id(metadata) != _file_id(expected)
+                ):
                     raise OSError
                 with os.fdopen(fd, "rb", closefd=False) as source:
                     content = source.read(limit + 1)

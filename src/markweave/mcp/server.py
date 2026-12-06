@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from email.message import Message
 from functools import partial
 from http.client import HTTPException
 from pathlib import Path
@@ -26,7 +27,7 @@ from markweave.cli.commands.conversions import (
     _validated_conversion_options,
 )
 from markweave.cli.errors import CliError
-from markweave.mcp.files import ToolFiles, check_size
+from markweave.mcp.files import DEFAULT_DOWNLOAD_MAX_BYTES, ToolFiles, check_size
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -37,6 +38,8 @@ if TYPE_CHECKING:
 _DEFAULT_HTTP_TIMEOUT = 30.0
 _DEFAULT_WAIT = 120.0
 _MAX_WAIT = 300.0
+_MARKDOWN_SUFFIXES = {".md", ".markdown", ".mkd"}
+_RESULT_SUFFIXES = {".docx", ".pdf", ".pptx", ".zip"}
 
 
 def serve(
@@ -45,30 +48,39 @@ def serve(
     timeout: float | None,
     *,
     protected_paths: Sequence[Path] = (),
+    max_download_bytes: int = DEFAULT_DOWNLOAD_MAX_BYTES,
 ) -> None:
     """Discover the token's scopes and start a local stdio server."""
-    client = ConversionHttpClient(profile, timeout=timeout or _DEFAULT_HTTP_TIMEOUT)
-    identity = _payload(
-        client.request("GET", "/api/v1/whoami"),
-        expected_status=200,
-        fallback="whoami_failed",
-    )
-    scopes = identity.get("scopes")
-    if (
-        identity.get("authentication") != "token"
-        or not isinstance(scopes, list)
-        or not all(isinstance(scope, str) for scope in scopes)
-    ):
-        raise CliError("whoami_invalid", "The service did not return a token identity.")
     with ToolFiles(allow_dirs, protected_paths=protected_paths) as files:
-        build_server(client, files, set(scopes)).run("stdio")
+        client = ConversionHttpClient(profile, timeout=timeout or _DEFAULT_HTTP_TIMEOUT)
+        identity = _payload(
+            client.request("GET", "/api/v1/whoami"),
+            expected_status=200,
+            fallback="whoami_failed",
+        )
+        scopes = identity.get("scopes")
+        if (
+            identity.get("authentication") != "token"
+            or not isinstance(scopes, list)
+            or not all(isinstance(scope, str) for scope in scopes)
+        ):
+            raise CliError(
+                "whoami_invalid", "The service did not return a token identity."
+            )
+        build_server(
+            client, files, set(scopes), max_download_bytes=max_download_bytes
+        ).run("stdio")
 
 
 def build_server(
-    client: ConversionHttpClient, files: ToolFiles, scopes: set[str]
+    client: ConversionHttpClient,
+    files: ToolFiles,
+    scopes: set[str],
+    *,
+    max_download_bytes: int = DEFAULT_DOWNLOAD_MAX_BYTES,
 ) -> FastMCP:
     server: FastMCP = FastMCP("Markweave", log_level="WARNING")
-    tools = ConversionTools(client, files)
+    tools = ConversionTools(client, files, max_download_bytes=max_download_bytes)
     if "templates:read" in scopes:
         server.add_tool(tools.list_templates)
     if "conversions" in scopes:
@@ -81,9 +93,16 @@ def build_server(
 
 
 class ConversionTools:
-    def __init__(self, client: ConversionHttpClient, files: ToolFiles) -> None:
+    def __init__(
+        self,
+        client: ConversionHttpClient,
+        files: ToolFiles,
+        *,
+        max_download_bytes: int = DEFAULT_DOWNLOAD_MAX_BYTES,
+    ) -> None:
         self.client = client
         self.files = files
+        self.max_download_bytes = max_download_bytes
 
     async def list_templates(
         self,
@@ -137,6 +156,9 @@ class ConversionTools:
             raise ToolError("Provide exactly one of markdown or input_path.")
         if (template_id is None) != (template_version_id is None):
             raise ToolError("Provide template_id and template_version_id together.")
+        suffix = Path(input_path).suffix.casefold()
+        if input_path and suffix not in _MARKDOWN_SUFFIXES | {".zip"}:
+            raise ToolError("input_path must end in .md, .markdown, .mkd, or .zip.")
 
         def submit() -> ConversionHttpResponse:
             options = self._options(
@@ -156,9 +178,7 @@ class ConversionTools:
                 source = self.files.read(input_path, limit)
             return self.client.submit(
                 source,
-                source_kind="zip"
-                if input_path and Path(input_path).suffix.lower() == ".zip"
-                else "md",
+                source_kind="zip" if suffix == ".zip" else "md",
                 output=output,
                 template_id=str(template_id) if template_id is not None else None,
                 template_version_id=str(template_version_id)
@@ -216,12 +236,19 @@ class ConversionTools:
         def download() -> dict[str, Any]:
             path, parent_fd = self.files.open_parent(output_path)
             try:
+                suffix = path.suffix.casefold()
+                if suffix not in _RESULT_SUFFIXES:
+                    raise ToolError(
+                        "output_path must end in .docx, .pdf, .pptx, or .zip."
+                    )
                 self.files.check_destination(path.name, parent_fd)
                 response = self.client.download(
                     f"/api/v1/conversions/{job_id}/result",
                     path,
                     overwrite=overwrite,
                     parent_fd=parent_fd,
+                    validate_headers=partial(_validate_result_suffix, suffix),
+                    max_bytes=self.max_download_bytes,
                 )
             finally:
                 os.close(parent_fd)
@@ -245,6 +272,23 @@ class ConversionTools:
                     fallback="job_cancel_failed",
                 )
             )
+        )
+
+
+def _validate_result_suffix(suffix: str, headers: dict[str, str]) -> None:
+    # The result endpoint uses application/octet-stream for all output formats.
+    # Its attachment name identifies the result without a separate status call.
+    message = Message()
+    message["Content-Disposition"] = headers.get("content-disposition", "")
+    filename = message.get_filename()
+    if (
+        message.get_content_disposition() != "attachment"
+        or filename is None
+        or not filename.casefold().endswith(suffix)
+    ):
+        raise CliError(
+            "result_type_mismatch",
+            "The output path extension must match the service result.",
         )
 
 

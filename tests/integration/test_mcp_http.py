@@ -63,8 +63,11 @@ def exercise_mcp(settings: Settings, workspace: Path) -> None:
 async def _exercise_mcp(url: str, workspace: Path) -> None:
     state = workspace / "state"
     store = ProfileStore(state)
-    token_file = workspace / "token"
-    (workspace / "null").write_text("# A local file", encoding="utf-8")
+    token_file = workspace / "token.md"
+    for extension in ("md", "MARKDOWN", "mkd"):
+        (workspace / f"report.{extension}").write_text(
+            "# A local file", encoding="utf-8"
+        )
     with httpx.Client(base_url=url, timeout=5) as api:
         login = api.post(
             "/api/v1/login", json={"username": "admin", "password": _ADMIN_PASSWORD}
@@ -161,7 +164,9 @@ async def _exercise_conversions(
         options = (await mcp.call_tool("get_conversion_options")).structuredContent
         assert options is not None
         assert options["conversion_upload_max_bytes"] == 1024
-        forbidden = await mcp.call_tool("convert_markdown", {"input_path": "../token"})
+        forbidden = await mcp.call_tool(
+            "convert_markdown", {"input_path": "../token.md"}
+        )
         assert forbidden.isError
         await _exercise_source_inputs(mcp)
         oversize = {"markdown": "# Report\n\n" + "x" * 2048, "wait": False}
@@ -197,14 +202,16 @@ async def _exercise_conversions(
 
 
 async def _exercise_source_inputs(mcp: ClientSession) -> None:
-    for path in ("token", "state/markweave/profiles/mcp.json"):
-        protected = await mcp.call_tool("convert_markdown", {"input_path": path})
-        assert protected.isError and "path_protected" in str(protected.content)
+    protected = await mcp.call_tool("convert_markdown", {"input_path": "token.md"})
+    assert protected.isError and "path_protected" in str(protected.content)
     for source in (
         {"markdown": "null"},
         {"markdown": "{}"},
         {"markdown": "[]"},
-        {"input_path": "null"},
+        *(
+            {"input_path": f"report.{extension}"}
+            for extension in ("md", "MARKDOWN", "mkd")
+        ),
     ):
         accepted = await mcp.call_tool("convert_markdown", {**source, "wait": False})
         assert not accepted.isError, accepted.content

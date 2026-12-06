@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from markweave.cli.credentials import resolve_credentials
 from markweave.cli.errors import CliError
 from markweave.cli.profiles import ProfileStore
+from markweave.mcp.files import DEFAULT_DOWNLOAD_MAX_BYTES
 
 if TYPE_CHECKING:
     from markweave.cli.output import OutputWriter
@@ -25,12 +26,22 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         type=Path,
         help="Permit file access inside this directory instead of the working directory. Repeatable.",
     )
+    parser.add_argument(
+        "--max-download-bytes",
+        type=int,
+        default=DEFAULT_DOWNLOAD_MAX_BYTES,
+        help="Limit each result download to this many bytes (default: 268435456).",
+    )
     parser.set_defaults(command_handler=_run)
 
 
 def _run(
     context: CommandContext, _writer: OutputWriter, options: argparse.Namespace
 ) -> None:
+    if options.max_download_bytes <= 0:
+        raise CliError(
+            "download_limit_invalid", "--max-download-bytes must be positive."
+        )
     try:
         from markweave.mcp.server import serve  # noqa: PLC0415 - optional dependency
     except ModuleNotFoundError as error:
@@ -52,4 +63,5 @@ def _run(
         options.allow_dir,
         context.timeout_seconds,
         protected_paths=protected_paths,
+        max_download_bytes=options.max_download_bytes,
     )
