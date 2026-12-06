@@ -33,10 +33,12 @@ def inspect_layouts(roots: dict[str, Element]) -> None:
             common = root.find(f"{{{PRESENTATION_NS}}}cSld")
             if common is not None:
                 names.add(common.get("name", ""))
-    if not names >= REQUIRED_LAYOUTS:
+    if missing := REQUIRED_LAYOUTS - names:
         raise TemplateValidationError(
             TemplateValidationErrorCode.REQUIRED_STYLES,
-            "PowerPoint template is missing required Pandoc layouts.",
+            "PowerPoint template is missing required Pandoc layouts: "
+            + ", ".join(sorted(missing))
+            + ".",
         )
 
 

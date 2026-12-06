@@ -35,6 +35,7 @@ OFFICE_REL = (
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
 )
 STYLE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"
+STRICT_REL_NS = "http://purl.oclc.org/ooxml/officeDocument/relationships"
 
 
 @pytest.fixture
@@ -623,33 +624,30 @@ def test_each_xml_complexity_limit_is_enforced(
     assert captured.value.code is TemplateValidationErrorCode.LIMIT_EXCEEDED
 
 
-def test_theme_and_font_table_references_are_inventory_observations() -> None:
+def test_theme_and_font_table_references_ignore_unused_script_mappings() -> None:
     root = ElementTree.fromstring(  # noqa: S314 - fixed test literal
-        f'<root xmlns:w="{WORD_NS}" '
+        f'<a:theme xmlns:w="{WORD_NS}" '
         'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
-        '<w:font w:name="Carlito"/><latin typeface="Caladea"/><ea typeface=""/>'
-        '<cs typeface="DejaVu Serif"/><a:font script="Grek" typeface="Carlito"/></root>'
+        '<w:font w:name="Carlito"/><a:latin typeface="Caladea"/>'
+        '<a:ea typeface="Unused"/><a:font script="Jpan" typeface="Yu Mincho"/>'
+        '<w:rFonts w:eastAsia="DejaVu Serif"/></a:theme>'
     )
-    assert template_validation._referenced_fonts(
-        {"theme.xml": root}, FontPolicy(("Carlito",), ())
-    ) == (
-        ("Caladea", "Carlito", "DejaVu Serif"),
-        ("Grek",),
+    assert template_validation._referenced_fonts({"theme.xml": root}) == (
+        "Caladea",
+        "Carlito",
+        "DejaVu Serif",
     )
 
 
-@pytest.mark.parametrize("script", ("Jpan", ""))
-def test_unsupported_drawingml_script_font_is_rejected(
-    script: str,
-    font_policy: FontPolicy,
-) -> None:
+def test_explicit_drawingml_script_fonts_outside_the_theme_still_count() -> None:
     root = ElementTree.fromstring(  # noqa: S314 - fixed test literal
-        '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
-        f'<a:font script="{script}" typeface="Yu Mincho"/></a:theme>'
+        '<a:rPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        '<a:ea typeface="Carlito"/><a:cs typeface="Caladea"/></a:rPr>'
     )
-    with pytest.raises(TemplateValidationError) as captured:
-        template_validation._referenced_fonts({"theme.xml": root}, font_policy)
-    assert captured.value.code is TemplateValidationErrorCode.FONT_CONTRACT
+    assert template_validation._referenced_fonts({"word/document.xml": root}) == (
+        "Caladea",
+        "Carlito",
+    )
 
 
 def test_duplicate_style_name_and_missing_name_are_rejected() -> None:
@@ -666,3 +664,234 @@ def test_duplicate_style_name_and_missing_name_are_rejected() -> None:
         with pytest.raises(TemplateValidationError) as captured:
             template_validation._inspect_styles(root)
         assert captured.value.code is TemplateValidationErrorCode.REQUIRED_STYLES
+
+
+def _relationship(
+    target: str, kind: str, *, external: bool = True, strict: bool = False
+) -> bytes:
+    namespace = STRICT_REL_NS if strict else OFFICE_REL.rsplit("/", 1)[0]
+    mode = ' TargetMode="External"' if external else ""
+    return (
+        f'<Relationships xmlns="{REL_NS}">'
+        f'<Relationship Id="linked" Type="{namespace}/{kind}" Target="{target}"{mode}/>'
+        "</Relationships>"
+    ).encode()
+
+
+@pytest.mark.parametrize(
+    ("target", "kind", "accepted"),
+    [
+        ("https://example.test/a", "hyperlink", True),
+        ("http://example.test/a", "hyperlink", True),
+        ("mailto:person+tag@example.test", "hyperlink", True),
+        ("mailto:person@example.test%0aBcc:private", "hyperlink", False),
+        ("mailto:missing-domain", "hyperlink", False),
+        ("https://user@example.test/a", "hyperlink", False),
+        ("https://example.test/a%0d", "hyperlink", False),
+        ("https://example.test/a b", "hyperlink", False),
+        ("file:///private", "hyperlink", False),
+        ("https://example.test/a", "image", False),
+        ("https://example.test/a", "oleObject", False),
+        ("https://example.test/a", "frame", False),
+        ("https://example.test/a", "subDocument", False),
+    ],
+)
+def test_forward_template_approved_external_hyperlinks_only(  # noqa: PLR0913, PLR0917 - parameterized policy cases
+    limits, declaration, font_policy, target, kind, accepted
+):
+    template = _docx({"word/_rels/document.xml.rels": _relationship(target, kind)})
+    if accepted:
+        validated = validate_template(template, declaration, limits, font_policy)
+        assert not validated.warnings
+    else:
+        _assert_code(
+            template,
+            TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
+            limits,
+            declaration,
+            font_policy,
+        )
+
+
+@pytest.mark.parametrize(
+    ("markup", "accepted"),
+    [
+        ('<w:hyperlink r:id="linked"/>', True),
+        ('<w:hyperlink sr:id="linked"/>', True),
+        ('<w:drawing r:id="linked"/>', False),
+        ('<w:drawing sr:id="linked"/>', False),
+        ('<v:imagedata o:relid="linked"/>', False),
+        ('<v:imagedata o:relid="&#x9; LiNkEd &#xD;"/>', False),
+        ('<w:drawing resource="linked"/>', False),
+        ('<a:hlinkClick r:id="linked"/>', True),
+        ('<a:hlinkClick r:id="linked" action="ppaction://hlinksldjump"/>', True),
+        ('<a:hlinkHover sr:id="linked" action="ppaction://hlinkshowjump"/>', True),
+        ('<a:hlinkMouseOver r:id="linked"/>', True),
+    ],
+)
+@pytest.mark.parametrize(
+    "relationship_part",
+    ["word/_rels/document.xml.rels", "word/_RELS/DOCUMENT.XML.RELS"],
+)
+def test_hyperlink_relationship_cannot_be_used_as_another_resource(  # noqa: PLR0913, PLR0917 - parameterized policy cases
+    limits, declaration, font_policy, markup, accepted, relationship_part
+):
+    namespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    payload = (
+        f'<w:document xmlns:w="{WORD_NS}" xmlns:r="{namespace}" '
+        f'xmlns:sr="{STRICT_REL_NS}" '
+        'xmlns:v="urn:schemas-microsoft-com:vml" '
+        'xmlns:o="urn:schemas-microsoft-com:office:office" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        f"<w:body>{markup}</w:body></w:document>"
+    ).encode()
+    template = _docx(
+        {
+            "word/document.xml": payload,
+            relationship_part: _relationship(
+                "https://example.test",
+                "hyperlink",
+                strict=accepted and "sr:id=" in markup,
+            ),
+        },
+        remove=frozenset({"word/_rels/document.xml.rels"} - {relationship_part}),
+    )
+    if accepted:
+        validate_template(template, declaration, limits, font_policy)
+    else:
+        _assert_code(
+            template,
+            TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
+            limits,
+            declaration,
+            font_policy,
+        )
+
+
+@pytest.mark.parametrize(
+    ("markup", "expected"),
+    [
+        (
+            '<a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=nextslide"/>',
+            None,
+        ),
+        ('<a:hlinkHover r:id="" action="ppaction://hlinkshowjump?jump=3"/>', None),
+        (
+            '<a:hlinkClick r:id="" action="ppaction://hlinksldjump"/>',
+            TemplateValidationErrorCode.INVALID_PACKAGE,
+        ),
+        (
+            '<a:hlinkClick action="ppaction://hlinkshowjump?jump=unknown"/>',
+            TemplateValidationErrorCode.ACTIVE_CONTENT,
+        ),
+        (
+            '<a:hlinkMouseOver action="ppaction://program"/>',
+            TemplateValidationErrorCode.ACTIVE_CONTENT,
+        ),
+    ],
+)
+def test_forward_template_validates_drawing_hyperlink_actions(
+    limits, declaration, font_policy, markup, expected
+):
+    namespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    payload = (
+        f'<w:document xmlns:w="{WORD_NS}" xmlns:r="{namespace}" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        f"<w:body>{markup}</w:body></w:document>"
+    ).encode()
+    template = _docx({"word/document.xml": payload})
+    if expected is None:
+        validate_template(template, declaration, limits, font_policy)
+    else:
+        _assert_code(template, expected, limits, declaration, font_policy)
+
+
+@pytest.mark.parametrize("identifier", ["1linked", " linked", "a:b", "a\u00e9"])
+def test_forward_template_rejects_noncanonical_relationship_ids(
+    limits, declaration, font_policy, identifier
+):
+    relationships = _relationship("https://example.test", "hyperlink").replace(
+        b'Id="linked"', f'Id="{identifier}"'.encode()
+    )
+    _assert_code(
+        _docx({"word/_rels/document.xml.rels": relationships}),
+        TemplateValidationErrorCode.INVALID_PACKAGE,
+        limits,
+        declaration,
+        font_policy,
+    )
+
+
+def test_forward_template_rejects_relationship_ids_that_differ_only_in_case(
+    limits, declaration, font_policy
+):
+    relationships = _relationship("https://example.test", "hyperlink").replace(
+        b"</Relationships>",
+        f'<Relationship Id="LINKED" Type="{STYLE_REL}" Target="styles.xml"/>'
+        "</Relationships>".encode(),
+    )
+    _assert_code(
+        _docx({"word/_rels/document.xml.rels": relationships}),
+        TemplateValidationErrorCode.INVALID_PACKAGE,
+        limits,
+        declaration,
+        font_policy,
+    )
+
+
+@pytest.mark.parametrize(
+    "relationship_part", ["word/_rels/drawing.vml.rels", "word/_RELS/DRAWING.VML.RELS"]
+)
+def test_forward_template_rejects_external_hyperlinks_from_uninspected_parts(
+    limits, declaration, font_policy, relationship_part
+):
+    payload = (
+        b'<v:imagedata xmlns:v="urn:schemas-microsoft-com:vml" '
+        b'xmlns:o="urn:schemas-microsoft-com:office:office" o:relid="linked"/>'
+    )
+    template = _docx(
+        {
+            "word/drawing.vml": payload,
+            relationship_part: _relationship("https://example.test", "hyperlink"),
+        }
+    )
+    _assert_code(
+        template,
+        TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
+        limits,
+        declaration,
+        font_policy,
+    )
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_attached_template_removes_relationship_and_reference(
+    limits, declaration, font_policy, external
+):
+    namespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    template = _docx(
+        {
+            "word/settings.xml": (
+                f'<w:settings xmlns:w="{WORD_NS}" xmlns:r="{namespace}">'
+                '<w:attachedTemplate r:id="linked"/><w:zoom w:percent="100"/></w:settings>'
+            ).encode(),
+            "word/_rels/settings.xml.rels": _relationship(
+                "https://example.test/private-name" if external else "unused.dotx",
+                "attachedTemplate",
+                external=external,
+            ),
+        }
+    )
+    validated = validate_template(template, declaration, limits, font_policy)
+    assert validated.warnings == (
+        "[template_attached_template] Removed attached template relationships before conversion.",
+    )
+    assert validated.engine_content is not None
+    with zipfile.ZipFile(io.BytesIO(validated.engine_content)) as archive:
+        assert b"attachedTemplate" not in archive.read("word/settings.xml")
+        assert b"attachedTemplate" not in archive.read("word/_rels/settings.xml.rels")
+        assert b'w:zoom w:percent="100"' in archive.read("word/settings.xml")
+    sanitized = validate_template(
+        validated.engine_content, declaration, limits, font_policy
+    )
+    assert sanitized.engine_content is None

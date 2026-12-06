@@ -708,7 +708,7 @@
     },
     {
       "markdown": "---\na: [\n---\n![x](after-invalid.png)\n",
-      "error": "Markdown input contains invalid YAML metadata.",
+      "error": "[yaml_front_matter at 2:5] Markdown input contains invalid YAML metadata. Check indentation, quotes, and key: value syntax between the front matter delimiters.",
       "body_destinations": [
         "after-invalid.png"
       ]

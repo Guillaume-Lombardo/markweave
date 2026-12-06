@@ -22,9 +22,7 @@ _MANIFEST = "/tmp/markweave-t33-manifest.json"  # noqa: S108 - container tmpfs
 _LOCAL_IMAGES = "/tmp/markweave-t104"  # noqa: S108 - container tmpfs
 _MISSING_IMAGE = "Markdown image is missing or unapproved."
 _ESCAPING_IMAGE = "Markdown image path escapes the archive."
-_WIDE_IMAGE_WARNING = (
-    "Image 'assets/wide.png' resized from 2500\u00d71000 to 2000\u00d7800."
-)
+_WIDE_IMAGE_WARNING = "[image_resize] Image 'assets/wide.png' resized from 2500\u00d71000 to 2000\u00d7800."
 _LOCAL_IMAGE_SETUP = """
 import io, zipfile
 from pathlib import Path
@@ -308,7 +306,10 @@ def _exercise_local_images(  # noqa: PLR0911 - bounded E2E assertions
             [f"{project}/over-pixel-limit.md"],
             "Document image exceeds the hard decoding limit.",
         ),
-        ([f"{_LOCAL_IMAGES}/bypass-missing.zip"], _MISSING_IMAGE),
+        (
+            [f"{_LOCAL_IMAGES}/bypass-missing.zip"],
+            f"[markdown_image at 1:1] {_MISSING_IMAGE}",
+        ),
         ([f"{_LOCAL_IMAGES}/bypass-traversal.zip"], "Document archive is invalid."),
     ):
         submitted = _json_result(_run([*prefix, "--json", "convert", *arguments]))

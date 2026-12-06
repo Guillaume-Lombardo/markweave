@@ -1206,6 +1206,7 @@ export const vBodyCreateConversionApiV1ConversionsPost = v.object({
  * Body_preview_presentation_api_v1_presentation_plan_post
  */
 export const vBodyPreviewPresentationApiV1PresentationPlanPost = v.object({
+    allow_large_archive: v.optional(v.boolean(), false),
     dialect: v.optional(vPresentationDialect, 'auto'),
     slide_level: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(6)), 2),
     source: v.string()

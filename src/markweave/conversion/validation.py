@@ -4,12 +4,22 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterator
+from bisect import bisect_right
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from functools import wraps
+from itertools import pairwise
 from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
+from markdown_it.rules_inline import (
+    StateInline,
+    autolink,
+    backtick,
+    image,
+    link,
+)
 from markdown_it.token import Token
 
 from markweave.conversion import image_references as _references
@@ -23,6 +33,7 @@ from markweave.conversion.images import (
     validate_normalized_png,
     validate_resized_raster,
 )
+from markweave.conversion.markdown_html import html_inline_linear
 
 PANDOC_READER = (
     "commonmark_x+pipe_tables+footnotes+attributes+yaml_metadata_block-raw_html"
@@ -42,6 +53,34 @@ _ASCII_DELETE = 127
 _MAX_URL_PORT = 65_535
 
 
+def _track_inline_source(
+    rule: Callable[[StateInline, bool], bool], token_type: str
+) -> Callable[[StateInline, bool], bool]:
+    @wraps(rule)
+    def tracked(state: StateInline, silent: bool) -> bool:
+        start = state.pos
+        before = len(state.tokens)
+        matched = rule(state, silent)
+        if matched and not silent:
+            for token in state.tokens[before:]:
+                if token.type == token_type:
+                    token.meta["source_span"] = (state.src, start, state.pos)
+                    break
+        return matched
+
+    return tracked
+
+
+for _rule_name, _rule, _token_type in (
+    ("link", link, "link_open"),
+    ("autolink", autolink, "link_open"),
+    ("image", image, "image"),
+    ("html_inline", html_inline_linear, "html_inline"),
+    ("backticks", backtick, "code_inline"),
+):
+    _MARKDOWN.inline.ruler.at(_rule_name, _track_inline_source(_rule, _token_type))
+
+
 @dataclass(frozen=True)
 class ApprovedMarkdown:
     """Markdown that passed validation for Pandoc conversion."""
@@ -51,6 +90,7 @@ class ApprovedMarkdown:
     resources: tuple[ApprovedResource, ...] = ()
     image_limits: ImageLimits | None = None
     document_options: DocumentOptions | None = None
+    source_lines: tuple[int, ...] = ()
     warnings: tuple[str, ...] = ()
 
 
@@ -130,94 +170,349 @@ def _package_paths_are_distinct(paths: tuple[PurePosixPath, ...]) -> bool:
     return True
 
 
-def _validate_tokens(
-    tokens: tuple[Token, ...],
+@dataclass(frozen=True)
+class _SourcePositions:
+    """Map offsets from a rewritten HTML-bearing source back to its input."""
+
+    normalized_line_starts: tuple[int, ...]
+    original_line_starts: tuple[int, ...]
+    output_starts: tuple[int, ...]
+    source_segments: tuple[tuple[int, bool], ...]
+    original: str
+    source_lines: tuple[int, ...]
+
+    @classmethod
+    def from_edits(
+        cls,
+        original: str,
+        normalized: str,
+        edits: list[tuple[int, int, str]],
+        source_lines: tuple[int, ...],
+    ) -> _SourcePositions:
+        starts: list[int] = []
+        segments: list[tuple[int, bool]] = []
+        before, after = 0, 0
+        for start, end, replacement in sorted(edits):
+            if start > before:
+                starts.append(after)
+                segments.append((before, True))
+                after += start - before
+            if replacement:
+                starts.append(after)
+                segments.append((start, False))
+                after += len(replacement)
+            before = end
+        starts.append(after)
+        segments.append((before, True))
+        return cls(
+            _line_starts(normalized),
+            _line_starts(original),
+            tuple(starts),
+            tuple(segments),
+            original,
+            source_lines,
+        )
+
+    def locate(self, row: int, column: int | None) -> tuple[int, int | None]:
+        offset = self.normalized_line_starts[row] + ((column or 1) - 1)
+        segment = bisect_right(self.output_starts, offset) - 1
+        start, copied = self.source_segments[segment]
+        delta = offset - self.output_starts[segment]
+        source_offset = start + (delta if copied else 0)
+        source_row = bisect_right(self.original_line_starts, source_offset) - 1
+        line = (
+            self.source_lines[min(source_row, len(self.source_lines) - 1)]
+            if self.source_lines
+            else source_row + 1
+        )
+        source_column = (
+            source_offset - self.original_line_starts[source_row] + 1
+            if column is not None and (copied or delta == 0)
+            else None
+        )
+        return line, source_column
+
+
+def _line_starts(text: str) -> tuple[int, ...]:
+    return (0, *(match.end() for match in re.finditer("\n", text)))
+
+
+def _inline_location(  # noqa: PLR0913 - exact markdown location and optional fallback
+    block: Token,
+    token: Token,
+    lines: list[str] | None,
+    source_lines: tuple[int, ...],
+    fallback: tuple[int, int | None] | None,
+    *,
+    after_token: bool = False,
+    positions: _SourcePositions | None = None,
+) -> tuple[int, int | None] | None:
+    if block.map is None or lines is None or fallback is None:
+        return fallback
+    span = token.meta.get("source_span")
+    if span is None or span[0] is not block.content:
+        return fallback[0], None
+    content, start, end = span
+    position = end if after_token else start
+    row = block.map[0] + content.count("\n", 0, position)
+    if row >= len(lines):
+        return fallback[0], None
+    line_number = source_lines[row] if source_lines else row + 1
+    line_start = content.rfind("\n", 0, position) + 1
+    line_end = content.find("\n", position)
+    original = lines[row]
+    inline_text = (
+        content[line_start:line_end] if line_end != -1 else content[line_start:]
+    )
+    column_offset = original.find(inline_text)
+    if (
+        not inline_text
+        or column_offset == -1
+        or original.find(inline_text, column_offset + 1) != -1
+    ):
+        return (
+            positions.locate(row, None)
+            if positions is not None
+            else (line_number, None)
+        )
+    column = column_offset + position - line_start + 1
+    return (
+        positions.locate(row, column)
+        if positions is not None
+        else (line_number, column)
+    )
+
+
+def _validate_tokens(  # noqa: PLR0913 - source positions are optional for metadata
+    blocks: list[Token],
     *,
     entrypoint: PurePosixPath,
     approved_paths: frozenset[PurePosixPath],
+    lines: list[str] | None = None,
+    source_lines: tuple[int, ...] = (),
+    metadata_location: tuple[int, int | None] | None = None,
+    positions: _SourcePositions | None = None,
 ) -> None:
-    for token in tokens:
-        if token.type == "fence" and _is_raw_attribute(
-            token.info.strip(), complete=True
+    for block in blocks:
+        location = metadata_location
+        if lines is not None and block.map and block.map[0] < len(lines):
+            index = block.map[0]
+            line = lines[index]
+            marker = (
+                line.find(block.markup)
+                if block.markup and block.type == "fence"
+                else -1
+            )
+            if marker == -1:
+                marker = len(line) - len(line.lstrip())
+            location = (
+                positions.locate(index, marker + 1)
+                if positions is not None
+                else (source_lines[index] if source_lines else index + 1, marker + 1)
+            )
+        if block.type == "fence" and _is_raw_attribute(
+            block.info.strip(), complete=True
         ):
-            raise validation_error("Markdown input contains a raw attribute.")
-        if token.type != "inline" or not token.children:
-            continue
-        for current, following in zip(token.children, token.children[1:], strict=False):
+            raise validation_error(
+                "Markdown input contains a raw attribute.",
+                category="markdown_raw_attribute",
+                location=location,
+            )
+        children = block.children or []
+        for current, following in pairwise(children):
             if (
                 current.type == "code_inline"
                 and following.type == "text"
                 and following.info != "escape"
                 and _is_raw_attribute(following.content, complete=False)
             ):
-                raise validation_error("Markdown input contains a raw attribute.")
-    if any(token.type in {"html_block", "html_inline"} for token in tokens):
-        raise validation_error(RAW_HTML)
-    for token in tokens:
-        if token.type in {"code_block", "code_inline", "fence"}:
-            continue
-        resource = token.attrGet("src") or token.attrGet("href")
-        if token.type == "image" or isinstance(resource, str):
-            _validate_destination(
-                resource,
-                image=token.type == "image",
-                entrypoint=entrypoint,
-                approved_paths=approved_paths,
-            )
+                raise validation_error(
+                    "Markdown input contains a raw attribute.",
+                    category="markdown_raw_attribute",
+                    location=_inline_location(
+                        block,
+                        current,
+                        lines,
+                        source_lines,
+                        location,
+                        after_token=True,
+                        positions=positions,
+                    ),
+                )
+        for token in _walk([block]):
+            try:
+                _validate_token(token, entrypoint, approved_paths, location)
+            except ConversionError as error:
+                if block.type != "inline":
+                    raise
+                diagnostic_location = _inline_location(
+                    block,
+                    token,
+                    lines,
+                    source_lines,
+                    location,
+                    positions=positions,
+                )
+                raise validation_error(
+                    error.reason, category=error.category, location=diagnostic_location
+                ) from None
 
 
-def _validate_destination(
-    resource: object,
-    *,
-    image: bool,
+def _validate_token(
+    token: Token,
     entrypoint: PurePosixPath,
     approved_paths: frozenset[PurePosixPath],
+    location: tuple[int, int | None] | None,
 ) -> None:
-    if (
-        isinstance(resource, str)
-        and _is_remote_destination(resource)
-        and (image or not _is_safe_external_link(resource))
-    ):
-        raise validation_error("Markdown input contains a remote resource.")
-    if image:
+    if token.type in {"html_block", "html_inline"}:
+        raise validation_error(
+            RAW_HTML,
+            category="markdown_html",
+            location=location,
+        )
+    if token.type in {"code_block", "code_inline", "fence"}:
+        return
+    resource = token.attrGet("src") or token.attrGet("href")
+    remote = isinstance(resource, str) and _is_remote_destination(resource)
+    if token.type == "image":
+        if remote:
+            raise validation_error(
+                "Markdown input contains a remote resource.",
+                category="markdown_image",
+                location=location,
+            )
         if not isinstance(resource, str) or not approved_paths:
-            raise validation_error("Markdown input contains an unapproved image.")
-        _resolve_local_image(resource, entrypoint, approved_paths)
+            raise validation_error(
+                "Markdown input contains an unapproved image.",
+                category="markdown_image",
+                location=location,
+            )
+        try:
+            _resolve_local_image(resource, entrypoint, approved_paths)
+        except ConversionError as error:
+            raise validation_error(
+                str(error), category="markdown_image", location=location
+            ) from None
+    elif isinstance(resource, str) and remote and not _is_safe_external_link(resource):
+        raise validation_error(
+            "Markdown input contains a remote resource.",
+            category="markdown_link",
+            location=location,
+        )
 
 
-def _validate_source(
-    markdown: str, entrypoint: PurePosixPath, approved_paths: frozenset[PurePosixPath]
+def _validate_text(
+    markdown: str,
+    entrypoint: PurePosixPath,
+    approved_paths: frozenset[PurePosixPath],
+    source_lines: tuple[int, ...],
+    positions: _SourcePositions | None,
 ) -> None:
-    tokens = tuple(_walk(_MARKDOWN.parse(markdown)))
+    tokens = _MARKDOWN.parse(markdown)
     _validate_tokens(
         tokens,
         entrypoint=entrypoint,
         approved_paths=approved_paths,
+        lines=_references.markdown_lines(markdown),
+        source_lines=source_lines,
+        positions=positions,
     )
-    for metadata in (token.content for token in tokens if token.type == "front_matter"):
-        for scalar in _metadata_scalars(metadata):
+    if positions is not None:
+        # Metadata serialization can change line numbers. Check the original
+        # scalar positions before rechecking the translated metadata.
+        _validate_metadata(
+            _MARKDOWN.parse(positions.original),
+            entrypoint,
+            approved_paths,
+            positions.source_lines,
+            sanitize_scalars=True,
+        )
+    _validate_metadata(tokens, entrypoint, approved_paths, source_lines)
+
+
+def _validate_metadata(
+    tokens: list[Token],
+    entrypoint: PurePosixPath,
+    approved_paths: frozenset[PurePosixPath],
+    source_lines: tuple[int, ...],
+    *,
+    sanitize_scalars: bool = False,
+) -> None:
+    for token in tokens:
+        if token.type != "front_matter" or token.map is None:
+            continue
+        opening_line = source_lines[token.map[0]] if source_lines else token.map[0] + 1
+        for scalar in _metadata_scalars(token.content, opening_line):
+            mark = scalar.start_mark
+            value = scalar.value
+            if sanitize_scalars:
+                value, _ = sanitize_html(value, metadata=True)
             _validate_tokens(
-                tuple(_walk(_METADATA_MARKDOWN.parse(scalar))),
+                _METADATA_MARKDOWN.parse(value),
                 entrypoint=entrypoint,
                 approved_paths=approved_paths,
+                metadata_location=(opening_line + 1 + mark.line, mark.column + 1)
+                if mark is not None
+                else (opening_line, 1),
             )
+
+
+_HTML_LOCATION = re.compile(r" at (\d+):(\d+)")
+
+
+def _original_html_location(message: str, source_lines: tuple[int, ...]) -> str:
+    if not source_lines:
+        return message
+
+    def replace_location(match: re.Match[str]) -> str:
+        row = int(match[1]) - 1
+        line = source_lines[row] if row < len(source_lines) else row + 1
+        return f" at {line}:{match[2]}"
+
+    return _HTML_LOCATION.sub(replace_location, message)
 
 
 def _prepare_source(
     markdown: str,
-    entrypoint: PurePosixPath,
-    approved_paths: frozenset[PurePosixPath],
     *,
-    html_policy: HtmlPolicy,
+    policy: HtmlPolicy,
     strict: bool,
-) -> tuple[str, tuple[str, ...]]:
-    if not isinstance(markdown, str) or not markdown.strip():
+    allow_empty: bool = False,
+    source_lines: tuple[int, ...] = (),
+) -> tuple[str, tuple[str, ...], tuple[int, ...], _SourcePositions | None]:
+    if not isinstance(markdown, str) or (not allow_empty and not markdown.strip()):
         raise validation_error("Markdown input must not be empty.")
-    text, warnings = sanitize_html(markdown, policy=html_policy)
+    edits: list[tuple[int, int, str]] = []
+    try:
+        text, warnings = sanitize_html(markdown, policy=policy, source_edits=edits)
+    except ConversionError as error:
+        if not source_lines:
+            raise
+        if error.location is None:
+            raise validation_error(
+                _original_html_location(str(error), source_lines)
+            ) from None
+        line, column = error.location
+        original_line = source_lines[line - 1] if line <= len(source_lines) else line
+        raise validation_error(
+            error.reason, category=error.category, location=(original_line, column)
+        ) from None
+    warnings = tuple(
+        _original_html_location(warning, source_lines) for warning in warnings
+    )
     if strict and warnings:
         raise validation_error(warnings[0])
-    _validate_source(text, entrypoint, approved_paths)
-    return text, warnings
+    positions = None
+    if text != markdown:
+        original = (
+            markdown.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "\ufffd")
+        )
+        positions = _SourcePositions.from_edits(original, text, edits, source_lines)
+        source_lines = tuple(
+            positions.locate(index, 1)[0]
+            for index in range(len(_references.markdown_lines(text)))
+        )
+    return text, warnings, source_lines, positions
 
 
 def validate_markdown(
@@ -225,10 +520,13 @@ def validate_markdown(
 ) -> ApprovedMarkdown:
     """Translate approved HTML and reject forbidden constructs before conversion."""
     entrypoint = PurePosixPath("input.md")
-    text, warnings = _prepare_source(
-        markdown, entrypoint, frozenset(), html_policy=html_policy, strict=strict
+    text, warnings, source_lines, positions = _prepare_source(
+        markdown, policy=html_policy, strict=strict
     )
-    return ApprovedMarkdown(text, entrypoint=entrypoint, warnings=warnings)
+    _validate_text(text, entrypoint, frozenset(), source_lines, positions)
+    return ApprovedMarkdown(
+        text, entrypoint=entrypoint, source_lines=source_lines, warnings=warnings
+    )
 
 
 def validate_document(
@@ -236,6 +534,7 @@ def validate_document(
     *,
     html_policy: HtmlPolicy = "sanitize",
     strict: bool = False,
+    allow_empty: bool = False,
 ) -> ApprovedMarkdown:
     """Bind every local image reference to one normalized archive resource."""
 
@@ -269,20 +568,41 @@ def validate_document(
         document.resources
     ) or not _package_paths_are_distinct(package_paths):
         raise validation_error("Document package is invalid.")
-    text, warnings = _prepare_source(
+    text, warnings, source_lines, positions = _prepare_source(
         document.markdown,
-        document.entrypoint,
-        approved_paths,
-        html_policy=html_policy,
+        policy=html_policy,
         strict=strict,
+        allow_empty=allow_empty,
+        source_lines=document.source_lines,
     )
+    _validate_text(text, document.entrypoint, approved_paths, source_lines, positions)
     return ApprovedMarkdown(
         text,
         entrypoint=document.entrypoint,
         resources=document.resources,
         image_limits=document.image_limits,
+        source_lines=source_lines,
         warnings=warnings,
     )
+
+
+def _validate_destination(
+    resource: object,
+    *,
+    image: bool,
+    entrypoint: PurePosixPath,
+    approved_paths: frozenset[PurePosixPath],
+) -> None:
+    if (
+        isinstance(resource, str)
+        and _is_remote_destination(resource)
+        and (image or not _is_safe_external_link(resource))
+    ):
+        raise validation_error("Markdown input contains a remote resource.")
+    if image:
+        if not isinstance(resource, str) or not approved_paths:
+            raise validation_error("Markdown input contains an unapproved image.")
+        _resolve_local_image(resource, entrypoint, approved_paths)
 
 
 _AstEvent = tuple[str, Any]

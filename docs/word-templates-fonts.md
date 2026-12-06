@@ -6,11 +6,16 @@ and font-declaration bounds. It reads ZIP members in bounded chunks without extr
 encrypted or non-regular members and normalized path collisions, parses every XML relationship
 part with entity expansion disabled, and verifies the internal OPC graph.
 
-Templates are rejected when they contain macro-enabled content types, VBA payloads or relationships,
-ActiveX, embedded packages, attached templates, `altChunk`, OLE objects, or any relationship with
-`TargetMode="External"`. Every Pandoc 3.10.2 reference style is frozen by identifier, Word name, and
-type. Expected font families are version metadata separate from the DOCX bytes; every source font
-referenced by the candidate must be declared and resolve through the approved immutable policy.
+Macro-enabled content types, VBA, ActiveX, embedded packages, `altChunk`, OLE objects,
+frames, subdocuments, and external images fail validation. External relationships are allowed
+only for HTTPS, HTTP, or single-address `mailto:` hyperlinks that pass destination validation.
+An attached Word template is removed from the copy passed to the engines. Conversions using that
+reference report the removal in their warnings. The uploaded version retains its original bytes
+and checksum for download and traceability.
+
+Every Pandoc reference style is checked by identifier, Word name, and type. Template validation
+identifies the missing style, font, or PowerPoint layout. The expected font declaration is stored
+alongside the immutable version. Referenced fonts must resolve through the approved font policy.
 
 Only after static validation does the activation probe run Pandoc 3.10.2 with a truly empty private
 Markdown input. It validates that generated DOCX with the same security, style, and font contract,
@@ -57,10 +62,8 @@ corpus currently requires Latin and Greek only, so no Noto family is installed. 
 new script requirements fail activation until an administrator-approved pinned font image is built
 and reviewed.
 
-DrawingML supplementary font declarations are part of the source font contract. Any non-empty
-mapping for a script outside the approved Latin and Greek set fails activation. Administrators must
-remove dormant Office theme mappings for unsupported scripts when preparing a candidate template;
-they must add a reviewed pinned family before retaining a mapping that the template actually needs.
+Word and PowerPoint ignore unused non-Latin script font mappings in Office themes. Concrete
+font references and the Latin theme defaults still require approved families.
 
 Template publication calls this validator before atomic activation. In both storage profiles, the
 final-image E2E matrix covers successful publication of a valid template and its use by DOCX, PDF,

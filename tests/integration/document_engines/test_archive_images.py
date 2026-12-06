@@ -183,5 +183,5 @@ def test_oversized_raster_is_resized_in_openxml(
         assert raster.size == (60, 40)
         assert raster.format == format_name
     assert document.warnings == (
-        f"Image '{entry}' resized from 120\u00d780 to 60\u00d740.",
+        f"[image_resize] Image '{entry}' resized from 120\u00d780 to 60\u00d740.",
     )

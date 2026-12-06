@@ -17,7 +17,6 @@ def test_unconfigured_composer_rejects_mutation_without_reading_body(
     send = mocker.AsyncMock()
     middleware = BoundedRequestBody(
         downstream,
-        conversion_maximum_bytes=2000,
         reversion_maximum_bytes=None,
         template_maximum_bytes=2000,
         template_metadata_maximum_bytes=1000,
@@ -47,7 +46,6 @@ def test_composer_mutation_exceeding_limit_never_reaches_parser(
     send = mocker.AsyncMock()
     middleware = BoundedRequestBody(
         downstream,
-        conversion_maximum_bytes=2000,
         reversion_maximum_bytes=None,
         template_maximum_bytes=2000,
         template_metadata_maximum_bytes=1000,

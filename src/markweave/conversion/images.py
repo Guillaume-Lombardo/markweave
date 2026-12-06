@@ -26,7 +26,7 @@ from tinycss2.ast import (
     URLToken,
 )
 
-from markweave.conversion.errors import ConversionError, validation_error
+from markweave.conversion.errors import ConversionError, diagnostic, validation_error
 from markweave.conversion.raster_headers import (
     gif_canvas,
     jpeg_canvas,
@@ -495,8 +495,11 @@ def _resize_raster(
     return NormalizedImage(
         _encode_raster(image, image_format, target),
         _RASTER_MEDIA_TYPES[image_format],
-        f"Image {path.as_posix()!r} resized from {width}\u00d7{height} "
-        f"to {new_width}\u00d7{new_height}.",
+        diagnostic(
+            "image_resize",
+            f"Image {path.as_posix()!r} resized from {width}\u00d7{height} "
+            f"to {new_width}\u00d7{new_height}.",
+        ),
     )
 
 

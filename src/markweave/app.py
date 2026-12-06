@@ -79,7 +79,6 @@ def create_app(  # noqa: PLR0913 - explicit lifecycle composition inputs
     )
     app.add_middleware(
         BoundedRequestBody,
-        conversion_maximum_bytes=resolved_settings.conversion_request_max_bytes,
         reversion_maximum_bytes=(
             resolved_settings.reversion_request_max_bytes
             if resolved_components.reversions is not None
@@ -132,6 +131,7 @@ def create_app(  # noqa: PLR0913 - explicit lifecycle composition inputs
         authentication=resolved_components.authentication,
         public_origin=public_origin,
     )
+    conversion_upload_route = conversions.upload_route(dependencies)
     routers = (
         audit_observability.build_router(dependencies, embedded_worker),
         authentication.build_router(dependencies),
@@ -151,8 +151,8 @@ def create_app(  # noqa: PLR0913 - explicit lifecycle composition inputs
         composer_office_structure.build_router(dependencies),
         composer_revisions.build_router(dependencies),
         administration.build_router(dependencies),
-        conversions.build_router(dependencies),
-        presentations.build_router(dependencies),
+        conversions.build_router(dependencies, conversion_upload_route),
+        presentations.build_router(dependencies, conversion_upload_route),
         reversions.build_router(dependencies),
         templates.build_router(dependencies),
         webhooks.build_router(dependencies),

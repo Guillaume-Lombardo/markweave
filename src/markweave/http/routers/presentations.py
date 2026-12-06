@@ -3,13 +3,19 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from fastapi.routing import APIRoute
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from markweave.auth.models import User
 from markweave.conversion.errors import ConversionError
 from markweave.http.dependencies import HttpDependencies
-from markweave.http.errors import error_responses
+from markweave.http.errors import (
+    ConversionValidationHTTPError,
+    capacity_error_responses,
+    error_responses,
+)
+from markweave.http.routers.conversions import _admit_source
 from markweave.jobs.errors import JobRequestError
 from markweave.jobs.models import SourceKind, source_kind_for_filename
 from markweave.presentations.models import PresentationDialect, PresentationOptions
@@ -25,39 +31,37 @@ class PresentationPlanResponse(BaseModel):
     explicit_breaks: bool
 
 
-def build_router(dependencies: HttpDependencies) -> APIRouter:
+def build_router(
+    dependencies: HttpDependencies, admission_route: type[APIRoute]
+) -> APIRouter:
     router = APIRouter()
     settings = dependencies.settings
 
-    @router.post(
-        "/api/v1/presentation-plan",
-        response_model=PresentationPlanResponse,
-        tags=["presentations"],
-        responses=error_responses(401, 403, 413, 422, 503),
-    )
     async def preview_presentation(
         actor: Annotated[User, Depends(dependencies.mutation_actor)],
         source: Annotated[UploadFile, File()],
         dialect: Annotated[PresentationDialect, Form()] = PresentationDialect.AUTO,
         slide_level: Annotated[int, Form(ge=1, le=6)] = 2,
+        allow_large_archive: Annotated[bool, Form()] = False,
     ) -> PresentationPlanResponse:
         try:
             kind = source_kind_for_filename(source.filename or "")
-            content = await source.read(settings.conversion_upload_max_bytes + 1)
         except ValueError:
-            raise JobRequestError from None
-        finally:
             await source.close()
-        if not content or len(content) > settings.conversion_upload_max_bytes:
-            raise JobRequestError
-        await run_in_threadpool(dependencies.components.scanner.scan, content)
+            raise JobRequestError from None
+        content, size_override = await _admit_source(
+            dependencies, source, kind, confirmed=allow_large_archive
+        )
         archive_limits, image_limits = preparation_limits(settings)
         try:
             document = await run_in_threadpool(
                 prepare_source,
                 content,
                 archive=kind is SourceKind.ARCHIVE,
-                archive_limits=archive_limits,
+                archive_limits=archive_limits.for_confirmed_archive(
+                    bool(size_override)
+                ),
+                raster_policy=settings.conversion_image_oversize_policy,
                 image_limits=image_limits,
             )
             plan = await run_in_threadpool(
@@ -66,8 +70,8 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:
                 PresentationOptions(dialect, slide_level),
                 html_policy=settings.conversion_html_policy,
             )
-        except ConversionError:
-            raise JobRequestError from None
+        except ConversionError as error:
+            raise ConversionValidationHTTPError(str(error)) from None
         return PresentationPlanResponse(
             dialect=plan.options.dialect,
             slide_level=slide_level,
@@ -75,6 +79,16 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:
             warnings=plan.warnings,
             explicit_breaks=plan.explicit_breaks,
         )
+
+    router.add_api_route(
+        "/api/v1/presentation-plan",
+        preview_presentation,
+        methods=["POST"],
+        route_class_override=admission_route,
+        response_model=PresentationPlanResponse,
+        tags=["presentations"],
+        responses=capacity_error_responses(401, 403, 408, 413, 422, 429, 503),
+    )
 
     @router.get(
         "/api/v1/presentation-reference",

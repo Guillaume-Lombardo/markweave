@@ -8,6 +8,7 @@ import subprocess
 import time
 import zipfile
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -160,9 +161,46 @@ def test_real_mermaid_math_output_is_a_bounded_raster(expression: str) -> None:
 
 def test_real_invalid_mermaid_maps_to_stable_failure() -> None:
     with pytest.raises(ConversionError) as captured:
-        _renderer().render("flowchart LR\nA-->", MERMAID_LIMITS.max_output_bytes)
+        render_mermaid(
+            ApprovedMarkdown("# Intro\n\n```mermaid\nflowchart LR\nSecret-->\n```"),
+            _renderer(),
+            MERMAID_LIMITS,
+            IMAGE_LIMITS,
+        )
     assert captured.value.code is ConversionErrorCode.MERMAID_FAILURE
-    assert str(captured.value) == "Mermaid rendering failed."
+    assert str(captured.value).startswith("[mermaid_failure at 3:1] Mermaid diagram 1")
+    assert "Secret" not in str(captured.value)
+
+
+def test_real_mermaid_strips_configuration_and_downscales_to_d17_limits():
+    reference = "flowchart LR\nA --> B --> C --> D\n"
+    configured = (
+        "\ufeff%%{init: { 'theme': 'dark', 'securityLevel': 'loose' }}%%\n"
+        "---\nconfig:\n  theme: dark\n  dompurifyConfig: {}\n---\n" + reference
+    )
+    limits = replace(IMAGE_LIMITS, max_width_pixels=40)
+    warnings: list[str] = []
+    baseline = render_mermaid(
+        ApprovedMarkdown(f"```mermaid\n{reference}```"),
+        _renderer(),
+        MERMAID_LIMITS,
+        limits,
+    )
+    sanitized = render_mermaid(
+        ApprovedMarkdown(f"```mermaid\n{configured}```"),
+        _renderer(),
+        MERMAID_LIMITS,
+        limits,
+        warnings=warnings,
+    )
+    assert baseline.resources == sanitized.resources
+    with Image.open(io.BytesIO(sanitized.resources[0].content)) as image:
+        assert image.width == 40
+    assert [warning.split()[0] for warning in warnings] == [
+        "[mermaid_directive",
+        "[mermaid_metadata",
+        "[mermaid_resize",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -244,7 +282,13 @@ def test_real_mermaid_to_pandoc_pipeline_embeds_only_internal_png(
     service = DocxConversionService(converter)
     markdown = Path("tests/corpus/mermaid/diagram.md").read_text(encoding="utf-8")
 
-    result = service.convert(markdown, _default_reference_docx())
+    warnings: list[str] = []
+    result = service.convert(markdown, _default_reference_docx(), warnings=warnings)
+    assert [warning.split()[0] for warning in warnings] == [
+        "[mermaid_empty",
+        "[mermaid_directive",
+        "[mermaid_metadata",
+    ]
 
     with zipfile.ZipFile(io.BytesIO(result)) as document:
         media = [name for name in document.namelist() if name.startswith("word/media/")]

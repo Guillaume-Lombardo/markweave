@@ -64,13 +64,17 @@ test(
         name: "slides.md",
         mimeType: "text/markdown",
         buffer: Buffer.from(
-          "---\nmarp: true\n---\n# First\n\nEditable content\n\n<!-- Presenter note -->\n\n---\n\n# Second\n\n- Editable bullet\n",
+          "---\nmarp: true\n---\n# First\n\n::: {.unsupported}\nEditable content\n:::\n\n<!-- Presenter note -->\n\n::: {.page-break}\n:::\n\n# Second\n\n- Editable bullet\n",
         ),
       });
       await page.getByText("Slide structure", { exact: true }).click();
       await page.getByRole("button", { name: "Preview slide outline" }).click();
       await page.getByRole("heading", { name: "Slide outline" }).waitFor();
       assert.equal(await page.getByText("First", { exact: true }).count(), 1);
+      await page
+        .getByRole("list", { name: "Presentation warnings" })
+        .getByText(/presentation_div at 6:1/)
+        .waitFor();
       const submitted = page.waitForResponse(
         (response) =>
           response.url().endsWith("/api/v1/conversions") &&
@@ -85,6 +89,10 @@ test(
       await page
         .getByText("Your conversion is ready to download.")
         .waitFor({ timeout: 60000 });
+      await page
+        .getByRole("list", { name: "Conversion warnings" })
+        .getByText(/presentation_div at 6:1/)
+        .waitFor();
       const downloadEvent = page.waitForEvent("download");
       await page.getByRole("button", { name: "Download result" }).click();
       const download = await downloadEvent;

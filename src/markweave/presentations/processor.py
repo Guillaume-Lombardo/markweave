@@ -88,8 +88,9 @@ class PresentationProcessor:
             self._renderer,
             self._mermaid_limits,
             self._image_limits,
+            raster_policy=self._raster_policy or "resize",
         )
-        warnings = [*document.warnings, *plan.html_warnings]
+        warnings = list(plan.warnings)
         content = DocxConversionService(
             converter, html_policy="reject"
         ).convert_document(

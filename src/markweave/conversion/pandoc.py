@@ -193,6 +193,7 @@ class PandocDocxConverter:
                 markdown.resources,
                 markdown.image_limits,
             ),
+            allow_empty=True,
             html_policy="reject",
         )
         try:

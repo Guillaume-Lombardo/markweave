@@ -47,10 +47,11 @@ async def _unread_body():
 
 
 async def _assert_saturated(client: httpx.AsyncClient, headers: dict[str, str]) -> None:
-    denied = await client.post(CONVERSIONS, headers=headers, content=_unread_body())
-    assert denied.status_code == 503
-    assert denied.headers["Retry-After"] == "2"
-    assert denied.json()["error"]["code"] == "CONVERSION_UPLOAD_CAPACITY_EXCEEDED"
+    for path in (CONVERSIONS, "/api/v1/presentation-plan"):
+        denied = await client.post(path, headers=headers, content=_unread_body())
+        assert denied.status_code == 503
+        assert denied.headers["Retry-After"] == "2"
+        assert denied.json()["error"]["code"] == "CONVERSION_UPLOAD_CAPACITY_EXCEEDED"
 
 
 async def _assert_retry(

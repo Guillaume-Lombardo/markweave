@@ -17,13 +17,14 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
-from typing import Protocol
+from typing import Literal, Protocol
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from mdit_py_plugins.footnote import footnote_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
 from PIL import Image, UnidentifiedImageError
+from yaml.nodes import ScalarNode
 
 from markweave.conversion.archive import ApprovedDocument, ApprovedResource
 from markweave.conversion.engine_launcher import (
@@ -33,9 +34,15 @@ from markweave.conversion.engine_launcher import (
 from markweave.conversion.errors import (
     ConversionError,
     ConversionErrorCode,
+    diagnostic,
     validation_error,
 )
-from markweave.conversion.images import ImageLimits, normalize_image
+from markweave.conversion.image_references import markdown_lines, yaml_mapping
+from markweave.conversion.images import (
+    ImageLimits,
+    NormalizedImage,
+    normalize_conversion_image,
+)
 from markweave.conversion.markdown_html import linear_html_plugin
 from markweave.conversion.validation import ApprovedMarkdown, validate_document
 from markweave.jobs.policy import DiagramResourceBudget
@@ -48,7 +55,27 @@ _MARKDOWN = (
     .use(front_matter_plugin)
     .use(footnote_plugin)
 )
-_CONFIGURATION_DIRECTIVE = re.compile(r"(?i)%%\s*\{")
+_CONFIGURATION_DIRECTIVE = re.compile(r"%%\s*\{")
+_DIRECTIVE_END = re.compile(r"\}[ \t]*%%")
+_MERMAID_WHITESPACE = "\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+_SECURE_KEYS = (
+    "secure",
+    "securityLevel",
+    "startOnLoad",
+    "maxTextSize",
+    "suppressErrorRendering",
+    "maxEdges",
+    "theme",
+    "fontFamily",
+    "altFontFamily",
+    "themeCSS",
+    "themeVariables",
+    "htmlLabels",
+    "dompurifyConfig",
+    "look",
+    "layout",
+    "elk",
+)
 
 
 class DocumentConverter(Protocol):
@@ -165,7 +192,7 @@ def _mermaid_blocks(markdown: str) -> tuple[_Block, ...]:
         tokens = _MARKDOWN.parse(markdown)
     except RecursionError, ValueError:
         raise validation_error("Markdown contains invalid Mermaid blocks.") from None
-    lines = markdown.splitlines(keepends=True)
+    lines = markdown_lines(markdown)
     blocks: list[_Block] = []
     for token in _walk(tokens):
         if token.type != "fence" or token.info.strip().casefold() != "mermaid":
@@ -189,7 +216,12 @@ def _mermaid_blocks(markdown: str) -> tuple[_Block, ...]:
 def contains_mermaid(markdown: str) -> bool:
     """Return whether Markdown contains at least one supported Mermaid fence."""
 
-    return bool(_mermaid_blocks(markdown))
+    return any(
+        _sanitize_diagram(
+            block.source, index, (block.start_line + 1, len(block.prefix) + 1), []
+        )
+        for index, block in enumerate(_mermaid_blocks(markdown), start=1)
+    )
 
 
 def _resource_key(path: PurePosixPath) -> str:
@@ -240,35 +272,192 @@ def _normalized_diagram(
     output: bytes,
     limits: MermaidLimits,
     image_limits: ImageLimits,
-) -> bytes:
+    policy: Literal["resize", "reject"],
+) -> NormalizedImage:
     if type(output) is not bytes or not output or len(output) > limits.max_output_bytes:
         raise ConversionError(
             ConversionErrorCode.INVALID_MERMAID_OUTPUT,
             "Mermaid produced an invalid diagram.",
         )
-    output_limits = ImageLimits(
-        limits.max_output_bytes,
-        image_limits.max_width_pixels,
-        image_limits.max_height_pixels,
-        image_limits.max_pixels,
-        image_limits.max_svg_elements,
-        image_limits.max_svg_depth,
-    )
+    output_limits = replace(image_limits, max_source_bytes=limits.max_output_bytes)
     try:
-        normalized = normalize_image(
-            PurePosixPath("diagram.png"), output, output_limits
+        normalized = normalize_conversion_image(
+            PurePosixPath("diagram.png"), output, output_limits, policy
         )
     except ConversionError:
         raise ConversionError(
             ConversionErrorCode.INVALID_MERMAID_OUTPUT,
-            "Mermaid produced an invalid diagram.",
+            "Mermaid produced an invalid diagram. Check its dimensions and the configured image limits.",
         ) from None
-    if len(normalized) > limits.max_output_bytes:
+    if len(normalized.content) > limits.max_output_bytes:
         raise ConversionError(
             ConversionErrorCode.INVALID_MERMAID_OUTPUT,
             "Mermaid produced an invalid diagram.",
         )
     return normalized
+
+
+def _strip_directives(
+    source: str, index: int, location: tuple[int, int], warnings: list[str]
+) -> str:
+    pieces: list[str] = []
+    offset = 0
+    while match := _CONFIGURATION_DIRECTIVE.search(source, offset):
+        end = _DIRECTIVE_END.search(source, match.end())
+        if end is None:
+            raise validation_error(
+                f"Mermaid diagram {index} contains an unclosed directive. Close it with }}%%.",
+                category="mermaid_syntax",
+                location=location,
+            )
+        pieces.extend(
+            (
+                source[offset : match.start()],
+                " " + "\n" * source.count("\n", match.start(), end.start()),
+            )
+        )
+        offset = end.end()
+    if pieces:
+        warnings.append(
+            diagnostic(
+                "mermaid_directive",
+                f"Removed configuration directives from Mermaid diagram {index}.",
+                location,
+            )
+        )
+    return "".join(pieces) + source[offset:]
+
+
+def _first_content_line(lines: list[str]) -> int:
+    return next(
+        (index for index, line in enumerate(lines) if line.strip(_MERMAID_WHITESPACE)),
+        len(lines),
+    )
+
+
+def _front_matter_end(
+    lines: list[str], first: int, index: int, location: tuple[int, int]
+) -> tuple[int | None, str]:
+    opening = lines[first]
+    indent = opening[: opening.index("---")]
+    delimiter = indent + "---"
+    # An initial BOM can prefix just the source, or both delimiters. Prefer
+    # the original pair when present, as Mermaid does for an indented pair.
+    bare_delimiter = delimiter.removeprefix("\ufeff") if first == 0 else delimiter
+    fallback = None
+    for position in range(first + 1, len(lines)):
+        candidate = lines[position].rstrip(_MERMAID_WHITESPACE)
+        if candidate == delimiter:
+            return position, indent
+        if fallback is None and candidate == bare_delimiter:
+            fallback = position
+    if fallback is not None:
+        return fallback, indent.removeprefix("\ufeff")
+    if opening.removesuffix("\n").removeprefix("\ufeff") == "---":
+        raise validation_error(
+            f"Mermaid diagram {index} has unclosed YAML front matter. Close it with --- at the opening delimiter's indentation.",
+            category="mermaid_syntax",
+            location=(location[0] + first + 1, 1),
+        )
+    # Mermaid trims the source before rendering. Omit an isolated noncanonical
+    # delimiter so that trimming cannot turn it into a front matter opener.
+    lines[first] = "\n"
+    return None, indent
+
+
+def _sanitize_diagram(  # noqa: PLR0912 - directive and front matter locations
+    source: str, index: int, location: tuple[int, int], warnings: list[str]
+) -> str:
+    lines = markdown_lines(source)
+    first = _first_content_line(lines)
+    has_front_matter = (
+        first < len(lines) and lines[first].strip(_MERMAID_WHITESPACE) == "---"
+    )
+    if not has_front_matter:
+        source = _strip_directives(source, index, location, warnings)
+        lines = markdown_lines(source)
+        first = _first_content_line(lines)
+    title = None
+    if first < len(lines) and lines[first].strip(_MERMAID_WHITESPACE) == "---":
+        closing, indent = _front_matter_end(lines, first, index, location)
+    else:
+        closing, indent = None, ""
+    if closing is not None:
+        body = lines[first + 1 : closing]
+        # A delimiter can be indented independently of its YAML body. Only
+        # remove a common prefix, preserving indentation inside block scalars.
+        if any(
+            line.strip(_MERMAID_WHITESPACE) and not line.startswith(indent)
+            for line in body
+        ):
+            indent = ""
+        yaml_opening = location[0] + first + 1
+        try:
+            mapping = yaml_mapping(
+                "".join(line.removeprefix(indent) for line in body), yaml_opening
+            )
+        except ConversionError as error:
+            yaml_location = error.location
+            if yaml_location is not None:
+                line, column = yaml_location
+                row = line - yaml_opening - 1
+                if (
+                    column is not None
+                    and 0 <= row < len(body)
+                    and body[row].startswith(indent)
+                ):
+                    yaml_location = (line, column + len(indent))
+            raise validation_error(
+                f"Mermaid diagram {index} has invalid YAML front matter. Use key: value pairs and check indentation and quotes.",
+                category="mermaid_syntax",
+                location=yaml_location,
+            ) from None
+        lines = lines[closing + 1 :]
+        ignored = False
+        for key, value in mapping.value if mapping is not None else ():
+            if (
+                isinstance(key, ScalarNode)
+                and key.value == "title"
+                and isinstance(value, ScalarNode)
+            ):
+                title = value.value
+            else:
+                ignored = True
+        if ignored:
+            warnings.append(
+                diagnostic(
+                    "mermaid_metadata",
+                    f"Removed unsupported front matter from Mermaid diagram {index}.",
+                    location,
+                )
+            )
+    source = "".join(lines)
+    if has_front_matter:
+        source = _strip_directives(source, index, location, warnings)
+    source = source.lstrip(_MERMAID_WHITESPACE)
+    if (
+        source.startswith("---")
+        and source.split("\n", 1)[0].strip(_MERMAID_WHITESPACE) == "---"
+    ):
+        raise validation_error(
+            f"Mermaid diagram {index} contains multiple front matter blocks. Keep a single YAML block.",
+            category="mermaid_syntax",
+            location=location,
+        )
+    if not any(
+        line.strip() and not line.lstrip().startswith("%%")
+        for line in source.splitlines()
+    ):
+        warnings.append(
+            diagnostic(
+                "mermaid_empty", f"Skipped empty Mermaid diagram {index}.", location
+            )
+        )
+        return ""
+    if title is None:
+        return source
+    escaped_title = json.dumps(title).replace("%", r"\u0025")
+    return f"---\ntitle: {escaped_title}\n---\n{source}"
 
 
 def render_mermaid(  # noqa: PLR0913 - explicit rendering policy and cancellation
@@ -279,6 +468,8 @@ def render_mermaid(  # noqa: PLR0913 - explicit rendering policy and cancellatio
     *,
     deadline_monotonic: float | None = None,
     cancellation_requested: Callable[[], bool] | None = None,
+    warnings: list[str] | None = None,
+    raster_policy: Literal["resize", "reject"] = "resize",
 ) -> ApprovedMarkdown:
     """Replace supported Mermaid fences with bounded approved PNG resources."""
 
@@ -286,26 +477,14 @@ def render_mermaid(  # noqa: PLR0913 - explicit rendering policy and cancellatio
     if not blocks:
         return markdown
     image_limits = markdown.image_limits or fallback_image_limits
-    if image_limits is None:
-        raise ConversionError(
-            ConversionErrorCode.MERMAID_UNAVAILABLE,
-            "Mermaid rendering is unavailable.",
-        )
+    warnings = warnings if warnings is not None else []
     if len(blocks) > limits.max_diagrams:
         raise validation_error("Document exceeds configured Mermaid limits.")
     encoded_sizes = [len(block.source.encode("utf-8")) for block in blocks]
-    if any(not block.source.strip() for block in blocks) or any(
-        size > limits.max_source_bytes for size in encoded_sizes
-    ):
+    if any(size > limits.max_source_bytes for size in encoded_sizes):
         raise validation_error("Document exceeds configured Mermaid limits.")
     if sum(encoded_sizes) > limits.max_total_source_bytes:
         raise validation_error("Document exceeds configured Mermaid limits.")
-    if any(
-        _CONFIGURATION_DIRECTIVE.search(block.source)
-        or block.source.lstrip().startswith("---")
-        for block in blocks
-    ):
-        raise validation_error("Document contains unsupported Mermaid configuration.")
 
     generated_paths = tuple(
         markdown.entrypoint.parent / _GENERATED_DIRECTORY / f"{index:04d}.png"
@@ -319,7 +498,7 @@ def render_mermaid(  # noqa: PLR0913 - explicit rendering policy and cancellatio
     if not _package_paths_are_distinct(package_paths):
         raise validation_error("Document package is invalid.")
 
-    lines = markdown.text.splitlines(keepends=True)
+    lines = markdown_lines(markdown.text)
     generated: list[ApprovedResource] = []
     replacements: list[tuple[_Block, str]] = []
     total_raw_output = 0
@@ -327,32 +506,67 @@ def render_mermaid(  # noqa: PLR0913 - explicit rendering policy and cancellatio
     for index, (block, path) in enumerate(
         zip(blocks, generated_paths, strict=True), start=1
     ):
-        output = (
-            renderer.render(block.source, limits.max_output_bytes)
-            if deadline_monotonic is None and cancellation_requested is None
-            else renderer.render(
-                block.source,
-                limits.max_output_bytes,
-                deadline_monotonic=deadline_monotonic,
-                cancellation_requested=cancellation_requested,
-            )
+        line = (
+            markdown.source_lines[block.start_line]
+            if markdown.source_lines
+            else block.start_line + 1
         )
-        normalized = _normalized_diagram(output, limits, image_limits)
+        location = (line, len(block.prefix) + 1)
+        source = _sanitize_diagram(block.source, index, location, warnings)
+        if not source:
+            replacements.append((block, "\n"))
+            continue
+        if image_limits is None:
+            raise ConversionError(
+                ConversionErrorCode.MERMAID_UNAVAILABLE,
+                "Mermaid rendering is unavailable.",
+            )
+        try:
+            output = (
+                renderer.render(source, limits.max_output_bytes)
+                if deadline_monotonic is None and cancellation_requested is None
+                else renderer.render(
+                    source,
+                    limits.max_output_bytes,
+                    deadline_monotonic=deadline_monotonic,
+                    cancellation_requested=cancellation_requested,
+                )
+            )
+            normalized = _normalized_diagram(
+                output, limits, image_limits, raster_policy
+            )
+            width, height = _png_dimensions(normalized.content)
+        except ConversionError as error:
+            raise ConversionError(
+                error.code,
+                diagnostic(
+                    error.code.value,
+                    f"Mermaid diagram {index} could not be rendered. {error}",
+                    location,
+                ),
+            ) from None
         total_raw_output += len(output)
-        total_normalized_output += len(normalized)
+        total_normalized_output += len(normalized.content)
         if (
             total_raw_output > limits.max_total_output_bytes
             or total_normalized_output > limits.max_total_output_bytes
         ):
             raise validation_error("Document exceeds configured Mermaid limits.")
-        width, height = _png_dimensions(normalized)
+        if normalized.warning:
+            warnings.append(
+                diagnostic(
+                    "mermaid_resize",
+                    f"Resized Mermaid diagram {index} to {width} x {height} pixels to fit configured limits.",
+                    location,
+                )
+            )
         display_attribute = _display_attribute(width, height, limits)
         relative_path = path.relative_to(markdown.entrypoint.parent).as_posix()
         replacement = (
             f"{block.prefix}![Mermaid diagram {index}]({relative_path})"
             f"{{{display_attribute}}}\n"
         )
-        generated.append(ApprovedResource(path, normalized))
+        generated.append(ApprovedResource(path, normalized.content))
         replacements.append((block, replacement))
 
     for block, replacement in reversed(replacements):
@@ -364,7 +578,7 @@ def render_mermaid(  # noqa: PLR0913 - explicit rendering policy and cancellatio
         image_limits,
     )
     return replace(
-        validate_document(document, html_policy="reject"),
+        validate_document(document, html_policy="reject", allow_empty=True),
         document_options=markdown.document_options,
     )
 
@@ -372,13 +586,15 @@ def render_mermaid(  # noqa: PLR0913 - explicit rendering policy and cancellatio
 class MermaidPreprocessingConverter:
     """Render Mermaid diagrams before delegating to the DOCX engine."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - explicit rendering policies
         self,
         converter: DocumentConverter,
         renderer: MermaidRenderer,
         limits: MermaidLimits,
         fallback_image_limits: ImageLimits | None = None,
         diagram_budget: DiagramResourceBudget | None = None,
+        *,
+        raster_policy: Literal["resize", "reject"] = "resize",
     ) -> None:
         self._converter = converter
         self._renderer = renderer
@@ -386,6 +602,7 @@ class MermaidPreprocessingConverter:
             diagram_budget.constrain(limits) if diagram_budget is not None else limits
         )
         self._fallback_image_limits = fallback_image_limits
+        self._raster_policy = raster_policy
 
     def convert(
         self,
@@ -403,6 +620,8 @@ class MermaidPreprocessingConverter:
             self._fallback_image_limits,
             deadline_monotonic=deadline_monotonic,
             cancellation_requested=cancellation_requested,
+            warnings=warnings,
+            raster_policy=self._raster_policy,
         )
         if (
             deadline_monotonic is None
@@ -517,6 +736,7 @@ class MermaidCliRenderer:
                 json.dumps(
                     {
                         "securityLevel": "strict",
+                        "secure": _SECURE_KEYS,
                         "theme": "default",
                         "fontFamily": "Liberation Sans",
                     },
