@@ -893,7 +893,7 @@ def _wait_until(condition: Callable[[], bool], seconds: float = 10) -> None:
         time.sleep(0.05)
 
 
-def fairness_and_resilience_contract(
+def fairness_and_resilience_contract(  # noqa: PLR0915 - one ordered scenario
     client: TestClient, directory: Path, address: str
 ) -> None:
     """Owners take turns, slow endpoints hold only their slot, and no reply stops
@@ -943,6 +943,20 @@ def fairness_and_resilience_contract(
     for endpoint_id, owner in owners.items():
         removed = client.delete(f"/api/v1/webhooks/{endpoint_id}", headers=users[owner])
         assert removed.status_code == 204
+
+    # With nothing in flight, a single free slot still rotates between owners.
+    rotation = {
+        endpoint("a", f"https://{HOOK_HOST}/r{index}"): "a" for index in range(3)
+    }
+    rotation[endpoint("b", f"https://{HOOK_HOST}/r")] = "b"
+    for endpoint_id, owner in rotation.items():
+        ping(owner, endpoint_id)
+    served: list[str] = []
+    while claimed := store.claim("single", limit=1, lease_seconds=60):
+        (item,) = claimed
+        served.append(rotation[item.endpoint_id])
+        assert store.record(item, AttemptOutcome(True, False, status=204))
+    assert served == ["a", "b", "a", "a"]
 
     with (
         receiver(directory, address, secure=False) as slow,

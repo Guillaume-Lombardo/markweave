@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from datetime import timedelta
 from ipaddress import ip_network
 from typing import Any
@@ -358,3 +359,31 @@ def test_an_attempt_that_raises_frees_its_slot(mocker: MockerFixture) -> None:
         in log.call_args_list
     )
     assert "private detail" not in repr(log.call_args_list)
+
+
+def test_deliveries_claimed_while_stopping_are_released(
+    mocker: MockerFixture,
+) -> None:
+    claiming = threading.Event()
+    resume = threading.Event()
+    store = Store()
+
+    def claim(*_args: object, **_kwargs: object) -> list[ClaimedDelivery]:
+        claiming.set()
+        assert resume.wait(5)
+        return [_claimed("d1"), _claimed("d2")]
+
+    mocker.patch.object(store, "claim", side_effect=claim)
+    dispatcher = _dispatcher(store, _sender(mocker))
+    dispatcher.start()
+    assert claiming.wait(5)
+    stopping = threading.Thread(target=dispatcher.stop)
+    stopping.start()
+    # ``running`` turns false only once the stop flag is set.
+    while dispatcher.running:
+        time.sleep(0.01)
+    resume.set()
+    stopping.join(10)
+    assert sorted(store.released) == ["d1", "d2"]
+    assert store.records == []
+    WebhookSender.send.assert_not_called()  # ty: ignore[missing-attribute]

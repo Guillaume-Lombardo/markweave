@@ -11,10 +11,12 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from markweave.app import create_app
 from markweave.config import Settings
+from markweave.persistence.schema import WebhookEndpointRow
 from markweave.persistence.webhook_outbox import enqueue_conversion_events
 from tests import webhook_contracts as contracts
 from tests.settings import template_settings
@@ -115,3 +117,31 @@ def test_endpoint_delete_waits_for_an_open_outbox_write(client: TestClient) -> N
     worker.join(10)
     assert deleted.is_set()
     assert contracts.deliveries(engine, endpoint_id) == []
+
+
+def test_a_locked_endpoint_is_replaced_by_the_next_candidate(
+    client: TestClient,
+) -> None:
+    admin = contracts.session(client)
+    _, alice = contracts.create_user(client, admin, "alice")
+    endpoint_ids = [
+        client.post(
+            "/api/v1/webhooks",
+            headers=alice,
+            json={"url": f"https://{contracts.HOOK_HOST}/locked{index}"},
+        ).json()["id"]
+        for index in range(2)
+    ]
+    for endpoint_id in endpoint_ids:
+        sent = client.post(f"/api/v1/webhooks/{endpoint_id}/test", headers=alice)
+        assert sent.status_code == 202
+    store = contracts.store_of(client)
+    with Session(contracts.engine_of(client)) as database, database.begin():
+        # An outcome being recorded holds the first-ranked endpoint.
+        database.execute(
+            select(WebhookEndpointRow.id)
+            .where(WebhookEndpointRow.id == endpoint_ids[0])
+            .with_for_update(key_share=True)
+        )
+        (claimed,) = store.claim("next", limit=1, lease_seconds=60)
+    assert claimed.endpoint_id == endpoint_ids[1]

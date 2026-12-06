@@ -121,8 +121,18 @@ class WebhookDispatcher:
         free = self._concurrency - len(inflight)
         if executor is None or free < 1:
             return inflight
-        claimed = self._claim(free)
-        return inflight | {executor.submit(self._deliver_safely, c) for c in claimed}
+        unsent = self._claim(free)
+        while unsent and not self._stop.is_set():
+            try:
+                future = executor.submit(self._deliver_safely, unsent[0])
+            except RuntimeError:  # stop() shut the executor during the claim
+                break
+            inflight = inflight | {future}
+            unsent.pop(0)
+        # Hand back what stopping left unsent instead of holding its lease.
+        for item in unsent:
+            self._store.release(item)
+        return inflight
 
     def _claim(self, limit: int) -> list[ClaimedDelivery]:
         if time.monotonic() >= self._next_maintenance:

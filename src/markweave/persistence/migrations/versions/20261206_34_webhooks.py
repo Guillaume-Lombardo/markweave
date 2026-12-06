@@ -34,6 +34,7 @@ def upgrade() -> None:
         sa.Column("disabled_reason", sa.String(16)),
         sa.Column("failing_since", sa.DateTime(timezone=True)),
         sa.Column("last_failed_at", sa.DateTime(timezone=True)),
+        sa.Column("last_attempt_at", sa.DateTime(timezone=True)),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint(

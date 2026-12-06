@@ -69,6 +69,8 @@ if TYPE_CHECKING:
     from markweave.webhooks.destinations import WebhookDestinationPolicy
 
 SYSTEM_ID = "00000000-0000-0000-0000-000000000000"
+# Ranked candidates read per free slot, so skipped ones can be replaced.
+_CLAIM_CANDIDATES_PER_SLOT = 4
 
 
 class SqlWebhookStore:
@@ -190,6 +192,7 @@ class SqlWebhookStore:
                 disabled_reason=None,
                 failing_since=None,
                 last_failed_at=None,
+                last_attempt_at=None,
                 created_at=now,
                 updated_at=now,
             )
@@ -443,9 +446,18 @@ class SqlWebhookStore:
             .group_by(WebhookDeliveryRow.owner_id)
             .subquery()
         )
+        owner_served = (
+            select(
+                WebhookEndpointRow.owner_id,
+                func.max(WebhookEndpointRow.last_attempt_at).label("served_at"),
+            )
+            .group_by(WebhookEndpointRow.owner_id)
+            .subquery()
+        )
         first = (
             select(
                 WebhookDeliveryRow.id,
+                WebhookDeliveryRow.endpoint_id,
                 WebhookDeliveryRow.owner_id,
                 WebhookDeliveryRow.next_attempt_at,
                 func.row_number()
@@ -464,7 +476,9 @@ class SqlWebhookStore:
         turns = (
             select(
                 first.c.id,
+                first.c.endpoint_id,
                 first.c.next_attempt_at,
+                owner_served.c.served_at,
                 (
                     func.row_number().over(
                         partition_by=first.c.owner_id,
@@ -474,42 +488,61 @@ class SqlWebhookStore:
                 ).label("turn"),
             )
             .select_from(
-                first.outerjoin(owner_load, owner_load.c.owner_id == first.c.owner_id)
+                first.outerjoin(
+                    owner_load, owner_load.c.owner_id == first.c.owner_id
+                ).outerjoin(owner_served, owner_served.c.owner_id == first.c.owner_id)
             )
             .where(first.c.endpoint_rank == 1)
             .subquery()
         )
-        chosen = list(
-            database.scalars(
-                select(turns.c.id)
-                .order_by(turns.c.turn, turns.c.next_attempt_at, turns.c.id)
-                .limit(limit)
+        # Equal turns go to the owner served least recently, so a single free
+        # slot still rotates between owners.
+        candidates = database.execute(
+            select(turns.c.id, turns.c.endpoint_id)
+            .order_by(
+                turns.c.turn,
+                turns.c.served_at.asc().nulls_first(),
+                turns.c.next_attempt_at,
+                turns.c.id,
+            )
+            .limit(limit * _CLAIM_CANDIDATES_PER_SLOT)
+        ).all()
+        if self._engine.dialect.name != "postgresql":
+            # The serialized SQLite writer: nothing changed since the ranking.
+            chosen = [identifier for identifier, _ in candidates[:limit]]
+            rows = database.scalars(
+                select(WebhookDeliveryRow).where(WebhookDeliveryRow.id.in_(chosen))
             ).all()
-        )
-        if not chosen:
-            return []
-        rows = select(WebhookDeliveryRow).where(WebhookDeliveryRow.id.in_(chosen), due)
-        if self._engine.dialect.name == "postgresql":
-            # Other dispatchers pick concurrently: lock each chosen endpoint,
-            # endpoint before delivery as everywhere, then check it is still
-            # idle now that no other claim can lease on it.
-            endpoints = database.scalars(
-                select(WebhookEndpointRow.id)
-                .where(
-                    WebhookEndpointRow.id.in_(
-                        select(WebhookDeliveryRow.endpoint_id).where(
-                            WebhookDeliveryRow.id.in_(chosen)
-                        )
-                    )
+            ordered = {identifier: index for index, identifier in enumerate(chosen)}
+            return sorted(rows, key=lambda row: ordered[row.id])
+        picked: list[WebhookDeliveryRow] = []
+        for identifier, endpoint_id in candidates:
+            if len(picked) == limit:
+                break
+            # Another dispatcher or an outcome may hold this endpoint: skip it
+            # and take the next candidate. Endpoint before delivery, as
+            # everywhere; once it is locked, no other claim can lease on it.
+            if (
+                database.scalar(
+                    select(WebhookEndpointRow.id)
+                    .where(WebhookEndpointRow.id == endpoint_id)
+                    .with_for_update(key_share=True, skip_locked=True)
                 )
-                .with_for_update(key_share=True, skip_locked=True)
-            ).all()
-            rows = rows.where(
-                WebhookDeliveryRow.endpoint_id.in_(endpoints),
-                WebhookDeliveryRow.endpoint_id.not_in(busy),
-            ).with_for_update(skip_locked=True)
-        ordered = {identifier: index for index, identifier in enumerate(chosen)}
-        return sorted(database.scalars(rows).all(), key=lambda row: ordered[row.id])
+                is None
+            ):
+                continue
+            row = database.scalar(
+                select(WebhookDeliveryRow)
+                .where(
+                    WebhookDeliveryRow.id == identifier,
+                    due,
+                    WebhookDeliveryRow.endpoint_id.not_in(busy),
+                )
+                .with_for_update(skip_locked=True)
+            )
+            if row is not None:
+                picked.append(row)
+        return picked
 
     def _lease(
         self,
@@ -547,6 +580,7 @@ class SqlWebhookStore:
             self._schedule(row, now, DeliveryError.DESTINATION_NOT_ALLOWED, retry=False)
             return None
         token = str(uuid4())
+        endpoint.last_attempt_at = now
         row.state = DeliveryState.DELIVERING.value
         row.lease_owner = worker_id
         row.lease_token = token
