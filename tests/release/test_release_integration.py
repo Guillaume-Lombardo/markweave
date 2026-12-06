@@ -68,12 +68,14 @@ def test_real_build_validation_clean_install_and_tamper_failure(
         assert metadata.get_all("Provides-Extra") == [
             "all",
             "distributed",
+            "mcp",
             "packaging",
             "reverse-attempt",
             "server",
             "standalone",
         ]
         requirements = metadata.get_all("Requires-Dist", [])
+        assert "mcp<2,>=1.30; extra == 'mcp'" in requirements
         assert "boto3<2,>=1.43.82; extra == 'distributed'" in requirements
         assert "psycopg[binary]<4,>=3.3.4; extra == 'distributed'" in requirements
         assert "firecrawl-anydoc==0.2.5; extra == 'reverse-attempt'" in requirements
