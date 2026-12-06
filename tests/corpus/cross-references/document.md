@@ -1,7 +1,7 @@
 ## References
 
-See @fig:sample, (@tbl:data), and @eq:energy. Then see @eq:power.
-Unknown @fig:absent. Code `@fig:sample`.
+See @fig:sample, (@tbl:data), and @eq:energy. Then see “@eq:power”.
+Unknown ‘@fig:absent’. Code `@fig:sample`.
 
 ## Figure
 
@@ -13,12 +13,11 @@ Unknown @fig:absent. Code `@fig:sample`.
 |---------|------:|
 | Example |    42 |
 
-: Measured values {#tbl:data}
+: **Measured values**{#tbl:data}
 
 ## Equations
 
 $$E = mc^2$$ {#eq:energy}
-
 $$
 P = IV
 $$ {#eq:power}

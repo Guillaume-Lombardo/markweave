@@ -69,7 +69,6 @@ class MermaidRenderer(Protocol):
         *,
         deadline_monotonic: float | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
-        warnings: list[str] | None = None,
     ) -> bytes: ...
 
 

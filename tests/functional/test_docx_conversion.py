@@ -22,8 +22,11 @@ class RecordingConverter:
         *,
         deadline_monotonic: float | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
+        warnings: list[str] | None = None,
     ) -> bytes:
         assert cancellation_requested is None
+        if warnings is not None:
+            warnings.append("Some cross-references could not be resolved.")
         self.deadline_monotonic = deadline_monotonic
         self.received = (markdown, reference_docx)
         return b"converted-docx"
@@ -44,16 +47,19 @@ def test_service_passes_only_approved_markdown_to_engine() -> None:
 @pytest.mark.functional
 def test_service_propagates_worker_deadline_to_docx_engine() -> None:
     converter = RecordingConverter()
+    warnings: list[str] = []
 
     assert (
         DocxConversionService(converter).convert(
             "# Approved",
             b"reference",
             deadline_monotonic=123.5,
+            warnings=warnings,
         )
         == b"converted-docx"
     )
     assert converter.deadline_monotonic == 123.5
+    assert warnings == ["Some cross-references could not be resolved."]
 
 
 @pytest.mark.functional

@@ -12,8 +12,8 @@ CORPUS = Path(__file__).resolve().parents[1] / "corpus" / "cross-references"
 UNRESOLVED_WARNING = "Some cross-references could not be resolved."
 
 _NUMBERED_TEXT = (
-    "See Figure 1, (Table 1), and Equation 1. Then see Equation 2.",
-    "Unknown @fig:absent. Code @fig:sample.",
+    "See Figure 1, (Table 1), and Equation 1. Then see “Equation 2”.",
+    "Unknown \u2018@fig:absent\u2019. Code @fig:sample.",
     "Figure 1: Sample image",
     "Table 1: Measured values",
 )
