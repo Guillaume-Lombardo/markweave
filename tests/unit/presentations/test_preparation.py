@@ -145,7 +145,7 @@ def test_page_break_requires_a_class_and_preserves_a_list_marker():
     assert result.document.markdown.count("---") == 1
     assert "Ordinary block" in result.document.markdown
     assert "Also retained" in result.document.markdown
-    assert "\n---\n\n- \n  Still a bullet\n" in result.document.markdown
+    assert "- \n  Still a bullet\n" in result.document.markdown
     assert result.titles == ("One", "Untitled slide")
 
 
@@ -169,4 +169,12 @@ def test_empty_page_break_inside_a_list_does_not_create_an_empty_list():
 def test_page_break_at_start_of_list_item_keeps_content_after_the_div():
     result = plan("# One\n\n- ::: {.page-break}\n  :::\n\n  Still a bullet\n")
     assert result.titles == ("One", "Untitled slide")
-    assert "\n---\n\n- \n  Still a bullet\n" in result.document.markdown
+    assert "- \n  Still a bullet\n" in result.document.markdown
+
+
+def test_consecutive_nested_page_breaks_do_not_create_empty_slides():
+    prefix = "# One\n\n- ::: {.page-break}\n  :::\n  ::: {.page-break}\n  :::\n"
+    assert plan(prefix).titles == ("One",)
+    result = plan(prefix + "  Bullet after both breaks\n")
+    assert result.titles == ("One", "Untitled slide")
+    assert result.document.markdown.count("- \n  Bullet after both breaks") == 1

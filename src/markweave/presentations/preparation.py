@@ -291,7 +291,7 @@ def _apply_edits(
 ) -> None:
     for start, end, replacement in sorted(edits, reverse=True):
         new_lines = markdown_lines(replacement)
-        original = source_lines[start:end]
+        original = source_lines[start:end] or source_lines[start : start + 1]
         lines[start:end] = new_lines
         source_lines[start:end] = [
             original[min(index, len(original) - 1)] for index in range(len(new_lines))
@@ -335,29 +335,25 @@ def _marker_line(token: Token) -> int:
     return token.map[0]
 
 
-def _page_break_edit(
-    lines: list[str], div: _Div, prefix: str, item_end: int | None
-) -> tuple[int, str]:
-    start = _marker_line(div.opener) + 1
-    replacement = "\n---\n\n"
-    if not prefix.strip():
-        return start, replacement
-    closing = _marker_line(div.closer) if div.closer is not None else -1
-    limit = item_end if item_end is not None else div.end
+def _list_prefix_edit(
+    lines: list[str], div: _Div, item_end: int, removed_markers: set[int]
+) -> tuple[int, int, str] | None:
+    token = div.opener
+    start = _marker_line(token)
     first_content = next(
         (
             index
-            for index in range(start, limit)
-            if index != closing and lines[index].strip(" \t\r\n>")
+            for index in range(start + 1, item_end)
+            if index not in removed_markers and lines[index].strip(" \t\r\n>")
         ),
         None,
     )
     if first_content is None:
-        return start, replacement
-    # A div can open a list item whose first content is either inside
-    # the div or after its closing fence. Keep that content in the item.
-    end = first_content if item_end is not None else start
-    return end, replacement + prefix + "\n"
+        return None
+    # Reopen the list at its first content line, after any slide separators
+    # emitted by the removed fences. The content retains its original indent.
+    prefix = lines[start][: token.meta["column"] - 1]
+    return first_content, first_content, prefix + "\n"
 
 
 def _div_edits(
@@ -370,19 +366,31 @@ def _div_edits(
         for token in tokens
         if token.type == "list_item_open" and token.map is not None
     }
-    for div in _divs(tokens, len(lines)):
+    removed = [
+        div
+        for div in _divs(tokens, len(lines))
+        if not _ALLOWED_DIV.fullmatch(div.opener.info)
+    ]
+    removed_markers = {
+        _marker_line(token)
+        for div in removed
+        for token in (div.opener, div.closer)
+        if token is not None
+    }
+    for div in removed:
         token = div.opener
-        if _ALLOWED_DIV.fullmatch(token.info):
-            continue
         index = _marker_line(token)
         column = token.meta["column"]
         prefix = lines[index][: column - 1]
-        end = index + 1
         replacement = prefix + "\n"
         if {"page-break", ".page-break"} & token.meta["classes"]:
-            end, replacement = _page_break_edit(
-                lines, div, prefix, item_ends.get(index)
-            )
+            replacement = "\n---\n\n"
+            if index in item_ends and (
+                prefix_edit := _list_prefix_edit(
+                    lines, div, item_ends[index], removed_markers
+                )
+            ):
+                edits.append(prefix_edit)
         else:
             warnings.append(
                 diagnostic(
@@ -391,8 +399,9 @@ def _div_edits(
                     (source_lines[index], column),
                 )
             )
-        edits.append((index, end, replacement))
-        if div.closer is not None and (index := _marker_line(div.closer)) >= end:
+        edits.append((index, index + 1, replacement))
+        if div.closer is not None:
+            index = _marker_line(div.closer)
             column = div.closer.meta["column"]
             edits.append((index, index + 1, lines[index][: column - 1] + "\n"))
     return edits
