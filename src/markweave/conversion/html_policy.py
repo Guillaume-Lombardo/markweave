@@ -25,11 +25,7 @@ from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
 from markweave.conversion.errors import ConversionError, validation_error
 from markweave.conversion.image_references import MARKDOWN, decoded_destination_variants
-from markweave.conversion.markdown_html import (
-    html_inline_linear,
-    is_open_tag,
-    linear_html_plugin,
-)
+from markweave.conversion.markdown_html import html_inline_linear, is_open_tag
 
 HtmlPolicy = Literal["sanitize", "reject"]
 RAW_HTML = "Markdown input contains raw HTML."
@@ -543,7 +539,7 @@ def _collect_source(state: StateCore) -> None:
 
 def _source_parser(*, metadata: bool) -> MarkdownIt:
     parser = type(MARKDOWN)("commonmark", {"html": True, "inline_definitions": True})
-    parser.enable("table").use(footnote_plugin).use(linear_html_plugin)
+    parser.enable("table").use(footnote_plugin)
     if not metadata:
         parser.use(front_matter_plugin)
     # A CommonMark type-7 block can swallow everything up to the next blank line.

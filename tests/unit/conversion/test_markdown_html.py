@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import importlib
+import json
 import pkgutil
 import random
 import re
+import subprocess
+import sys
 import time
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import MutableMapping
+from typing import Any
 
 import pytest
 from markdown_it import MarkdownIt
@@ -19,9 +22,7 @@ from markdown_it.token import Token
 from pytest_mock import MockerFixture
 
 import markweave
-from markweave.conversion import html_policy, image_references, markdown_html, mermaid
-from markweave.conversion.errors import ConversionError
-from markweave.conversion.image_references import image_destinations
+from markweave.conversion import html_policy, image_references, markdown_html
 from markweave.conversion.markdown_html import (
     html_block_linear,
     html_inline_linear,
@@ -29,8 +30,6 @@ from markweave.conversion.markdown_html import (
     linear_html_plugin,
     open_tag_end,
 )
-from markweave.conversion.validation import validate_markdown
-from markweave.presentations import preparation
 
 pytestmark = pytest.mark.unit
 
@@ -79,7 +78,7 @@ def _linear(options: dict[str, bool] | None = None) -> MarkdownIt:
     return _stock(options).use(linear_html_plugin)
 
 
-def _tokens(parser: MarkdownIt, source: str) -> list[dict[str, object]]:
+def _tokens(parser: MarkdownIt, source: str) -> list[MutableMapping[str, Any]]:
     return [token.as_dict() for token in parser.parse(source)]
 
 
@@ -253,39 +252,87 @@ def _payloads(space: str) -> dict[str, str]:
     }
 
 
-def _validate(source: str) -> None:
-    with suppress(ConversionError):
-        validate_markdown(source)
+_SPACES_UNDER_TEST = ("\u00a0", "\u3000", "\u2028", "\u0085")
+_ENTRY_POINTS = (
+    "validate_markdown",
+    "sanitize_html",
+    "image_destinations",
+    "MARKDOWN",
+    "METADATA_MARKDOWN",
+    "mermaid",
+    "presentation",
+)
+# Each case runs in one child process that the test can stop: a reintroduced
+# exponential path must fail at the deadline, not hang the session.
+_TIMING_SCRIPT = """
+import json, sys, time
+from contextlib import suppress
+from markweave.conversion import html_policy, image_references, mermaid
+from markweave.conversion.errors import ConversionError
+from markweave.conversion.validation import validate_markdown
+from markweave.presentations import preparation
 
+def guarded(function):
+    def run(source):
+        with suppress(ConversionError):
+            function(source)
+    return run
 
-def _sanitize(source: str) -> None:
-    with suppress(ConversionError):
-        html_policy.sanitize_html(source)
-
-
-_ENTRY_POINTS: dict[str, Callable[[str], object]] = {
-    "validate_markdown": _validate,
-    "sanitize_html": _sanitize,
-    "image_destinations": image_destinations,
+entries = {
+    "validate_markdown": guarded(validate_markdown),
+    "sanitize_html": guarded(html_policy.sanitize_html),
+    "image_destinations": image_references.image_destinations,
     "MARKDOWN": image_references.MARKDOWN.parse,
     "METADATA_MARKDOWN": image_references.METADATA_MARKDOWN.parse,
     "mermaid": mermaid._MARKDOWN.parse,
     "presentation": preparation._PARSER.parse,
 }
-
-
-@pytest.mark.parametrize("space", ["\u00a0", "\u3000", "\u2028", "\u0085"])
-@pytest.mark.parametrize("path", sorted(_payloads(" ")))
-@pytest.mark.parametrize("entry", sorted(_ENTRY_POINTS))
-def test_open_tag_backtracking_payloads_finish_quickly(
-    space: str, path: str, entry: str
-) -> None:
-    source = _payloads(space)[path]
+for case, entry, source in json.load(sys.stdin):
+    print(case, flush=True)
     started = time.perf_counter()
+    entries[entry](source)
+    print(case, time.perf_counter() - started, flush=True)
+"""
+_TIMING_DEADLINE_SECONDS = 120
 
-    _ENTRY_POINTS[entry](source)
 
-    assert time.perf_counter() - started < _BOUND_SECONDS
+def _case(entry: str, path: str, space: str) -> str:
+    return f"{entry}:{path}:U+{ord(space):04X}"
+
+
+@pytest.fixture(scope="module")
+def payload_seconds() -> dict[str, float]:
+    cases = [
+        (_case(entry, path, space), entry, source)
+        for entry in _ENTRY_POINTS
+        for space in _SPACES_UNDER_TEST
+        for path, source in _payloads(space).items()
+    ]
+    try:
+        result = subprocess.run(
+            (sys.executable, "-I", "-c", _TIMING_SCRIPT),
+            input=json.dumps(cases),
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=_TIMING_DEADLINE_SECONDS,
+        )
+    except subprocess.TimeoutExpired as error:
+        output = error.stdout or b""
+        lines = (output.decode() if isinstance(output, bytes) else output).split()
+        pytest.fail(f"payload parsing did not finish; last case: {lines[-1:]}")
+    assert result.returncode == 0, result.stderr
+    measured = (line.split() for line in result.stdout.splitlines())
+    return {fields[0]: float(fields[1]) for fields in measured if len(fields) == 2}
+
+
+@pytest.mark.parametrize("space", _SPACES_UNDER_TEST)
+@pytest.mark.parametrize("path", sorted(_payloads(" ")))
+@pytest.mark.parametrize("entry", _ENTRY_POINTS)
+def test_open_tag_backtracking_payloads_finish_quickly(
+    payload_seconds: dict[str, float], space: str, path: str, entry: str
+) -> None:
+    assert payload_seconds[_case(entry, path, space)] < _BOUND_SECONDS
 
 
 def test_open_tag_backtracking_payload_still_parses_as_markdown_it_would() -> None:

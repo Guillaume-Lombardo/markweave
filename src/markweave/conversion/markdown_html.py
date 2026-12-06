@@ -173,10 +173,8 @@ def html_block_linear(
     ):
         # markdown-it stops at the first matching condition, before type 7.
         return html_block(state, startLine, endLine, silent)
-    if not _is_type_7_start(line):
-        return False
-    if silent:
-        # A type-7 block cannot interrupt a paragraph.
+    # A type-7 block cannot interrupt a paragraph.
+    if silent or not _is_type_7_start(line):
         return False
     # A type-7 block ends before the first blank line or outdented line.
     nextLine = startLine + 1
