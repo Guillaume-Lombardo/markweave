@@ -216,6 +216,7 @@ class ConversionTools:
         def download() -> dict[str, Any]:
             path, parent_fd = self.files.open_parent(output_path)
             try:
+                self.files.check_destination(path.name, parent_fd)
                 response = self.client.download(
                     f"/api/v1/conversions/{job_id}/result",
                     path,

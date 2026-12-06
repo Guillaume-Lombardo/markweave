@@ -112,6 +112,32 @@ def test_credentials_and_process_files_are_excluded_from_granted_paths(workspace
         files.open_parent(f"/{credential}")
 
 
+def test_protected_identity_blocks_alternate_directory_and_file_names(
+    workspace, client, mocker
+):
+    profile_directory = workspace / "profiles"
+    profile_directory.mkdir()
+    credential = workspace / "token"
+    credential.write_bytes(b"private")
+    open_http = mocker.patch.object(client, "_open")
+
+    async def exercise():
+        with ToolFiles((), protected_paths=(credential, profile_directory)) as files:
+            # Renaming keeps the inode, like opening an existing path by an
+            # alternate spelling on a case-insensitive filesystem.
+            credential.rename(workspace / "renamed-token")
+            profile_directory.rename(workspace / "renamed-profiles")
+            with pytest.raises(CliError, match="credential or process files"):
+                files.read("renamed-token", 100)
+            tools = ConversionTools(client, files)
+            for path in ("renamed-token", "renamed-profiles/result.docx"):
+                with pytest.raises(ToolError, match="path_protected"):
+                    await tools.download_job_result(uuid4(), path, overwrite=True)
+            open_http.assert_not_called()
+
+    anyio.run(exercise)
+
+
 def test_refuse_symlink_components_and_special_or_hardlinked_inputs(
     workspace, tmp_path
 ):

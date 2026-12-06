@@ -15,14 +15,33 @@ if TYPE_CHECKING:
     from types import TracebackType
 
 
-def _open_directory(parent_fd: int, parts: tuple[str, ...]) -> int:
+def _file_id(metadata: os.stat_result) -> tuple[int, int]:
+    return metadata.st_dev, metadata.st_ino
+
+
+def _check_file_id(metadata: os.stat_result, protected: set[tuple[int, int]]) -> None:
+    if _file_id(metadata) in protected:
+        raise _protected_path()
+
+
+def _protected_path() -> CliError:
+    return CliError(
+        "path_protected", "MCP tools cannot access credential or process files."
+    )
+
+
+def _open_directory(
+    parent_fd: int, parts: tuple[str, ...], protected: set[tuple[int, int]]
+) -> int:
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     fd = os.dup(parent_fd)
     try:
+        _check_file_id(os.fstat(fd), protected)
         for part in parts:
             child = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = child
+            _check_file_id(os.fstat(fd), protected)
     except BaseException:
         os.close(fd)
         raise
@@ -55,6 +74,7 @@ class ToolFiles:
                     _absolute_path(self.cwd, path.resolve()),
                 )
             )
+        self._protected_ids: set[tuple[int, int]] = set()
         self._stack = ExitStack()
 
     def __enter__(self) -> ToolFiles:
@@ -63,21 +83,32 @@ class ToolFiles:
                 "platform_unsupported",
                 "The MCP server requires POSIX file descriptor support.",
             )
-        try:
-            root_fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            self._stack.callback(os.close, root_fd)
-            for directory in self.allow_dirs or (self.cwd,):
-                path = _absolute_path(self.cwd, directory)
-                if ".." in path.parts:
-                    raise ValueError
-                directory_fd = _open_directory(root_fd, path.parts[1:])
-                self._stack.callback(os.close, directory_fd)
-                self.roots[path] = directory_fd
-        except OSError, ValueError:
-            self._stack.close()
-            raise CliError(
-                "allow_dir_invalid", "An allowed directory could not be opened safely."
-            ) from None
+        with ExitStack() as stack:
+            try:
+                # Identity checks also cover filesystem aliases, including
+                # case and Unicode differences on case-insensitive volumes.
+                for path in self.protected_paths:
+                    try:
+                        self._protected_ids.add(_file_id(path.stat()))
+                    except FileNotFoundError:
+                        continue
+                root_fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                stack.callback(os.close, root_fd)
+                for directory in self.allow_dirs or (self.cwd,):
+                    path = _absolute_path(self.cwd, directory)
+                    if ".." in path.parts:
+                        raise ValueError
+                    directory_fd = _open_directory(
+                        root_fd, path.parts[1:], self._protected_ids
+                    )
+                    stack.callback(os.close, directory_fd)
+                    self.roots[path] = directory_fd
+            except OSError, ValueError:
+                raise CliError(
+                    "allow_dir_invalid",
+                    "An allowed directory could not be opened safely.",
+                ) from None
+            self._stack = stack.pop_all()
         return self
 
     def __exit__(
@@ -94,20 +125,21 @@ class ToolFiles:
         if not filename or "\0" in filename or ".." in path.parts:
             raise CliError("path_invalid", "The file path is invalid.")
         if any(path.is_relative_to(protected) for protected in self.protected_paths):
-            raise CliError(
-                "path_protected", "MCP tools cannot access credential or process files."
-            )
+            raise _protected_path()
         # Choose the most specific grant if allowed directories overlap.
         for root in sorted(self.roots, key=lambda root: -len(root.parts)):
             if path != root and path.is_relative_to(root):
                 try:
-                    return path, _open_directory(
-                        self.roots[root], path.relative_to(root).parts[:-1]
+                    fd = _open_directory(
+                        self.roots[root],
+                        path.relative_to(root).parts[:-1],
+                        self._protected_ids,
                     )
                 except OSError:
                     raise CliError(
                         "path_unsafe", "The file directory could not be opened safely."
                     ) from None
+                return path, fd
         raise CliError(
             "path_outside_allowed_dirs", "The file must be in an allowed directory."
         )
@@ -120,6 +152,7 @@ class ToolFiles:
             )
             try:
                 metadata = os.fstat(fd)
+                _check_file_id(metadata, self._protected_ids)
                 if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
                     raise OSError
                 with os.fdopen(fd, "rb", closefd=False) as source:
@@ -134,6 +167,14 @@ class ToolFiles:
             os.close(parent_fd)
         check_size(len(content), limit)
         return content
+
+    def check_destination(self, name: str, parent_fd: int) -> None:
+        """Check the identity of an existing destination before replacement."""
+        try:
+            metadata = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        _check_file_id(metadata, self._protected_ids)
 
 
 def check_size(size: int, limit: int) -> None:
