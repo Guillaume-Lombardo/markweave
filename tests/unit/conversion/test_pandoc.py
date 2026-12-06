@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import subprocess
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -18,10 +19,27 @@ from markweave.conversion.engine_launcher import (
 )
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.conversion.images import ImageLimits, normalize_image
-from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter
+from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter, _AstBounds
 from markweave.conversion.validation import PANDOC_READER, ApprovedMarkdown
 
+EMPTY_PANDOC_AST = b'{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[]}'
+
 IMAGE_LIMITS = ImageLimits(100_000, 256, 256, 65_536, 1_000, 64)
+
+
+def _mock_pandoc(mocker, start, *, ast: bytes = EMPTY_PANDOC_AST):
+    def launch(arguments, **options):
+        process = start(arguments, **options)
+        if options["stdout"] == subprocess.PIPE:
+            read_end, write_end = os.pipe()
+            with os.fdopen(write_end, "wb") as stream:
+                stream.write(ast)
+            process.stdout = os.fdopen(read_end, "rb")
+        return process
+
+    return mocker.patch(
+        "markweave.conversion.pandoc.subprocess.Popen", side_effect=launch
+    )
 
 
 def minimal_docx() -> bytes:
@@ -57,22 +75,36 @@ def test_adapter_uses_fixed_arguments_isolated_workspace_and_allowlisted_environ
     def start(arguments, **options):
         workspace = options["cwd"]
         assert isinstance(workspace, Path)
+
         (workspace / "output.docx").write_bytes(reference)
+        if "--to=json" in arguments:
+            assert options["stdout"] == subprocess.PIPE
+            assert arguments == isolated_engine_command(
+                [
+                    "pandoc",
+                    f"--from={PANDOC_READER}",
+                    "--to=json",
+                    "--sandbox",
+                    str(workspace / "package/input.md"),
+                ]
+            )
+            return process
         (workspace / "unresolved-cross-references").write_text("private-label")
         assert arguments == isolated_engine_command(
             [
                 "pandoc",
-                f"--from={PANDOC_READER}",
+                "--from=json",
                 "--to=docx",
                 f"--reference-doc={workspace / 'reference.docx'}",
                 f"--resource-path={workspace / 'package'}",
                 f"--output={workspace / 'output.docx'}",
+                f"--lua-filter={Path('src/markweave/conversion/html_formatting.lua').resolve()}",
                 f"--lua-filter={Path('src/markweave/conversion/cross_references.lua').resolve()}",
                 f"--lua-filter={Path('src/markweave/conversion/page_breaks.lua').resolve()}",
                 "--toc",
                 "--toc-depth=2",
                 "--number-sections",
-                str(workspace / "package/input.md"),
+                str(workspace / "document.json"),
             ]
         )
         assert options["shell"] is False
@@ -98,9 +130,7 @@ def test_adapter_uses_fixed_arguments_isolated_workspace_and_allowlisted_environ
         assert options["env"]["TZ"] == "UTC"
         return process
 
-    popen = mocker.patch(
-        "markweave.conversion.pandoc.subprocess.Popen", side_effect=start
-    )
+    popen = _mock_pandoc(mocker, start)
     warnings: list[str] = []
     result = converter(tmp_path).convert(
         ApprovedMarkdown("# Safe", document_options=DocumentOptions(True, 2, True)),
@@ -109,7 +139,7 @@ def test_adapter_uses_fixed_arguments_isolated_workspace_and_allowlisted_environ
     )
     assert warnings == ["Some cross-references could not be resolved."]
     assert result == reference
-    assert popen.call_count == 1
+    assert popen.call_count == 2
     assert list(tmp_path.iterdir()) == []
 
 
@@ -127,10 +157,11 @@ def test_adapter_uses_pandoc_default_when_reference_is_omitted(
         assert not any(
             argument.startswith("--reference-doc=") for argument in arguments
         )
+
         (workspace / "output.docx").write_bytes(output)
         return process
 
-    mocker.patch("markweave.conversion.pandoc.subprocess.Popen", side_effect=start)
+    _mock_pandoc(mocker, start)
     assert converter(tmp_path).convert(ApprovedMarkdown("# Default"), None) == output
 
 
@@ -146,10 +177,11 @@ def test_each_conversion_uses_a_distinct_cleaned_workspace(
     def start(_arguments, **options):
         workspace = options["cwd"]
         workspaces.append(workspace)
+
         (workspace / "output.docx").write_bytes(reference)
         return process
 
-    mocker.patch("markweave.conversion.pandoc.subprocess.Popen", side_effect=start)
+    _mock_pandoc(mocker, start)
     adapter = converter(tmp_path)
     adapter.convert(ApprovedMarkdown("# First"), reference)
     adapter.convert(ApprovedMarkdown("# Second"), reference)
@@ -175,12 +207,16 @@ def test_adapter_materializes_only_approved_package_resources(
             "![safe](../assets/image.svg)"
         )
         assert (workspace / "package/assets/image.svg").read_bytes() == png
-        assert arguments[8] == f"--resource-path={workspace / 'package/docs'}"
-        assert arguments[-1] == str(workspace / "package/docs/readme.md")
+        if "--to=json" in arguments:
+            assert arguments[-1] == str(workspace / "package/docs/readme.md")
+        else:
+            assert f"--resource-path={workspace / 'package/docs'}" in arguments
+            assert arguments[-1] == str(workspace / "document.json")
+
         (workspace / "output.docx").write_bytes(reference)
         return process
 
-    mocker.patch("markweave.conversion.pandoc.subprocess.Popen", side_effect=start)
+    _mock_pandoc(mocker, start)
     approved = ApprovedMarkdown(
         "![safe](../assets/image.svg)",
         entrypoint=PurePosixPath("docs/readme.md"),
@@ -200,9 +236,7 @@ def test_reference_document_is_opaque_to_pandoc_adapter(tmp_path: Path, mocker) 
         assert (options["cwd"] / "reference.docx").read_bytes() == b"opaque-reference"
         return process
 
-    popen = mocker.patch(
-        "markweave.conversion.pandoc.subprocess.Popen", side_effect=start
-    )
+    popen = _mock_pandoc(mocker, start)
     with pytest.raises(ConversionError) as captured:
         converter(tmp_path).convert(ApprovedMarkdown("# Safe"), b"opaque-reference")
     assert captured.value.code is ConversionErrorCode.PANDOC_FAILURE
@@ -220,6 +254,70 @@ def test_adapter_revalidates_approved_type_before_subprocess(
         )
     assert captured.value.code is ConversionErrorCode.VALIDATION
     popen.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "ast",
+    [
+        b"invalid JSON",
+        b'{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"RawBlock","c":["html","sample"]}]}',
+    ],
+)
+def test_adapter_rejects_reader_violations_before_invoking_writer(
+    tmp_path: Path, mocker, ast: bytes
+) -> None:
+    process = mocker.Mock()
+    process.wait.return_value = 0
+
+    def start(arguments, **options):
+        assert "--to=json" in arguments
+
+        return process
+
+    popen = _mock_pandoc(mocker, start, ast=ast)
+    with pytest.raises(ConversionError, match="raw HTML") as caught:
+        converter(tmp_path).convert(ApprovedMarkdown("# Safe"), None)
+    assert caught.value.code is ConversionErrorCode.VALIDATION
+    popen.assert_called_once()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("ast", "limit"),
+    [(EMPTY_PANDOC_AST, 16), (b"[" * 300, 2048)],
+    ids=["size", "depth"],
+)
+def test_adapter_bounds_ast_read_before_invoking_writer(
+    tmp_path: Path, mocker, ast: bytes, limit: int
+) -> None:
+    process = mocker.Mock(pid=4321)
+    process.wait.return_value = 0
+    process.poll.return_value = None
+
+    def start(arguments, **options):
+        assert "--to=json" in arguments
+
+        return process
+
+    popen = _mock_pandoc(mocker, start, ast=ast)
+    killpg = mocker.patch("markweave.conversion.pandoc.os.killpg")
+    adapter = PandocDocxConverter(
+        PandocConfig("pandoc", 5.0, 0.5, tmp_path, ast_max_bytes=limit), {}
+    )
+    with pytest.raises(ConversionError, match="configured conversion limits"):
+        adapter.convert(ApprovedMarkdown("# Safe"), None)
+    popen.assert_called_once()
+    killpg.assert_called_once_with(4321, 15)
+
+
+@pytest.mark.unit
+def test_ast_depth_checks_keep_string_escape_state_between_chunks() -> None:
+    bounds = _AstBounds(8192)
+    bounds.consume(b'{"meta":"sample \\')
+    bounds.consume(b'"' + b"[" * 600 + b'"}')
+    assert bounds.depth == 0
+    assert not bounds.quoted
 
 
 @pytest.mark.unit
@@ -242,7 +340,7 @@ def test_launcher_missing_pandoc_exit_is_unavailable_and_content_free(
 ) -> None:
     process = mocker.Mock()
     process.wait.return_value = ENGINE_UNAVAILABLE_EXIT_STATUS
-    mocker.patch("markweave.conversion.pandoc.subprocess.Popen", return_value=process)
+    _mock_pandoc(mocker, lambda *_args, **_options: process)
 
     with pytest.raises(ConversionError) as captured:
         converter(tmp_path).convert(ApprovedMarkdown("secret document"), minimal_docx())
@@ -257,7 +355,7 @@ def test_launcher_missing_pandoc_exit_is_unavailable_and_content_free(
 def test_nonzero_exit_has_stable_error(tmp_path: Path, mocker) -> None:
     process = mocker.Mock()
     process.wait.return_value = 23
-    mocker.patch("markweave.conversion.pandoc.subprocess.Popen", return_value=process)
+    _mock_pandoc(mocker, lambda *_args, **_options: process)
     with pytest.raises(ConversionError) as captured:
         converter(tmp_path).convert(ApprovedMarkdown("# Safe"), minimal_docx())
     assert captured.value.code is ConversionErrorCode.PANDOC_FAILURE
@@ -270,10 +368,11 @@ def test_invalid_output_has_stable_error(tmp_path: Path, mocker) -> None:
     process.wait.return_value = 0
 
     def start(_arguments, **options):
+
         (options["cwd"] / "output.docx").write_bytes(b"invalid")
         return process
 
-    mocker.patch("markweave.conversion.pandoc.subprocess.Popen", side_effect=start)
+    _mock_pandoc(mocker, start)
     with pytest.raises(ConversionError) as captured:
         converter(tmp_path).convert(ApprovedMarkdown("# Safe"), minimal_docx())
     assert captured.value.code is ConversionErrorCode.INVALID_DOCX
@@ -289,10 +388,11 @@ def test_workspace_failures_have_stable_content_free_error(
     process.wait.return_value = 0
 
     def start(_arguments, **options):
+
         (options["cwd"] / "output.docx").write_bytes(minimal_docx())
         return process
 
-    mocker.patch("markweave.conversion.pandoc.subprocess.Popen", side_effect=start)
+    _mock_pandoc(mocker, start)
     sensitive = OSError("sensitive workspace path and document")
     if failure_point == "create":
         mocker.patch(
@@ -327,7 +427,7 @@ def test_cleanup_failure_replaces_conversion_failure_with_workspace_error(
 ) -> None:
     process = mocker.Mock()
     process.wait.return_value = 23
-    mocker.patch("markweave.conversion.pandoc.subprocess.Popen", return_value=process)
+    _mock_pandoc(mocker, lambda *_args, **_options: process)
     workspace = tmp_path / "cleanup-workspace"
     workspace.mkdir()
     temporary = mocker.Mock(name=str(workspace))
@@ -353,7 +453,7 @@ def test_timeout_terminates_then_kills_the_process_group(
         subprocess.TimeoutExpired("pandoc", 0.5),
         0,
     ]
-    mocker.patch("markweave.conversion.pandoc.subprocess.Popen", return_value=process)
+    _mock_pandoc(mocker, lambda *_args, **_options: process)
     killpg = mocker.patch("markweave.conversion.pandoc.os.killpg")
     with pytest.raises(ConversionError) as captured:
         converter(tmp_path).convert(ApprovedMarkdown("# Safe"), minimal_docx())
@@ -369,9 +469,9 @@ def test_active_cancellation_terminates_pandoc_process_group(
 ) -> None:
     process = mocker.Mock(pid=4321)
     process.wait.side_effect = [subprocess.TimeoutExpired("pandoc", 0.1), 0]
-    mocker.patch("markweave.conversion.pandoc.subprocess.Popen", return_value=process)
+    _mock_pandoc(mocker, lambda *_args, **_options: process)
     killpg = mocker.patch("markweave.conversion.pandoc.os.killpg")
-    cancelled = mocker.Mock(side_effect=(False, True))
+    cancelled = mocker.Mock(side_effect=(False, False, False, True))
 
     with pytest.raises(ConversionError, match="interrupted") as captured:
         converter(tmp_path).convert(
@@ -391,7 +491,8 @@ def test_cancellable_wait_handles_expired_deadline_and_probe_failure(
     tmp_path: Path, mocker, probe_failure: bool
 ) -> None:
     process = mocker.Mock(pid=4321)
-    mocker.patch("markweave.conversion.pandoc.subprocess.Popen", return_value=process)
+    process.poll.return_value = None
+    _mock_pandoc(mocker, lambda *_args, **_options: process)
     mocker.patch("markweave.conversion.pandoc.time.monotonic", return_value=10.0)
     killpg = mocker.patch(
         "markweave.conversion.pandoc.os.killpg", side_effect=ProcessLookupError
@@ -423,10 +524,11 @@ def test_adapter_without_host_path_and_invalid_workspace_are_explicit(
 
     def start(_arguments, **options):
         assert "PATH" not in options["env"]
+
         (options["cwd"] / "output.docx").write_bytes(reference)
         return process
 
-    mocker.patch("markweave.conversion.pandoc.subprocess.Popen", side_effect=start)
+    _mock_pandoc(mocker, start)
     adapter = PandocDocxConverter(PandocConfig("pandoc", 5.0, 0.5, tmp_path), {})
     assert adapter.convert(ApprovedMarkdown("# Safe"), reference) == reference
 
@@ -441,10 +543,11 @@ def test_worker_deadline_caps_pandoc_engine_timeout(tmp_path: Path, mocker) -> N
     process.wait.return_value = 0
 
     def start(_arguments, **options):
+
         (options["cwd"] / "output.docx").write_bytes(reference)
         return process
 
-    mocker.patch("markweave.conversion.pandoc.subprocess.Popen", side_effect=start)
+    _mock_pandoc(mocker, start)
     mocker.patch("markweave.conversion.pandoc.time.monotonic", return_value=10.0)
 
     assert (
@@ -455,7 +558,7 @@ def test_worker_deadline_caps_pandoc_engine_timeout(tmp_path: Path, mocker) -> N
         )
         == reference
     )
-    process.wait.assert_called_once_with(timeout=1.25)
+    assert process.wait.call_args_list == [mocker.call(timeout=1.25)] * 2
 
 
 @pytest.mark.unit

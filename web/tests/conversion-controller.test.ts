@@ -1038,12 +1038,14 @@ test("PowerPoint workspace uses native defaults, typed templates and its own his
   controller.setSource([new File(["## Slide"], "slides.md")]);
   controller.setPresentationOptions("marp", 3);
   controller.setOutput("pptx-bundle");
+  controller.setStrict(true);
   await controller.submit();
   const form = multipartWithMetadata.mock.calls[0]![1] as FormData;
   expect(form.get("template_id")).toBeNull();
   expect(form.get("presentation_dialect")).toBe("marp");
   expect(form.get("slide_level")).toBe("3");
   expect(form.get("output")).toBe("pptx-bundle");
+  expect(form.get("strict")).toBe("true");
   controller.dispose();
 });
 

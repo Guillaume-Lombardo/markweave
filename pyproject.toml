@@ -44,6 +44,7 @@ server = [
     "cairosvg>=2.8,<3",
     "cryptography>=46,<51",
     "fastapi>=0.116,<1",
+    "ijson>=3.6,<4",
     "pillow>=13,<14",
     "pydantic-settings>=2.10,<3",
     "pypdf>=6.21.1,<8",

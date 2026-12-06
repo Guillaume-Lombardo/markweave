@@ -179,6 +179,18 @@ test("packaging is deterministic for idempotent submissions", async () => {
   );
 });
 
+test("packaging attaches HTML images and keeps the original Markdown bytes", async () => {
+  const markdown = '<p><img src="logo.png"></p>\n\n`<img src="example.png">`\n';
+  const prepared = await prepareSelection([
+    entry("readme.md", markdown),
+    entry("logo.png"),
+    entry("example.png"),
+  ]);
+  const packaged = await members(prepared.file);
+  expect(Object.keys(packaged)).toEqual([ENTRYPOINT, "logo.png"]);
+  expect(new TextDecoder().decode(packaged[ENTRYPOINT])).toBe(markdown);
+});
+
 test("a root document.md wins and nested Markdown keeps its own folder", async () => {
   const rooted = await prepareSelection([
     entry("document.md", "![x](x.png)"),

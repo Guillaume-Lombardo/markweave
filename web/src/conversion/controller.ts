@@ -47,6 +47,7 @@ export type ConversionState = {
   dialect: PresentationDialect;
   slideLevel: number;
   documentOptions?: DocumentOptions;
+  strict?: boolean;
   plan?: PresentationPlanResponse;
   planning: boolean;
   packaging: boolean;
@@ -364,6 +365,17 @@ export class ConversionController {
     });
   }
 
+  setStrict(strict: boolean): void {
+    this.invalidateSubmission();
+    this.publish({
+      ...this.state,
+      strict,
+      submitting: false,
+      error: undefined,
+      notice: undefined,
+    });
+  }
+
   chooseTemplate(template: TemplateResponse): void {
     if (!template.current_version_id) {
       this.publish({
@@ -534,6 +546,7 @@ export class ConversionController {
     form.append("source", this.state.source!);
     form.append("output", this.state.output);
     if (this.archiveConfirmed) form.append("allow_large_archive", "true");
+    if (this.state.strict) form.append("strict", "true");
     if (this.presentation) {
       form.append("presentation_dialect", this.state.dialect);
       form.append("slide_level", String(this.state.slideLevel));

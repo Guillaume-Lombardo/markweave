@@ -1,0 +1,286 @@
+"""Defensive policy tests for literal text and approved HTML translations."""
+
+import json
+from pathlib import PurePosixPath
+
+import ijson
+import pytest
+
+from markweave.conversion.errors import ConversionError, ConversionErrorCode
+from markweave.conversion.html_policy import sanitize_html
+from markweave.conversion.validation import (
+    ApprovedMarkdown,
+    validate_markdown,
+    validate_pandoc_ast,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def test_readme_markup_translates_with_content_free_warnings() -> None:
+    result = validate_markdown(
+        '# Notes\n\n<p align="center">Welcome</p>\n\n<details><summary>More</summary>\n'
+        "\n/opt/stacks/<stack>/config and Option<T> and a <b and c > d\n\n</details>"
+    )
+    assert result.warnings == (
+        "html_unwrapped at 3:1: Presentational HTML removed; its content was kept.",
+        "html_literal at 7:13: Tag-like text rendered literally.",
+    )
+    assert "[More]{.markweave-html-strong}" in result.text
+    assert "Welcome" in result.text
+    assert "/opt/stacks/&lt;stack>/config" in result.text
+    assert "Option&lt;T>" in result.text
+    assert "a &lt;b and c > d" in result.text
+    assert "align" not in result.text
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("x <!-- draft --> y", "x  y"),
+        (
+            "<container>\n# Content\n</container>\n",
+            "&lt;container>\n# Content\n&lt;/container>\n",
+        ),
+        (
+            "<b>outer <i>inner</i></b>",
+            "[outer [inner]{.markweave-html-emphasis}]{.markweave-html-strong}",
+        ),
+        ("a <b>unfinished", "a &lt;b>unfinished"),
+        ("<br/> <hr>", "[]{.markweave-html-br} []{.markweave-html-hr}"),
+        ("<!-- unfinished", "&lt;!&#45;&#45; unfinished"),
+        ('<a name="old" id="new"></a>', "[]{#new}[]{#old}"),
+        (
+            '<a id="local" href="#section" title="More">Read</a>',
+            '[]{#local}[Read](#section "More")',
+        ),
+        (
+            '<img src="diagram.png" alt="A [diagram]" width="320" height="50%">',
+            "![A &#91;diagram&#93;](diagram.png){width=320 height=50%}",
+        ),
+        ("a <b title='label'>word</b>", "a &lt;b title='label'>word&lt;/b>"),
+    ],
+)
+def test_html_rewrites_literal_and_native_markdown(source: str, expected: str) -> None:
+    assert sanitize_html(source)[0] == expected
+
+
+def test_yaml_and_footnote_comments_are_removed_without_losing_code() -> None:
+    source = (
+        '---\ntitle: "Title <!-- remove -->"\n---\n\n'
+        "Body[^note]\n\n[^note]: note <!-- remove --> and `<!-- literal -->`\n"
+        "    \n    ```\n    <meta>\n    ```\n"
+    )
+    approved = validate_markdown(source)
+    assert "remove" not in approved.text
+    assert "`<!-- literal -->`" in approved.text
+    assert "    <meta>" in approved.text
+    assert not approved.warnings
+
+
+def test_yaml_scalar_uses_offsets_after_carriage_return_normalization() -> None:
+    source = '---\ntitle: "First\\r<summary>Second</summary>\\rThird"\n---\n'
+    approved = validate_markdown(source)
+    assert "[Second]{.markweave-html-strong}" in approved.text
+    assert "First" in approved.text and "Third" in approved.text
+    assert approved.warnings and approved.warnings[0].startswith("html_unwrapped")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "`<span onload=example>x</span>`",
+        "> ```\n> <iframe>\n> ```\n",
+        "    <script>\n",
+        "| A | B |\n| --- | --- |\n| `one \\| <svg> two` | `<frame>` |\n",
+        "<https://example.com/>",
+        '[Example](<https://example.com/> "<title>")',
+        '[Ref]: <https://example.com/> "<title>"\n\n[Ref]',
+        "\\<literal>",
+    ],
+)
+def test_code_escaped_text_and_markdown_link_syntax_are_preserved(source: str) -> None:
+    approved = validate_markdown(source)
+    assert approved.text == source
+    assert not approved.warnings
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "<script>sample</script>",
+        "<form><input></form>",
+        "<SVG></SVG>",
+        "<!DOCTYPE html>",
+        "<?document?>",
+        "<![CDATA[text]]>",
+        "<span ONFOCUS='sample'>word</span>",
+        '<span / title="a > b" onfocus="sample">word</span>',
+        '<span /onfocus="sample">word</span>',
+        '<span title="example"onfocus="sample">word</span>',
+        "<span srcdoc='sample'>word</span>",
+        "<a formaction='/example'>word</a>",
+        '<a href="&#102;ile:/example">local</a>',
+        '<img src="d%61ta:example" alt="sample">',
+        '<span class="vbscript:example">sample</span>',
+        '<div title="javascript:example">sample</div>',
+        '<stack event="sample" oninput="sample">sample</stack>',
+    ],
+)
+def test_active_markup_is_rejected_with_safe_location(source: str) -> None:
+    with pytest.raises(ConversionError, match=r"html_active_\w+ at 1:1") as caught:
+        validate_markdown(source)
+    assert caught.value.code is ConversionErrorCode.VALIDATION
+    assert "sample" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("html", "markdown", "valid"),
+    [
+        ('<a href="https://example.com">link</a>', "[link](https://example.com)", True),
+        ('<a href="#section">link</a>', "[link](#section)", True),
+        ('<a href="ftp://example.com">link</a>', "[link](ftp://example.com)", False),
+        ('<img src="image.png" alt="test">', "![test](image.png)", False),
+        (
+            '<img src="https://example.com/image.png">',
+            "![](https://example.com/image.png)",
+            False,
+        ),
+    ],
+)
+def test_html_destinations_have_the_same_policy_as_markdown(
+    html: str, markdown: str, valid: bool
+) -> None:
+    if valid:
+        assert validate_markdown(html).text == markdown
+        assert validate_markdown(markdown).text == markdown
+    else:
+        with pytest.raises(ConversionError) as native:
+            validate_markdown(markdown)
+        with pytest.raises(ConversionError) as translated:
+            validate_markdown(html)
+        assert str(translated.value) == str(native.value)
+
+
+def test_strict_fails_only_on_html_warnings() -> None:
+    with pytest.raises(ConversionError, match=r"html_literal at 1:3"):
+        validate_markdown("a <stack>", strict=True)
+    assert validate_markdown("<strong>safe</strong>", strict=True).warnings == ()
+    with pytest.raises(ConversionError, match="raw HTML"):
+        validate_markdown("<strong>safe</strong>", html_policy="reject")
+
+
+def test_html_tokenization_preserves_native_pandoc_bracket_pairs() -> None:
+    source = "<strong>Read [the guide]{data.label=sample}</strong>"
+    translated, warnings = sanitize_html(source)
+    assert translated == "[Read [the guide]{data.label=sample}]{.markweave-html-strong}"
+    assert not warnings
+
+
+def test_lexical_code_closing_inside_an_image_title_is_literal() -> None:
+    translated, warnings = sanitize_html(
+        '<code>example <img src="visible.png" title="Example </code> end">'
+    )
+    assert translated.startswith("&lt;code>example ![](visible.png ")
+    assert len(warnings) == 1
+
+
+@pytest.mark.parametrize(
+    ("node", "message"),
+    [
+        ({"t": "RawInline", "c": ["html", "sample"]}, "raw HTML"),
+        ({"t": "RawBlock", "c": ["latex", "sample"]}, "raw HTML"),
+        ({"t": "Image", "c": [[], [], ["image.png", ""]]}, "unapproved image"),
+        (
+            {"t": "Image", "c": [[], [], ["https://example.com/image.png", ""]]},
+            "remote resource",
+        ),
+        ({"t": "Link", "c": [[], [], ["ftp://example.com", ""]]}, "remote resource"),
+        ({"t": "Link", "c": [[], []]}, "raw HTML"),
+        ({"t": "Link", "c": [[], [], [0, ""]]}, "raw HTML"),
+    ],
+)
+def test_final_ast_is_validated_through_metadata(
+    node: dict[str, object], message: str
+) -> None:
+    with pytest.raises(ConversionError, match=message):
+        validate_pandoc_ast(
+            ijson.basic_parse(
+                json.dumps(
+                    {
+                        "pandoc-api-version": [1, 23, 1],
+                        "meta": {"title": node},
+                        "blocks": [],
+                    }
+                ).encode()
+            ),
+            ApprovedMarkdown("safe", PurePosixPath("source.md")),
+        )
+
+
+def test_final_ast_requires_pandoc_document_shape() -> None:
+    with pytest.raises(ConversionError, match="raw HTML"):
+        validate_pandoc_ast(
+            ijson.basic_parse(b'{"blocks":[]}'), ApprovedMarkdown("safe")
+        )
+
+
+def test_final_ast_validates_destinations_with_reordered_object_keys() -> None:
+    ast = b'{"blocks":[{"c":[[],[],["https://example.com/",""]],"t":"Link"}],"meta":{},"pandoc-api-version":[1]}'
+    validate_pandoc_ast(ijson.basic_parse(ast), ApprovedMarkdown("safe"))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "<code>sample\n\n```text\nuntouched\n```\n\n</code>",
+        "| One | Two |\n| --- | --- |\n| <code>one | two</code> |",
+        "<code>sample ^[note ending\u00a0here</code>]",
+        "<kbd>sample [a link</kbd>](#anchor)",
+    ],
+)
+def test_html_code_openers_cannot_capture_another_markdown_block_or_cell(
+    source: str,
+) -> None:
+    translated, warnings = sanitize_html(source)
+    assert translated == source.replace("<", "&lt;")
+    assert len(warnings) == 1
+
+
+def test_brackets_cannot_cross_generated_span_boundaries() -> None:
+    translated, warnings = sanitize_html("<strong>[outer <em>]inner</em></strong>")
+    assert (
+        translated
+        == "[&#91;outer [&#93;inner]{.markweave-html-emphasis}]{.markweave-html-strong}"
+    )
+    assert not warnings
+
+
+def test_summary_indentation_is_relative_to_the_markdown_container() -> None:
+    translated, warnings = sanitize_html(
+        "> <details>\n>     <summary>More</summary>\n> </details>"
+    )
+    assert "> []{.markweave-html-structure}" in translated
+    assert ">     [More]{.markweave-html-strong}" in translated
+    assert len(warnings) == 1
+
+
+@pytest.mark.parametrize(("marker", "indent"), [("-", 2), ("1.", 3)])
+def test_summary_preserves_the_part_of_a_tab_used_by_its_list(
+    marker: str, indent: int
+) -> None:
+    translated, warnings = sanitize_html(
+        f"{marker} <details>\n\t{' ' * indent}<summary>More</summary>\n"
+        f"{' ' * indent}</details>"
+    )
+    assert translated.startswith(f"{marker} []{{.markweave-html-structure}}\n")
+    assert f"\t{' ' * indent}[More]{{.markweave-html-strong}}" in translated
+    assert len(warnings) == 1
+
+
+def test_indented_markdown_code_inside_details_keeps_its_literal_html() -> None:
+    translated, warnings = sanitize_html(
+        "<details>\n\n    <summary>Literal</summary>\n</details>"
+    )
+    assert "    <summary>Literal</summary>" in translated
+    assert len(warnings) == 1

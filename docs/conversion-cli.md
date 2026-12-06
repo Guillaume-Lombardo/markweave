@@ -129,8 +129,9 @@ status, and a validated correlation identifier when the response provides one.
 
 The CLI prompts on a terminal when an upload or uncompressed ZIP exceeds the standard
 limit. In a script, pass `--allow-large-archive` to confirm in advance. Hard ceilings still
-apply. `markweave jobs show` and `markweave jobs wait` display image resizing warnings on
-standard error, or in the `warnings` field with `--json`.
+apply. `markweave jobs show` and `markweave jobs wait` display conversion warnings on standard
+error, or in the `warnings` field with `--json`. Pass `--strict` to `markweave convert` to fail
+on HTML policy warnings in both local and remote conversions.
 
 ## Convert locally without a server
 

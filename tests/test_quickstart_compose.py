@@ -209,8 +209,11 @@ def test_application_has_disk_workspace_and_memory_headroom() -> None:
 def test_published_compose_uses_only_canonical_environment_names() -> None:
     environment = _compose()["services"]["markweave"]["environment"]
 
-    assert len(environment) == 80
+    assert len(environment) == 81
     assert all(key.startswith("MARKWEAVE_") for key in environment)
+    assert environment["MARKWEAVE_CONVERSION_HTML_POLICY"] == (
+        "${MARKWEAVE_CONVERSION_HTML_POLICY:-sanitize}"
+    )
 
 
 def test_quickstart_and_bundled_local_example_allow_fifty_pdf_pages() -> None:

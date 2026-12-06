@@ -18,6 +18,7 @@ from markweave.conversion.archive import (
     prepare_archive,
 )
 from markweave.conversion.errors import validation_error
+from markweave.conversion.html_policy import HtmlPolicy
 from markweave.conversion.images import ImageLimits
 from markweave.conversion.validation import validate_document
 from markweave.presentations.models import PresentationDialect, PresentationOptions
@@ -41,6 +42,7 @@ class PresentationPlan:
     titles: tuple[str, ...]
     warnings: tuple[str, ...]
     explicit_breaks: bool
+    html_warnings: tuple[str, ...] = ()
 
 
 def prepare_source(
@@ -65,7 +67,11 @@ def prepare_source(
 
 
 def plan_presentation(
-    document: ApprovedDocument, options: PresentationOptions
+    document: ApprovedDocument,
+    options: PresentationOptions,
+    *,
+    html_policy: HtmlPolicy = "sanitize",
+    strict: bool = False,
 ) -> PresentationPlan:
     """Normalize only known syntax, preserving code and warning about ignored styling."""
     lines = document.markdown.splitlines(keepends=True)
@@ -83,7 +89,7 @@ def plan_presentation(
         if dialect is not PresentationDialect.MARP or not (
             comment.startswith("<!--") and comment.endswith("-->")
         ):
-            continue  # Existing raw-HTML validation rejects everything else.
+            continue
         body = comment[4:-3].strip()
         directive = _DIRECTIVE.match(body)
         if directive and directive.group(1) != "notes":
@@ -98,9 +104,13 @@ def plan_presentation(
     for start, end, replacement in sorted(edits, reverse=True):
         lines[start:end] = [replacement]
     normalized = "".join(lines)
+    approved = validate_document(
+        replace(document, markdown=normalized), html_policy=html_policy, strict=strict
+    )
+    normalized = approved.text
     _validate_divs(normalized)
     prepared = replace(document, markdown=normalized)
-    validate_document(prepared)
+    warnings.extend(approved.warnings)
     outline_tokens = _visible_tokens(normalized)
     explicit = any(t.type == "hr" and t.level == 0 for t in outline_tokens)
     titles, crowded = _outline(
@@ -119,6 +129,7 @@ def plan_presentation(
         titles,
         tuple(dict.fromkeys(warnings)),
         explicit,
+        approved.warnings,
     )
 
 

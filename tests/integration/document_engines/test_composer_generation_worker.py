@@ -44,7 +44,7 @@ def test_approved_markdown_generates_exact_native_preview_and_download(
         csrf = login.json()["csrf_token"]
         store = app.state.components.composer_store
         assert store is not None
-        markdown = "# Approved\n\nNative exact output.\n"
+        markdown = "# Approved\n\nNative exact output at /opt/service/stacks/<stack>/settings.\n"
         draft = store.create_draft_with_source(
             owner_id,
             b"# Original\n",
@@ -82,6 +82,12 @@ def test_approved_markdown_generates_exact_native_preview_and_download(
         ready = client.get(f"{base}/generations/{started.json()['id']}")
         assert ready.json()["status"] == "succeeded", ready.text
         assert ready.json()["publishable"] is True
+        job = client.get(f"/api/v1/conversions/{started.json()['job_id']}")
+        assert job.status_code == 200
+        assert any(
+            warning.startswith("html_literal at 3:")
+            for warning in job.json()["warnings"]
+        )
         published = client.post(
             f"{base}/generations/{started.json()['id']}/publish",
             headers={

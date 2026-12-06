@@ -350,6 +350,12 @@ export type BodyCreateConversionApiV1ConversionsPost = {
      */
     source: Blob | File;
     /**
+     * Strict
+     *
+     * Treat HTML policy warnings as validation errors.
+     */
+    strict?: boolean;
+    /**
      * Template Id
      */
     template_id?: string | null;

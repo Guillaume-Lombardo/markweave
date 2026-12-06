@@ -77,6 +77,7 @@ class ConversionLimitSettings(BaseSettings):
     conversion_max_files: int = Field(gt=0)
     conversion_hard_max_decompressed_bytes: int | None = Field(default=None, gt=0)
     conversion_image_oversize_policy: Literal["resize", "reject"] = "resize"
+    conversion_html_policy: Literal["sanitize", "reject"] = "sanitize"
     conversion_image_decode_max_pixels: int = Field(default=32_000_000, gt=0)
 
     @field_validator(

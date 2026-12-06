@@ -2,7 +2,7 @@
 ticket: T105
 linear_id: G1L-624
 linear_url: https://linear.app/g1lom/issue/G1L-624/t105-allow-a-sanitized-inline-html-subset
-status: Backlog
+status: In Progress
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -45,6 +45,13 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
   Not started.
 - 2026-12-06: Aligned acceptance with amended D3 under T170.
+- 2026-12-06: Started implementing HTML translation, engine validation, and strict mode.
+- 2026-12-06: Implemented source-mapped CommonMark translation and bounded, streaming Pandoc
+  AST validation. Reused the T112 filter pipeline and the existing Markdown destination policy.
+- 2026-12-06: Added client packaging parity, engine goldens, and final-image workflow assertions
+  for warning-bearing conversions and both rejection paths.
+- 2026-12-06: Independent review approved the implementation after the quoted-list and YAML
+  source-offset regressions were verified with the pinned reader and shared browser fixture.
 
 ## Synchronization
 

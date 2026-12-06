@@ -80,7 +80,11 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
             # Remote handlers read their own request values, never these attributes;
             # suppressing defaults lets local mode detect explicit remote options.
             action.default = argparse.SUPPRESS
-            if action.dest not in ("allow_large_archive", *DOCUMENT_OPTION_NAMES):
+            if action.dest not in (
+                "allow_large_archive",
+                "strict",
+                *DOCUMENT_OPTION_NAMES,
+            ):
                 remote_options.append((action.dest, action.option_strings[-1]))
     convert.set_defaults(local_remote_options=tuple(remote_options))
     _keep_remote_abbreviations(convert)
@@ -267,6 +271,7 @@ def _convert_locally(
                         template=template,
                         require_pinned=require_pinned,
                         document_options=document_options,
+                        strict=getattr(namespace, "strict", False),
                         **({"allow_large_archive": True} if confirmed else {}),
                     ),
                     deadline_monotonic=deadline,

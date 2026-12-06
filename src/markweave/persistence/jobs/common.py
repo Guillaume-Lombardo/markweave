@@ -66,6 +66,7 @@ def _job(row: ConversionJobRow) -> ConversionJob:
         ),
         component_versions=_component_versions(row.component_versions),
         large_archive_confirmed=row.large_archive_confirmed,
+        strict=row.strict,
         warnings=tuple(json.loads(row.warnings)),
         correlation_id=row.correlation_id or row.id,
         state=JobState(row.state),

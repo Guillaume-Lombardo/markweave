@@ -2,6 +2,8 @@ import JSZip from "jszip";
 import MarkdownIt, {
   type MarkdownIt as Parser,
   type StateBlock,
+  type StateCore,
+  type StateInline,
   type Token,
 } from "markdown-it";
 import footnote from "markdown-it-footnote";
@@ -55,6 +57,109 @@ const MAX_URL_DECODE_PASSES = 2;
 
 const DOCUMENT = resourceParser().use(frontMatter);
 const METADATA = resourceParser();
+const DOCUMENT_SOURCE = htmlSourceParser().use(frontMatter);
+const METADATA_SOURCE = htmlSourceParser();
+const HTML_IMAGE_ATTRIBUTES = new Set([
+  "src",
+  "alt",
+  "width",
+  "height",
+  "title",
+]);
+const HTML_IMAGE_DIMENSION = /^[0-9]+(?:\.[0-9]+)?(?:px|%|cm|mm|in|pt|pc|em)?$/;
+const HTML_STRUCTURE_SPAN = "[]{.markweave-html-structure}";
+const HTML_CONTAINERS = new Set([
+  "p",
+  "div",
+  "span",
+  "center",
+  "small",
+  "details",
+  "summary",
+  "figure",
+  "figcaption",
+  "section",
+  "article",
+  "aside",
+  "header",
+  "footer",
+  "main",
+  "nav",
+  "address",
+  "blockquote",
+  "font",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+]);
+const ACTIVE_HTML = new Set([
+  "script",
+  "style",
+  "iframe",
+  "frame",
+  "frameset",
+  "object",
+  "embed",
+  "applet",
+  "base",
+  "link",
+  "meta",
+  "form",
+  "input",
+  "button",
+  "select",
+  "option",
+  "optgroup",
+  "textarea",
+  "label",
+  "fieldset",
+  "legend",
+  "datalist",
+  "output",
+  "template",
+  "noscript",
+  "svg",
+  "math",
+]);
+
+type HtmlTag = {
+  name: string;
+  closing: boolean;
+  selfClosing: boolean;
+  end: number;
+  attributes: Map<string, string>;
+};
+
+type HtmlSourceToken = {
+  start: number;
+  end: number;
+  scope: number;
+  tag?: HtmlTag;
+  comment?: true;
+};
+
+type PartialTab = [offset: number, residual: number];
+type QuotePrefix = { depth: number; ends: number[] };
+
+type HtmlSourceState = {
+  source: string;
+  positions: Array<number | undefined>;
+  offset: number;
+  scope: number;
+  nextScope: number;
+  lines: number[];
+  multilineScopes: Map<number, number>;
+  linePrefixes: Map<number, number>;
+  quotePrefixes: Map<number, QuotePrefix>;
+  paragraphTabs: WeakMap<Token, Map<number, PartialTab>>;
+  markup: HtmlSourceToken[];
+  coveredUntil: number;
+  commentsExhausted: boolean;
+  rejected: boolean;
+};
 
 function resourceParser(): Parser {
   const parser = new MarkdownIt("commonmark", { html: true }).use(footnote);
@@ -144,6 +249,468 @@ function imageSources(tokens: Token[]): string[] {
     .map((token) => String(token.attrGet("src") ?? ""));
 }
 
+function htmlSourceParser(): Parser {
+  const parser = resourceParser().disable("html_block").enable("table");
+  const native = resourceParser();
+  const nativeInline = native.inline.ruler;
+  for (const name of ["image", "footnote_inline", "link"]) {
+    nativeInline.enableOnly(name);
+    const rule = nativeInline.getRules("")[0]!;
+    parser.inline.ruler.at(name, (state, silent) => {
+      if (silent) return rule(state, silent);
+      const context = state.env as HtmlSourceState;
+      const offset = context.offset;
+      const scope = context.scope;
+      context.scope = context.nextScope++;
+      if (name !== "link") context.offset += state.pos + 2;
+      try {
+        return rule(state, silent);
+      } finally {
+        context.offset = offset;
+        context.scope = scope;
+      }
+    });
+  }
+  native.block.ruler.enableOnly("paragraph");
+  const paragraph = native.block.ruler.getRules("")[0]!;
+  parser.block.ruler.at("paragraph", (state, first, last, silent) => {
+    if (!paragraph(state, first, last, silent)) return false;
+    const token = state.tokens.at(-2)!;
+    if (token.content.includes("<")) {
+      const context = state.env as HtmlSourceState;
+      context.paragraphTabs.set(token, paragraphTabs(state, first));
+    }
+    return true;
+  });
+  parser.core.ruler.at("inline", collectHtmlSource);
+  parser.inline.ruler.before(
+    "html_inline",
+    "conversion_html_source",
+    readHtmlSource,
+  );
+  return parser;
+}
+
+function paragraphTabs(
+  state: StateBlock,
+  first: number,
+): Map<number, PartialTab> {
+  const tabs = new Map<number, PartialTab>();
+  for (let line = first; line < state.line; line++) {
+    const begin = state.bMarks[line]!;
+    const end = state.eMarks[line]!;
+    if (!state.src.slice(begin, end).includes("\t")) continue;
+    // The block state still has the active list and blockquote indentation.
+    const logical = state.getLines(line, line + 1, state.blkIndent, false);
+    const spaces = Math.min(3, /^ */.exec(logical)![0].length);
+    for (let residual = 1; residual <= spaces; residual++) {
+      const tab = end - logical.length + residual - 1;
+      if (
+        tab >= begin &&
+        state.src[tab] === "\t" &&
+        state.src.slice(tab + 1, end) === logical.slice(residual)
+      ) {
+        tabs.set(line, [tab, residual]);
+        break;
+      }
+    }
+  }
+  return tabs;
+}
+
+function sourceColumns(
+  line: string,
+  fragment: string,
+  minimum: number,
+  partial: PartialTab | undefined,
+): number[] {
+  const column = line.indexOf(fragment, minimum);
+  if (column >= 0)
+    return Array.from(
+      { length: fragment.length },
+      (_, index) => column + index,
+    );
+  if (partial) {
+    const [tab, residual] = partial;
+    if (
+      fragment.startsWith(" ".repeat(residual)) &&
+      line.startsWith(fragment.slice(residual), tab + 1)
+    )
+      return Array.from({ length: fragment.length }, (_, index) =>
+        index < residual ? tab : tab + 1 + index - residual,
+      );
+  }
+  // Markdown-it removes escaped pipe delimiters when it tokenizes cells.
+  const source = line.slice(minimum);
+  const positions = Array.from(
+    { length: source.length },
+    (_, index) => index,
+  ).filter((index) => source[index] !== "\\" || source[index + 1] !== "|");
+  const relative = source.replace(/\\(?=\|)/g, "").indexOf(fragment);
+  return relative < 0
+    ? []
+    : positions
+        .slice(relative, relative + fragment.length)
+        .map((index) => index + minimum);
+}
+
+function quotePrefixes(
+  tokens: Token[],
+  lines: string[],
+  offsets: number[],
+): Map<number, QuotePrefix> {
+  const depthChanges = new Map<number, number>();
+  for (const token of tokens) {
+    if (token.type !== "blockquote_open" || !token.map) continue;
+    const [first, last] = token.map;
+    depthChanges.set(first, (depthChanges.get(first) ?? 0) + 1);
+    depthChanges.set(last, (depthChanges.get(last) ?? 0) - 1);
+  }
+  const prefixes = new Map<number, QuotePrefix>();
+  if (!depthChanges.size) return prefixes;
+  const quote = /[ \t]*>[ \t]?/y;
+  let depth = 0;
+  for (const [index, line] of lines.entries()) {
+    depth += depthChanges.get(index) ?? 0;
+    let column = 0;
+    const ends = [];
+    for (let level = 0; level < depth; level++) {
+      quote.lastIndex = column;
+      if (!quote.exec(line)) break;
+      column = quote.lastIndex;
+      ends.push(offsets[index]! + column);
+    }
+    if (depth) prefixes.set(offsets[index]!, { depth, ends });
+  }
+  return prefixes;
+}
+
+function collectHtmlSource(state: StateCore): void {
+  const context = state.env as HtmlSourceState;
+  context.source = state.src;
+  const lines = state.src.split("\n");
+  const offsets = [0];
+  for (const line of lines) offsets.push(offsets.at(-1)! + line.length + 1);
+  context.lines = offsets;
+  context.quotePrefixes = quotePrefixes(state.tokens, lines, offsets);
+  const columns = new Map<number, number>();
+  context.nextScope = state.tokens.length;
+  let tableRow: Token["map"] = null;
+  for (const [scope, token] of state.tokens.entries()) {
+    if (token.type === "tr_open") tableRow = token.map;
+    if (token.type === "tr_close") tableRow = null;
+    const sourceMap = token.map ?? tableRow;
+    if (
+      token.type !== "inline" ||
+      !sourceMap ||
+      (!token.content.includes("<") && !token.content.includes("-->"))
+    )
+      continue;
+    const [first, last] = sourceMap;
+    const partialTabs = context.paragraphTabs.get(token);
+    context.scope = scope;
+    context.offset = 0;
+    context.positions = [];
+    const fragments = token.content.split("\n");
+    if (fragments.length > 1)
+      context.multilineScopes.set(scope, offsets[last] ?? state.src.length);
+    fragments.forEach((fragment, localLine) => {
+      const index = first + localLine;
+      if (localLine)
+        context.positions.push(index < last ? offsets[index]! - 1 : undefined);
+      const tab = partialTabs?.get(index);
+      const partial: PartialTab | undefined =
+        tab === undefined ? undefined : [tab[0] - offsets[index]!, tab[1]];
+      const positions =
+        index < last
+          ? sourceColumns(
+              lines[index]!,
+              fragment,
+              columns.get(index) ?? 0,
+              partial,
+            )
+          : [];
+      if (positions.length) {
+        for (const position of positions)
+          context.positions.push(offsets[index]! + position);
+        if (!context.linePrefixes.has(offsets[index]!))
+          context.linePrefixes.set(
+            offsets[index]!,
+            offsets[index]! + positions[0]!,
+          );
+        columns.set(index, positions.at(-1)! + 1);
+      } else {
+        for (let column = 0; column < fragment.length; column++)
+          context.positions.push(undefined);
+      }
+    });
+    state.md.inline.parse(token.content, state.md, state.env, []);
+  }
+}
+
+function readHtmlSource(state: StateInline, silent: boolean): boolean {
+  if (
+    silent ||
+    state.src[state.pos] !== "<" ||
+    !/[A-Za-z/!?]/.test(state.src[state.pos + 1] ?? "")
+  )
+    return false;
+  const context = state.env as HtmlSourceState;
+  const start = context.positions[context.offset + state.pos];
+  if (start === undefined) return false;
+  let end = context.coveredUntil;
+  if (start >= end) {
+    const source = context.source;
+    if (source.startsWith("<!--", start)) {
+      const close = context.commentsExhausted
+        ? -1
+        : source.indexOf("-->", start + 4);
+      if (close < 0) context.commentsExhausted = true;
+      end = close < 0 ? start + 4 : close + 3;
+      context.markup.push({
+        start,
+        end,
+        scope: context.scope,
+        comment: close >= 0 || undefined,
+      });
+    } else {
+      const tag = parseHtmlTag(source, start);
+      if (!tag) return false;
+      end = tag.end;
+      if (
+        tag &&
+        (ACTIVE_HTML.has(tag.name) ||
+          [...tag.attributes.keys()].some(
+            (name) =>
+              name.startsWith("on") ||
+              name === "srcdoc" ||
+              name === "formaction",
+          ))
+      )
+        context.rejected = true;
+      context.markup.push({ start, end, tag, scope: context.scope });
+    }
+    context.coveredUntil = end;
+  }
+  const position = state.pos;
+  do {
+    state.pos++;
+  } while (
+    state.pos < state.posMax &&
+    (context.positions[context.offset + state.pos] ?? -1) < end
+  );
+  state.push("html_inline", "", 0).content = state.src.slice(
+    position,
+    state.pos,
+  );
+  return true;
+}
+
+function parseHtmlTag(source: string, offset: number): HtmlTag | undefined {
+  // Read attributes as text. No document nodes are created and no URL is loaded.
+  const beginning = /<\/?([A-Za-z][A-Za-z0-9:-]*)/y;
+  const attribute =
+    /\s+([^\s"'<>/=\x60]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>\x60=]+)))?/gy;
+  const ending = /\s*(\/?)>/y;
+  beginning.lastIndex = offset;
+  const head = beginning.exec(source);
+  if (!head) return undefined;
+  attribute.lastIndex = beginning.lastIndex;
+  const attributes = new Map<string, string>();
+  let duplicate = false;
+  while (true) {
+    const start = attribute.lastIndex;
+    const match = attribute.exec(source);
+    if (!match) {
+      ending.lastIndex = start;
+      const tail = ending.exec(source);
+      if (!tail || duplicate) return undefined;
+      const closing = source[offset + 1] === "/";
+      if (closing && (attributes.size || tail[1])) return undefined;
+      return {
+        name: head[1]!.toLowerCase(),
+        closing,
+        selfClosing: Boolean(tail[1]),
+        end: ending.lastIndex,
+        attributes,
+      };
+    }
+    const name = match[1]!.toLowerCase();
+    duplicate ||= attributes.has(name);
+    attributes.set(name, match[2] ?? match[3] ?? match[4] ?? "");
+  }
+}
+
+function htmlImageMarkdown(tag: HtmlTag): string | undefined {
+  if (
+    tag.closing ||
+    [...tag.attributes.keys()].some((name) => !HTML_IMAGE_ATTRIBUTES.has(name))
+  )
+    return undefined;
+  // Decode the entity spellings alone in HTML text context, which also handles
+  // legacy names without a semicolon. Attribute markup never reaches the DOM.
+  const decoder = document.createElement("textarea");
+  const value = (name: string) =>
+    tag.attributes
+      .get(name)
+      ?.replace(
+        /&(?:#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z][a-zA-Z0-9]*);?/g,
+        (entity) => {
+          if (discardedNumericReference(entity)) return "";
+          decoder.innerHTML = entity;
+          return decoder.textContent ?? entity;
+        },
+      );
+  for (const dimension of ["width", "height"]) {
+    const size = value(dimension);
+    if (size !== undefined && !HTML_IMAGE_DIMENSION.test(size))
+      return undefined;
+  }
+  const src = value("src");
+  if (!src) return undefined;
+  for (const character of src) {
+    const code = character.charCodeAt(0);
+    if (code < 32 || code === 127) return undefined;
+  }
+  const destination = DOCUMENT.normalizeLink(
+    src.replace(
+      /[()|]/g,
+      (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+    ),
+  ).replaceAll("&", "&amp;");
+  return `![](${destination})`;
+}
+
+function discardedNumericReference(entity: string): boolean {
+  const numeric = entity.match(/^&#(?:[xX]([0-9a-fA-F]+)|(\d+));?$/);
+  if (!numeric) return false;
+  const code = numeric[1]
+    ? Number.parseInt(numeric[1], 16)
+    : Number.parseInt(numeric[2]!, 10);
+  // Python's html.unescape drops these controls and Unicode noncharacters.
+  return (
+    (code >= 1 && code <= 8) ||
+    code === 11 ||
+    (code >= 14 && code <= 31) ||
+    code === 127 ||
+    (code >= 0xfdd0 && code <= 0xfdef) ||
+    (code <= 0x10ffff && (code & 0xffff) >= 0xfffe)
+  );
+}
+
+function removeHtmlComment(
+  token: HtmlSourceToken,
+  context: HtmlSourceState,
+): string {
+  const { source } = context;
+  const paragraphEnd = context.multilineScopes.get(token.scope) ?? 0;
+  if (token.end <= paragraphEnd) return HTML_STRUCTURE_SPAN;
+  // Keep the closing line in its original list or quote when the comment
+  // spans paragraphs and leaves a Markdown continuation on that line.
+  const lineStarts = [
+    ...source.slice(token.start, token.end).matchAll(/\n/g),
+  ].map((match) => token.start + match.index + 1);
+  let low = 0;
+  let high = context.lines.length;
+  while (low + 1 < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (context.lines[middle]! <= token.start) low = middle;
+    else high = middle;
+  }
+  const openingLine = context.lines[low]!;
+  const openingPrefix = context.linePrefixes.get(openingLine) ?? openingLine;
+  const leading =
+    paragraphEnd || source.slice(openingLine, openingPrefix).trim()
+      ? HTML_STRUCTURE_SPAN
+      : "";
+  const line = lineStarts.pop();
+  if (line === undefined) return leading;
+  const quoteDepth = context.quotePrefixes.get(openingLine)?.depth ?? 0;
+  const quoteEnd = commentQuoteEnd(context, line, quoteDepth);
+  const prefix = context.linePrefixes.get(line);
+  let trailing = source.slice(line, quoteEnd);
+  if (prefix !== undefined && prefix <= token.end - "-->".length)
+    trailing +=
+      /^[ \t]*/.exec(source.slice(quoteEnd, prefix))![0] + HTML_STRUCTURE_SPAN;
+  const inside = lineStarts
+    .map(
+      (start) =>
+        "\n" + source.slice(start, commentQuoteEnd(context, start, quoteDepth)),
+    )
+    .join("");
+  return leading + inside + "\n" + trailing;
+}
+
+function commentQuoteEnd(
+  context: HtmlSourceState,
+  line: number,
+  quoteDepth: number,
+): number {
+  const ends = context.quotePrefixes.get(line)?.ends ?? [];
+  return ends[Math.min(ends.length, quoteDepth) - 1] ?? line;
+}
+
+function normalizeImageMarkup(markdown: string, parser: Parser): string {
+  if (!markdown.includes("<")) return markdown;
+  const source = markdown.replace(/\r\n?/g, "\n").replaceAll("\0", "\ufffd");
+  const context: HtmlSourceState = {
+    source,
+    positions: [],
+    offset: 0,
+    scope: 0,
+    nextScope: 0,
+    lines: [],
+    multilineScopes: new Map(),
+    linePrefixes: new Map(),
+    quotePrefixes: new Map(),
+    paragraphTabs: new WeakMap(),
+    markup: [],
+    coveredUntil: 0,
+    commentsExhausted: false,
+    rejected: false,
+  };
+  parser.parse(source, context);
+  if (context.rejected || !context.markup.length) return markdown;
+  const codePairs = new Map<number, number>();
+  const closings = new Map<string, number>();
+  for (let index = context.markup.length - 1; index >= 0; index--) {
+    const { scope, tag } = context.markup[index]!;
+    if (!tag || (tag.name !== "code" && tag.name !== "kbd")) continue;
+    const key = `${scope}:${tag.name}`;
+    if (tag.closing) closings.set(key, index);
+    else if (!tag.attributes.size && !tag.selfClosing && closings.has(key))
+      codePairs.set(index, closings.get(key)!);
+  }
+
+  let cursor = 0;
+  let skipUntil = -1;
+  const chunks: string[] = [];
+  for (const [index, token] of context.markup.entries()) {
+    if (index <= skipUntil) continue;
+    chunks.push(source.slice(cursor, token.start));
+    cursor = token.end;
+    if (codePairs.has(index)) {
+      skipUntil = codePairs.get(index)!;
+      cursor = context.markup[skipUntil]!.end;
+      chunks.push("`code`");
+    } else if (token.comment) {
+      chunks.push(removeHtmlComment(token, context));
+    } else if (token.tag?.name === "img") {
+      chunks.push(
+        htmlImageMarkdown(token.tag) ??
+          source.slice(token.start, token.end).replaceAll("<", "&lt;"),
+      );
+    } else if (token.tag && HTML_CONTAINERS.has(token.tag.name)) {
+      if (context.multilineScopes.has(token.scope))
+        chunks.push(HTML_STRUCTURE_SPAN);
+    } else {
+      chunks.push(source.slice(token.start, token.end).replaceAll("<", "&lt;"));
+    }
+  }
+  chunks.push(source.slice(cursor));
+  return chunks.join("");
+}
+
 /**
  * Yield YAML scalar values in the service's traversal order. Like PyYAML's
  * compose, this reads the node graph without constructing tagged values, keeps
@@ -205,7 +772,9 @@ export function imageReferences(markdown: string): {
   required: string[];
   optional: string[];
 } {
-  const tokens = walk(DOCUMENT.parse(markdown, {}));
+  const tokens = walk(
+    DOCUMENT.parse(normalizeImageMarkup(markdown, DOCUMENT_SOURCE), {}),
+  );
   const required = imageSources(tokens);
   const optional: string[] = [];
   for (const token of tokens) {
@@ -213,7 +782,11 @@ export function imageReferences(markdown: string): {
     const { scalars, complete } = metadataScalars(token.content);
     for (const scalar of scalars)
       (complete ? required : optional).push(
-        ...imageSources(walk(METADATA.parse(scalar, {}))),
+        ...imageSources(
+          walk(
+            METADATA.parse(normalizeImageMarkup(scalar, METADATA_SOURCE), {}),
+          ),
+        ),
       );
   }
   return { required, optional };

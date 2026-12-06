@@ -83,6 +83,7 @@ class _JobSubmissionRepository(_SqlJobStore):
             attempt=0,
             source_ready=False,
             large_archive_confirmed=bool(submission.size_override),
+            strict=submission.strict,
             cancel_requested=False,
             cleanup_completed=False,
         )

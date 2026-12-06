@@ -94,6 +94,7 @@ class ConversionHttpClient:
         slide_level: int | None = None,
         allow_large_archive: bool = False,
         document_options: DocumentOptions | None = None,
+        strict: bool = False,
     ) -> ConversionHttpResponse:
         """Submit one multipart conversion without revealing the local filename."""
         body, content_type = _multipart_body(
@@ -106,6 +107,7 @@ class ConversionHttpClient:
             slide_level=slide_level,
             allow_large_archive=allow_large_archive,
             document_options=document_options,
+            strict=strict,
         )
         headers = {"Content-Type": content_type}
         if idempotency_key is not None:
@@ -311,6 +313,7 @@ def _multipart_body(  # noqa: PLR0913 - explicit multipart API contract
     slide_level: int | None = None,
     allow_large_archive: bool = False,
     document_options: DocumentOptions | None = None,
+    strict: bool = False,
 ) -> tuple[bytes, str]:
     boundary = f"markweave-{uuid4().hex}"
     while boundary.encode("ascii") in source:
@@ -318,6 +321,8 @@ def _multipart_body(  # noqa: PLR0913 - explicit multipart API contract
     fields = [("output", output)]
     if allow_large_archive:
         fields.append(("allow_large_archive", "true"))
+    if strict:
+        fields.append(("strict", "true"))
     if presentation_dialect is not None:
         fields.append(("presentation_dialect", presentation_dialect))
     if slide_level is not None:
