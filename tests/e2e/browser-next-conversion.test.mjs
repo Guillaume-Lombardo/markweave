@@ -294,7 +294,8 @@ test(
       const desktop = alicePage.viewportSize();
       await alicePage.setViewportSize({ width: 390, height: 844 });
       const imagePath = `assets/${"harbor-map".repeat(18)}.png`;
-      const warning = `[image_resize] Image '${imagePath}' resized from 2600×1000 to 2000×769.`;
+      const reference = `${imagePath.slice(0, 80)}…`;
+      const warning = `[image_resize] Image '${reference}' resized from 2600×1000 to 2000×769.`;
       await alicePage.route(
         `**/api/v1/conversions/${completed.id}`,
         async (route) => {
@@ -312,7 +313,7 @@ test(
         .getByText("Your conversion is ready to download.")
         .waitFor();
       const resized = alicePage.getByText(
-        `${imagePath} was resized from 2600 × 1000 to 2000 × 769 px.`,
+        `${reference} was resized from 2600 × 1000 to 2000 × 769 px.`,
       );
       await resized.waitFor();
       assert.equal(await resized.getAttribute("title"), "image_resize");

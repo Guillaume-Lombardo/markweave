@@ -55,7 +55,7 @@ test.each([
 
 test("preserves image warnings and displays a ZIP download for a combined result", () => {
   const warning =
-    "[image_resize] Image 'diagram.png' resized from 2600 × 1000 to 2000 × 769.";
+    "[image_resize] Image 'diagram.png' resized from 2600×1000 to 2000×769.";
   render(
     <JobCard
       cancelling={false}
