@@ -137,16 +137,11 @@ class SqlOidcRepository:
                 self._record_decision(
                     subject, identity.issued_at, Role.USER, admitted=False
                 )
-                result = None
-                retry = False
+                result: User | OidcLoginError = OidcLoginError()
             else:
-                result, retry = self._reconcile_locked(
-                    database, subject, row, identity, link
-                )
-        if retry:
-            raise OidcUserInfoConflict
-        if result is None:
-            raise OidcLoginError
+                result = self._reconcile_locked(database, subject, row, identity, link)
+        if isinstance(result, OidcLoginError):
+            raise result
         return result
 
     def _lock_subject(
@@ -179,12 +174,14 @@ class SqlOidcRepository:
         row: UserRow | None,
         identity: OidcIdentity,
         link: OidcLink | None,
-    ) -> tuple[User | None, bool]:
+    ) -> User | OidcLoginError:
         conflict = (
             identity.userinfo_version is not None
             and identity.userinfo_version != subject.claim_version
         )
         stale = identity.issued_at < subject.last_issued_at
+        if stale and identity.userinfo_version is None:
+            return OidcLoginError()
         same_timestamp = (
             subject.claim_version > 0 and identity.issued_at == subject.last_issued_at
         )
@@ -212,7 +209,11 @@ class SqlOidcRepository:
                 )
                 if row is not None:
                     self._apply_role(database, row, Role.USER, now)
-            return None, conflict
+            if conflict:
+                return OidcUserInfoConflict(
+                    role_ceiling=Role(subject.last_role), admitted=subject.last_admitted
+                )
+            return OidcLoginError()
 
         self._record_decision(subject, identity.issued_at, identity.role, admitted=True)
         if link is not None:
@@ -220,13 +221,13 @@ class SqlOidcRepository:
                 raise OidcLoginError
             result = self._link(database, identity, link)
             subject.user_id = str(result.id)
-            return result, False
+            return result
         if row is None:
             result = self._provision(database, identity, now)
             subject.user_id = str(result.id)
-            return result, False
+            return result
         row.last_sso_at = now
-        return self._apply_role(database, row, identity.role, now), False
+        return self._apply_role(database, row, identity.role, now)
 
     @staticmethod
     def _record_decision(

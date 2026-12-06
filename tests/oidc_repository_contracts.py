@@ -104,3 +104,12 @@ def exercise_oidc_downgrade_on_userinfo_conflict(repository: SqlOidcRepository) 
     assert downgraded.last_sso_at == current.last_sso_at
     with pytest.raises(OidcLoginError):
         repository.reconcile(replace(candidate, issued_at=12), None)
+
+    promoted = repository.reconcile(replace(candidate, issued_at=13), None)
+    for older in (
+        replace(candidate, issued_at=12, role=Role.USER),
+        replace(candidate, issued_at=12, role=Role.USER, admitted=False),
+    ):
+        with pytest.raises(OidcLoginError):
+            repository.reconcile(older, None)
+    assert users.get_by_id(admin.id) == promoted

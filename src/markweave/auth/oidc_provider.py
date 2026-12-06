@@ -129,15 +129,21 @@ class OidcProvider:
             identity = self._identity(claims, userinfo, version)
             try:
                 return reconcile(identity)
-            except OidcUserInfoConflict:
+            except OidcUserInfoConflict as conflict:
                 userinfo, version = self._userinfo(
                     client, metadata, tokens, claims, read_claim_version
                 )
                 refreshed = self._identity(claims, userinfo, version)
-                admitted = identity.admitted and refreshed.admitted
+                admitted = (
+                    conflict.admitted and identity.admitted and refreshed.admitted
+                )
                 role = (
                     Role.ADMIN
-                    if admitted and identity.role is refreshed.role is Role.ADMIN
+                    if admitted
+                    and conflict.role_ceiling
+                    is identity.role
+                    is refreshed.role
+                    is Role.ADMIN
                     else Role.USER
                 )
                 return reconcile(replace(refreshed, admitted=admitted, role=role))

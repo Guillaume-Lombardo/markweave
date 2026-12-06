@@ -745,3 +745,60 @@ def test_sqlite_orders_oidc_decisions(
         exercise(SqlOidcRepository(engine, SystemClock()))
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize("concurrent_admission", [False, True])
+def test_permissive_userinfo_retry_preserves_concurrent_restrictions(
+    tmp_path: Path,
+    idp: FixtureIdp,
+    mocker: MockerFixture,
+    concurrent_admission: bool,
+) -> None:
+    config = settings(tmp_path, oidc_allowed_groups=["employees"])
+    app = create_app(config)
+    _, repository = app.state.components.oidc
+    now = int(datetime.now(UTC).timestamp())
+    if concurrent_admission:
+        repository.reconcile(
+            OidcIdentity(ISSUER, "employee-1", Role.ADMIN, now - 2), None
+        )
+    idp.claims.update(iat=now)
+    idp.claims.pop("groups")
+    idp.userinfo["groups"] = ["employees", "admins"]
+    request = idp.request
+    observations = 0
+
+    def overlap(outbound: httpx.Request) -> httpx.Response:
+        nonlocal observations
+        if outbound.url.path.endswith("/userinfo"):
+            observations += 1
+            if observations == 1:
+                restriction = OidcIdentity(
+                    ISSUER,
+                    "employee-1",
+                    Role.USER,
+                    now - 1,
+                    admitted=concurrent_admission,
+                )
+                if concurrent_admission:
+                    repository.reconcile(restriction, None)
+                else:
+                    with pytest.raises(OidcLoginError):
+                        repository.reconcile(restriction, None)
+        return request(outbound)
+
+    mocker.patch.object(idp, "request", side_effect=overlap)
+    with TestClient(app, base_url=APP) as client:
+        response = callback(client, start(client, idp))
+        assert observations == 2
+        if concurrent_admission:
+            assert response.headers["location"] == "/convert"
+            assert client.get("/api/v1/session").json()["role"] == "user"
+        else:
+            assert response.headers["location"] == "/login?sso=failed"
+            assert client.get("/api/v1/session").status_code == 401
+    with Session(repository.engine) as database:
+        decision = database.get(ExternalIdentityRow, (ISSUER, "employee-1"))
+        assert decision is not None
+        assert decision.last_admitted is concurrent_admission
+        assert (decision.user_id is not None) is concurrent_admission
