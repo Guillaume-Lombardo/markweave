@@ -31,7 +31,11 @@ from markweave.conversion.images import (
     normalize_image,
 )
 from markweave.conversion.size_policy import SizeLimit
-from markweave.conversion.source_format import INVALID_ENCODING, decode_markdown
+from markweave.conversion.source_format import (
+    INVALID_ENCODING,
+    MARKDOWN_SUFFIXES,
+    decode_markdown,
+)
 
 if TYPE_CHECKING:
     from markweave.config import Settings
@@ -266,12 +270,22 @@ def _select_entrypoint(
     file_members: tuple[_Member, ...], *, forward: bool
 ) -> PurePosixPath:
     if forward:
-        roots = {member.key: member.path for member in file_members}
-        if "document.md" in roots:
-            return roots["document.md"]
+        paths = {
+            member.key: member.path
+            for member in file_members
+            if not _desktop_metadata(member.path)
+        }
+        if "document.md" in paths:
+            return paths["document.md"]
         candidates = tuple(
-            roots[name] for name in ("readme.md", "index.md") if name in roots
+            paths[name] for name in ("readme.md", "index.md") if name in paths
         )
+        if not candidates:
+            candidates = tuple(
+                path
+                for path in paths.values()
+                if path.suffix.casefold() in MARKDOWN_SUFFIXES
+            )
     else:
         for member in file_members:
             if member.path.as_posix() == "document.md":

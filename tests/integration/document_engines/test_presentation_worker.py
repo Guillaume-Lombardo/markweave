@@ -46,7 +46,7 @@ def test_real_worker_generates_without_any_template(tmp_path, output, archive_in
             package = io.BytesIO()
             with zipfile.ZipFile(package, "w") as source_zip:
                 source_zip.writestr(
-                    "README.md", original + b"\n![Local image](image.png)\n"
+                    "slides.md", original + b"\n![Local image](image.png)\n"
                 )
                 source_zip.writestr("image.png", image.getvalue())
             original = package.getvalue()

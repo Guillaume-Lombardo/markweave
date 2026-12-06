@@ -9,8 +9,9 @@ BOM) or BOM-marked UTF-16. A standalone file may include remote HTTP(S) images. 
 renders their descriptions and adds HTTPS links where permitted. Attach local image files
 with the Markdown or include them together in a ZIP.
 
-A ZIP selects root `document.md` first. Otherwise, include exactly one of root `README.md`
-and `index.md`. A leading `./` is accepted. Markweave silently skips desktop metadata such
+A ZIP selects root `document.md` first, then the sole root candidate among `README.md` and
+`index.md`. When none of those files exists, the ZIP's sole Markdown file is selected from any
+directory. A leading `./` is accepted. Markweave silently skips desktop metadata such
 as `__MACOSX/`, `._*`, `.DS_Store`, `Thumbs.db`, and `desktop.ini`. It warns when it skips
 other files or unused images. The package retains BibTeX (`.bib`) and CSL-JSON bibliography
 inputs for citation processing.

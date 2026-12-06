@@ -20,6 +20,7 @@ Implement D18 and D19 for forward conversion while preserving the existing secur
   audit, neutralize relative file links where required, and strip local image queries and
   fragments. Give an actionable error for missing or unapproved image references.
 - Apply D19's ZIP entrypoint precedence and discard rules, retaining approved D6 bibliographies.
+  When neither root entrypoint rule applies, accept the archive's sole non-ignored Markdown file.
   Count and scan ignored entries without extracting them. Normalize only referenced images
   and preserve traversal, symlink, encryption, compression-ratio, and hard-limit enforcement.
 - Preserve the first frame of animated GIF and WebP within existing decode limits. Support the
@@ -40,6 +41,7 @@ Implement D18 and D19 for forward conversion while preserving the existing secur
 - 2026-12-06: Scoped D18 and D19 implementation. T172 owns Mermaid output downscaling under D20.
 - 2026-12-06: Cover Windows-share and UNC targets in Markdown links, HTML anchors, reference definitions, autolinks, and the PDF URI audit under D18.
 - 2026-12-06: Implemented forward input preparation, shared hyperlink validation, and README conversion coverage.
+- 2026-12-06: Preserved the sole Markdown file fallback for forward ZIP imports, including nested entrypoints.
 
 ## Synchronization
 

@@ -51,7 +51,8 @@ def png_bytes() -> bytes:
 def test_prepares_root_document_and_normalizes_supported_images() -> None:
     data = archive_bytes(
         [
-            ("notes.md", b"# Not selected"),
+            ("README.md", b"# Not selected"),
+            ("index.md", b"# Also not selected"),
             ("assets/picture.jpg", b"jpeg"),
             ("document.md", b"# Selected \xe2\x9c\x93\n\n![Photo](assets/picture.jpg)"),
         ]
@@ -124,6 +125,29 @@ def test_selects_the_sole_root_fallback_entrypoint(filename: str) -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    "filename",
+    ["slides.md", "docs/report.md", "docs/report.mkd", "docs/report.markdown"],
+)
+def test_selects_the_sole_markdown_file_when_root_candidates_are_absent(
+    filename: str,
+) -> None:
+    data = archive_bytes(
+        [
+            (filename, b"# Selected"),
+            ("__MACOSX/README.md", b"Desktop metadata"),
+            ("._report.md", b"AppleDouble metadata"),
+        ]
+    )
+
+    document = prepare_archive(data, LIMITS, IMAGE_LIMITS)
+
+    assert document.entrypoint.as_posix() == filename
+    assert document.markdown == "# Selected"
+    assert document.warnings == ()
+
+
+@pytest.mark.unit
 def test_root_marker_does_not_collide_with_a_directory_name() -> None:
     data = archive_bytes(
         [
@@ -146,18 +170,29 @@ def test_root_marker_does_not_collide_with_a_directory_name() -> None:
 @pytest.mark.parametrize(
     "entries",
     [
-        [],
         [("image.png", b"image")],
-        [("one.md", b"one"), ("two.md", b"two")],
-        [("package/README.md", b"nested")],
+        [("__MACOSX/README.md", b"ignored")],
+        [("one.md", b"one"), ("docs/two.md", b"two")],
         [("README.md", b"one"), ("index.md", b"two")],
+    ],
+    ids=[
+        "no-markdown",
+        "ignored-markdown-only",
+        "two-non-candidates",
+        "both-root-candidates",
     ],
 )
 def test_rejects_missing_or_ambiguous_markdown(entries) -> None:
     data = archive_bytes(entries)
-    with pytest.raises(ConversionError) as captured:
+    with pytest.raises(ConversionError, match=r"Add document\.md") as captured:
         prepare_archive(data, LIMITS, IMAGE_LIMITS, image_normalizer=normalize_stub)
     assert captured.value.code is ConversionErrorCode.VALIDATION
+
+
+@pytest.mark.unit
+def test_rejects_empty_zip() -> None:
+    with pytest.raises(ConversionError, match="archive is invalid"):
+        prepare_archive(archive_bytes([]), LIMITS, IMAGE_LIMITS)
 
 
 @pytest.mark.unit
