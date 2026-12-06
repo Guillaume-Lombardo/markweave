@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Literal
@@ -10,6 +11,7 @@ from typing import Literal
 import yaml
 from markdown_it import MarkdownIt
 from markdown_it.rules_block import StateBlock
+from markdown_it.rules_inline import StateInline, image
 from markdown_it.token import Token
 from mdit_py_plugins.front_matter import front_matter_plugin
 from mdit_py_plugins.utils import is_code_block
@@ -20,12 +22,17 @@ from markweave.conversion.archive import (
     ArchiveLimits,
     prepare_archive,
 )
-from markweave.conversion.errors import diagnostic, validation_error
-from markweave.conversion.html_policy import HtmlPolicy
-from markweave.conversion.image_references import markdown_lines, yaml_mapping
+from markweave.conversion.errors import ConversionError, diagnostic, validation_error
+from markweave.conversion.html_policy import _STRUCTURE_SPAN, HtmlPolicy, sanitize_html
+from markweave.conversion.image_references import (
+    image_destinations,
+    markdown_lines,
+    yaml_mapping,
+)
 from markweave.conversion.images import ImageLimits
 from markweave.conversion.markdown_html import linear_html_plugin
-from markweave.conversion.validation import validate_document
+from markweave.conversion.source_format import INVALID_ENCODING, decode_markdown
+from markweave.conversion.validation import MetadataLocations, validate_document
 from markweave.presentations.models import PresentationDialect, PresentationOptions
 
 _PARSER = (
@@ -33,6 +40,54 @@ _PARSER = (
     .use(linear_html_plugin)
     .use(front_matter_plugin)
 )
+
+
+def _track_outline_structure(state: StateInline, silent: bool) -> bool:
+    offsets = state.env.get("outline_structure")
+    if offsets is None or not state.src.startswith(
+        _STRUCTURE_SPAN, state.pos, state.posMax
+    ):
+        return False
+    if not silent:
+        offsets.append(state.env["outline_offset"] + state.pos)
+    state.pos += len(_STRUCTURE_SPAN)
+    return True
+
+
+def _track_outline_image(state: StateInline, silent: bool) -> bool:
+    if silent or "outline_offset" not in state.env:
+        return image(state, silent)
+    # Markdown-it tokenizes image labels as separate strings. Keep their source
+    # positions relative to the complete title, including nested image labels.
+    base = state.env["outline_offset"]
+    state.env["outline_offset"] = base + state.pos + 2
+    try:
+        return image(state, silent)
+    finally:
+        state.env["outline_offset"] = base
+
+
+_PARSER.inline.ruler.before("link", "outline_structure", _track_outline_structure)
+_PARSER.inline.ruler.at("image", _track_outline_image)
+
+
+def _outline_title(text: str) -> str:
+    """Remove structural spans recognized as markup within a slide title."""
+
+    if _STRUCTURE_SPAN not in text:
+        return text
+    offsets: list[int] = []
+    _PARSER.inline.parse(
+        text, _PARSER, {"outline_structure": offsets, "outline_offset": 0}, []
+    )
+    parts = []
+    cursor = 0
+    for start in offsets:
+        parts.append(text[cursor:start])
+        cursor = start + len(_STRUCTURE_SPAN)
+    return "".join((*parts, text[cursor:]))
+
+
 _CROWDED_SLIDE_WORDS = 150
 _METADATA = frozenset(
     {"title", "author", "date", "subtitle", "description", "keywords"}
@@ -131,27 +186,33 @@ class PresentationPlan:
     titles: tuple[str, ...]
     warnings: tuple[str, ...]
     explicit_breaks: bool
-    html_warnings: tuple[str, ...] = ()
 
 
-def prepare_source(
+def prepare_source(  # noqa: PLR0913 - explicit presentation and input policy
     source: bytes,
     *,
     archive: bool,
     archive_limits: ArchiveLimits,
     image_limits: ImageLimits,
     raster_policy: Literal["resize", "reject"] | None = None,
+    dialect: PresentationDialect = PresentationDialect.AUTO,
+    forward: bool = True,
 ) -> ApprovedDocument:
     if archive:
         return prepare_archive(
-            source, archive_limits, image_limits, raster_policy=raster_policy
+            source,
+            archive_limits,
+            image_limits,
+            raster_policy=raster_policy,
+            forward=forward,
+            discover_images=lambda markdown: _presentation_images(markdown, dialect),
         )
     if len(source) > archive_limits.max_archive_bytes:
         raise validation_error("Document source exceeds configured limits.")
     try:
-        text = source.decode("utf-8")
-    except UnicodeDecodeError:
-        raise validation_error("Markdown input is not valid UTF-8.") from None
+        text = decode_markdown(source)
+    except UnicodeError:
+        raise validation_error(INVALID_ENCODING) from None
     return ApprovedDocument(text, PurePosixPath("document.md"), ())
 
 
@@ -163,12 +224,87 @@ def plan_presentation(
     strict: bool = False,
 ) -> PresentationPlan:
     """Normalize only known syntax, preserving code and warning about ignored styling."""
-    lines = markdown_lines(document.markdown)
-    tokens = _PARSER.parse(document.markdown)
-    warnings = list(document.warnings)
+    normalized, dialect, warnings, source_lines, metadata_locations = _apply_marp(
+        document.markdown, options.dialect
+    )
+    approved = validate_document(
+        replace(document, markdown=normalized, source_lines=source_lines),
+        html_policy=html_policy,
+        strict=strict,
+        metadata_locations=metadata_locations,
+    )
+    warnings.extend(approved.warnings)
+    normalized, source_lines, tokens = _normalize_divs(
+        approved.text, approved.source_lines, warnings
+    )
+    prepared = replace(
+        document, markdown=normalized, source_lines=source_lines, warnings=()
+    )
+    final = validate_document(prepared, html_policy="reject", strict=strict)
+    warnings.extend(final.warnings)
+    if final.text != normalized:
+        tokens = _PARSER.parse(final.text)
+    prepared = replace(prepared, markdown=final.text, source_lines=final.source_lines)
+    outline_tokens = _visible_tokens(tokens, len(final.source_lines))
+    explicit = any(t.type == "hr" and t.level == 0 for t in outline_tokens)
+    titles, crowded = _outline(
+        outline_tokens, final.text, options.slide_level, explicit
+    )
+    if crowded:
+        warnings.append(
+            diagnostic(
+                "slide_density",
+                "Some slides contain substantial text. Check their layout in PowerPoint and split them if necessary.",
+            )
+        )
+    warnings.append(
+        diagnostic(
+            "slide_layout",
+            "Layout overflow is not measured automatically. Review the generated slides before presenting.",
+        )
+    )
+    return PresentationPlan(
+        prepared,
+        replace(options, dialect=dialect),
+        titles,
+        tuple(dict.fromkeys(warnings)),
+        explicit,
+    )
+
+
+def _normalize_divs(
+    markdown: str, original_lines: tuple[int, ...], warnings: list[str]
+) -> tuple[str, tuple[int, ...], list[Token]]:
+    lines = markdown_lines(markdown)
+    source_lines = list(original_lines)
+    div_edits, synthetic_quote_lines = _div_edits(lines, source_lines, warnings)
+    _apply_edits(lines, source_lines, div_edits)
+    tokens = _PARSER.parse("".join(lines))
+    if _remove_empty_quote_wrappers(lines, source_lines, tokens, synthetic_quote_lines):
+        tokens = _PARSER.parse("".join(lines))
+    return "".join(lines), tuple(source_lines), tokens
+
+
+def _presentation_images(
+    markdown: str, dialect: PresentationDialect
+) -> tuple[str, ...]:
+    text, _, warnings, _, _ = _apply_marp(markdown, dialect)
+    with suppress(ConversionError):
+        text, _ = sanitize_html(text)
+    normalized, _, _ = _normalize_divs(
+        text, tuple(range(1, len(markdown_lines(text)) + 1)), warnings
+    )
+    return (*image_destinations(text), *image_destinations(normalized))
+
+
+def _apply_marp(
+    markdown: str, dialect: PresentationDialect
+) -> tuple[str, PresentationDialect, list[str], tuple[int, ...], MetadataLocations]:
+    lines = markdown_lines(markdown)
+    tokens = _PARSER.parse(markdown)
+    warnings: list[str] = []
     edits: list[tuple[int, int, str]] = []
-    dialect = options.dialect
-    dialect, edits = _metadata_edits(tokens, dialect, warnings)
+    dialect, edits, metadata_locations = _metadata_edits(tokens, dialect, warnings)
     if dialect is PresentationDialect.AUTO:
         dialect = PresentationDialect.MARKDOWN
     for token in tokens:
@@ -196,54 +332,14 @@ def plan_presentation(
         edits.append((token.map[0], token.map[1], replacement))
     source_lines = list(range(1, len(lines) + 1))
     _apply_edits(lines, source_lines, edits)
-    approved = validate_document(
-        replace(document, markdown="".join(lines), source_lines=tuple(source_lines)),
-        html_policy=html_policy,
-        strict=strict,
-    )
-    warnings.extend(approved.warnings)
-    lines = markdown_lines(approved.text)
-    source_lines = list(approved.source_lines)
-    div_edits, synthetic_quote_lines = _div_edits(lines, source_lines, warnings)
-    _apply_edits(lines, source_lines, div_edits)
-    tokens = _PARSER.parse("".join(lines))
-    if _remove_empty_quote_wrappers(lines, source_lines, tokens, synthetic_quote_lines):
-        tokens = _PARSER.parse("".join(lines))
-    normalized = "".join(lines)
-    prepared = replace(document, markdown=normalized, source_lines=tuple(source_lines))
-    validate_document(prepared, html_policy="reject")
-    outline_tokens = _visible_tokens(tokens, len(lines))
-    explicit = any(t.type == "hr" and t.level == 0 for t in outline_tokens)
-    titles, crowded = _outline(
-        outline_tokens, normalized, options.slide_level, explicit
-    )
-    if crowded:
-        warnings.append(
-            diagnostic(
-                "slide_density",
-                "Some slides contain substantial text. Check their layout in PowerPoint and split them if necessary.",
-            )
-        )
-    warnings.append(
-        diagnostic(
-            "slide_layout",
-            "Layout overflow is not measured automatically. Review the generated slides before presenting.",
-        )
-    )
-    return PresentationPlan(
-        prepared,
-        replace(options, dialect=dialect),
-        titles,
-        tuple(dict.fromkeys(warnings)),
-        explicit,
-        approved.warnings,
-    )
+    return "".join(lines), dialect, warnings, tuple(source_lines), metadata_locations
 
 
 def _metadata_edits(
     tokens: list, dialect: PresentationDialect, warnings: list[str]
-) -> tuple[PresentationDialect, list[tuple[int, int, str]]]:
+) -> tuple[PresentationDialect, list[tuple[int, int, str]], MetadataLocations]:
     edits: list[tuple[int, int, str]] = []
+    locations: MetadataLocations = {}
     for token in tokens:
         if token.type != "front_matter" or token.map is None:
             continue
@@ -302,15 +398,32 @@ def _metadata_edits(
                         location,
                     )
                 )
-        replacement = (
-            "---\n"
-            + yaml.safe_dump(accepted, allow_unicode=True, sort_keys=True)
-            + "---\n"
-            if accepted
-            else ""
-        )
+        replacement = ""
+        if accepted:
+            serialized = yaml.safe_dump(accepted, allow_unicode=True, sort_keys=True)
+            replacement = f"---\n{serialized}---\n"
+            locations.update(_metadata_locations(serialized, metadata, opening_line))
         edits.append((token.map[0], token.map[1], replacement))
-    return dialect, edits
+    return dialect, edits, locations
+
+
+def _metadata_locations(
+    serialized: str, original: dict, opening_line: int
+) -> MetadataLocations:
+    mapping = yaml_mapping(serialized, opening_line)
+    locations: MetadataLocations = {}
+    if mapping is not None:
+        for key, value in mapping.value:
+            submitted = original[key.value][0].start_mark
+            normalized = value.start_mark
+            if normalized is not None and submitted is not None:
+                locations[
+                    (opening_line + 1 + normalized.line, normalized.column + 1)
+                ] = (
+                    opening_line + 1 + submitted.line,
+                    submitted.column + 1,
+                )
+    return locations
 
 
 def _apply_edits(
@@ -550,7 +663,7 @@ def _rule_boundaries(  # noqa: PLR0912 - mirror the retained PowerPoint block bo
         if start is None:
             start = token.map[0]
         if token.type == "heading_open" and title is None:
-            title = tokens[index + 1].content[:200]
+            title = _outline_title(tokens[index + 1].content)[:200]
         if token.type != "inline":
             block_count += 1
     if start is not None:
@@ -568,7 +681,7 @@ def _outline(
         for index, token in enumerate(tokens):
             if token.map is None or token.level != 0 or token.type != "heading_open":
                 continue
-            title = tokens[index + 1].content[:200]
+            title = _outline_title(tokens[index + 1].content)[:200]
             if int(token.tag[1:]) <= slide_level:
                 if boundaries[-1] == (0, "Untitled slide"):
                     boundaries[-1] = (token.map[0], title)
@@ -588,7 +701,7 @@ def _outline(
     if metadata is not None:
         title = (yaml.safe_load(metadata.content) or {}).get("title")
         if title:
-            titles = (str(title), *titles)
+            titles = (_outline_title(str(title)), *titles)
     return titles, crowded
 
 

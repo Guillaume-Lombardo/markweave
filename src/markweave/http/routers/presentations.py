@@ -63,6 +63,7 @@ def build_router(
                 ),
                 raster_policy=settings.conversion_image_oversize_policy,
                 image_limits=image_limits,
+                dialect=dialect,
             )
             plan = await run_in_threadpool(
                 plan_presentation,

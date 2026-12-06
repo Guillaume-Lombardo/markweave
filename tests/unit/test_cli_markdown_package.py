@@ -36,7 +36,7 @@ from markweave.conversion.image_references import (
     ESCAPING_IMAGE_PATH,
     INVALID_IMAGE_PATH,
     INVALID_METADATA,
-    MISSING_IMAGE,
+    missing_image_message,
 )
 from markweave.conversion.images import SUPPORTED_IMAGE_SUFFIXES
 from tests.markdown_image_references import FIXTURE, render
@@ -281,13 +281,13 @@ def test_markdown_without_local_images_is_uploaded_unchanged(
 @pytest.mark.parametrize(
     ("markdown", "message"),
     [
-        (b"![m](assets/missing.png)", MISSING_IMAGE),
+        (b"![m](assets/missing.png)", missing_image_message("assets/missing.png")),
         (b"![t](../outside.png)", ESCAPING_IMAGE_PATH),
         (b"![t](assets/../../outside.png)", ESCAPING_IMAGE_PATH),
         (b"![a](/etc/hostname.png)", INVALID_IMAGE_PATH),
-        (b"![u](notes.txt)", MISSING_IMAGE),
-        (b"![d](folder.png)", MISSING_IMAGE),
-        (b"![r](./)", MISSING_IMAGE),
+        (b"![u](notes.txt)", missing_image_message("notes.txt")),
+        (b"![d](folder.png)", missing_image_message("folder.png")),
+        (b"![r](./)", missing_image_message("./")),
     ],
 )
 def test_package_rejects_missing_escaping_and_invalid_references(
@@ -377,7 +377,7 @@ def test_image_reads_bound_size_and_detect_concurrent_growth(
     mocker.patch.object(markdown_package.os, "fstat", side_effect=smaller)
     with pytest.raises(PackageError) as raised:
         _package(tmp_path / "doc.md", b"![x](x.png)")
-    assert raised.value.message == MISSING_IMAGE
+    assert raised.value.message == missing_image_message("x.png")
 
 
 def test_missing_markdown_directory_cannot_be_anchored(tmp_path: Path) -> None:
@@ -498,7 +498,7 @@ def test_image_read_maps_loops_and_other_errors(tmp_path: Path, mocker) -> None:
     mocker.patch.object(markdown_package.os, "open", side_effect=opener)
     for code, message in (
         (errno.ELOOP, ESCAPING_IMAGE_PATH),
-        (errno.EACCES, MISSING_IMAGE),
+        (errno.EACCES, missing_image_message("x.png")),
     ):
         failure[:] = [code]
         with pytest.raises(PackageError) as raised:
@@ -615,7 +615,7 @@ def test_a_file_used_as_a_directory_is_a_missing_image(tmp_path: Path, mocker) -
     for markdown in (b"![x](file.png/x.png)",):
         with pytest.raises(PackageError) as raised:
             _package(tmp_path / "doc.md", markdown)
-        assert raised.value.message == MISSING_IMAGE
+        assert raised.value.message == missing_image_message("file.png/x.png")
     directory = os.open(tmp_path, os.O_RDONLY)
     try:
         assert markdown_package._is_symlink("absent", directory) is False
@@ -626,4 +626,15 @@ def test_a_file_used_as_a_directory_is_a_missing_image(tmp_path: Path, mocker) -
     )
     with pytest.raises(PackageError) as raised:
         _package(tmp_path / "doc.md", b"![x](file.png/x.png)")
-    assert raised.value.message == MISSING_IMAGE
+    assert raised.value.message == missing_image_message("file.png/x.png")
+
+
+@pytest.mark.parametrize("filename", ["readme.markdown", "readme.mkd"])
+def test_utf16_markdown_packages_the_base_image_path(
+    tmp_path: Path, filename: str
+) -> None:
+    (tmp_path / "logo.png").write_bytes(PNG)
+    markdown = "![Logo](logo.png?raw=1#detail)".encode("utf-16")
+    package = _package(tmp_path / filename, markdown)
+    assert package is not None
+    assert _members(package.content) == {ENTRYPOINT: markdown, "logo.png": PNG}

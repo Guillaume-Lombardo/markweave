@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import ModuleType
 
+from markweave.conversion.source_format import decode_markdown
+
 ENTRYPOINT = "document.md"
 SUPPORTED_IMAGE_SUFFIXES = frozenset(
     {
@@ -106,7 +108,7 @@ def package_markdown(
 
     ``directory`` is the descriptor from :func:`open_markdown_directory` that
     the Markdown was read through; the caller keeps ownership of it. ``None``
-    means the Markdown has no local image reference (or is not UTF-8) and must
+    means the Markdown has no local image reference (or uses an unsupported encoding) and must
     be uploaded unchanged so the service keeps deciding its validity. Images are
     read only below ``directory``, without following any symbolic link.
     ``upload_limit`` returns the service's upload limit; it is called once,
@@ -114,8 +116,8 @@ def package_markdown(
     """
 
     try:
-        text = markdown.decode("utf-8")
-    except UnicodeDecodeError:
+        text = decode_markdown(markdown)
+    except UnicodeError:
         return None
     references = load_image_references()
     if references is None:
@@ -176,7 +178,7 @@ def _referenced_paths(references: ModuleType, text: str) -> list[PurePosixPath]:
                 continue
             path = references.resolve_local_image_path(destination, entrypoint)
             if not path.parts:
-                raise PackageError(references.MISSING_IMAGE)
+                raise PackageError(references.missing_image_message(destination))
             if path not in paths:
                 paths.append(path)
     except ConversionError as error:
@@ -221,7 +223,7 @@ def _read_image(
     swapped for one after resolution, is refused instead of followed.
     """
 
-    missing: str = references.MISSING_IMAGE
+    missing: str = references.missing_image_message(path.as_posix())
     escaping: str = references.ESCAPING_IMAGE_PATH
     if path.suffix.casefold() not in SUPPORTED_IMAGE_SUFFIXES:
         raise PackageError(missing)

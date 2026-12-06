@@ -16,7 +16,7 @@ import anyio
 from mcp import ClientSession, StdioServerParameters, stdio_client
 
 from tests.e2e.service_workflow import ServiceClient, decode_object, expect
-from tests.e2e.test_flexible_conversion_limits import _archive
+from tests.e2e.test_flexible_conversion_limits import _ARCHIVE_WARNINGS, _archive
 
 _CLI = "/opt/md-converter/venv/bin/markweave"
 
@@ -89,8 +89,7 @@ async def _exercise(container: str, root: PurePosixPath, credential: str) -> Non
         assert not result.isError, result.content
         job = result.structuredContent
         assert job is not None and job["state"] == "succeeded", job
-        (warning,) = job["warnings"]
-        assert warning.startswith("[image_resize] "), warning
+        assert job["warnings"] == _ARCHIVE_WARNINGS, job["warnings"]
         await _check_download(client, job["id"], container, documents)
 
 

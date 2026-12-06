@@ -28,12 +28,15 @@ embedded credentials, and no control characters. Other URI schemes, malformed de
 protocol-relative forms, and encoded-scheme equivalents are rejected. The same conservative checks
 apply inside YAML front matter and footnote continuations, where extension syntax could otherwise
 hide content from a plain CommonMark parse. Literal HTML and URLs remain permitted inside actual
-code spans and code blocks. Standalone Markdown still rejects every image token. Archive inputs may
-bind a safe relative image destination to a validated raster in an immutable approved-resource
-manifest; missing, escaping, ambiguous, absolute, and remote destinations fail before the engine.
-Pandoc raw-code
-attributes such as `{=html}` and `{=tex}` are also rejected when attached to inline code or used as
-a fence info string. The same characters remain valid as literal code content.
+code spans and code blocks. Markweave replaces remote HTTP(S) images with their descriptions,
+plus an HTTPS link when the destination passes validation. A valid surrounding link, such as a
+badge linking to a build report, keeps its destination. Attach local images as described in the
+[archive and image guide](archive-images.md). Other image schemes are rejected.
+
+Links can target an internal anchor, an absolute HTTP(S) URL, a single email address through
+`mailto:`, or a telephone number through `tel:`. Relative file links and Windows shares are
+rendered as plain text with a warning. Protocol-relative link targets are rejected. The generated
+PDF is checked against the same external URI policy.
 
 HTTP(S) hyperlinks become inert external relationships in the DOCX. The service never fetches
 their destinations. Remote images and other remote resources are forbidden. Pandoc's sandboxed

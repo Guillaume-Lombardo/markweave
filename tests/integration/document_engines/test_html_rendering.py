@@ -77,7 +77,9 @@ def test_html_pptx_golden(tmp_path: Path) -> None:
     assert_html_pptx(
         DocxConversionService(converter).convert_document(plan.document, None)
     )
-    assert tuple(warning.split()[0] for warning in plan.html_warnings) == (
+    assert tuple(
+        warning.split()[0] for warning in plan.warnings if warning.startswith("html_")
+    ) == (
         "html_unwrapped",
         "html_literal",
     )
@@ -201,7 +203,7 @@ def test_html_image_uses_the_same_approved_resource_as_markdown(tmp_path: Path) 
             assert b'cx="304800" cy="228600"' in xml
             assert b"Approved image" in xml
         rejected = ApprovedDocument(source, entrypoint, ())
-        with pytest.raises(ConversionError, match="unapproved image"):
+        with pytest.raises(ConversionError, match="missing or unapproved"):
             service.convert_document(rejected, None)
 
 

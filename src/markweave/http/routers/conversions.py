@@ -25,7 +25,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.types import Message
 
 from markweave.auth.models import Role, User
-from markweave.conversion.archive import conversion_size_limits
+from markweave.conversion.archive import (
+    ArchiveLimits,
+    conversion_size_limits,
+    scan_archive_members,
+)
 from markweave.conversion.document_options import MAX_TOC_DEPTH, DocumentOptions
 from markweave.conversion.errors import ConversionError
 from markweave.conversion.runtime_manifest import COMPONENT_VERSIONS
@@ -60,6 +64,7 @@ from markweave.jobs.models import (
     SourceKind,
     source_kind_for_filename,
 )
+from markweave.malware import TrustedUpstreamUploadScanner
 from markweave.observability import CORRELATION_HEADER, CORRELATION_STATE_KEY
 from markweave.persistence.errors import PersistenceError
 from markweave.presentations.models import PresentationDialect, PresentationOptions
@@ -203,6 +208,16 @@ async def _admit_source(
     except ConversionError as error:
         raise ConversionValidationHTTPError(str(error)) from None
     override = require_size_confirmation(limits, confirmed=confirmed)
+    scanner = dependencies.components.scanner
+    if source_kind is SourceKind.ARCHIVE and not isinstance(
+        scanner, TrustedUpstreamUploadScanner
+    ):
+        archive_limits = ArchiveLimits.from_conversion_settings(
+            settings
+        ).for_confirmed_archive(override)
+        await run_in_threadpool(
+            scan_archive_members, content, archive_limits, scanner.scan
+        )
     return content, limits if override else ()
 
 
@@ -263,7 +278,7 @@ def build_router(
         number_sections: Annotated[bool | None, Form()] = None,
         allow_large_archive: Annotated[bool, Form()] = False,
         strict: Annotated[
-            bool, Form(description="Treat HTML policy warnings as validation errors.")
+            bool, Form(description="Treat input warnings as validation errors.")
         ] = False,
         csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
     ) -> ConversionResponse:

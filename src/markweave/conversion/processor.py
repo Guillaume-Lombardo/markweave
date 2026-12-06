@@ -39,6 +39,7 @@ from markweave.conversion.pandoc import (
 )
 from markweave.conversion.runtime_manifest import COMPONENT_VERSIONS
 from markweave.conversion.service import DocxConversionService
+from markweave.conversion.source_format import INVALID_ENCODING, decode_markdown
 from markweave.conversion.validation import PANDOC_READER
 from markweave.jobs.errors import JobProcessingCancelled
 from markweave.jobs.models import (
@@ -227,6 +228,9 @@ class ProductionTemplateAwareProcessor:
             self._traceability_context(job, template),
             cancellation_requested=cancelled,
             deadline_monotonic=deadline_monotonic,
+            large_archive_confirmed=(
+                job.source_kind is SourceKind.ARCHIVE and job.large_archive_confirmed
+            ),
         )
         manifest = artifact.manifest.canonical_json()
         progress(JobStep.PDF, 90)
@@ -284,9 +288,12 @@ class ProductionTemplateAwareProcessor:
                 job.large_archive_confirmed
             )
             document = prepare_archive(
-                source, limits, self._image_limits, raster_policy=self._raster_policy
+                source,
+                limits,
+                self._image_limits,
+                raster_policy=self._raster_policy,
+                forward=not job.composer_archive,
             )
-            warnings.extend(document.warnings)
             content = self._docx.convert_document(
                 document,
                 template_content,
@@ -304,9 +311,9 @@ class ProductionTemplateAwareProcessor:
         }:
             raise _source_integrity_error()
         try:
-            markdown = source.decode("utf-8")
-        except UnicodeDecodeError:
-            raise validation_error("Markdown input is not valid UTF-8.") from None
+            markdown = decode_markdown(source)
+        except UnicodeError:
+            raise validation_error(INVALID_ENCODING) from None
         limits = self._archive_limits.for_confirmed_archive(job.large_archive_confirmed)
         if len(source) > limits.max_archive_bytes:
             raise validation_error("Document source exceeds configured limits.")
@@ -381,18 +388,7 @@ def build_document_engines(
 
     workspace = settings.template_engine_workspace_root
     image_limits = ImageLimits.from_conversion_settings(settings)
-    archive_limits = ArchiveLimits(
-        max_archive_bytes=settings.conversion_upload_max_bytes,
-        max_entries=settings.conversion_max_files,
-        max_member_uncompressed_bytes=settings.conversion_max_decompressed_bytes,
-        max_total_uncompressed_bytes=settings.conversion_max_decompressed_bytes,
-        max_compression_ratio=settings.conversion_max_compression_ratio,
-        max_markdown_bytes=settings.conversion_upload_max_bytes,
-        max_images=settings.conversion_max_images,
-        max_files=settings.conversion_max_files,
-        hard_archive_bytes=settings.effective_conversion_upload_hard_max_bytes,
-        hard_total_uncompressed_bytes=settings.effective_conversion_hard_max_decompressed_bytes,
-    )
+    archive_limits = ArchiveLimits.from_conversion_settings(settings)
     pandoc_config = PandocConfig(
         settings.template_pandoc_executable,
         settings.template_engine_timeout_seconds,
@@ -468,6 +464,7 @@ def build_document_engines(
             max_pages=settings.conversion_pdf_max_pages,
             max_pdf_objects=settings.conversion_pdf_max_objects,
             max_pdf_object_depth=settings.conversion_pdf_max_object_depth,
+            hard_docx_bytes=settings.effective_conversion_hard_max_decompressed_bytes,
         ),
         environment,
     )

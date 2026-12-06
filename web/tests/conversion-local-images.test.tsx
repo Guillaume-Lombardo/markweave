@@ -256,7 +256,9 @@ test.each([false, true])(
       value: "folder/doc.md",
     });
     fireEvent.change(folder, { target: { files: [markdown, nested] } });
-    expect(await screen.findByText(MISSING_IMAGE)).toBeVisible();
+    expect(
+      await screen.findByText((value) => value.startsWith(MISSING_IMAGE)),
+    ).toBeVisible();
     fireEvent.change(folder, { target: { files: null } });
 
     const dropZone = input.closest("label")!;

@@ -204,9 +204,12 @@ def test_adapter_materializes_only_approved_package_resources(
     def start(arguments, **options):
         workspace = options["cwd"]
         assert (workspace / "package/docs/readme.md").read_text() == (
-            "![safe](../assets/image.svg)"
+            "![safe](<markweave-images/image-1.png>)"
         )
-        assert (workspace / "package/assets/image.svg").read_bytes() == png
+        assert (
+            workspace / "package/docs/markweave-images/image-1.png"
+        ).read_bytes() == png
+        assert not (workspace / "package/assets/image.svg").exists()
         if "--to=json" in arguments:
             assert arguments[-1] == str(workspace / "package/docs/readme.md")
         else:

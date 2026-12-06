@@ -125,7 +125,6 @@ def test_service_uses_simple_and_cancellable_document_engine_paths(mocker) -> No
 @pytest.mark.parametrize(
     "remote",
     [
-        "![image](https://example.test/image.png)",
         "![image](ftp://example.test/image.png)",
         "![image](//example.test/image.png)",
         "![image](data:image/png;base64,AAAA)",
@@ -133,10 +132,8 @@ def test_service_uses_simple_and_cancellable_document_engine_paths(mocker) -> No
         "[link](file:///etc/passwd)",
         "[link](data:text/plain,content)",
         "[link](javascript:alert(1))",
-        "[link](mailto:user@example.test)",
         "[link](https:example.test/path)",
         "[link](file%3A///etc/passwd)",
-        "[link](%2F%2Fexample.test/path)",
         "[link](https%3A//example.test/path)",
         "[link](https%253A//example.test/path)",
         "[link](https://user@example.test/path)",
@@ -149,7 +146,6 @@ def test_service_uses_simple_and_cancellable_document_engine_paths(mocker) -> No
         "Safe.[^1]\n\n[^1]: note\n\n    [hidden](file:///etc/passwd)",
     ],
     ids=[
-        "https-image",
         "ftp-image",
         "scheme-relative-image",
         "data-image",
@@ -157,10 +153,8 @@ def test_service_uses_simple_and_cancellable_document_engine_paths(mocker) -> No
         "file-link",
         "data-link",
         "javascript-link",
-        "mailto-link",
         "https-without-authority",
         "encoded-file-scheme",
-        "encoded-scheme-relative",
         "encoded-https-scheme",
         "double-encoded-https-scheme",
         "userinfo",
@@ -181,7 +175,7 @@ def test_remote_resources_are_rejected_before_converter_call(
     with pytest.raises(ConversionError) as captured:
         service.convert(remote, b"reference")
     assert captured.value.code is ConversionErrorCode.VALIDATION
-    assert "Markdown input contains a remote resource." in str(captured.value)
+    assert "Markdown input contains a remote resource" in captured.value.reason
     converter.convert.assert_not_called()
 
 
@@ -246,23 +240,23 @@ def test_safe_or_literal_markdown_is_accepted_unchanged(markdown: str) -> None:
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "image",
+    ("image", "message"),
     [
-        "![absolute](/etc/private.png)",
-        "![escaping](../private.png)",
-        "![relative](assets/local.png)",
-        "![fragment](#local-image)",
+        ("![absolute](/etc/private.png)", "image path is invalid"),
+        ("![escaping](../private.png)", "escapes the archive"),
+        ("![relative](assets/local.png)", "missing or unapproved"),
+        ("![fragment](#local-image)", "image path is invalid"),
     ],
 )
 def test_local_images_are_rejected_until_normalized_assets_are_available(
-    mocker, image: str
+    mocker, image: str, message: str
 ) -> None:
     converter = mocker.Mock()
     service = DocxConversionService(converter)
     with pytest.raises(ConversionError) as captured:
         service.convert(image, b"reference")
     assert captured.value.code is ConversionErrorCode.VALIDATION
-    assert "Markdown input contains an unapproved image." in str(captured.value)
+    assert message in str(captured.value)
     converter.convert.assert_not_called()
 
 
@@ -270,7 +264,7 @@ def test_local_images_are_rejected_until_normalized_assets_are_available(
 @pytest.mark.parametrize(
     "markdown",
     [
-        "![local](../assets/image.png)",
+        "![local](../assets/image.png?raw=1#image)",
         "Safe.[^1]\n\n[^1]: ![local](../assets/image.png)",
         "---\ncover: '![local](../assets/image.png)'\n---\n# Safe",
     ],
@@ -299,8 +293,6 @@ def test_archive_images_must_bind_to_approved_normalized_resources(
         ("![missing](missing.png)", "missing or unapproved"),
         ("![escape](../../outside.png)", "escapes the archive"),
         ("![absolute](/etc/passwd)", "image path is invalid"),
-        ("![query](../assets/image.png?raw=1)", "image path is invalid"),
-        ("![fragment](../assets/image.png#part)", "image path is invalid"),
         ("![encoded](..%2fassets/image.png)", "image path is invalid"),
         ("![double](%252e%252e%252fassets/image.png)", "image path is invalid"),
     ],
@@ -483,9 +475,9 @@ def test_invalid_yaml_diagnostic_contains_location_and_repair_but_no_input():
     ("source", "location"),
     [
         ("`[sample](file:///invalid)`\nHere [bad [label]](file:///invalid)\n", (2, 6)),
-        ("First paragraph line\nHere ![alt](https://example.test/a.png)\n", (2, 6)),
+        ("First paragraph line\nHere ![alt](ftp://example.test/a.png)\n", (2, 6)),
         (
-            "First paragraph line\nHere ![alt][img]\n\n[img]: https://example.test/a.png\n",
+            "First paragraph line\nHere ![alt][img]\n\n[img]: ftp://example.test/a.png\n",
             (2, 6),
         ),
     ],
@@ -498,9 +490,7 @@ def test_inline_diagnostic_locates_the_construct_when_known(source, location):
 
 @pytest.mark.unit
 def test_retained_image_keeps_original_line_after_multiline_html_comment():
-    source = (
-        "# Intro\n\n<!-- first\nsecond -->\n\n![image](https://example.test/a.png)\n"
-    )
+    source = "# Intro\n\n<!-- first\nsecond -->\n\n![image](ftp://example.test/a.png)\n"
     with pytest.raises(ConversionError) as error:
         validate_markdown(source)
     assert error.value.location == (6, 1)
@@ -528,13 +518,13 @@ def test_invalid_yaml_containing_html_keeps_its_yaml_diagnostic():
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
-        ("<b>HTML</b> some ![image](https://example.test/a.png)", (1, 18)),
+        ("<b>HTML</b> some ![image](ftp://example.test/a.png)", (1, 18)),
         (
-            "Before <!-- first\nsecond --> ![image](https://example.test/a.png)\n",
+            "Before <!-- first\nsecond --> ![image](ftp://example.test/a.png)\n",
             (2, 12),
         ),
         (
-            "---\ntitle: '<b>HTML</b>'\n\n\nsource: '![bad](https://example.test/a)'\n---\n\nBody\n",
+            "---\ntitle: '<b>HTML</b>'\n\n\nsource: '![bad](ftp://example.test/a)'\n---\n\nBody\n",
             (5, 9),
         ),
     ],

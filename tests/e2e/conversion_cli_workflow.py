@@ -290,7 +290,11 @@ def _exercise_local_images(  # noqa: PLR0911 - bounded E2E assertions
         ("escape.md", _ESCAPING_IMAGE),
     ):
         error = _json_error(_run([*prefix, "--json", "convert", f"{project}/{name}"]))
-        if error != {"code": "validation", "message": message}:
+        if (
+            error is None
+            or error.get("code") != "validation"
+            or not str(error.get("message")).startswith(message)
+        ):
             return f"local image refusal {name}"
     large = f"{project}/large.md"
     error = _json_error(_run([*prefix, "--json", "convert", large]))
@@ -319,7 +323,7 @@ def _exercise_local_images(  # noqa: PLR0911 - bounded E2E assertions
         if (
             failed.get("state") != "failed"
             or failed.get("error_code") != "validation"
-            or failed.get("error_message") != message
+            or not str(failed.get("error_message")).startswith(message)
         ):
             return f"local image service validation {arguments[0]}"
     return None

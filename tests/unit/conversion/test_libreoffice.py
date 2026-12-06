@@ -657,7 +657,22 @@ def test_pdf_structure_allows_only_navigation_and_uri_actions() -> None:
 
 @pytest.mark.parametrize(
     "target",
-    ("file:///etc/passwd", "javascript:alert(1)", "https:///missing-host"),
+    (
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "https:///missing-host",
+        r"\\files.example.test\docs",
+        "file://files.example.test/docs",
+        "//files.example.test/docs",
+        r"/\files.example.test/docs",
+        "%2f%5cfiles.example.test/docs",
+        "https://example.test/%250dmalformed",
+        "https://example.test/%GG",
+        "mailto:docs@example.test?subject=Header",
+        "mailto:a@example.test,b@example.test",
+        "tel:+1%0a555",
+        "tel:+15550101010;ext=42",
+    ),
 )
 def test_pdf_structure_rejects_unsafe_uri_actions(target: str) -> None:
     dictionary = DictionaryObject(
@@ -878,3 +893,49 @@ def test_workspace_and_cleanup_failures_are_stable(
     with pytest.raises(ConversionError) as cleanup:
         _converter(tmp_path).convert(_docx(), TRACE)
     assert cleanup.value.code is ConversionErrorCode.WORKSPACE_FAILURE
+
+
+@pytest.mark.parametrize(
+    "target", ("mailto:build+docs@example.test", "tel:+15550101010")
+)
+def test_pdf_audit_allows_valid_contact_uris(target: str) -> None:
+    action = DictionaryObject(
+        {
+            NameObject("/S"): NameObject("/URI"),
+            NameObject("/URI"): TextStringObject(target),
+        }
+    )
+    libreoffice._walk_pdf_dictionary(
+        DictionaryObject({NameObject("/A"): action}),
+        libreoffice._PdfWalkState(LIMITS),
+        0,
+    )
+
+
+def test_confirmed_archive_scales_only_docx_byte_limits() -> None:
+    limits = replace(LIMITS, hard_docx_bytes=8_000_000)
+    assert limits.for_confirmed_archive(False) == limits
+    assert limits.for_confirmed_archive(True) == replace(
+        limits,
+        max_docx_bytes=8_000_000,
+        max_docx_member_uncompressed_bytes=4_000_000,
+        max_docx_total_uncompressed_bytes=8_000_000,
+    )
+
+
+def test_pdf_export_respects_confirmed_docx_ceiling(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    docx = _docx()
+    maximum = len(docx) - 1
+    converter = LibreOfficePdfConverter(
+        _config(tmp_path),
+        replace(LIMITS, max_docx_bytes=maximum, hard_docx_bytes=2 * len(docx)),
+        {},
+    )
+    _process, popen = _successful_process(mocker)
+    with pytest.raises(ConversionError, match="DOCX input exceeds configured limits"):
+        converter.convert(docx, TRACE)
+    popen.assert_not_called()
+    assert converter.convert(docx, TRACE, large_archive_confirmed=True).pdf
+    popen.assert_called_once()

@@ -352,7 +352,7 @@ export type BodyCreateConversionApiV1ConversionsPost = {
     /**
      * Strict
      *
-     * Treat HTML policy warnings as validation errors.
+     * Treat input warnings as validation errors.
      */
     strict?: boolean;
     /**

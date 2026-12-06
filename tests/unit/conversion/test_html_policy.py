@@ -369,11 +369,6 @@ def test_active_markup_is_rejected_with_safe_location(source: str) -> None:
         ('<a href="#section">link</a>', "[link](#section)", True),
         ('<a href="ftp://example.com">link</a>', "[link](ftp://example.com)", False),
         ('<img src="image.png" alt="test">', "![test](image.png)", False),
-        (
-            '<img src="https://example.com/image.png">',
-            "![](https://example.com/image.png)",
-            False,
-        ),
     ],
 )
 def test_html_destinations_have_the_same_policy_as_markdown(
@@ -390,7 +385,7 @@ def test_html_destinations_have_the_same_policy_as_markdown(
         assert str(translated.value) == str(native.value)
 
 
-def test_strict_fails_only_on_html_warnings() -> None:
+def test_strict_fails_on_html_warnings() -> None:
     with pytest.raises(ConversionError, match=r"html_literal at 1:3"):
         validate_markdown("a <stack>", strict=True)
     assert validate_markdown("<strong>safe</strong>", strict=True).warnings == ()
@@ -418,7 +413,7 @@ def test_lexical_code_closing_inside_an_image_title_is_literal() -> None:
     [
         ({"t": "RawInline", "c": ["html", "sample"]}, "raw HTML"),
         ({"t": "RawBlock", "c": ["latex", "sample"]}, "raw HTML"),
-        ({"t": "Image", "c": [[], [], ["image.png", ""]]}, "unapproved image"),
+        ({"t": "Image", "c": [[], [], ["image.png", ""]]}, "missing or unapproved"),
         (
             {"t": "Image", "c": [[], [], ["https://example.com/image.png", ""]]},
             "remote resource",
@@ -520,3 +515,10 @@ def test_indented_markdown_code_inside_details_keeps_its_literal_html() -> None:
     )
     assert "    <summary>Literal</summary>" in translated
     assert len(warnings) == 1
+
+
+def test_html_and_markdown_badge_have_the_same_safe_destination() -> None:
+    html = validate_markdown('<img src="https://example.com/image.png">')
+    markdown = validate_markdown("![](https://example.com/image.png)")
+    assert html == markdown
+    assert html.text == "[Remote image](<https://example.com/image.png>)"

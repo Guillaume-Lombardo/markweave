@@ -40,6 +40,7 @@ from markweave.conversion.processor import (
     DocumentEngines,
     build_document_engines,
 )
+from markweave.conversion.source_format import INVALID_ENCODING, decode_markdown
 from markweave.conversion.validation import PANDOC_READER, validate_markdown
 from markweave.jobs.models import SourceKind
 from markweave.templates.errors import TemplateValidationError
@@ -244,6 +245,10 @@ class LocalConverter:
                 ),
                 cancelled,
                 deadline_monotonic=deadline_monotonic,
+                large_archive_confirmed=(
+                    request.source_kind is SourceKind.ARCHIVE
+                    and request.allow_large_archive
+                ),
             )
             self._checkpoint(deadline_monotonic, cancelled)
             outputs[LocalOutput.PDF] = artifact.pdf
@@ -311,13 +316,13 @@ class LocalConverter:
             markdown, _ = sanitize_html(
                 document.markdown, policy=self._settings.conversion_html_policy
             )
-            return markdown, document, document.warnings
+            return markdown, document, ()
         if is_zip:
             raise validation_error("Markdown input is invalid.")
         try:
-            markdown = source.decode("utf-8")
-        except UnicodeDecodeError:
-            raise validation_error("Markdown input is not valid UTF-8.") from None
+            markdown = decode_markdown(source)
+        except UnicodeError:
+            raise validation_error(INVALID_ENCODING) from None
         approved = validate_markdown(
             markdown,
             html_policy=self._settings.conversion_html_policy,

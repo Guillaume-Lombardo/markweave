@@ -610,7 +610,7 @@
           },
           "strict": {
             "default": false,
-            "description": "Treat HTML policy warnings as validation errors.",
+            "description": "Treat input warnings as validation errors.",
             "title": "Strict",
             "type": "boolean"
           },

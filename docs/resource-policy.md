@@ -94,7 +94,9 @@ updated or deleted.
 
 Every conversion and template upload is scanned by ClamAV after its bounded read and before any
 validation, processing, database reservation, or object-store write. The adapter uses clamd
-`INSTREAM` over TCP directly from memory and creates no application temporary scan material.
+`INSTREAM` over TCP directly from memory and creates no application temporary scan material. For forward ZIP uploads, Markweave also submits
+each bounded nonempty member directly to ClamAV before persistence, including files that are
+skipped during conversion.
 `FOUND` returns stable `UPLOAD_MALWARE_DETECTED` with HTTP 422. Connection, timeout, scanner error,
 oversized response, noncanonical or unterminated record, multiple records, trailing data, or other
 indeterminate protocol output fails closed with stable

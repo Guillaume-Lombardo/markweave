@@ -18,10 +18,9 @@ import unicodedata
 import zipfile
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack, suppress
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import NoReturn
-from urllib.parse import urlsplit
 from xml.etree.ElementTree import ParseError
 
 from defusedxml.common import DefusedXmlException
@@ -36,6 +35,7 @@ from markweave.conversion.engine_launcher import (
     isolated_engine_command,
 )
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
+from markweave.conversion.link_policy import is_safe_external_link
 
 _PDF_EXPORT_FILTER = "pdf:writer_pdf_Export"
 _OUTPUT_FORMAT = "pdf"
@@ -116,6 +116,23 @@ class PdfLimits:
     max_pages: int
     max_pdf_objects: int
     max_pdf_object_depth: int
+    hard_docx_bytes: int | None = None
+
+    def for_confirmed_archive(self, confirmed: bool) -> PdfLimits:
+        hard = self.hard_docx_bytes
+        if not confirmed or hard is None:
+            return self
+        return replace(
+            self,
+            max_docx_bytes=hard,
+            max_docx_total_uncompressed_bytes=hard,
+            max_docx_member_uncompressed_bytes=min(
+                hard,
+                self.max_docx_member_uncompressed_bytes
+                * hard
+                // self.max_docx_total_uncompressed_bytes,
+            ),
+        )
 
     def __post_init__(self) -> None:
         if any(
@@ -525,15 +542,7 @@ def _walk_pdf_dictionary(
             if isinstance(uri_value, IndirectObject)
             else uri_value
         )
-        try:
-            parsed_uri = urlsplit(str(uri) if uri is not None else "")
-        except ValueError:
-            parsed_uri = None
-        if (
-            parsed_uri is None
-            or parsed_uri.scheme not in {"http", "https"}
-            or parsed_uri.hostname is None
-        ):
+        if not isinstance(uri, str) or not is_safe_external_link(uri):
             _error(
                 ConversionErrorCode.INVALID_PDF,
                 "LibreOffice produced an unsafe PDF.",
@@ -673,18 +682,20 @@ class LibreOfficePdfConverter:
         cancellation_requested: Callable[[], bool] | None = None,
         *,
         deadline_monotonic: float | None = None,
+        large_archive_confirmed: bool = False,
     ) -> PdfArtifact:
         """Convert once and validate the resulting PDF before returning it."""
 
         cancelled = cancellation_requested or (lambda: False)
         if type(docx) is not bytes or not docx:
             _error(ConversionErrorCode.INVALID_DOCX, "DOCX input is invalid.")
-        if len(docx) > self._limits.max_docx_bytes:
+        limits = self._limits.for_confirmed_archive(large_archive_confirmed)
+        if len(docx) > limits.max_docx_bytes:
             _error(
                 ConversionErrorCode.PDF_LIMIT_EXCEEDED,
                 "DOCX input exceeds configured limits.",
             )
-        if not _safe_docx(docx, self._limits):
+        if not _safe_docx(docx, limits):
             _error(ConversionErrorCode.INVALID_DOCX, "DOCX input is invalid.")
         if self._cancelled(cancelled):
             self._cancelled_error()

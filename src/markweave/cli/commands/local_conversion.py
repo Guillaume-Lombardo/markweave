@@ -30,6 +30,7 @@ from markweave.cli.errors import CliError
 from markweave.cli.local_outputs import check_destination, publish_outputs
 from markweave.cli.output import OutputWriter
 from markweave.cli.types import CommandContext, ExitCode
+from markweave.conversion.source_format import MARKDOWN_SUFFIXES
 
 if TYPE_CHECKING:
     from markweave.conversion.local import LocalConversionResult
@@ -372,7 +373,7 @@ def _source_identity(path: Path) -> tuple[str, Any]:
     from markweave.jobs.models import SourceKind  # noqa: PLC0415
 
     suffix = path.suffix.casefold()
-    if suffix not in {".md", ".zip"}:
+    if suffix not in MARKDOWN_SUFFIXES | {".zip"}:
         raise CliError(
             "source_type_invalid", "The conversion source must be Markdown or ZIP."
         )
@@ -383,7 +384,7 @@ def _source_identity(path: Path) -> tuple[str, Any]:
         or any(unicodedata.category(character).startswith("C") for character in stem)
     ):
         raise CliError("source_name_invalid", "The conversion source name is invalid.")
-    return stem, SourceKind.MARKDOWN if suffix == ".md" else SourceKind.ARCHIVE
+    return stem, SourceKind.ARCHIVE if suffix == ".zip" else SourceKind.MARKDOWN
 
 
 def _read_file(path: Path, limit: int, kind: str) -> bytes:

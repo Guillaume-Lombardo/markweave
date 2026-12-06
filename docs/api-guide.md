@@ -78,7 +78,8 @@ identifiers and request correlation.
 
 `POST /api/v1/conversions` accepts multipart form data:
 
-- `source`: the Markdown file or supported archive;
+- `source`: a `.md`, `.markdown`, or `.mkd` file in UTF-8 or BOM-marked UTF-16, or a ZIP
+  with an unambiguous Markdown entrypoint. See the [archive and image guide](archive-images.md).
 - `output`: `docx`, `pdf`, or `both`;
 - `template_id` and `template_version_id`: optional as a pair. Omit both to use Pandoc's native
   reference document, or provide both for the exact visible, active template resolved by the client.

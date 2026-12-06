@@ -28,6 +28,8 @@ import {
 
 const SOURCE_ACCEPT = [
   ".md",
+  ".markdown",
+  ".mkd",
   ".zip",
   "text/markdown",
   "application/zip",
@@ -496,7 +498,7 @@ export function ConversionWorkspace({
                   }
                   type="checkbox"
                 />
-                Fail on HTML warnings
+                Fail on input warnings
               </label>
               {state.archiveConfirmation && (
                 <p role="status">{state.archiveConfirmation}</p>

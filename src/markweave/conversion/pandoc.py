@@ -12,6 +12,7 @@ import stat
 import subprocess
 import tempfile
 import time
+import unicodedata
 import zipfile
 from collections.abc import Callable, Generator, Mapping
 from contextlib import closing
@@ -32,6 +33,8 @@ from markweave.conversion.errors import (
     validation_error,
 )
 from markweave.conversion.html_policy import RAW_HTML
+from markweave.conversion.image_references import resolve_local_image_path
+from markweave.conversion.markdown_resources import rewrite_destinations
 from markweave.conversion.validation import (
     PANDOC_READER,
     ApprovedMarkdown,
@@ -147,6 +150,49 @@ def _is_safe_docx(
         return names >= required_parts
 
 
+def _with_normalized_image_paths(markdown: ApprovedMarkdown) -> ApprovedMarkdown:
+    """Give normalized PNG assets matching extensions for Pandoc's MIME detection."""
+
+    renamed = tuple(
+        resource.path
+        for resource in markdown.resources
+        if resource.media_type == "image/png"
+        and resource.path.suffix.casefold() != ".png"
+    )
+    if not renamed:
+        return markdown
+    parent = markdown.entrypoint.parent
+    occupied = {
+        unicodedata.normalize("NFC", path.relative_to(parent).parts[0]).casefold()
+        for path in (
+            markdown.entrypoint,
+            *(resource.path for resource in markdown.resources),
+        )
+        if path.is_relative_to(parent)
+    }
+    directory = "markweave-images"
+    while directory in occupied:
+        directory += "-"
+    aliases = {
+        original: parent / directory / f"image-{index}.png"
+        for index, original in enumerate(renamed, 1)
+    }
+
+    def rename(destination: str) -> str:
+        alias = aliases.get(resolve_local_image_path(destination, markdown.entrypoint))
+        return destination if alias is None else alias.relative_to(parent).as_posix()
+
+    text, _ = rewrite_destinations(markdown.text, rename_image=rename)
+    return replace(
+        markdown,
+        text=text,
+        resources=tuple(
+            replace(resource, path=aliases.get(resource.path, resource.path))
+            for resource in markdown.resources
+        ),
+    )
+
+
 class PandocDocxConverter:
     """Run Pandoc with fixed arguments inside a disposable per-call workspace."""
 
@@ -206,7 +252,9 @@ class PandocDocxConverter:
         try:
             result = self._convert_in_workspace(
                 workspace,
-                replace(validated, document_options=markdown.document_options),
+                _with_normalized_image_paths(
+                    replace(validated, document_options=markdown.document_options)
+                ),
                 reference_docx,
                 deadline_monotonic=deadline_monotonic,
                 cancellation_requested=cancellation_requested,

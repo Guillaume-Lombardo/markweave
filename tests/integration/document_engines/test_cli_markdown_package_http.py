@@ -27,7 +27,10 @@ from markweave.cli.markdown_package import build_package
 from markweave.cli.profiles import ProfileStore
 from markweave.cli.types import ConnectionProfile
 from markweave.config import Settings
-from markweave.conversion.image_references import ESCAPING_IMAGE_PATH, MISSING_IMAGE
+from markweave.conversion.image_references import (
+    ESCAPING_IMAGE_PATH,
+    missing_image_message,
+)
 from markweave.conversion.processor import build_production_processor
 from markweave.malware import TrustingUploadScanner
 from tests.settings import template_settings
@@ -162,7 +165,10 @@ def test_cli_packages_markdown_and_local_images_into_a_real_docx(
 @pytest.mark.parametrize(
     ("markdown", "message"),
     [
-        ("![m](assets/missing.png)", MISSING_IMAGE),
+        (
+            "![m](assets/missing.png)",
+            missing_image_message("assets/missing.png"),
+        ),
         ("![t](../outside.png)", ESCAPING_IMAGE_PATH),
     ],
 )

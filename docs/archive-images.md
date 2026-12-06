@@ -4,10 +4,17 @@ The synchronous input-package boundary is used by conversion workers after uploa
 
 ## Accepted inputs
 
-A standalone Markdown string is accepted only when it has no image dependency. A ZIP package may
-contain Markdown plus PNG, JPEG, SVG, static GIF, and WebP images. The package selects root
-`document.md` when present; otherwise it requires exactly one `.md` file. Markdown is decoded as
-strict UTF-8.
+Forward conversion accepts `.md`, `.markdown`, and `.mkd` files in UTF-8 (with or without a
+BOM) or BOM-marked UTF-16. A standalone file may include remote HTTP(S) images. Markweave
+renders their descriptions and adds HTTPS links where permitted. Attach local image files
+with the Markdown or include them together in a ZIP.
+
+A ZIP selects root `document.md` first, then the sole root candidate among `README.md` and
+`index.md`. When none of those files exists, the ZIP's sole Markdown file is selected from any
+directory. A leading `./` is accepted. Markweave silently skips desktop metadata such
+as `__MACOSX/`, `._*`, `.DS_Store`, `Thumbs.db`, and `desktop.ini`. It warns when it skips
+other files or unused images. The package retains BibTeX (`.bib`) and CSL-JSON bibliography
+inputs for citation processing.
 
 Users need not build that ZIP by hand. The 2docx and 2pptx browser workspaces and the
 `markweave convert` client package a Markdown file and the local images it references into this
@@ -39,21 +46,25 @@ The ZIP implementation performs a complete preflight before reading any member a
   colliding paths;
 - file/directory prefix collisions, symlinks, special Unix files, encryption, and compression
   methods other than stored or Deflate;
-- member types outside Markdown and the approved image formats;
 - configured archive, entry, member, total-uncompressed, compression-ratio, Markdown, and image
   count limits.
 
 Member reads are chunked and bounded. Declared and actual sizes, the cumulative size, CRC, and
-decompression errors are checked. Failures use stable messages that contain neither source content
+decompression errors are checked, including for skipped files. With ClamAV, Markweave also scans
+each nonempty member directly. Confirmed large archives use a proportionally larger member limit
+within the hard decompression ceiling. Failures use stable messages that contain neither source content
 nor member paths.
 
 ## Image boundary
 
 Raster inputs are decoded according to their content and must match their declared extension.
-Animated inputs are rejected. EXIF orientation is applied; metadata is removed; and the result is a
-deterministic PNG bounded by configured width, height, pixel, and source-byte limits.
+Animated GIF and WebP files contribute their first frame and produce a warning. Markweave applies
+EXIF orientation, removes metadata, and creates a bounded raster. Oversized images are resized
+proportionally by default. Operators can configure rejection instead.
 
-SVG is parsed as untrusted XML. DTD and entity declarations are rejected. Scripts, event handlers,
+SVG is parsed as untrusted XML. Markweave strips a DOCTYPE without an internal subset, disables
+external DTD loading, and rejects subsets and entity declarations. It converts `pt`, `pc`, `in`,
+`cm`, and `mm` at 96 DPI, and uses the `viewBox` for `%` and `em`. Scripts, event handlers,
 foreign XML, style blocks, external `href`/`xlink:href`, `xml:base`, and unsafe CSS declarations are
 removed before the sanitized tree reaches CairoSVG. Safe inline presentation declarations and
 local fragment references are preserved. SVG element/depth and inline CSS node/depth traversal are
@@ -65,8 +76,9 @@ engine. No remote or host-file resource is passed to the renderer.
 
 Every Markdown image token, including tokens found in footnotes and YAML metadata scalars, must
 resolve relative to the selected entrypoint and match one normalized resource in the immutable
-`ApprovedDocument` manifest. Absolute, escaping, query/fragment, ambiguous percent-encoded,
-missing, and remote destinations fail before Pandoc is invoked.
+`ApprovedDocument` manifest. Markweave strips queries and fragments from local image references and warns. Absolute, escaping,
+ambiguous percent-encoded, missing, and unapproved local destinations fail before Pandoc runs.
+Only referenced images enter the engine workspace.
 
 The Pandoc adapter defensively validates the manifest again. Each resource is decoded, checked
 against its carried image limits, and required to reproduce the exact metadata-free normalized PNG
