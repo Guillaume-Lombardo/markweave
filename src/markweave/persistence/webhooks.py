@@ -69,8 +69,6 @@ if TYPE_CHECKING:
     from markweave.webhooks.destinations import WebhookDestinationPolicy
 
 SYSTEM_ID = "00000000-0000-0000-0000-000000000000"
-# Ranked candidates read per free slot, so skipped ones can be replaced.
-_CLAIM_CANDIDATES_PER_SLOT = 4
 
 
 class SqlWebhookStore:
@@ -497,26 +495,27 @@ class SqlWebhookStore:
         )
         # Equal turns go to the owner served least recently, so a single free
         # slot still rotates between owners.
-        candidates = database.execute(
-            select(turns.c.id, turns.c.endpoint_id)
-            .order_by(
-                turns.c.turn,
-                turns.c.served_at.asc().nulls_first(),
-                turns.c.next_attempt_at,
-                turns.c.id,
-            )
-            .limit(limit * _CLAIM_CANDIDATES_PER_SLOT)
-        ).all()
+        ranked = select(turns.c.id, turns.c.endpoint_id).order_by(
+            turns.c.turn,
+            turns.c.served_at.asc().nulls_first(),
+            turns.c.next_attempt_at,
+            turns.c.id,
+        )
         if self._engine.dialect.name != "postgresql":
             # The serialized SQLite writer: nothing changed since the ranking.
-            chosen = [identifier for identifier, _ in candidates[:limit]]
+            chosen = [
+                identifier
+                for identifier, _ in database.execute(ranked.limit(limit)).all()
+            ]
             rows = database.scalars(
                 select(WebhookDeliveryRow).where(WebhookDeliveryRow.id.in_(chosen))
             ).all()
             ordered = {identifier: index for index, identifier in enumerate(chosen)}
             return sorted(rows, key=lambda row: ordered[row.id])
+        # One candidate per idle endpoint: walk them until the slots are full,
+        # however many other claims or outcomes hold.
         picked: list[WebhookDeliveryRow] = []
-        for identifier, endpoint_id in candidates:
+        for identifier, endpoint_id in database.execute(ranked).all():
             if len(picked) == limit:
                 break
             # Another dispatcher or an outcome may hold this endpoint: skip it

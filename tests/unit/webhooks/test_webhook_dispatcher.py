@@ -387,3 +387,35 @@ def test_deliveries_claimed_while_stopping_are_released(
     assert sorted(store.released) == ["d1", "d2"]
     assert store.records == []
     WebhookSender.send.assert_not_called()  # ty: ignore[missing-attribute]
+
+
+def test_an_uncertain_submission_keeps_its_lease(mocker: MockerFixture) -> None:
+    log = mocker.patch("markweave.webhooks.dispatcher.log_event")
+    store = Store([[_claimed("d1"), _claimed("d2")]])
+    dispatcher = _dispatcher(store, _sender(mocker))
+    executor = mocker.Mock()
+    executor.submit.side_effect = RuntimeError("cannot start a thread")
+    dispatcher._executor = executor
+    assert dispatcher._fill(set()) == set()
+    # d1 may run already; only d2, never submitted, goes back to the queue.
+    assert store.released == ["d2"]
+    log.assert_called_once_with(
+        "webhook_dispatch_failed",
+        level=logging.ERROR,
+        error_code="unexpected_failure",
+    )
+
+
+def test_a_failed_release_is_reported(mocker: MockerFixture) -> None:
+    log = mocker.patch("markweave.webhooks.dispatcher.log_event")
+    store = Store([[_claimed("d1")]])
+    mocker.patch.object(store, "release", side_effect=PersistenceError())
+    dispatcher = _dispatcher(store, _sender(mocker))
+    dispatcher._executor = mocker.Mock()
+    dispatcher._stop.set()
+    assert dispatcher._fill(set()) == set()
+    log.assert_called_once_with(
+        "webhook_dispatch_failed",
+        level=logging.WARNING,
+        error_code="persistence_failure",
+    )

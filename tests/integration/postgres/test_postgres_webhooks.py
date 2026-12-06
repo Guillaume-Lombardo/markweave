@@ -119,7 +119,7 @@ def test_endpoint_delete_waits_for_an_open_outbox_write(client: TestClient) -> N
     assert contracts.deliveries(engine, endpoint_id) == []
 
 
-def test_a_locked_endpoint_is_replaced_by_the_next_candidate(
+def test_locked_endpoints_are_replaced_by_the_next_candidate(
     client: TestClient,
 ) -> None:
     admin = contracts.session(client)
@@ -130,18 +130,18 @@ def test_a_locked_endpoint_is_replaced_by_the_next_candidate(
             headers=alice,
             json={"url": f"https://{contracts.HOOK_HOST}/locked{index}"},
         ).json()["id"]
-        for index in range(2)
+        for index in range(6)
     ]
     for endpoint_id in endpoint_ids:
         sent = client.post(f"/api/v1/webhooks/{endpoint_id}/test", headers=alice)
         assert sent.status_code == 202
     store = contracts.store_of(client)
     with Session(contracts.engine_of(client)) as database, database.begin():
-        # An outcome being recorded holds the first-ranked endpoint.
+        # Outcomes being recorded hold every endpoint but the last-ranked one.
         database.execute(
             select(WebhookEndpointRow.id)
-            .where(WebhookEndpointRow.id == endpoint_ids[0])
+            .where(WebhookEndpointRow.id.in_(endpoint_ids[:-1]))
             .with_for_update(key_share=True)
         )
         (claimed,) = store.claim("next", limit=1, lease_seconds=60)
-    assert claimed.endpoint_id == endpoint_ids[1]
+    assert claimed.endpoint_id == endpoint_ids[-1]

@@ -125,13 +125,21 @@ class WebhookDispatcher:
         while unsent and not self._stop.is_set():
             try:
                 future = executor.submit(self._deliver_safely, unsent[0])
-            except RuntimeError:  # stop() shut the executor during the claim
+            except RuntimeError:
+                if not self._stop.is_set():
+                    # Not a shutdown: the attempt may already be queued, so
+                    # its lease is kept until it expires.
+                    unsent.pop(0)
+                    _report("unexpected_failure", logging.ERROR)
                 break
             inflight = inflight | {future}
             unsent.pop(0)
-        # Hand back what stopping left unsent instead of holding its lease.
+        # Hand back what was never submitted instead of holding its lease.
         for item in unsent:
-            self._store.release(item)
+            try:
+                self._store.release(item)
+            except PersistenceError:
+                _report("persistence_failure", logging.WARNING)
         return inflight
 
     def _claim(self, limit: int) -> list[ClaimedDelivery]:
