@@ -3,6 +3,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from datetime import datetime
+from http.client import HTTPResponse
+from select import select
 from socket import create_connection
 from threading import Event, Lock
 from threading import enumerate as enumerate_threads
@@ -12,6 +14,7 @@ from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import pytest
+from pytest_mock import MockerFixture
 
 from markweave.observability import (
     MetricsHttpServer,
@@ -142,6 +145,52 @@ def test_worker_metrics_server_sanitizes_probe_and_bind_failures() -> None:
         assert "address" not in repr(caught.value).casefold()
     finally:
         first.stop()
+
+
+def test_worker_metrics_server_releases_slot_before_scrape_completes(
+    mocker: MockerFixture,
+) -> None:
+    queue = _QueueObserver()
+    server = MetricsHttpServer(
+        OperationalMetrics(),
+        queue,
+        host="127.0.0.1",
+        port=0,
+        max_connections=1,
+        observation_limit=1,
+    )
+    release_started = Event()
+    allow_release = Event()
+    server.start()
+    try:
+        assert server._server is not None
+        admission = server._server._admission
+        release = admission.release
+
+        def delayed_release() -> None:
+            release_started.set()
+            allow_release.wait()
+            release()
+
+        mocker.patch.object(admission, "release", side_effect=delayed_release)
+        host, port = server.address
+        url = f"http://{host}:{port}/metrics"
+        with create_connection((host, port), timeout=2) as first:
+            first.sendall(b"GET /metrics HTTP/1.0\r\n\r\n")
+            assert release_started.wait(2)
+            # At the release barrier, the old server has already sent the whole
+            # response. Reconnect in that window if the response is readable.
+            if not select([first], [], [], 0.1)[0]:
+                allow_release.set()
+            with HTTPResponse(first) as response:
+                response.begin()
+                assert response.status == 200
+                assert b"md_converter_queue_depth 2" in response.read()
+            assert _get(url)[0] == 200
+        assert queue.calls == 2
+    finally:
+        allow_release.set()
+        server.stop()
 
 
 def test_worker_metrics_server_caps_database_observations() -> None:

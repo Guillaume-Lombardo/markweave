@@ -88,9 +88,11 @@ request-line/header deadline and the queue-observation database budget. PostgreS
 statement timeout and bounded pool checkout; SQLite applies an interruptible progress deadline.
 Listener shutdown first rejects new observations, then interrupts active driver calls before
 joining its fixed worker pool, so a blocked scrape cannot leak a request thread or hold shutdown
-open indefinitely. Saturated connections receive a content-free `503` and close without entering
-an unbounded executor queue. Bind and scrape failures are content-free and never expose provider
-details. API and worker counters are intentionally separate process series; this surface does not
+open indefinitely. The listener releases a request's admission slot before sending the prepared
+response, so a client can reconnect as soon as it finishes reading. The same fixed pool performs
+the writes, and the admission limit also bounds requests queued behind those writes. Saturated
+connections receive a content-free `503`. Bind and scrape failures are content-free and never
+expose provider details. API and worker counters are intentionally separate process series; this surface does not
 claim in-process or cross-replica aggregation. The `external-worker` entrypoint uses this lifecycle.
 
 The application factory owns the main, readiness, and observation database engines it constructs.

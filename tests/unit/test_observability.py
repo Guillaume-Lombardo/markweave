@@ -540,7 +540,7 @@ def test_bounded_metrics_server_admission_and_failure_paths(
     server.process_request(request, address)
     server._admission.release.assert_called_once_with()
 
-    server.finish_request = mocker.Mock(side_effect=RuntimeError)
+    server._handler_class = mocker.Mock(side_effect=RuntimeError)
     server.handle_error = mocker.Mock()
     server.shutdown_request.reset_mock()
     server._admission.release.reset_mock()
@@ -549,9 +549,21 @@ def test_bounded_metrics_server_admission_and_failure_paths(
     server.shutdown_request.assert_called_once_with(request)
     server._admission.release.assert_called_once_with()
 
-    server.finish_request.side_effect = None
+    server._handler_class.side_effect = None
     server.handle_error.reset_mock()
+    server.shutdown_request.reset_mock()
+    server._admission.release.reset_mock()
+    server._handler_class.return_value.response = b"response"
+    exchange = mocker.Mock()
+    exchange.attach_mock(server._admission.release, "release")
+    exchange.attach_mock(request.sendall, "sendall")
+    exchange.attach_mock(server.shutdown_request, "shutdown")
     server._process_admitted(request, address)
+    assert exchange.mock_calls == [
+        mocker.call.release(),
+        mocker.call.sendall(b"response"),
+        mocker.call.shutdown(request),
+    ]
     server.handle_error.assert_not_called()
 
 
