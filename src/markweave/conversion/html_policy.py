@@ -6,7 +6,6 @@ import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from functools import lru_cache
 from html import unescape
 from typing import Literal
 from urllib.parse import quote
@@ -15,7 +14,7 @@ import yaml
 from markdown_it import MarkdownIt
 from markdown_it.rules_block import StateBlock, paragraph
 from markdown_it.rules_core import StateCore
-from markdown_it.rules_inline import StateInline, html_inline, image, link
+from markdown_it.rules_inline import StateInline, image, link
 from markdown_it.rules_inline.autolink import AUTOLINK_RE, EMAIL_RE
 from markdown_it.utils import EnvType
 from mdit_py_plugins.dollarmath.index import math_inline_dollar
@@ -26,6 +25,11 @@ from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
 from markweave.conversion.errors import ConversionError, validation_error
 from markweave.conversion.image_references import MARKDOWN, decoded_destination_variants
+from markweave.conversion.markdown_html import (
+    html_inline_linear,
+    is_open_tag,
+    linear_html_plugin,
+)
 
 HtmlPolicy = Literal["sanitize", "reject"]
 RAW_HTML = "Markdown input contains raw HTML."
@@ -308,12 +312,12 @@ def _last_math_content(inline: str, end: int, comment_ends: dict[int, int]) -> i
 def _source_markup(state: StateInline, silent: bool) -> bool:
     """Capture HTML at the point where CommonMark dispatches to its HTML rule."""
     if silent:
-        return html_inline(state, silent)
+        return html_inline_linear(state, silent)
     if not _HTML_START.match(state.src, state.pos):
         return False
     start = _source_position(state)
     if start is None:
-        return html_inline(state, silent)
+        return html_inline_linear(state, silent)
 
     if start < state.env["covered_until"]:
         end = state.env["covered_until"]
@@ -332,7 +336,7 @@ def _source_markup(state: StateInline, silent: bool) -> bool:
             or (
                 state.pos < math_end
                 and _MATH_OPERAND.match(state.src, state.pos)
-                and not _is_open_tag(text, start)
+                and not is_open_tag(text, start)
             )
         ):
             return False
@@ -539,7 +543,7 @@ def _collect_source(state: StateCore) -> None:
 
 def _source_parser(*, metadata: bool) -> MarkdownIt:
     parser = type(MARKDOWN)("commonmark", {"html": True, "inline_definitions": True})
-    parser.enable("table").use(footnote_plugin)
+    parser.enable("table").use(footnote_plugin).use(linear_html_plugin)
     if not metadata:
         parser.use(front_matter_plugin)
     # A CommonMark type-7 block can swallow everything up to the next blank line.
@@ -1040,84 +1044,7 @@ def _tag_after_math_angle(text: str, angle: int, literal: set[int]) -> bool:
     offset = head.end()
     while attribute := _TAG_ATTRIBUTE.match(window, offset):
         offset = attribute.end()
-    return _TAG_END.match(window, offset) is not None or _is_open_tag(window, 0)
-
-
-# States of the CommonMark open-tag automaton, as bit flags.
-_AFTER_VALUE, _SPACE, _NAME, _NAME_SPACE, _EQUALS = 1, 2, 4, 8, 16
-_UNQUOTED, _SINGLE, _DOUBLE, _SLASH, _CLOSED = 32, 64, 128, 256, 512
-# Character kinds, as bit flags. A character can have several kinds.
-_IS_SPACE, _IS_NAME_START, _IS_NAME, _IS_UNQUOTED = 1, 2, 4, 8
-_IS_EQUALS, _IS_APOSTROPHE, _IS_QUOTE, _IS_SLASH, _IS_GREATER = 16, 32, 64, 128, 256
-_NOT_APOSTROPHE, _NOT_QUOTE = 512, 1024
-_CAN_END = _AFTER_VALUE | _SPACE | _NAME | _NAME_SPACE | _UNQUOTED
-# markdown-it's open_tag: name, then (\s+ name (\s* = \s* value)?)*, \s* /? >.
-_OPEN_TAG_MOVES = (
-    (_CAN_END, _IS_SPACE, _SPACE),
-    (_NAME | _NAME_SPACE, _IS_SPACE, _NAME_SPACE),
-    (_SPACE | _NAME_SPACE, _IS_NAME_START, _NAME),
-    (_NAME, _IS_NAME, _NAME),
-    (_NAME | _NAME_SPACE, _IS_EQUALS, _EQUALS),
-    (_EQUALS, _IS_SPACE, _EQUALS),
-    (_EQUALS, _IS_APOSTROPHE, _SINGLE),
-    (_EQUALS, _IS_QUOTE, _DOUBLE),
-    (_EQUALS | _UNQUOTED, _IS_UNQUOTED, _UNQUOTED),
-    (_SINGLE, _IS_APOSTROPHE, _AFTER_VALUE),
-    (_SINGLE, _NOT_APOSTROPHE, _SINGLE),
-    (_DOUBLE, _IS_QUOTE, _AFTER_VALUE),
-    (_DOUBLE, _NOT_QUOTE, _DOUBLE),
-    (_CAN_END, _IS_SLASH, _SLASH),
-    (_CAN_END | _SLASH, _IS_GREATER, _CLOSED),
-)
-_TAG_NAME = re.compile(r"<[A-Za-z][A-Za-z0-9-]*")
-_ATTRIBUTE_NAME_START = frozenset(
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_:"
-)
-_ATTRIBUTE_NAME_CHARACTER = _ATTRIBUTE_NAME_START | frozenset("0123456789.-")
-_NOT_UNQUOTED = frozenset("\"'=<>`")
-
-
-@lru_cache(maxsize=1024)
-def _open_tag_kind(character: str) -> int:
-    return (
-        (_IS_SPACE if character.isspace() else 0)
-        | (_IS_NAME_START if character in _ATTRIBUTE_NAME_START else 0)
-        | (_IS_NAME if character in _ATTRIBUTE_NAME_CHARACTER else 0)
-        | (_IS_UNQUOTED if character > " " and character not in _NOT_UNQUOTED else 0)
-        | {"=": _IS_EQUALS, "/": _IS_SLASH, ">": _IS_GREATER}.get(character, 0)
-        | (_IS_APOSTROPHE if character == "'" else _NOT_APOSTROPHE)
-        | (_IS_QUOTE if character == '"' else _NOT_QUOTE)
-    )
-
-
-@lru_cache(maxsize=4096)
-def _open_tag_step(states: int, kind: int) -> int:
-    following = 0
-    for source, needed, target in _OPEN_TAG_MOVES:
-        if states & source and kind & needed:
-            following |= target
-    return following
-
-
-def _is_open_tag(text: str, start: int) -> bool:
-    """Match markdown-it's ``open_tag`` at ``start`` in linear time.
-
-    Its regular expression backtracks exponentially because a Unicode space
-    can both continue an unquoted value and separate attributes. Follow every
-    state of the same grammar at once instead.
-    """
-    head = _TAG_NAME.match(text, start)
-    if head is None:
-        return False
-    states = _AFTER_VALUE
-    # Index instead of slicing: an early stop must also bound the work.
-    for index in range(head.end(), len(text)):
-        states = _open_tag_step(states, _open_tag_kind(text[index]))
-        if states & _CLOSED:
-            return True
-        if not states:
-            return False
-    return False
+    return _TAG_END.match(window, offset) is not None or is_open_tag(window, 0)
 
 
 def _is_escaped(text: str, offset: int) -> bool:

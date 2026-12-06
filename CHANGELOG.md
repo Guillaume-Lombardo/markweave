@@ -29,6 +29,9 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 - Update Zod to 4.6.7 in the Mermaid toolchain of the backend image and in the frontend
   development tooling. This fixes the high-severity memory exhaustion advisory for oversized
   constrained collections. The Mermaid toolchain also moves to Puppeteer 25.19.0.
+- Match raw HTML opening tags in linear time in every Markdown parser of the service and the
+  CLI packager. A tag with many unquoted attributes separated by Unicode spaces, such as a
+  no-break space, could occupy a worker for seconds to minutes from a few hundred bytes.
 
 <a id="release-0-9-1"></a>
 

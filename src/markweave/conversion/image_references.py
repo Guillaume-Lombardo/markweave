@@ -23,6 +23,7 @@ from mdit_py_plugins.front_matter import front_matter_plugin
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from markweave.conversion.errors import validation_error
+from markweave.conversion.markdown_html import linear_html_plugin
 
 INVALID_IMAGE_PATH = "Markdown image path is invalid."
 ESCAPING_IMAGE_PATH = "Markdown image path escapes the archive."
@@ -42,10 +43,15 @@ class _ResourceParser(MarkdownIt):
 
 MARKDOWN = (
     _ResourceParser("commonmark", {"html": True})
+    .use(linear_html_plugin)
     .use(front_matter_plugin)
     .use(footnote_plugin)
 )
-METADATA_MARKDOWN = _ResourceParser("commonmark", {"html": True}).use(footnote_plugin)
+METADATA_MARKDOWN = (
+    _ResourceParser("commonmark", {"html": True})
+    .use(linear_html_plugin)
+    .use(footnote_plugin)
+)
 
 
 def walk(tokens: list[Token]) -> Iterator[Token]:
