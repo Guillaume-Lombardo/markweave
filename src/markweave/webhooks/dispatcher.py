@@ -126,10 +126,10 @@ class WebhookDispatcher:
             try:
                 future = executor.submit(self._deliver_safely, unsent[0])
             except RuntimeError:
+                # The attempt may be queued already, even while stopping: its
+                # lease is kept until it expires and the lease fences it.
+                unsent.pop(0)
                 if not self._stop.is_set():
-                    # Not a shutdown: the attempt may already be queued, so
-                    # its lease is kept until it expires.
-                    unsent.pop(0)
                     _report("unexpected_failure", logging.ERROR)
                 break
             inflight = inflight | {future}
