@@ -298,7 +298,8 @@ def _select_entrypoint(
     if len(candidates) != 1:
         raise validation_error(
             "Document archive has no unambiguous Markdown entrypoint. "
-            "Add document.md, or include only one of README.md and index.md at the ZIP root."
+            "Add document.md, or include only one of README.md and index.md at the ZIP root, "
+            "or include a single Markdown file."
         )
     return candidates[0]
 

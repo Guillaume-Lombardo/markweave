@@ -187,6 +187,7 @@ def test_rejects_missing_or_ambiguous_markdown(entries) -> None:
     with pytest.raises(ConversionError, match=r"Add document\.md") as captured:
         prepare_archive(data, LIMITS, IMAGE_LIMITS, image_normalizer=normalize_stub)
     assert captured.value.code is ConversionErrorCode.VALIDATION
+    assert captured.value.reason.endswith("or include a single Markdown file.")
 
 
 @pytest.mark.unit
