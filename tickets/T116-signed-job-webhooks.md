@@ -11,32 +11,39 @@ project: Markdown to DOCX and PDF Converter
 
 ## Objective
 
-Notify external systems when a conversion or reverse-conversion job reaches a terminal state.
+Notify external systems when a forward-conversion job reaches a terminal state.
 
 Created from the repository analysis accepted by the owner on 2026-10-09 (section: competitor features).
 
 ## Acceptance criteria
 
-- Owners register HTTPS webhook endpoints, subject to an administrator destination allowlist.
-- Deliveries are HMAC-signed, content-free (job identifiers and states only), retried with bounded backoff and recorded durably in both storage profiles.
-- A dedicated dispatcher performs egress with SSRF protections; document engines remain network-isolated.
-- Security, integration and final-image E2E tests.
+- Default webhooks to disabled. Restrict endpoint management to owners. Implement the D9 public
+  HTTPS policy and operator-controlled private CIDR, CA, and HTTP options. Block special-purpose
+  destinations, re-resolve and pin DNS on every attempt, and reject redirects without retry.
+- Allow query strings, encrypt endpoint URLs at rest, and keep them out of logs. Deliver D9's
+  content-free payload using Standard Webhooks signing and dual-signature rotation.
+- Implement a transactional outbox with D9's retry, timeout, response, and auto-disable limits
+  in both profiles. Provide test pings and manual redelivery. Keep document engines isolated.
+- Run security, integration, and final-image E2E tests.
 
 ## Dependencies
 
 - T96 - Approve the 2026-10 scope changes in the product specification
 - T114 - Add scoped revocable API tokens
+- T170 - Record the December 2026 security-practicality council decisions in the specification
 
 ## Blocking points
 
-- Decision D9 recorded in specification section 3.7 (reuse the Composer egress policy component).
+- D9 in specification section 3.7 defines forward-conversion events. Reverse-conversion events
+  and behavior-preserving Composer transport and cipher extraction require an owner decision
+  under D15/D16. If approved, perform the extraction after T115 and T117 and before T116.
 - Endpoint registration for automation relies on T114 tokens.
-- Sequencing: start only after the in-progress Composer iterations T89, T90 and T91 are Done (work-in-progress limit accepted on 2026-10-09). This is an ordering rule, not a Linear blocking relation.
 
 ## Progress
 
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
   Not started.
+- 2026-12-06: Aligned forward-event acceptance and sequencing with amended D9 under T170.
 
 ## Synchronization
 

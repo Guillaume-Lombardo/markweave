@@ -11,30 +11,41 @@ project: Markdown to DOCX and PDF Converter
 
 ## Objective
 
-Expose conversion, reverse conversion and template listing to AI agents through the Model Context Protocol, built on the public HTTP API.
+Expose forward conversion and template discovery through the Model Context Protocol, using
+the public HTTP API.
 
 Created from the repository analysis accepted by the owner on 2026-10-09 (section: competitor features).
 
 ## Acceptance criteria
 
-- MCP tools: list templates, convert Markdown, check job status, download result, and reverse-convert a document; all calls go through the HTTP API.
-- Authentication uses T114 tokens; no session cookies or passwords are handled by the MCP server.
-- Packaged with the CLI (for example `markweave mcp`), documented for common MCP clients, and tested against a real server in both profiles.
+- Package `markweave mcp` as the `markweave[mcp]` extra with stdio transport and JSON-RPC
+  stdout. Use only the documented HTTP API and D7 token sources. Keep credentials out of
+  process arguments and omit cookie and password handling.
+- Register only tools authorized by `whoami`, from the forward-conversion and template-read
+  list in D10. Support inline and file input, D10's bounded wait, and result downloads to file
+  with path, size, and digest.
+- Enforce D10 file I/O confinement and overwrite rules. Use server-advertised limits, expose
+  D17 confirmation, and use an idempotency key per call.
+- Document common MCP clients and test against a real server in both profiles, including
+  scope filtering, file boundaries, and final-image E2E.
 
 ## Dependencies
 
 - T96 - Approve the 2026-10 scope changes in the product specification
 - T114 - Add scoped revocable API tokens
+- T170 - Record the December 2026 security-practicality council decisions in the specification
 
 ## Blocking points
 
-- Decision D10 recorded in specification section 3.7 (local stdio server first; remote HTTP MCP needs a separate decision).
-- Sequencing: start only after the in-progress Composer iterations T89, T90 and T91 are Done (work-in-progress limit accepted on 2026-10-09). This is an ordering rule, not a Linear blocking relation.
+- D10 in specification section 3.7 approves local stdio. Remote HTTP MCP requires a separate
+  decision. Reverse-conversion tools require the D15/D16 owner decision.
+- T117 and T115 can run in parallel after T114.
 
 ## Progress
 
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
   Not started.
+- 2026-12-06: Aligned acceptance and sequencing with amended D10 under T170.
 
 ## Synchronization
 

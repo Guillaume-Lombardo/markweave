@@ -17,25 +17,39 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 
 ## Acceptance criteria
 
-- Users create, list and revoke their own tokens; administrators can revoke any token. Secrets are shown once and stored only as hashes.
-- Scopes cover at least conversion, reverse conversion, templates read/write and administration; every use is audited.
-- Token-authenticated requests are exempt from CSRF only as defined by D7; session behavior is unchanged.
-- CLI profiles support token authentication without storing secrets in process arguments.
-- Security tests (scope escalation, revoked/expired tokens, timing-safe comparison), both storage profiles, OpenAPI and final-image E2E.
+- Implement the D7 token format and publish its scanner regex. Show secrets once, store SHA-256
+  digests, and compare them in constant time. Enforce expiry, the configured lifetime ceilings
+  and active-token cap, and the per-token rate limit with `Retry-After`.
+- Provide the D7 scopes and UI presets. Use a shared `Principal` and scope checks against the
+  current account role and state on every request. Provide `whoami` to any scope.
+- Enforce Bearer-only authentication with no cookie fallback and reject mixed credentials.
+  Apply D7's CSRF exemption only for valid token requests. Keep token management, password,
+  session, idle-policy, and Composer routes session-only. The web UI uses sessions.
+- Users manage their own tokens. Administrators can disable the feature and revoke any token.
+  Implement explicit revoke-all and the D7 revocation rules for account deactivation and
+  password changes. Separate durable audit from structured read logs under D7 and throttle
+  `last_used_at` updates.
+- Implement CLI precedence from environment to token file to owner-only profile. Keep secrets
+  out of process arguments.
+- Test scope escalation, revoked and expired tokens, timing-safe comparison, auth precedence,
+  and role/account-state changes. Verify both profiles, OpenAPI, and final-image E2E.
 
 ## Dependencies
 
 - T96 - Approve the 2026-10 scope changes in the product specification
+- T170 - Record the December 2026 security-practicality council decisions in the specification
 
 ## Blocking points
 
-- Decision D7 recorded in specification section 3.7 (Bearer header only, CSRF-exempt, configurable maximum lifetime defaulting to 365 days).
-- Sequencing: start only after the in-progress Composer iterations T89, T90 and T91 are Done (work-in-progress limit accepted on 2026-10-09). This is an ordering rule, not a Linear blocking relation.
+- D7 in specification section 3.7 authorizes scopes for forward conversion, templates,
+  webhooks, and administration. Reverse-conversion access requires the D15/D16 owner decision.
+- Deliver the shared authorization and CLI support before T115 and T117.
 
 ## Progress
 
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
   Not started.
+- 2026-12-06: Aligned acceptance and sequencing with amended D7 under T170.
 
 ## Synchronization
 
