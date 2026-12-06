@@ -4,11 +4,13 @@ import { type FormEvent, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Alert, AppShell, TextField } from "./primitives";
 import { useAuth } from "../src/auth/context";
+import { useOidcAvailability } from "../src/auth/oidc";
 
 export function LoginPage() {
   const { controller, state } = useAuth();
   const router = useRouter();
   const username = useRef<HTMLInputElement>(null);
+  const oidc = useOidcAvailability();
   useEffect(() => {
     if (state.phase === "authenticated") router.replace("/convert");
     if (state.phase === "restricted") router.replace("/change-password");
@@ -48,6 +50,7 @@ export function LoginPage() {
     <main className="auth-card">
       <h1 className="text-3xl font-semibold">Sign in</h1>
       {state.notice && <Alert tone="danger">{state.notice}</Alert>}
+      {oidc.failed && <Alert tone="danger">Single sign-on failed.</Alert>}
       <form aria-busy={state.pending} className="space-y-5" onSubmit={submit}>
         <TextField
           autoComplete="username"
@@ -72,6 +75,14 @@ export function LoginPage() {
           {state.pending ? "Signing in…" : "Sign in"}
         </button>
       </form>
+      {oidc.enabled && (
+        <a
+          className="rounded-control border border-accent px-4 py-2 font-semibold text-accent hover:bg-canvas"
+          href="/api/v1/auth/oidc/login"
+        >
+          Sign in with SSO
+        </a>
+      )}
     </main>
   );
 }

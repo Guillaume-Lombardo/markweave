@@ -30,6 +30,7 @@ from markweave.http.routers import (
     composer_office_structure,
     composer_revisions,
     conversions,
+    oidc,
     presentations,
     reversions,
     templates,
@@ -129,6 +130,7 @@ def create_app(  # noqa: PLR0913 - explicit lifecycle composition inputs
     routers = (
         audit_observability.build_router(dependencies, embedded_worker),
         authentication.build_router(dependencies),
+        oidc.build_router(dependencies),
         api_tokens.build_router(dependencies),
         composer_admin_policy.build_router(dependencies),
         composer_authors.build_router(dependencies),

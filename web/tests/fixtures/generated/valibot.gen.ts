@@ -1084,6 +1084,21 @@ export const vLoginRequest = v.object({
 });
 
 /**
+ * OidcAuthorization
+ */
+export const vOidcAuthorization = v.object({
+    authorization_url: v.string()
+});
+
+/**
+ * OidcAvailability
+ */
+export const vOidcAvailability = v.object({
+    can_link: v.boolean(),
+    enabled: v.boolean()
+});
+
+/**
  * PasswordChangeRequest
  *
  * Authenticated self-service password renewal request.
@@ -1973,6 +1988,20 @@ export const vListAuditRecordsApiV1AuditGetQuery = v.object({
  * Successful Response
  */
 export const vListAuditRecordsApiV1AuditGetResponse = v.array(vAuditRecordResponse);
+
+/**
+ * Successful Response
+ */
+export const vOidcAvailabilityApiV1AuthOidcGetResponse = vOidcAvailability;
+
+export const vOidcLinkApiV1AuthOidcLinkPostHeaders = v.object({
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+/**
+ * Successful Response
+ */
+export const vOidcLinkApiV1AuthOidcLinkPostResponse = vOidcAuthorization;
 
 export const vListAuthorsApiV1ComposerAuthorsGetQuery = v.object({
     limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100)), 50),
