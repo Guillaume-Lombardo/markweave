@@ -669,6 +669,13 @@ export const vConnectionUpdateRequest = v.object({
 });
 
 /**
+ * CreateWebhookRequest
+ */
+export const vCreateWebhookRequest = v.strictObject({
+    url: v.pipe(v.string(), v.minLength(1), v.maxLength(2048))
+});
+
+/**
  * CredentialWriteRequest
  */
 export const vCredentialWriteRequest = v.object({
@@ -678,6 +685,22 @@ export const vCredentialWriteRequest = v.object({
     internal_ca: v.optional(v.null()),
     revoke: v.optional(v.boolean(), false)
 });
+
+/**
+ * DeliveryState
+ */
+export const vDeliveryState = v.picklist([
+    'pending',
+    'delivering',
+    'succeeded',
+    'failed',
+    'discarded'
+]);
+
+/**
+ * DisabledReason
+ */
+export const vDisabledReason = v.picklist(['owner', 'failures']);
 
 /**
  * DocumentOptions
@@ -1729,6 +1752,13 @@ export const vTypedTemplateVersionListResponse = v.object({
 });
 
 /**
+ * UpdateWebhookRequest
+ */
+export const vUpdateWebhookRequest = v.strictObject({
+    enabled: v.boolean()
+});
+
+/**
  * UserCreateRequest
  *
  * Administrator local-account creation request.
@@ -1832,6 +1862,74 @@ export const vAuthorListResponse = v.object({
 export const vAuthorWriteRequest = v.strictObject({
     fields: v.object({}),
     name: v.pipe(v.string(), v.minLength(1))
+});
+
+/**
+ * WebhookDeliveryResponse
+ */
+export const vWebhookDeliveryResponse = v.object({
+    attempts: v.pipe(v.number(), v.integer()),
+    completed_at: v.nullable(v.pipe(v.string(), v.isoTimestamp())),
+    created_at: v.pipe(v.string(), v.isoTimestamp()),
+    endpoint_id: v.pipe(v.string(), v.uuid()),
+    event_type: v.string(),
+    id: v.pipe(v.string(), v.uuid()),
+    job_id: v.nullable(v.pipe(v.string(), v.uuid())),
+    last_error: v.nullable(v.string()),
+    last_status: v.nullable(v.pipe(v.number(), v.integer())),
+    message_id: v.string(),
+    next_attempt_at: v.pipe(v.string(), v.isoTimestamp()),
+    state: vDeliveryState
+});
+
+/**
+ * WebhookDeliveryListResponse
+ */
+export const vWebhookDeliveryListResponse = v.object({
+    deliveries: v.array(vWebhookDeliveryResponse)
+});
+
+/**
+ * WebhookEndpointResponse
+ *
+ * Endpoint metadata; ``destination`` is the origin only, never the full URL.
+ */
+export const vWebhookEndpointResponse = v.object({
+    created_at: v.pipe(v.string(), v.isoTimestamp()),
+    destination: v.string(),
+    disabled_reason: v.nullable(vDisabledReason),
+    enabled: v.boolean(),
+    failing_since: v.nullable(v.pipe(v.string(), v.isoTimestamp())),
+    id: v.pipe(v.string(), v.uuid()),
+    previous_secret_expires_at: v.nullable(v.pipe(v.string(), v.isoTimestamp())),
+    secret_generation: v.pipe(v.number(), v.integer()),
+    updated_at: v.pipe(v.string(), v.isoTimestamp())
+});
+
+/**
+ * WebhookListResponse
+ */
+export const vWebhookListResponse = v.object({
+    enabled: v.boolean(),
+    endpoints: v.array(vWebhookEndpointResponse)
+});
+
+/**
+ * WebhookSecretResponse
+ *
+ * Returned once at creation and rotation; the secret is not readable later.
+ */
+export const vWebhookSecretResponse = v.object({
+    created_at: v.pipe(v.string(), v.isoTimestamp()),
+    destination: v.string(),
+    disabled_reason: v.nullable(vDisabledReason),
+    enabled: v.boolean(),
+    failing_since: v.nullable(v.pipe(v.string(), v.isoTimestamp())),
+    id: v.pipe(v.string(), v.uuid()),
+    previous_secret_expires_at: v.nullable(v.pipe(v.string(), v.isoTimestamp())),
+    secret: v.string(),
+    secret_generation: v.pipe(v.number(), v.integer()),
+    updated_at: v.pipe(v.string(), v.isoTimestamp())
 });
 
 /**
@@ -3556,6 +3654,118 @@ export const vRevokeApiTokenApiV1TokensTokenIdDeletePath = v.object({
  * Successful Response
  */
 export const vRevokeApiTokenApiV1TokensTokenIdDeleteResponse = v.void();
+
+export const vListWebhooksApiV1WebhooksGetQuery = v.object({
+    offset: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0)), 0),
+    limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100)), 50)
+});
+
+/**
+ * Successful Response
+ */
+export const vListWebhooksApiV1WebhooksGetResponse = vWebhookListResponse;
+
+export const vCreateWebhookApiV1WebhooksPostBody = vCreateWebhookRequest;
+
+export const vCreateWebhookApiV1WebhooksPostHeaders = v.object({
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+/**
+ * Successful Response
+ */
+export const vCreateWebhookApiV1WebhooksPostResponse = vWebhookSecretResponse;
+
+export const vDeleteWebhookApiV1WebhooksEndpointIdDeleteHeaders = v.object({
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+export const vDeleteWebhookApiV1WebhooksEndpointIdDeletePath = v.object({
+    endpoint_id: v.pipe(v.string(), v.uuid())
+});
+
+/**
+ * Successful Response
+ */
+export const vDeleteWebhookApiV1WebhooksEndpointIdDeleteResponse = v.void();
+
+export const vGetWebhookApiV1WebhooksEndpointIdGetPath = v.object({
+    endpoint_id: v.pipe(v.string(), v.uuid())
+});
+
+/**
+ * Successful Response
+ */
+export const vGetWebhookApiV1WebhooksEndpointIdGetResponse = vWebhookEndpointResponse;
+
+export const vUpdateWebhookApiV1WebhooksEndpointIdPatchBody = vUpdateWebhookRequest;
+
+export const vUpdateWebhookApiV1WebhooksEndpointIdPatchHeaders = v.object({
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+export const vUpdateWebhookApiV1WebhooksEndpointIdPatchPath = v.object({
+    endpoint_id: v.pipe(v.string(), v.uuid())
+});
+
+/**
+ * Successful Response
+ */
+export const vUpdateWebhookApiV1WebhooksEndpointIdPatchResponse = vWebhookEndpointResponse;
+
+export const vListWebhookDeliveriesApiV1WebhooksEndpointIdDeliveriesGetPath = v.object({
+    endpoint_id: v.pipe(v.string(), v.uuid())
+});
+
+export const vListWebhookDeliveriesApiV1WebhooksEndpointIdDeliveriesGetQuery = v.object({
+    offset: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0)), 0),
+    limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100)), 50)
+});
+
+/**
+ * Successful Response
+ */
+export const vListWebhookDeliveriesApiV1WebhooksEndpointIdDeliveriesGetResponse = vWebhookDeliveryListResponse;
+
+export const vRedeliverWebhookApiV1WebhooksEndpointIdDeliveriesDeliveryIdRedeliverPostHeaders = v.object({
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+export const vRedeliverWebhookApiV1WebhooksEndpointIdDeliveriesDeliveryIdRedeliverPostPath = v.object({
+    endpoint_id: v.pipe(v.string(), v.uuid()),
+    delivery_id: v.pipe(v.string(), v.uuid())
+});
+
+/**
+ * Successful Response
+ */
+export const vRedeliverWebhookApiV1WebhooksEndpointIdDeliveriesDeliveryIdRedeliverPostResponse = vWebhookDeliveryResponse;
+
+export const vRotateWebhookSecretApiV1WebhooksEndpointIdRotateSecretPostHeaders = v.object({
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+export const vRotateWebhookSecretApiV1WebhooksEndpointIdRotateSecretPostPath = v.object({
+    endpoint_id: v.pipe(v.string(), v.uuid())
+});
+
+/**
+ * Successful Response
+ */
+export const vRotateWebhookSecretApiV1WebhooksEndpointIdRotateSecretPostResponse = vWebhookSecretResponse;
+
+export const vTestWebhookApiV1WebhooksEndpointIdTestPostHeaders = v.object({
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+export const vTestWebhookApiV1WebhooksEndpointIdTestPostPath = v.object({
+    endpoint_id: v.pipe(v.string(), v.uuid())
+});
+
+/**
+ * Successful Response
+ */
+export const vTestWebhookApiV1WebhooksEndpointIdTestPostResponse = vWebhookDeliveryResponse;
 
 /**
  * Successful Response

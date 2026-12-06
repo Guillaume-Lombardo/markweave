@@ -151,6 +151,45 @@ def test_composer_egress_requires_complete_explicit_operator_policy() -> None:
 
 
 @pytest.mark.unit
+def test_webhooks_are_off_by_default_and_require_a_coherent_policy() -> None:
+    defaults = Settings.model_validate(_environment_configuration())
+    assert not defaults.webhooks_enabled
+    assert defaults.webhook_allowed_ports == (443,)
+    with pytest.raises(ValidationError, match="absolute secret key path"):
+        Settings.model_validate(_environment_configuration(webhooks_enabled=True))
+    with pytest.raises(ValidationError, match="absolute secret key path"):
+        Settings.model_validate(
+            _environment_configuration(
+                webhooks_enabled=True,
+                webhook_secret_key_path="/run/secrets/webhook-key",  # noqa: S106 - path
+                webhook_ca_bundle_path="relative-ca.pem",
+            )
+        )
+    with pytest.raises(ValidationError, match="Webhook"):
+        Settings.model_validate(
+            _environment_configuration(
+                webhooks_enabled=True,
+                webhook_secret_key_path="/run/secrets/webhook-key",  # noqa: S106 - path
+                webhook_private_networks='["127.0.0.0/8"]',
+            )
+        )
+    configured = Settings.model_validate(
+        _environment_configuration(
+            webhooks_enabled=True,
+            webhook_secret_key_path="/run/secrets/webhook-key",  # noqa: S106 - path
+            webhook_ca_bundle_path="/run/webhook-ca.pem",
+            webhook_allowed_ports="[443, 8443]",
+            webhook_allowed_hosts='["*.example.com"]',
+            webhook_private_networks='["10.20.0.0/16"]',
+            webhook_http_networks='["10.20.30.0/24"]',
+        )
+    )
+    assert configured.webhook_allowed_ports == (443, 8443)
+    assert configured.webhook_allowed_hosts == ("*.example.com",)
+    assert configured.webhook_http_networks == ("10.20.30.0/24",)
+
+
+@pytest.mark.unit
 def test_reverse_lifecycle_limits_are_optional_but_strictly_positive() -> None:
     configured = Settings.model_validate(
         _environment_configuration(

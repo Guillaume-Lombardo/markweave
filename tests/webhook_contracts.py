@@ -1,0 +1,838 @@
+"""Shared webhook contracts run against the SQLite and PostgreSQL profiles.
+
+Each contract drives the assembled application over HTTP, then the outbox,
+leasing, and dispatcher against real sockets: a TLS receiver whose certificate
+chains to a private CA and a plain-HTTP receiver, both bound to a private,
+non-loopback address of this host because loopback is always refused.
+"""
+
+from __future__ import annotations
+
+import json
+import socket
+import ssl
+import threading
+import time
+from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import ip_address
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+from uuid import UUID
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from markweave.egress.transport import PRIVATE_NETWORKS, tls_context
+from markweave.persistence.schema import (
+    WebhookAuditRow,
+    WebhookDeliveryRow,
+    WebhookEndpointRow,
+)
+from markweave.persistence.webhooks import SqlWebhookStore
+from markweave.webhooks.delivery import AttemptOutcome, DeliveryError, WebhookSender
+from markweave.webhooks.destinations import WebhookDestinationPolicy
+from markweave.webhooks.dispatcher import WebhookDispatcher
+from markweave.webhooks.models import (
+    AUTO_DISABLE_AFTER,
+    MAX_ATTEMPTS,
+    RETRY_DELAYS,
+    DeliveryState,
+)
+from markweave.webhooks.secrets import webhook_cipher
+from markweave.webhooks.signing import verify
+from tests.functional.test_auth_api import csrf, login, session_cookie
+
+if TYPE_CHECKING:
+    from fastapi.testclient import TestClient
+    from sqlalchemy import Engine
+
+HOOK_HOST = "hooks.test"
+USER_PASSWORD = "webhook-user-" + "password"
+
+
+def private_host_address() -> str:
+    """Return a private, non-loopback IPv4 address that this host can bind."""
+
+    for probe in ("10.255.255.254", "172.31.255.254", "192.168.255.254", "8.8.8.8"):
+        with suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            udp.connect((probe, 9))
+            candidate = udp.getsockname()[0]
+            address = ip_address(candidate)
+            if not address.is_loopback and any(
+                address in network for network in PRIVATE_NETWORKS
+            ):
+                return candidate
+    pytest.fail("Webhook integration tests need a private non-loopback IPv4 address")
+
+
+def write_key(directory: Path) -> Path:
+    path = directory / "webhook.key"
+    path.write_text("ab" * 32 + "\n", encoding="ascii")
+    path.chmod(0o600)
+    return path
+
+
+def webhook_settings(directory: Path, address: str) -> dict[str, Any]:
+    return {
+        "webhooks_enabled": True,
+        "webhook_secret_key_path": write_key(directory),
+        "webhook_allowed_ports": (443, 8443, 8080, *range(1024, 65536)),
+        "webhook_private_networks": (f"{address}/32",),
+        "webhook_http_networks": (f"{address}/32",),
+    }
+
+
+class ManualClock:
+    def __init__(self, now: datetime | None = None) -> None:
+        self.current = now or datetime.now(UTC)
+
+    def now(self) -> datetime:
+        return self.current
+
+    def advance(self, delta: timedelta) -> None:
+        self.current += delta
+
+
+# Receivers -------------------------------------------------------------------
+
+
+@dataclass
+class Received:
+    path: str
+    headers: dict[str, str]
+    body: bytes
+
+
+class _ReceiverServer(ThreadingHTTPServer):
+    daemon_threads = True
+    mode = "ok"
+    received: list[Received]
+    release: threading.Event
+
+
+class _Receiver(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        server = cast(_ReceiverServer, self.server)
+        length = int(self.headers.get("Content-Length", "0"))
+        server.received.append(
+            Received(
+                self.path,
+                {name.lower(): value for name, value in self.headers.items()},
+                self.rfile.read(length),
+            )
+        )
+        if server.mode == "redirect":
+            self.send_response(302)
+            self.send_header("Location", "https://example.com/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif server.mode == "unavailable":
+            self._send(503, b"later")
+        elif server.mode == "gone":
+            self._send(410, b"gone")
+        elif server.mode == "large":
+            self._send(200, b"x" * (1024 * 1024))
+        elif server.mode == "slow":
+            server.release.wait(10)
+            with suppress(OSError):
+                self._send(204, b"")
+        else:
+            self._send(204, b"")
+
+    def _send(self, status: int, body: bytes) -> None:
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        with suppress(OSError):
+            self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:
+        return
+
+
+@dataclass
+class Receiver:
+    server: _ReceiverServer
+    scheme: str
+    ca_bundle: bytes = field(default=b"", repr=False)
+
+    @property
+    def port(self) -> int:
+        return self.server.server_port
+
+    @property
+    def received(self) -> list[Received]:
+        return self.server.received
+
+    def url(self, target: str = "/hook?token=query-secret") -> str:
+        return f"{self.scheme}://{HOOK_HOST}:{self.port}{target}"
+
+
+def _private_ca(directory: Path) -> tuple[Path, Path, bytes]:
+    now = datetime.now(UTC)
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Webhook Test CA")])
+    ca = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name)
+        .issuer_name(ca_name)
+        .public_key(ca_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=True,
+                crl_sign=True,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()),
+            critical=False,
+        )
+        .sign(ca_key, hashes.SHA256())
+    )
+    leaf_key = ec.generate_private_key(ec.SECP256R1())
+    leaf = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, HOOK_HOST)]))
+        .issuer_name(ca_name)
+        .public_key(leaf_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.DNSName(HOOK_HOST)]), critical=False
+        )
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(
+            x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False
+        )
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()),
+            critical=False,
+        )
+        .sign(ca_key, hashes.SHA256())
+    )
+    certificate = directory / "receiver.pem"
+    key = directory / "receiver.key"
+    certificate.write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
+    key.write_bytes(
+        leaf_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    return certificate, key, ca.public_bytes(serialization.Encoding.PEM)
+
+
+@contextmanager
+def receiver(directory: Path, address: str, *, secure: bool) -> Generator[Receiver]:
+    server = _ReceiverServer((address, 0), _Receiver)
+    server.received = []
+    server.release = threading.Event()
+    ca_bundle = b""
+    if secure:
+        certificate, key, ca_bundle = _private_ca(directory)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certificate, key)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield Receiver(server, "https" if secure else "http", ca_bundle)
+    finally:
+        server.release.set()
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+# Application helpers ----------------------------------------------------------
+
+
+def session(client: TestClient, username: str = "admin", password: str | None = None):
+    payload = login(client, username, password)
+    cookie = session_cookie(client)
+    client.cookies.clear()
+    return {**csrf(payload), "Cookie": f"md_converter_session={cookie}"}
+
+
+def create_user(client: TestClient, admin: dict[str, str], name: str):
+    created = client.post(
+        "/api/v1/admin/users",
+        headers=admin,
+        json={"username": name, "password": USER_PASSWORD},
+    )
+    assert created.status_code == 201
+    return created.json()["id"], session(client, name, USER_PASSWORD)
+
+
+def take_over_dispatch(client: TestClient) -> None:
+    """Stop the lifespan dispatcher so a contract drives every attempt itself."""
+
+    dispatcher = client.app.state.components.webhook_dispatcher
+    assert dispatcher is not None
+    assert dispatcher.running
+    dispatcher.stop()
+    assert not dispatcher.running
+
+
+def engine_of(client: TestClient) -> Engine:
+    return client.app.state.components.owned_engines[0]
+
+
+def store_of(client: TestClient, clock: ManualClock | None = None) -> SqlWebhookStore:
+    store = client.app.state.components.webhooks
+    assert store is not None
+    if clock is None:
+        return store
+    return SqlWebhookStore(
+        engine_of(client),
+        store._cipher,
+        store.policy,
+        clock,
+        max_endpoints_per_user=10,
+    )
+
+
+def sender_for(store: SqlWebhookStore, address: str, ca_bundle: bytes, **kwargs):
+    return WebhookSender(
+        store.policy,
+        tls_context(ca_bundle=ca_bundle or None),
+        resolver=lambda host, _port: (address,) if host == HOOK_HOST else (),
+        **kwargs,
+    )
+
+
+def deliveries(engine: Engine, endpoint_id: str) -> list[WebhookDeliveryRow]:
+    with Session(engine) as database:
+        return list(
+            database.scalars(
+                select(WebhookDeliveryRow)
+                .where(WebhookDeliveryRow.endpoint_id == endpoint_id)
+                .order_by(WebhookDeliveryRow.created_at, WebhookDeliveryRow.id)
+            )
+        )
+
+
+def cancel_new_job(client: TestClient, headers: dict[str, str]) -> str:
+    submitted = client.post(
+        "/api/v1/conversions",
+        headers=headers,
+        data={"output": "docx"},
+        files={"source": ("source.md", b"# Webhook job")},
+    )
+    assert submitted.status_code == 202, submitted.text
+    job_id = submitted.json()["id"]
+    cancelled = client.delete(f"/api/v1/conversions/{job_id}", headers=headers)
+    assert cancelled.status_code in {200, 202, 204}, cancelled.text
+    return job_id
+
+
+# Contracts --------------------------------------------------------------------
+
+
+def endpoint_management_contract(client: TestClient) -> None:  # noqa: PLR0915 - one ordered scenario
+    """Owner-only management, scopes, secrecy of URLs, rotation, and audit."""
+
+    admin = session(client)
+    _, alice = create_user(client, admin, "alice")
+    _, bob = create_user(client, admin, "bob")
+    url = f"https://{HOOK_HOST}:8443/hook?token=query-secret"
+
+    refused = client.post(
+        "/api/v1/webhooks", headers=alice, json={"url": "https://127.0.0.1/x"}
+    )
+    assert refused.status_code == 422
+    assert refused.json()["error"]["code"] == "WEBHOOK_URL_NOT_ALLOWED"
+    assert "127.0.0.1" not in refused.text
+    for value in ("ftp://hooks.example.com/", "https://user@hooks.example.com/"):
+        response = client.post("/api/v1/webhooks", headers=alice, json={"url": value})
+        assert response.status_code == 422
+    assert client.post("/api/v1/webhooks", json={"url": url}).status_code == 401
+
+    created = client.post("/api/v1/webhooks", headers=alice, json={"url": url})
+    assert created.status_code == 201, created.text
+    assert created.headers["Cache-Control"] == "private, no-store"
+    endpoint = created.json()
+    endpoint_id = endpoint["id"]
+    secret = endpoint["secret"]
+    assert secret.startswith("whsec_")
+    assert endpoint["destination"] == f"https://{HOOK_HOST}:8443"
+    assert endpoint["enabled"] is True
+    assert endpoint["secret_generation"] == 1
+    assert "query-secret" not in created.text
+
+    with Session(engine_of(client)) as database:
+        row = database.get(WebhookEndpointRow, endpoint_id)
+        assert row is not None
+        assert b"query-secret" not in row.url_ciphertext
+        assert HOOK_HOST.encode() not in row.url_ciphertext
+        assert secret.encode() not in row.secret_ciphertext
+
+    listed = client.get("/api/v1/webhooks", headers=alice).json()
+    assert listed["enabled"] is True
+    assert [item["id"] for item in listed["endpoints"]] == [endpoint_id]
+    assert "secret" not in listed["endpoints"][0]
+    assert "query-secret" not in json.dumps(listed)
+    path = f"/api/v1/webhooks/{endpoint_id}"
+    for other in (bob, admin):
+        assert client.get(path, headers=other).status_code == 404
+        assert (
+            client.patch(path, headers=other, json={"enabled": False}).status_code
+            == 404
+        )
+        assert client.delete(path, headers=other).status_code == 404
+        assert client.post(f"{path}/test", headers=other).status_code == 404
+        assert client.get("/api/v1/webhooks", headers=other).json()["endpoints"] == []
+    assert client.get(path, headers=alice).json()["id"] == endpoint_id
+
+    no_csrf = {"Cookie": alice["Cookie"]}
+    assert client.post(f"{path}/rotate-secret", headers=no_csrf).status_code == 403
+
+    rotated = client.post(f"{path}/rotate-secret", headers=alice)
+    assert rotated.status_code == 200
+    assert rotated.json()["secret"] != secret
+    assert rotated.json()["secret_generation"] == 2
+    assert rotated.json()["previous_secret_expires_at"] is not None
+    claimed = store_of(client).claim("contract", limit=10, lease_seconds=60)
+    assert claimed == []
+
+    disabled = client.patch(path, headers=alice, json={"enabled": False})
+    assert disabled.json()["enabled"] is False
+    assert disabled.json()["disabled_reason"] == "owner"
+    assert client.post(f"{path}/test", headers=alice).status_code == 409
+    enabled = client.patch(path, headers=alice, json={"enabled": True})
+    assert enabled.json()["enabled"] is True
+    assert enabled.json()["disabled_reason"] is None
+
+    ping = client.post(f"{path}/test", headers=alice)
+    assert ping.status_code == 202
+    assert ping.json()["event_type"] == "webhook.test"
+    assert ping.json()["state"] == "pending"
+    history = client.get(f"{path}/deliveries", headers=alice).json()["deliveries"]
+    assert [item["id"] for item in history] == [ping.json()["id"]]
+    redeliver = f"{path}/deliveries/{ping.json()['id']}/redeliver"
+    assert client.post(redeliver, headers=alice).status_code == 409
+    assert client.get(f"{path}/deliveries", headers=bob).status_code == 404
+
+    tokens = client.post(
+        "/api/v1/tokens",
+        headers=alice,
+        json={"name": "hooks", "scopes": ["webhooks"]},
+    ).json()["token"]
+    conversions_only = client.post(
+        "/api/v1/tokens",
+        headers=alice,
+        json={"name": "jobs", "scopes": ["conversions"]},
+    ).json()["token"]
+    bearer = {"Authorization": f"Bearer {tokens}"}
+    assert client.get("/api/v1/webhooks", headers=bearer).status_code == 200
+    second = client.post(
+        "/api/v1/webhooks",
+        headers=bearer,
+        json={"url": f"https://{HOOK_HOST}/other"},
+    )
+    assert second.status_code == 201
+    assert (
+        client.get(
+            "/api/v1/webhooks",
+            headers={"Authorization": f"Bearer {conversions_only}"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            f"/api/v1/webhooks/{second.json()['id']}", headers=bearer
+        ).status_code
+        == 204
+    )
+    assert client.delete(path, headers=alice).status_code == 204
+    assert client.get(path, headers=alice).status_code == 404
+    assert deliveries(engine_of(client), endpoint_id) == []
+
+    operations = [
+        row["operation"]
+        for row in client.get("/api/v1/audit?limit=100", headers=admin).json()
+        if row["target_type"] == "webhook_endpoint"
+    ]
+    for expected in (
+        "webhook_create",
+        "webhook_rotate_secret",
+        "webhook_disable",
+        "webhook_enable",
+        "webhook_test",
+        "webhook_delete",
+    ):
+        assert expected in operations
+    with Session(engine_of(client)) as database:
+        audits = database.scalars(select(WebhookAuditRow)).all()
+        assert all(row.owner_id for row in audits)
+
+    for _ in range(9):
+        assert (
+            client.post(
+                "/api/v1/webhooks",
+                headers=bob,
+                json={"url": f"https://{HOOK_HOST}/{_}"},
+            ).status_code
+            == 201
+        )
+    store = store_of(client)
+    store._max_endpoints = 9
+    limited = client.post(
+        "/api/v1/webhooks", headers=bob, json={"url": f"https://{HOOK_HOST}/x"}
+    )
+    assert limited.status_code == 409
+    assert limited.json()["error"]["code"] == "WEBHOOK_LIMIT"
+
+
+def delivery_contract(  # noqa: PLR0915 - one ordered scenario
+    client: TestClient, directory: Path, address: str
+) -> None:
+    """Outbox from job transitions to a real TLS receiver signed for rotation."""
+
+    admin = session(client)
+    _, alice = create_user(client, admin, "alice")
+    _, bob = create_user(client, admin, "bob")
+    engine = engine_of(client)
+    with receiver(directory, address, secure=True) as tls:
+        created = client.post(
+            "/api/v1/webhooks", headers=alice, json={"url": tls.url()}
+        ).json()
+        endpoint_id = created["id"]
+        old_secret = created["secret"]
+        new_secret = client.post(
+            f"/api/v1/webhooks/{endpoint_id}/rotate-secret", headers=alice
+        ).json()["secret"]
+
+        job_id = cancel_new_job(client, alice)
+        cancel_new_job(client, bob)
+        rows = deliveries(engine, endpoint_id)
+        assert [(row.event_type, row.job_id) for row in rows] == [
+            ("conversion.cancelled", job_id)
+        ]
+
+        store = store_of(client)
+        dispatcher = WebhookDispatcher(
+            store,
+            sender_for(store, address, tls.ca_bundle),
+            concurrency=2,
+            poll_seconds=0.05,
+            retention=timedelta(days=7),
+        )
+        assert dispatcher.run_once() == 1
+        assert len(tls.received) == 1
+        received = tls.received[0]
+        assert received.path == "/hook?token=query-secret"
+        payload = json.loads(received.body)
+        assert payload == {
+            "type": "conversion.cancelled",
+            "job_id": job_id,
+            "kind": "conversion",
+            "state": "cancelled",
+            "error_code": None,
+            "occurred_at": payload["occurred_at"],
+        }
+        now = int(time.time())
+        for secret in (new_secret, old_secret):
+            verify(secret, received.headers, received.body, now=now)
+        assert len(received.headers["webhook-signature"].split(" ")) == 2
+        assert received.headers["webhook-id"] == rows[0].message_id
+        assert received.headers["user-agent"] == "Markweave-Webhooks/1"
+        delivered = deliveries(engine, endpoint_id)[0]
+        assert delivered.state == DeliveryState.SUCCEEDED.value
+        assert delivered.attempts == 1
+        assert delivered.last_status == 204
+
+        redelivered = client.post(
+            f"/api/v1/webhooks/{endpoint_id}/deliveries/{delivered.id}/redeliver",
+            headers=alice,
+        )
+        assert redelivered.status_code == 202
+        assert redelivered.json()["message_id"] == delivered.message_id
+        assert dispatcher.run_once() == 1
+        assert tls.received[1].headers["webhook-id"] == delivered.message_id
+        assert tls.received[1].body == received.body
+
+        tls.server.mode = "large"
+        client.post(f"/api/v1/webhooks/{endpoint_id}/test", headers=alice)
+        assert dispatcher.run_once() == 1
+        assert deliveries(engine, endpoint_id)[-1].state == "succeeded"
+
+        tls.server.mode = "redirect"
+        client.post(f"/api/v1/webhooks/{endpoint_id}/test", headers=alice)
+        assert dispatcher.run_once() == 1
+        redirected = deliveries(engine, endpoint_id)[-1]
+        assert (redirected.state, redirected.last_error) == ("failed", "redirect")
+        assert redirected.attempts == 1
+
+        tls.server.mode = "gone"
+        client.post(f"/api/v1/webhooks/{endpoint_id}/test", headers=alice)
+        assert dispatcher.run_once() == 1
+        gone = deliveries(engine, endpoint_id)[-1]
+        assert (gone.state, gone.last_status) == ("failed", 410)
+
+        tls.server.mode = "unavailable"
+        client.post(f"/api/v1/webhooks/{endpoint_id}/test", headers=alice)
+        assert dispatcher.run_once() == 1
+        retried = deliveries(engine, endpoint_id)[-1]
+        assert (retried.state, retried.last_status) == ("pending", 503)
+        assert retried.last_error == DeliveryError.HTTP_STATUS.value
+
+        tls.server.mode = "slow"
+        slow_sender = sender_for(store, address, tls.ca_bundle, timeout_seconds=0.5)
+        claimed = store.claim("slow", limit=10, lease_seconds=60)
+        assert claimed == []
+        client.post(f"/api/v1/webhooks/{endpoint_id}/test", headers=alice)
+        (slow,) = store.claim("slow", limit=10, lease_seconds=60)
+        started = time.monotonic()
+        outcome = slow_sender.send(
+            store.policy.parse(slow.url),
+            slow.signing_secrets,
+            slow.message_id,
+            slow.payload,
+        )
+        assert time.monotonic() - started < 5
+        assert outcome == AttemptOutcome(
+            False, True, error=DeliveryError.DESTINATION_UNAVAILABLE
+        )
+        tls.server.release.set()
+
+        rebinding = WebhookSender(
+            store.policy,
+            tls_context(ca_bundle=tls.ca_bundle),
+            resolver=lambda _host, _port: ("127.0.0.1",),
+        )
+        assert rebinding.send(
+            store.policy.parse(tls.url()), (new_secret,), "msg_x", b"{}"
+        ) == AttemptOutcome(False, False, error=DeliveryError.DESTINATION_NOT_ALLOWED)
+
+        untrusted = WebhookSender(
+            store.policy,
+            tls_context(),
+            resolver=lambda _host, _port: (address,),
+        )
+        assert untrusted.send(
+            store.policy.parse(tls.url()), (new_secret,), "msg_x", b"{}"
+        ) == AttemptOutcome(False, True, error=DeliveryError.DESTINATION_UNAVAILABLE)
+        assert len(tls.received) == 7
+
+    with receiver(directory, address, secure=False) as plain:
+        created = client.post(
+            "/api/v1/webhooks", headers=bob, json={"url": plain.url("/plain")}
+        )
+        assert created.status_code == 201, created.text
+        plain_id = created.json()["id"]
+        client.post(f"/api/v1/webhooks/{plain_id}/test", headers=bob)
+        store = store_of(client)
+        dispatcher = WebhookDispatcher(
+            store,
+            sender_for(store, address, b""),
+            concurrency=1,
+            poll_seconds=0.05,
+            retention=timedelta(days=7),
+        )
+        dispatcher.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not plain.received and time.monotonic() < deadline:
+                time.sleep(0.05)
+        finally:
+            dispatcher.stop()
+        assert len(plain.received) == 1
+        assert json.loads(plain.received[0].body)["type"] == "webhook.test"
+        assert deliveries(engine, plain_id)[-1].state == "succeeded"
+
+
+def retry_and_lease_contract(client: TestClient) -> None:  # noqa: PLR0915 - one ordered scenario
+    """Retry schedule, lease fencing and recovery, expiry, auto-disable, purge."""
+
+    admin = session(client)
+    _, alice = create_user(client, admin, "alice")
+    engine = engine_of(client)
+    clock = ManualClock()
+    store = store_of(client, clock)
+    endpoint_id = client.post(
+        "/api/v1/webhooks",
+        headers=alice,
+        json={"url": f"https://{HOOK_HOST}/retry"},
+    ).json()["id"]
+    alice_user = client.app.state.components.authentication.authenticate(
+        alice["Cookie"].split("=", 1)[1]
+    )
+    store.ping(alice_user, UUID(endpoint_id))
+
+    retry = AttemptOutcome(False, True, error=DeliveryError.DESTINATION_UNAVAILABLE)
+    clock.advance(timedelta(seconds=1))
+    for attempt, delay in enumerate(RETRY_DELAYS, start=1):
+        (claimed,) = store.claim("retry", limit=5, lease_seconds=60)
+        assert claimed.attempts == attempt
+        assert store.claim("other", limit=5, lease_seconds=60) == []
+        recorded = store.record(claimed, retry)
+        assert recorded is not None
+        assert recorded.state is DeliveryState.PENDING
+        assert store.record(claimed, retry) is None
+        row = deliveries(engine, endpoint_id)[0]
+        assert _utc(row.next_attempt_at) == clock.now() + delay
+        clock.advance(delay - timedelta(seconds=1))
+        assert store.claim("early", limit=5, lease_seconds=60) == []
+        clock.advance(timedelta(seconds=1))
+    (final,) = store.claim("retry", limit=5, lease_seconds=60)
+    assert final.attempts == MAX_ATTEMPTS
+    recorded = store.record(final, retry)
+    assert recorded is not None
+    assert recorded.state is DeliveryState.FAILED
+    total = sum(RETRY_DELAYS, timedelta())
+    assert timedelta(hours=20) <= total <= timedelta(hours=26)
+
+    store.ping(alice_user, UUID(endpoint_id))
+    (leased,) = store.claim("crashed", limit=5, lease_seconds=30)
+    clock.advance(timedelta(seconds=31))
+    (recovered,) = store.claim("recovering", limit=5, lease_seconds=30)
+    assert recovered.id == leased.id
+    assert recovered.attempts == 2
+    assert store.record(leased, AttemptOutcome(True, False, status=200)) is None
+    store.release(recovered)
+    (again,) = store.claim("recovering", limit=5, lease_seconds=30)
+    assert again.attempts == 2
+    assert store.record(again, AttemptOutcome(True, False, status=200)) is not None
+
+    store.ping(alice_user, UUID(endpoint_id))
+    clock.advance(timedelta(days=3, seconds=1))
+    assert store.claim("late", limit=5, lease_seconds=30) == []
+    expired = deliveries(engine, endpoint_id)[-1]
+    assert (expired.state, expired.last_error) == ("discarded", "expired")
+
+    with Session(engine) as database, database.begin():
+        database.execute(
+            update(WebhookEndpointRow)
+            .where(WebhookEndpointRow.id == endpoint_id)
+            .values(failing_since=clock.now() - AUTO_DISABLE_AFTER)
+        )
+    store.ping(alice_user, UUID(endpoint_id))
+    store.ping(alice_user, UUID(endpoint_id))
+    first, second = store.claim("disable", limit=1, lease_seconds=30) + store.claim(
+        "disable", limit=1, lease_seconds=30
+    )
+    recorded = store.record(first, retry)
+    assert recorded is not None and recorded.auto_disabled
+    endpoint = client.get(f"/api/v1/webhooks/{endpoint_id}", headers=alice).json()
+    assert (endpoint["enabled"], endpoint["disabled_reason"]) == (False, "failures")
+    assert store.record(second, retry) is not None
+    clock.advance(timedelta(minutes=10))
+    assert store.claim("disabled", limit=5, lease_seconds=30) == []
+    assert deliveries(engine, endpoint_id)[-2].state == "discarded"
+    assert any(
+        row["operation"] == "webhook_auto_disable"
+        for row in client.get("/api/v1/audit?limit=100", headers=admin).json()
+    )
+
+    clock.advance(timedelta(days=8))
+    assert store.purge(retention=timedelta(days=7), limit=500) > 0
+    assert deliveries(engine, endpoint_id) == []
+    with Session(engine) as database:
+        row = database.get(WebhookEndpointRow, endpoint_id)
+        assert row is not None
+        assert row.previous_secret_ciphertext is None
+
+
+def concurrent_claim_contract(client: TestClient) -> None:
+    """Parallel dispatchers lease every due delivery exactly once."""
+
+    admin = session(client)
+    _, alice = create_user(client, admin, "alice")
+    store = store_of(client)
+    endpoint_id = client.post(
+        "/api/v1/webhooks",
+        headers=alice,
+        json={"url": f"https://{HOOK_HOST}/concurrent"},
+    ).json()["id"]
+    for _ in range(24):
+        assert (
+            client.post(
+                f"/api/v1/webhooks/{endpoint_id}/test", headers=alice
+            ).status_code
+            == 202
+        )
+    barrier = threading.Barrier(4, timeout=10)
+
+    def drain(worker: int) -> list[str]:
+        barrier.wait()
+        leased: list[str] = []
+        while batch := store.claim(f"worker-{worker}", limit=3, lease_seconds=60):
+            leased.extend(item.id for item in batch)
+        return leased
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(drain, range(4)))
+    claimed = [identifier for batch in results for identifier in batch]
+    assert len(claimed) == 24
+    assert len(set(claimed)) == 24
+    rows = deliveries(engine_of(client), endpoint_id)
+    assert {row.state for row in rows} == {"delivering"}
+    assert {row.attempts for row in rows} == {1}
+
+
+def key_and_disabled_contract(client: TestClient, directory: Path) -> None:
+    """Sealed records stay bound to the key and endpoint."""
+
+    admin = session(client)
+    _, alice = create_user(client, admin, "alice")
+    endpoint_id = client.post(
+        "/api/v1/webhooks",
+        headers=alice,
+        json={"url": f"https://{HOOK_HOST}/key"},
+    ).json()["id"]
+    other_key = directory / "other.key"
+    other_key.write_text("cd" * 32, encoding="ascii")
+    other_key.chmod(0o600)
+    client.post(f"/api/v1/webhooks/{endpoint_id}/test", headers=alice)
+    store = store_of(client)
+    wrong = SqlWebhookStore(
+        engine_of(client),
+        webhook_cipher(other_key),
+        store.policy,
+        ManualClock(),
+        max_endpoints_per_user=10,
+    )
+    assert wrong.claim("wrong-key", limit=5, lease_seconds=30) == []
+    row = deliveries(engine_of(client), endpoint_id)[0]
+    assert (row.state, row.last_error) == ("pending", "endpoint_unavailable")
+    tightened = SqlWebhookStore(
+        engine_of(client),
+        store._cipher,
+        WebhookDestinationPolicy(allowed_hosts=("hooks.example.com",)),
+        ManualClock(datetime.now(UTC) + timedelta(minutes=1)),
+        max_endpoints_per_user=10,
+    )
+    assert tightened.claim("narrowed", limit=5, lease_seconds=30) == []
+    row = deliveries(engine_of(client), endpoint_id)[0]
+    assert (row.state, row.last_error) == ("failed", "destination_not_allowed")
+    listed = client.get("/api/v1/webhooks", headers=alice).json()["endpoints"]
+    assert listed[0]["destination"] == f"https://{HOOK_HOST}"
+
+
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value

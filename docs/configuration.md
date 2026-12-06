@@ -253,6 +253,39 @@ exports it.
 Content-free Composer connection audit events use the configured audit-retention window and
 bounded cleanup.
 
+## Optional signed webhooks
+
+Job-completion webhooks are disabled by default. Setting `MARKWEAVE_WEBHOOKS_ENABLED=true`
+lets owners register endpoints that receive signed, content-free notifications when their
+forward conversions succeed, fail, or are cancelled. The API process runs the dispatcher in both
+profiles; conversion workers and document engines never reach the network. See the
+[webhooks guide](webhooks.md) for the payload, signing, retries, and receiver verification.
+
+| Environment variable | Default and requirement | Handling |
+| --- | --- | --- |
+| `MARKWEAVE_WEBHOOKS_ENABLED` | `false` | Enables endpoint management and delivery. Requires `MARKWEAVE_WEBHOOK_SECRET_KEY_PATH`. |
+| `MARKWEAVE_WEBHOOK_SECRET_KEY_PATH` | Absolute path, required when enabled | External operator-managed key that seals endpoint URLs and signing secrets, absent from the image and database; regular, non-symlink file containing exactly 64 hexadecimal characters for 32 random bytes, with an optional final newline; owner-only `0600` is recommended, and group write/execute or any world permissions are rejected. Use a key distinct from the Composer key. |
+| `MARKWEAVE_WEBHOOK_ALLOWED_PORTS` | JSON array, `[443]` | Destination ports an endpoint URL may use. |
+| `MARKWEAVE_WEBHOOK_ALLOWED_HOSTS` | JSON array, empty | Optional allowlist of exact lowercase host names or `*.suffix` patterns. An empty list allows any public host name. IP literals are refused when the list is set. |
+| `MARKWEAVE_WEBHOOK_PRIVATE_NETWORKS` | JSON array, empty | Private CIDRs (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `fc00::/7` or narrower) that endpoints may resolve to. Loopback, link-local, metadata, multicast, reserved, and other special-purpose ranges can never be listed. |
+| `MARKWEAVE_WEBHOOK_HTTP_NETWORKS` | JSON array, empty | Subset of the private networks where plain `http://` endpoints are allowed. Public destinations always require HTTPS. |
+| `MARKWEAVE_WEBHOOK_CA_BUNDLE_PATH` | Optional absolute path | PEM bundle of private CAs trusted in addition to the system store, for HTTPS endpoints on private networks. Limited to 1 MiB. |
+| `MARKWEAVE_WEBHOOK_MAX_ENDPOINTS_PER_USER` | `10`, 1–100 | Endpoint limit per owner. |
+| `MARKWEAVE_WEBHOOK_DELIVERY_CONCURRENCY` | `2`, 1–32 | Concurrent delivery attempts per API process. |
+| `MARKWEAVE_WEBHOOK_POLL_SECONDS` | `1.0`, greater than 0 and at most 60 | Outbox polling interval when no delivery is due. |
+| `MARKWEAVE_WEBHOOK_DELIVERY_RETENTION_SECONDS` | `604800` (7 days), at least 1 day | How long finished delivery records stay visible in the delivery history. |
+
+Every attempt resolves the endpoint host again and pins the connection to an address that passes
+the policy. A resolved address outside public space and the listed private networks, a redirect,
+or an HTTP status other than 408, 429, or 5xx ends the delivery without retry. The endpoint URL,
+including its query string, is stored encrypted and never logged; the API shows only its origin.
+If the key file is unavailable at startup, the API logs `webhooks_unavailable`, management routes
+return `403 WEBHOOKS_DISABLED`, and conversions continue. Deliveries already queued wait and are
+discarded after three days. With a different key, endpoints show the destination `unavailable`,
+secret rotation returns `503 WEBHOOK_ENDPOINT_UNAVAILABLE`, and deliveries are retried and then
+fail as `endpoint_unavailable`; restore the original key and restart.
+Include the key file in the backup and restore procedure with the database.
+
 ## Jobs, workers, metrics, and retention
 
 | Environment variable | Requirement or default | Applies to / constraint |

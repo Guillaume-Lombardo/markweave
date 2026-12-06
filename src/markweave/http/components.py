@@ -86,6 +86,7 @@ from markweave.persistence.templates import (
     SqlTemplateCatalogRepository,
     SqlTemplateSelectionRepository,
 )
+from markweave.persistence.webhooks import SqlWebhookStore
 from markweave.retention import DataRetentionPolicy, RetentionService
 from markweave.reversion_jobs.policy import ReversionAdmissionPolicy
 from markweave.reversion_jobs.reconciliation import ReversionBrokerReconciler
@@ -113,6 +114,8 @@ from markweave.templates.processor import (
 )
 from markweave.templates.runtime import build_template_validator
 from markweave.templates.service import TemplateRecoveryPolicy, TemplateService
+from markweave.webhooks.dispatcher import WebhookDispatcher
+from markweave.webhooks.runtime import build_webhook_runtime
 
 # Bounded rows examined per library search before ranking; not a product limit.
 _LIBRARY_SEARCH_SCAN_LIMIT = 2_000
@@ -150,6 +153,8 @@ class AppComponents:
     audit_reader: AuditReader | None = None
     api_tokens: SqlApiTokens | None = None
     oidc: tuple[OidcProvider, SqlOidcRepository] | None = None
+    webhooks: SqlWebhookStore | None = None
+    webhook_dispatcher: WebhookDispatcher | None = None
     worker_metrics_bind_host: str = "127.0.0.1"
     worker_metrics_port: int = 9464
     worker_metrics_max_connections: int = 4
@@ -674,9 +679,14 @@ def build_components(  # noqa: PLR0912, PLR0915 - explicit resource ownership co
             composer_model_steps=composer_model_step_repository,
             composer_library=composer_library,
         )
+        webhook_store, webhook_dispatcher = build_webhook_runtime(
+            settings, engine, authentication.clock
+        )
         components = AppComponents(
             authentication=authentication,
             api_tokens=SqlApiTokens(engine, settings, authentication.clock),
+            webhooks=webhook_store,
+            webhook_dispatcher=webhook_dispatcher,
             oidc=(
                 OidcProvider(settings),
                 SqlOidcRepository(engine, authentication.clock),

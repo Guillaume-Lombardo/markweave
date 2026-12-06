@@ -143,6 +143,7 @@ readonly reverse_attempt_image="${published_reverse_attempt_image:-${local_rever
 readonly clamav_name="$prefix-clamav"
 readonly clamav_probe_name="$prefix-clamav-probe"
 readonly composer_provider_name="$prefix-composer-provider"
+readonly webhook_receiver_name="$prefix-webhook-receiver"
 readonly keycloak_name="$prefix-keycloak"
 readonly oidc_claims_name="$prefix-oidc-claims"
 readonly keycloak_image=quay.io/keycloak/keycloak:26.6.1@sha256:6b64906150cbf6b95f4033eb378eb3e71a9026173cafec6002e6e9208d0ac2d9
@@ -180,6 +181,8 @@ provisioning_file="$temporary_directory/users.csv"
 composer_provider_directory="$temporary_directory/composer-provider"
 composer_corpus_directory="$temporary_directory/composer-corpus"
 composer_key_file="$temporary_directory/composer-key"
+webhook_receiver_directory="$temporary_directory/webhook-receiver"
+webhook_key_file="$temporary_directory/webhook-key"
 provisioned_username="e2e-provisioned-$profile"
 provisioned_initial_password="Provisioned-$profile-initial"
 provisioned_renewed_password="Provisioned-$profile-browser-renewed"
@@ -396,8 +399,8 @@ trap cleanup EXIT
 refuse_existing_resources() {
   local name
   for name in "$application_name" "$clamav_name" "$clamav_probe_name" \
-    "$composer_provider_name" "$keycloak_name" "$oidc_claims_name" \
-    "$postgres_name" "$rustfs_name" \
+    "$composer_provider_name" "$webhook_receiver_name" "$keycloak_name" \
+    "$oidc_claims_name" "$postgres_name" "$rustfs_name" \
     "$expiry_application_name" "$insecure_application_name" "$worker_one_name" \
     "$worker_two_name" "$frontend_name" "$router_name" "$browser_runner_name"; do
     if podman container exists "$name"; then
@@ -1510,6 +1513,20 @@ chmod 0444 "$composer_provider_directory/server.crt" \
 podman unshare chown "$runtime_uid:0" \
   "$composer_provider_directory/server.key" \
   "$composer_provider_directory/client.key" "$composer_key_file"
+# The webhook receiver's self-signed certificate is the private CA bundle the
+# application trusts; the webhook key is distinct from the Composer key.
+mkdir -m 0755 -- "$webhook_receiver_directory"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc \
+  -days 1 -sha256 -subj /CN=hooks.e2e.test \
+  -addext 'subjectAltName=DNS:hooks.e2e.test' \
+  -addext 'basicConstraints=critical,CA:TRUE' \
+  -keyout "$webhook_receiver_directory/server.key" \
+  -out "$webhook_receiver_directory/server.crt" >/dev/null 2>&1
+openssl rand -hex 32 >"$webhook_key_file"
+chmod 0400 "$webhook_receiver_directory/server.key" "$webhook_key_file"
+chmod 0444 "$webhook_receiver_directory/server.crt"
+podman unshare chown "$runtime_uid:0" \
+  "$webhook_receiver_directory/server.key" "$webhook_key_file"
 cp -a "$repository/tests/e2e" "$browser_runtime_directory"
 for corpus_file in docx/text.docx pdf/text.pdf pptx/pres.pptx; do
   install -D -m 0444 -- "$repository/toolchain/anydoc/corpus/$corpus_file" \
@@ -1717,6 +1734,45 @@ if [[ ! "$composer_provider_address" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; the
   exit 1
 fi
 scanner_host_mapping+=(--add-host "e2e-llm:$composer_provider_address")
+
+# The webhook receiver is a private TLS peer reached through a dotted host name
+# that only the application's host entries resolve.
+created=("$webhook_receiver_name" "${created[@]}")
+e2e_run_in_harness_directory \
+  "$temporary_directory" "$temporary_directory_identity" \
+  podman run --detach --name "$webhook_receiver_name" --network "$network_name" \
+  --user "$runtime_uid:0" --read-only \
+  --cap-drop=all --security-opt=no-new-privileges --pids-limit=64 \
+  --memory=128m --cpus=0.5 \
+  --volume "$browser_runtime_directory:/e2e:ro,z" \
+  --volume "$webhook_receiver_directory:/receiver:ro,z" \
+  --entrypoint /opt/md-converter/venv/bin/python \
+  "$image" /e2e/webhook_receiver.py >/dev/null
+webhook_receiver_ready=false
+for _ in $(seq 1 120); do
+  if podman exec "$webhook_receiver_name" python -c \
+    'import socket, ssl; c=ssl.create_default_context(cafile="/receiver/server.crt"); s=socket.create_connection(("127.0.0.1",8443),1); c.wrap_socket(s,server_hostname="hooks.e2e.test").close()' \
+    >/dev/null 2>&1; then
+    webhook_receiver_ready=true
+    break
+  fi
+  if [[ "$(podman inspect "$webhook_receiver_name" --format '{{.State.Running}}' 2>/dev/null)" != true ]]; then
+    podman logs "$webhook_receiver_name" >&2 || true
+    exit 1
+  fi
+  sleep 0.25
+done
+if [[ "$webhook_receiver_ready" != true ]]; then
+  echo "Timed out waiting for the webhook HTTPS receiver." >&2
+  exit 1
+fi
+webhook_receiver_address="$(podman inspect "$webhook_receiver_name" \
+  --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')"
+if [[ ! "$webhook_receiver_address" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Webhook E2E receiver has no IPv4 address." >&2
+  exit 1
+fi
+scanner_host_mapping+=(--add-host "hooks.e2e.test:$webhook_receiver_address")
 # Pin the storage peers the same way. Stopping a peer reloads aardvark-dns, and
 # hosted runs showed alias lookups stalling right after the scanner stopped
 # while numeric routes kept answering. The router shares the application's
@@ -1819,6 +1875,8 @@ application_volumes=(
   --volume "$composer_provider_directory/server.crt:/run/composer-e2e-ca.crt:ro,z"
   --volume "$composer_provider_directory/client.crt:/run/composer-e2e-client.crt:ro,z"
   --volume "$composer_provider_directory/client.key:/run/composer-e2e-client.key:ro,z"
+  --volume "$webhook_key_file:/run/secrets/webhook-key:ro,Z"
+  --volume "$webhook_receiver_directory/server.crt:/run/webhook-e2e-ca.crt:ro,z"
 )
 if [[ "$profile" == standalone ]]; then
   application_volumes+=(--volume "$data_directory:/data:rw,Z" "${reverse_worker_runtime[@]}")
@@ -1844,6 +1902,12 @@ application_settings=(
   --env MARKWEAVE_COMPOSER_TIMEOUT_SECONDS=3
   --env MARKWEAVE_COMPOSER_PENDING_PUBLICATION_STALE_SECONDS=60
   --env MARKWEAVE_COMPOSER_DRAFT_RETENTION_SECONDS=86400
+  --env MARKWEAVE_WEBHOOKS_ENABLED=true
+  --env MARKWEAVE_WEBHOOK_SECRET_KEY_PATH=/run/secrets/webhook-key
+  --env MARKWEAVE_WEBHOOK_CA_BUNDLE_PATH=/run/webhook-e2e-ca.crt
+  --env 'MARKWEAVE_WEBHOOK_ALLOWED_PORTS=[8443]'
+  --env "MARKWEAVE_WEBHOOK_PRIVATE_NETWORKS=[\"$webhook_receiver_address/32\"]"
+  --env MARKWEAVE_WEBHOOK_POLL_SECONDS=0.25
 )
 if [[ "$profile" == standalone ]]; then
   application_settings+=(
@@ -2033,6 +2097,11 @@ e2e_phase_service() {
 
   uv run python -m tests.e2e.template_cli_workflow \
     --container "$application_name" --profile "$profile"
+
+  uv run python -m tests.e2e.webhook_workflow \
+    --base-url "$base_url" --profile "$profile" \
+    --receiver-container "$webhook_receiver_name" \
+    --application-container "$application_name"
 
   chmod 0644 "$provisioning_file"
   printf '%s\n%s,%s,user,true,true\n' \

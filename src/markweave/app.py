@@ -7,7 +7,10 @@ from markweave.config import Settings
 from markweave.http.api_token_auth import ApiTokenAuthentication, token_error_response
 from markweave.http.components import AppComponents, build_components
 from markweave.http.dependencies import HttpDependencies
-from markweave.http.errors import install_error_handlers
+from markweave.http.errors import (
+    install_error_handlers,
+    install_webhook_error_handlers,
+)
 from markweave.http.lifecycle import build_lifespan, resolve_components
 from markweave.http.middleware import BoundedRequestBody, ConversionUploadLifetime
 from markweave.http.openapi import document_openapi_contract
@@ -34,6 +37,7 @@ from markweave.http.routers import (
     presentations,
     reversions,
     templates,
+    webhooks,
 )
 from markweave.jobs.runner import EmbeddedWorker
 from markweave.malware import UploadScanner
@@ -111,6 +115,7 @@ def create_app(  # noqa: PLR0913 - explicit lifecycle composition inputs
         resolved_settings.reversion_retry_after_seconds
     )
     install_error_handlers(app)
+    install_webhook_error_handlers(app)
 
     @app.exception_handler(ApiTokenError)
     def handle_api_token_error(_request, error: ApiTokenError):
@@ -150,6 +155,7 @@ def create_app(  # noqa: PLR0913 - explicit lifecycle composition inputs
         presentations.build_router(dependencies),
         reversions.build_router(dependencies),
         templates.build_router(dependencies),
+        webhooks.build_router(dependencies),
     )
     for router in routers:
         app.router.routes.extend(router.routes)

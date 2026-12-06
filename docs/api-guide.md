@@ -48,7 +48,7 @@ and exclude Authorization headers and token creation response bodies from proxy 
 | `conversions` | Forward conversion jobs, options, and presentation plan/reference |
 | `templates:read` | Template metadata, versions, content, and selection context |
 | `templates:write` | Template writes and preferences, plus all template reads |
-| `webhooks` | Reserved for webhook operations |
+| `webhooks` | Webhook endpoint management, test pings, delivery history, and redelivery for your own endpoints |
 | `admin` | Account listing, creation and activation, audit reads, and administrator privileges on other explicitly scoped operations |
 
 Scopes intersect the owner's current role and account state. An administrator who issues a token
@@ -521,6 +521,41 @@ HTTP 413 with `ARCHIVE_SIZE_CONFIRMATION_REQUIRED` indicates that confirmation c
 `CONVERSION_SIZE_LIMIT_EXCEEDED` indicates an absolute ceiling. Both include `dimension`
 (`upload` or `decompressed`), `actual_bytes`, `soft_limit_bytes`, and `hard_limit_bytes`.
 The job response can include `warnings` with original and final image dimensions.
+
+## Webhooks
+
+Signed job webhooks are optional and disabled by default; see the [webhooks guide](webhooks.md)
+for events, payload, signature verification, and retries. Routes accept a session with CSRF
+protection for mutations or a Bearer token with the `webhooks` scope. Every route acts only on
+the caller's own endpoints; another user's endpoint returns `404 WEBHOOK_NOT_FOUND`, including for
+administrators. Responses are marked `private, no-store`.
+
+| Route | Result |
+| --- | --- |
+| `GET /api/v1/webhooks` | `{"enabled", "endpoints"}`; `enabled` is `false` and the list empty while the feature is off |
+| `POST /api/v1/webhooks` | `201` with the endpoint and its signing `secret`, shown once |
+| `GET /api/v1/webhooks/{endpoint_id}` | Endpoint metadata |
+| `PATCH /api/v1/webhooks/{endpoint_id}` | Set `{"enabled": true \| false}` |
+| `DELETE /api/v1/webhooks/{endpoint_id}` | `204`; deletes the endpoint and its delivery history |
+| `POST /api/v1/webhooks/{endpoint_id}/rotate-secret` | The endpoint and its new `secret`, shown once; the previous secret also signs for 24 hours |
+| `POST /api/v1/webhooks/{endpoint_id}/test` | `202` with the queued `webhook.test` delivery |
+| `GET /api/v1/webhooks/{endpoint_id}/deliveries` | Recent deliveries, newest first, with `offset` and `limit` (at most 100) |
+| `POST /api/v1/webhooks/{endpoint_id}/deliveries/{delivery_id}/redeliver` | `202` with a new delivery reusing the message ID and body |
+
+Endpoint metadata contains `destination`, the URL origin only, plus `enabled`,
+`disabled_reason` (`owner` or `failures`), `failing_since`, `secret_generation`, and
+`previous_secret_expires_at`. The full URL and the secret are never returned after creation or
+rotation. Stable errors:
+
+| Status and code | Meaning |
+| --- | --- |
+| `403 WEBHOOKS_DISABLED` | The operator has not enabled webhooks, or the key is unavailable |
+| `404 WEBHOOK_NOT_FOUND`, `404 WEBHOOK_DELIVERY_NOT_FOUND` | Unknown or not owned |
+| `409 WEBHOOK_LIMIT` | The per-user endpoint limit is reached |
+| `409 WEBHOOK_DISABLED` | A test ping was requested for a disabled endpoint |
+| `409 WEBHOOK_DELIVERY_IN_PROGRESS` | Redelivery of a delivery that has not finished |
+| `422 WEBHOOK_URL_NOT_ALLOWED` | The URL scheme, host, port, or literal address is not allowed |
+| `503 WEBHOOK_ENDPOINT_UNAVAILABLE` | The stored secret cannot be decrypted with the current key |
 
 ## Administration and audit
 

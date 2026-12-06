@@ -10,7 +10,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from ipaddress import ip_address, ip_network
+from ipaddress import ip_network
 from pathlib import Path
 from typing import cast
 
@@ -26,7 +26,7 @@ from markweave.egress.transport import (
     EgressPolicyError,
     EgressResponseError,
     EgressUnavailableError,
-    IPAddress,
+    PinnedAddress,
     PinnedRequest,
     exchange,
     resolve_pinned,
@@ -179,9 +179,11 @@ def hook(tmp_path: Path) -> Iterator[Hook]:
     yield from _serve(tmp_path, require_client_certificate=False)
 
 
-def _pin(port: int, names: Sequence[str] = ("127.0.0.1",)) -> IPAddress:
+def _pin(
+    port: int, names: Sequence[str] = ("127.0.0.1",), host: str = "localhost"
+) -> PinnedAddress:
     return resolve_pinned(
-        "localhost",
+        host,
         port,
         resolver=lambda _host, _port: names,
         slots=threading.BoundedSemaphore(1),
@@ -312,7 +314,7 @@ def test_certificate_must_match_the_requested_host(hook: Hook) -> None:
             PinnedRequest(
                 host="other.example",
                 port=hook.port,
-                address=ip_address("127.0.0.1"),
+                address=_pin(hook.port, host="other.example"),
                 method="POST",
                 path="/",
                 body=b"",
@@ -345,13 +347,14 @@ def test_response_completed_after_the_deadline_is_discarded(
         return real() + (0 if calls == 1 else 60)
 
     context = tls_context(ca_bundle=hook.ca_bundle)
+    address = _pin(hook.port)
     mocker.patch("markweave.egress.transport.time.monotonic", side_effect=clock)
     with pytest.raises(EgressUnavailableError, match=r"^Destination timed out$"):
         exchange(
             PinnedRequest(
                 host="localhost",
                 port=hook.port,
-                address=ip_address("127.0.0.1"),
+                address=address,
                 method="POST",
                 path="/",
                 body=b"",

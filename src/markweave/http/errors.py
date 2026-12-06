@@ -78,6 +78,8 @@ from markweave.templates.errors import (
     TemplateValidationError,
     TemplateValidationErrorCode,
 )
+from markweave.webhooks.destinations import WebhookUrlError
+from markweave.webhooks.models import WebhookError
 
 from .composer_errors import (
     ComposerPreconditionInvalidError,
@@ -864,4 +866,28 @@ def install_error_handlers(app: FastAPI) -> None:
                     "message": "The template request is invalid.",
                 }
             },
+        )
+
+
+def install_webhook_error_handlers(app: FastAPI) -> None:
+    """Install the sanitized webhook management error handlers."""
+
+    @app.exception_handler(WebhookError)
+    def webhook_error_handler(_request: Request, error: WebhookError) -> JSONResponse:
+        return JSONResponse(
+            status_code=error.status,
+            content={"error": {"code": error.code, "message": str(error)}},
+            headers={"Cache-Control": "private, no-store"},
+        )
+
+    @app.exception_handler(WebhookUrlError)
+    def webhook_url_error_handler(
+        _request: Request, error: WebhookUrlError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            content={
+                "error": {"code": "WEBHOOK_URL_NOT_ALLOWED", "message": str(error)}
+            },
+            headers={"Cache-Control": "private, no-store"},
         )

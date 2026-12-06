@@ -1,0 +1,70 @@
+"""Signed webhooks in the standalone profile over real sockets and SQLite."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from markweave.app import create_app
+from markweave.config import Settings
+from tests import webhook_contracts as contracts
+from tests.settings import template_settings
+
+pytestmark = [pytest.mark.integration, pytest.mark.light_coverage]
+
+
+@pytest.fixture
+def address() -> str:
+    return contracts.private_host_address()
+
+
+@pytest.fixture
+def client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, address: str
+) -> Iterator[TestClient]:
+    monkeypatch.setenv("MARKWEAVE_MALWARE_SCANNING_MODE", "trusted-upstream")
+    data = tmp_path / "data"
+    data.mkdir()
+    settings = Settings(
+        **template_settings(),
+        initial_admin_username="admin",
+        initial_admin_password="admin-" + "password",
+        argon2_memory_cost=8,
+        argon2_time_cost=1,
+        argon2_parallelism=1,
+        storage_profile="standalone",
+        standalone_data_directory=data,
+        conversion_upload_max_bytes=1_000_000,
+        conversion_request_max_bytes=1_100_000,
+        conversion_retry_after_seconds=1,
+        job_result_retention_seconds=3_600,
+        **contracts.webhook_settings(tmp_path, address),
+    )
+    with TestClient(create_app(settings), base_url="https://testserver") as api:
+        contracts.take_over_dispatch(api)
+        yield api
+
+
+def test_endpoint_management(client: TestClient) -> None:
+    contracts.endpoint_management_contract(client)
+
+
+def test_delivery_to_real_receivers(
+    client: TestClient, tmp_path: Path, address: str
+) -> None:
+    contracts.delivery_contract(client, tmp_path, address)
+
+
+def test_retry_schedule_leases_and_auto_disable(client: TestClient) -> None:
+    contracts.retry_and_lease_contract(client)
+
+
+def test_concurrent_claims_are_exclusive(client: TestClient) -> None:
+    contracts.concurrent_claim_contract(client)
+
+
+def test_sealed_records_bind_key_and_policy(client: TestClient, tmp_path: Path) -> None:
+    contracts.key_and_disabled_contract(client, tmp_path)
