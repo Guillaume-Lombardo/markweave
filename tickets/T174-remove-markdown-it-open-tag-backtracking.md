@@ -56,6 +56,9 @@ the issue.
   Seeded differential fuzz tests compare the automaton with the `open_tag` regex and the patched
   parser with a stock parser token by token. Every payload path finishes in milliseconds at n=40.
   An upstream markdown-it-py issue text is prepared in the pull request description.
+- 2026-12-06: Independent review approved after two rounds. The timing regressions run in one
+  child process with a deadline, so a regression fails instead of hanging the test session.
+  Pending: merge, then mark G1L-939 `Done`, and file the prepared upstream issue.
 
 ## Synchronization
 
