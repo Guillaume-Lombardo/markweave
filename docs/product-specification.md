@@ -16,7 +16,7 @@ a browser interface and a documented HTTP API. An optional, permission-gated Com
 supports guided document preparation and controlled revisions without changing the ordinary
 conversion requirement for a language-model connection.
 
-The service accepts a standalone `.md` file or a `.zip` archive containing Markdown and local resources. Users may select an administrable Word template or use Pandoc's native default reference document. The service resolves and normalizes local images, renders Mermaid diagrams locally, applies the selected document-style mode, and retains source and result files only for the configured asynchronous-processing and download period.
+The service accepts a standalone Markdown file or a `.zip` archive containing Markdown and local resources. Users may select an administrable Word template or use Pandoc's native default reference document. The service resolves and normalizes local images, renders Mermaid diagrams locally, applies the selected document-style mode, and retains source and result files only for the configured asynchronous-processing and download period.
 
 The product includes Convert and experimental Revert workspaces, the optional Composer workspace,
 template administration, local authentication, two configurable storage profiles, a hardened UBI 9
@@ -62,8 +62,8 @@ Actions workflows, and an autonomous development workflow.
 | Standalone storage | SQLite and files on a PVC, one replica |
 | Distributed storage | PostgreSQL and S3-compatible object storage |
 | Initial authentication | Local username/password behind an OIDC-ready abstraction; OIDC single sign-on follows section 3.7 (D8); SAML and LDAP are out of scope |
-| Document resources | Remote-loaded resources are forbidden; validated HTTP(S) hyperlinks are allowed |
-| Markdown reader | `commonmark_x+pipe_tables+footnotes+attributes+yaml_metadata_block-raw_html`, with raw HTML rejected before Pandoc except the closed allowlist of section 3.7 (D3) |
+| Document resources | Never load remote resources. Apply the forward-conversion link and image rules of section 3.7 (D18). |
+| Markdown reader | `commonmark_x+pipe_tables+footnotes+attributes+yaml_metadata_block-raw_html`, with HTML preprocessing and fail-closed validation under section 3.7 (D3) |
 | Browser sandbox | Keep Chromium's sandbox enabled; validate a minimal seccomp/user-namespace profile on rootless Podman, then k3s; never use `--no-sandbox`; defer OpenShift proof |
 | Document fonts | Liberation plus Carlito/Caladea, DejaVu as fallback, and Noto only for explicitly required scripts |
 | Distributed test object store | RustFS for CI and k3s, behind a provider-neutral AWS S3-compatible contract |
@@ -79,11 +79,11 @@ Asynchronous processing avoids coupling job duration to browser, OpenShift Route
 
 ### 3.1 Conversion jobs
 
-- Accept `.md` and `.zip` uploads.
+- Accept `.md`, `.markdown`, `.mkd`, and `.zip` uploads under section 4.
 - Select the main Markdown file deterministically.
 - Validate an archive before extraction and resolve only safe relative resources.
 - Support the approved Pandoc-compatible headings, lists, tables, links, footnotes, quotes, code blocks, image attributes, and metadata.
-- Render every Mermaid block locally.
+- Render non-empty Mermaid blocks locally under section 3.7 (D20).
 - Use either Pandoc's native default reference document or an active immutable template version.
 - Produce DOCX, PDF, or a ZIP containing both.
 - Name each result from the uploaded source filename stem, replacing only the final source extension
@@ -100,7 +100,8 @@ ZIP assets, uses explicit slide breaks or a configurable heading level, and prev
 and compatibility warnings before submission. No content is summarized or silently truncated.
 A documented Marp subset maps to editable Pandoc slides; arbitrary CSS/HTML, rasterized Marp
 export, executable Quarto, and OCR are excluded. Speaker notes, columns, tables, local images and
-Mermaid use the existing bounded document pipeline. Pandoc runs with no `--reference-doc` when
+Mermaid use the existing bounded document pipeline. Apply D20 to presentation plans and fenced
+divs. Pandoc runs with no `--reference-doc` when
 no template is selected; an empty template catalog never prevents presentation generation.
 
 The existing durable queue freezes presentation options and the optional template version, binds
@@ -663,7 +664,8 @@ gated; this specification does not invent production values.
 
 These owner decisions amend the sections they name and authorize only the referenced tickets;
 each ticket still owns its implementation, tests, and documentation. Their dates are recorded in
-the [delivery history](delivery-history.md).
+the [delivery history](delivery-history.md). The council review requested by the owner on
+2026-12-06 amended D3 and D7–D10 and added D18–D20 under T170.
 
 - **D1 – Local conversion command (T106).** `markweave convert` gains an explicit local mode that
   runs the same validation, archive, image, Mermaid, Pandoc, and LibreOffice adapters and limits
@@ -673,18 +675,41 @@ the [delivery history](delivery-history.md).
   `--require-pinned` turns that warning into a failure. The final image is the documented way to
   run it with the approved engines. Local mode is not a substitute for the service for untrusted
   input, and remote business commands keep the HTTP-only boundary.
-- **D2 – Markdown with local images (T104).** The HTTP input contract of sections 3.1 and 4 is
-  unchanged. The browser and CLI clients may let a user select or drop a Markdown file together
+- **D2 – Markdown with local images (T104).** Under the HTTP input contract of sections 3.1 and 4,
+  the browser and CLI clients may let a user select or drop a Markdown file together
   with its images or a folder, and package them client-side into the approved archive layout before
   upload. The server applies the same archive, image, scanning, and limit rules to that archive.
   Clients find references as follows: the CLI reuses the service's own
   reference module through the optional `markweave[packaging]` extra, so the base CLI stays
   standard-library only, and the browser uses markdown-it (the original of the service parser)
   with parity proved against a service-generated fixture. Clients package only referenced images.
-- **D3 – Inline HTML allowlist (T105).** Before Pandoc, the validator translates only `<br>`,
-  `<sub>`, `<sup>`, `<kbd>`, and `<u>` without attributes into equivalent Pandoc constructs and
-  removes HTML comments. Every other raw HTML node, every attribute, and every malformed or
-  encoded variant is still rejected. Literal HTML inside code spans and code blocks stays literal.
+- **D3 – Raw HTML policy (T105, amended 2026-12-06).**
+  - Remove complete HTML comments after the Marp notes and directives pass for PPTX. Preserve an
+    unclosed `<!--` as literal text and warn.
+  - Translate attribute-free `br`, `b`, `strong`, `i`, `em`, `u`, `ins`, `s`, `del`,
+    `strike`, `sub`, `sup`, `kbd`, `code`, `mark`, and `hr` into native Pandoc constructs.
+    Use an internal filter sentinel for breaks in pipe tables and spans for highlighting and
+    underlining. Preserve horizontal rules without introducing unintended slides in PPTX.
+  - Rewrite `img` with only `src`, `alt`, `width`, `height`, and `title`, and `a` with only
+    `href`, `title`, `id`, and `name`, as Markdown images, links, or anchors. Apply the same
+    policies as for native Markdown, including D18. Map `id` and `name` to anchors.
+  - Unwrap presentational containers such as `p`, `div`, `span`, `center`, `small`,
+    `details`/`summary`, `figure`/`figcaption`, and `section`. Keep their content, drop
+    attributes such as `align`, `class`, and `style`, and warn once. Expand `details` with a
+    bold summary.
+  - Reject active elements, including `script`, `style`, `iframe`, `frame`, `frameset`,
+    `object`, `embed`, `applet`, `base`, `link`, `meta`, forms and their controls,
+    `template`, `noscript`, `svg`, and `math`. Reject processing instructions, DOCTYPE, CDATA,
+    `on*`, `srcdoc`, and `formaction`, and reject `javascript:`, `vbscript:`, `data:`, and
+    `file:` values after entity and percent decoding.
+  - Escape the opening `<` in other tag-like text, including unknown tags and malformed fragments,
+    and emit one aggregated warning. Preserve code spans, code blocks, and Markdown autolinks.
+  - Reparse the transformed Markdown and require zero HTML tokens. Require the final Pandoc JSON
+    AST to contain no `RawInline` or `RawBlock` nodes, only approved image sources, and only
+    policy-compliant links. Fail closed on any violation. Reject raw `{=format}` attributes.
+  - Set `MARKWEAVE_CONVERSION_HTML_POLICY=sanitize|reject` with `sanitize` as the default. In
+    `reject` mode, reject raw HTML. A per-job strict option, exposed also in the CLI, turns
+    warnings into failures.
 - **D4 – Table of contents and PDF/A (T111, T118).** Automatic table of contents, section numbering,
   and explicit page breaks are approved as template defaults with job-level overrides. PDF/A-2b and
   tagged PDF are approved as PDF export options through LibreOffice. A table-of-contents claim for
@@ -699,24 +724,90 @@ the [delivery history](delivery-history.md).
   attribution its licence requires; administrators may add immutable, versioned styles with the
   same ownership and audit rules as templates. Remote styles and bibliographies are never loaded.
   A missing citation key produces a warning, not a failure.
-- **D7 – API tokens (T114).** Scoped, revocable, expiring API tokens are approved. They are accepted
-  only in the `Authorization: Bearer` header, never in cookies or URLs, and are stored only as
-  digests. Because browsers never send them ambiently, token-authenticated requests are exempt
-  from CSRF checks; cookie sessions keep the existing CSRF contract. The maximum lifetime defaults
-  to 365 days and is configurable; every use is audited; administrators can disable the feature
-  and revoke any token.
-- **D8 – Single sign-on (T115).** OpenID Connect is approved through the existing abstraction, with
-  just-in-time account creation and configurable group-to-role mapping. Local accounts remain
-  available, at least for administrator break-glass access. SAML and LDAP are out of scope;
-  deployments that need them use an OIDC broker.
-- **D9 – Webhooks (T116).** Job-completion webhooks are approved. Delivery reuses the Composer egress
-  policy component: HTTPS only, an administrator destination allowlist, private and special-purpose
-  addresses rejected by default with DNS re-validation, content-free payloads limited to job
-  identifiers and states, HMAC-SHA256 signatures with timestamps, and bounded at-least-once
-  retries. Document engines remain unable to initiate network requests.
-- **D10 – MCP (T117).** A local stdio MCP server (`markweave mcp`) is approved. It authenticates with
-  D7 tokens and calls only the documented HTTP API, like other remote CLI commands. A remote HTTP
-  MCP endpoint requires a separate decision.
+- **D7 – API tokens (T114, amended 2026-12-06).**
+  - Issue `mwk_<id>_<secret>` tokens with a public lookup/display ID and a 256-bit secret shown
+    once. Publish the scanner regex. Store the SHA-256 secret digest and compare it in constant
+    time. Require expiry, default to 90 days, cap the configurable maximum at 365 days, and cap
+    `admin` tokens at 90 days. Allow up to 25 active tokens per user.
+  - Provide `conversions`, `templates:read`, `templates:write` (implies read), `webhooks`,
+    and `admin` scopes with UI presets. Recompute effective rights on every request by
+    intersecting scopes with the account's current role and active state. A shared `Principal`
+    and scope requirement enforce this boundary. Allow `GET /api/v1/whoami` with any scope.
+  - Require a session for token management, password, session and idle-policy operations, and all
+    Composer routes. Users manage their own tokens and administrators can disable the feature
+    or revoke any token. Support explicit revocation of all tokens. Deactivation and administrator
+    password reset revoke tokens. Self-service password changes preserve them.
+  - Accept tokens only through `Authorization: Bearer`. If a Bearer credential is present,
+    authenticate only through Bearer. Return `401` for invalid Bearer credentials or a request
+    carrying both a session cookie and a Bearer credential. Valid token requests are exempt from
+    CSRF. Cookie sessions keep the existing CSRF contract.
+  - Audit token lifecycle, refused uses, token-authenticated mutations, and administrator reads
+    durably. Record other reads in structured logs and throttle `last_used_at` updates to once
+    every five minutes. Apply a configurable per-token limit, default 120 requests per minute,
+    and return `429` with `Retry-After`.
+  - Resolve CLI tokens in order from `MARKWEAVE_API_TOKEN`, a token file, and a `0600` profile.
+    Never accept a token in process arguments or require a keyring. The browser UI uses sessions.
+  - Token access to reverse conversion, including a `reversions` scope, and extraction of
+    Composer egress and secret-handling code require an owner decision under D15/D16.
+- **D8 – Single sign-on (T115, amended 2026-12-06).**
+  - Use OIDC authorization code flow. Validate the pinned issuer, audience, and nonce with
+    asymmetric signing algorithms and 60 seconds of clock skew. Keep state, nonce, and PKCE
+    material server-side and single-use.
+  - Store identity as `(iss, sub)` in `external_identities`. Enable just-in-time creation and
+    allow nullable `password_hash` with the dummy-hash path. Link an existing account only via
+    explicit **Link SSO** from a signed-in local session or an administrator command. Email and
+    username matches never link accounts automatically.
+  - Require allowed groups or email domains at startup for a known multi-tenant issuer. Read
+    groups from the ID token with userinfo fallback. Missing or unmatched groups map to the user
+    role unless an allowed-group policy requires rejecting the login. Administrator status
+    requires explicit mapping. Recompute the role on every SSO login, increment `auth_version`
+    on downgrade, and honor local deactivation.
+  - Issue a normal Markweave session and store no IdP tokens. Support
+    `MARKWEAVE_LOCAL_LOGIN=all|admins` and audit administrator break-glass access. Suspend D7
+    tokens for OIDC accounts after 90 days without SSO login, configurable with `0` disabling
+    suspension.
+  - Use D7 tokens for CLI access. Defer device authorization. Use an OIDC broker for deployments
+    that need SAML or LDAP.
+- **D9 – Webhooks (T116, amended 2026-12-06).**
+  - Keep forward-job completion webhooks disabled by default. When enabled, default to public HTTPS
+    destinations on allowed ports, with an optional exact-host or `*.suffix` allowlist. Permit
+    private destinations only through operator-configured CIDRs, with an optional CA bundle and
+    explicit opt-in to HTTP for listed private CIDRs.
+  - Always block loopback, link-local, metadata, multicast, reserved, and unspecified addresses,
+    including IPv4-mapped IPv6 representations. Resolve DNS and pin the destination on each
+    attempt. Treat redirects as non-retryable failures. Allow query strings, encrypt endpoint
+    URLs at rest, and keep URLs out of logs. Only the owner manages endpoints.
+  - Use Standard Webhooks signing (`webhook-id`, `webhook-timestamp`, `webhook-signature`,
+    `whsec_` secrets) and sign with both keys for 24 hours during rotation. Send only `type`,
+    job ID, `kind`, `state`, `error_code`, and `occurred_at`.
+  - Use a transactional outbox with bounded at-least-once delivery in both profiles. Retry
+    network failures and HTTP 408, 429, and 5xx, with about eight attempts over 24 hours and a
+    10-second timeout per attempt. Cap and discard response bodies. Auto-disable the endpoint
+    after three days of failures. Provide a test ping and manual redelivery. Document engines
+    remain network-isolated.
+  - Reverse-conversion events and behavior-preserving extraction of Composer's pinned transport
+    and secret cipher for reuse by the dispatcher require an owner decision under D15/D16.
+- **D10 – MCP (T117, amended 2026-12-06).**
+  - Package `markweave mcp` in the `markweave[mcp]` extra, with stdio transport and JSON-RPC
+    only on stdout. Load D7 tokens from the environment, token file, or profile. Keep tokens out
+    of process arguments. Call only the documented HTTP API. D1 local conversion is outside MCP.
+  - Use `whoami` to register only scope-permitted tools from `list_templates`,
+    `get_conversion_options`, `convert_markdown`, `get_job_status`, `download_job_result`, and
+    `cancel_job`. Exclude administration, token management, webhooks, template writes, and
+    Composer. Remote HTTP MCP requires a separate decision.
+  - Accept inline or file input for `convert_markdown`. Default to waiting for completion with a
+    120-second default timeout and a 300-second ceiling. Write downloaded results to a file and
+    return its path, size, and SHA-256 digest.
+  - Confine file I/O to the working directory or a directory set by `--allow-dir`. Use
+    `O_NOFOLLOW` and require `overwrite=true` to replace an existing file. Honor server-advertised
+    limits, expose the D17 confirmation flag, and use an idempotency key per call.
+  - Reverse-conversion tools and extraction of Composer egress and secret-handling code require
+    an owner decision under D15/D16.
+
+  Deliver T114 first, including its shared authorization foundation and CLI support. T115 and
+  T117 can then run in parallel. The proposed Composer extraction precedes T116 and remains
+  subject to the owner decision above. T121 (local mode) is independent.
+
 - **D11 – Additional outputs (T122).** Self-contained HTML without remote resources and ODT are
   approved. EPUB is deferred.
 - **D12 – Lua filter catalogue (T124).** Rejected. Pandoc's `--sandbox` does not restrict Lua
@@ -750,21 +841,71 @@ ticket (such as T107) may delete the tests that belong only to the code it remov
   raster images proportionally to fit the configured width, height, and pixel budgets. Preserve
   the encoding of resized images and return a warning per image in the job API, browser, and CLI.
   Operators can require rejection. Check header dimensions against a hard decoding ceiling before
-  loading pixels. Existing SVG, Mermaid, Composer, and reverse-conversion rules still apply.
+  loading pixels. D19 and D20 extend the forward limits to SVG and Mermaid output. Composer and
+  reverse conversion retain their own rules.
   Forward-conversion upload and uncompressed archive totals have soft limits and separate hard
   ceilings. Default each hard ceiling to four times its soft limit. Require explicit confirmation
   in the intervening band and audit accepted overrides with actor, sizes, and job ID. Operators can
-  disable confirmation. Hard, member, and quota limits and scanning still apply.
+  disable confirmation. Within hard ceilings, scale per-member and DOCX-to-PDF limits for
+  confirmed large archives under D19. Hard limits, quotas, and scanning still apply.
+
+- **D18 – Links and remote images (T171, 2026-12-06).**
+  - Never fetch remote images. Replace HTTP(S) images with alt text, add an inert HTTPS link if
+    the URL passes link policy, and warn. Reject `data:`, `file:`, and other image schemes.
+  - Allow strictly validated `mailto:` and `tel:` hyperlinks alongside validated HTTP(S),
+    including in the PDF URI audit. Preserve email autolinks such as `<user@example.com>`.
+    Reject other URI schemes. Convert relative file links that would fail the PDF URI audit to
+    plain text before Pandoc and warn.
+  - Strip queries and fragments from local image references before resolution and warn. Reject
+    missing or unapproved local images with a message naming the reference and explaining how to
+    attach the folder or ZIP.
+
+- **D19 – Archives, images, SVG, and encoding (T171, 2026-12-06).**
+  - Accept a benign leading `./` in ZIP members. Ignore `__MACOSX/`, `._*`, `.DS_Store`,
+    `Thumbs.db`, and `desktop.ini` silently, and other non-Markdown, non-image members with a
+    warning. Include ignored members in scan and entry, size, and ratio limits and never extract
+    them. Keep archive traversal, symlink, encryption, bomb, and hard-limit checks.
+  - Select root `document.md`, otherwise the sole root candidate among `README.md` and
+    `index.md`. Reject a missing or ambiguous entrypoint with a message naming the expected file.
+    Normalize only referenced images and drop unreferenced images with a warning.
+  - Keep the first frame of animated GIF and WebP files and warn. Keep existing decode limits.
+  - Convert SVG `pt`, `pc`, `in`, `cm`, and `mm` dimensions at 96 DPI. Use the
+    `viewBox` for `%` and `em` dimensions. Strip a DOCTYPE only if it has no internal subset
+    or ENTITY declaration. Keep DTD processing disabled in defusedxml and reject internal
+    subsets and ENTITY declarations. Downscale oversized SVG proportionally under D17 and warn.
+    D20 applies the same downscaling to Mermaid PNGs.
+  - Strip UTF-8 BOMs and transcode BOM-marked UTF-16 to UTF-8. Reject other encodings with a clear
+    message. Accept `.markdown` and `.mkd` alongside `.md`.
+  - Scale per-member and DOCX-to-PDF limits for confirmed large archives under D17, within hard
+    ceilings.
+
+- **D20 – Mermaid, presentations, templates, and diagnostics (T172, 2026-12-06).**
+  - Strip Mermaid `%%{init}%%` directives and front matter keys other than `title` and warn.
+    Lock the `secure` keys in Mermaid configuration. Skip empty blocks and warn. Keep count,
+    size, and time limits. Reject syntax and render failures with the diagram index and line.
+    Downscale oversized rendered Mermaid PNGs proportionally under D17 and warn.
+  - Unwrap unsupported PPTX fenced divs and warn. Treat `.page-break` as a slide break.
+    Presentation-plan previews use D17 limits and return the safe validation reason on failure.
+    Carry plan warnings into job warnings.
+  - In forward-conversion templates, allow external `hyperlink` relationships to validated
+    HTTP(S) and `mailto:` destinations. Remove `attachedTemplate` relationships and warn.
+    Ignore unused non-Latin DOCX theme script fonts as in PPTX. Keep rejecting external images,
+    OLE, frames, subdocuments, macros, and other external non-hyperlink relationships. Name
+    the missing style, font, or layout in template validation errors.
+  - Give every validation error and warning a content-free category and `line:column` when
+    known. Reject invalid YAML front matter with a line-located, actionable message.
+
+Report warnings from D3 and D18–D20 through D17 in the job API, browser, and CLI. Keep
+malware-scanning, engine-isolation, and PDF active-content checks fail-closed.
 
 ## 4. Input contract
 
-A standalone Markdown file is accepted only when it has no local-resource dependency. Clients may
-package a selected Markdown file and its local images into the archive layout below (section 3.7,
-D2). The service
-never downloads document images, stylesheets, or other remote resources. Ordinary hyperlink
-destinations are not loaded: accept only well-formed absolute HTTP(S) hyperlinks with a host, no
-embedded credentials, and no control characters. Reject other URI schemes, protocol-relative
-destinations, and encoded-scheme equivalents.
+Accept standalone Markdown without local resource dependencies and ZIPs with local resources.
+Apply the filename and encoding rules of D19. Clients may package a selected Markdown file and
+its local images under D2. An engine never downloads images, stylesheets, or other remote
+resources. Validate HTTP(S) hyperlinks for a host, absence of credentials and control characters,
+and a well-formed absolute URL. Apply D18 to other supported links and image references. Reject
+protocol-relative destinations and attempts to bypass the scheme policy through encoding.
 
 Recommended archive layout:
 
@@ -777,28 +918,33 @@ document.zip
     └── screenshot.jpg
 ```
 
-Select root `document.md` first, otherwise the sole `.md` file, and reject ambiguity. Reject
-absolute and escaping paths, symlinks, encrypted archives, ZIP bombs, abnormal compression ratios,
-configured-limit violations, disallowed types, and every remotely loaded resource URL including
-internal-network destinations. This resource prohibition includes images even when their URL would
-be a valid HTTP(S) hyperlink destination.
+Apply D19's entrypoint precedence and discard rules. Reject absolute and escaping paths,
+symlinks, encrypted archives, ZIP bombs, abnormal compression ratios, and configured-limit
+violations. Scan archive contents before processing, including members that D19 discards.
 
-Supported image candidates are PNG, JPEG, sanitized SVG, static GIF, and WebP. Reject animated GIF. Treat SVG as untrusted XML: disable external entities, remove scripts and external references, then rasterize locally without network access. Include XXE, script, and remote `xlink:href` fixtures in the security corpus.
+Support PNG, JPEG, sanitized SVG, GIF, and WebP. Apply D19 to animated GIF/WebP and SVG dimensions
+and DOCTYPE handling. Treat SVG as untrusted XML. Disable DTD processing and external entities,
+remove scripts and external references, and rasterize locally without network access. Include
+XXE, script, and remote `xlink:href` fixtures in the security corpus.
 
 ## 5. Markdown, images, and document engines
 
 Use the exact Pandoc reader expression
-`commonmark_x+pipe_tables+footnotes+attributes+yaml_metadata_block-raw_html`. Because Pandoc 3.10.2
-can still emit raw HTML nodes with that reader, reject raw HTML in the validated Markdown input
-before invoking Pandoc. Disable user and administrator filters, user includes, and remote resources; only the reviewed
-internal cross-reference and page-break filters approved in section 3.7 (D5 and D12,
-T111) may run. Translate only the inline HTML allowlist of section
-3.7 (D3). Raw TeX outside `$...$` and `$$...$$` math
-delimiters is ordinary text for this reader; no unsupported `-raw_tex` flag is added.
+`commonmark_x+pipe_tables+footnotes+attributes+yaml_metadata_block-raw_html`. Apply D3's HTML
+policy and verify the resulting source and Pandoc JSON AST. Disable user and administrator
+filters, user includes, and remote resources. Use only the reviewed internal filters approved in
+section 3.7 (D3, D5, D12, and T111). Raw TeX outside `$...$` and `$$...$$` math delimiters
+is ordinary text for this reader.
 
 Evaluate `pandoc --sandbox` in T00 with images and `reference.docx`; do not claim it is enabled until the complete pipeline passes. Run Pandoc from the job workspace with fixed arguments, no shell, no network, deadlines, memory limits, and an unprivileged identity.
 
-Render Mermaid through a locally installed Chromium; Puppeteer must never download a browser during build or runtime. Bound pixel resolution and physical document width/height while preserving aspect ratio. Chromium must work with arbitrary UID, writable HOME/XDG directories, bounded `/dev/shm`, read-only root filesystem, and no network. Keep Chromium's sandbox active and never use `--no-sandbox`. Develop and validate a minimal seccomp and user-namespace profile first on rootless Podman and then on k3s. OpenShift proof is explicitly deferred and remains required before claiming OpenShift compatibility.
+Render Mermaid through locally installed Chromium. Puppeteer must never download a browser
+during build or runtime. Apply D20 to Mermaid input and diagnostics. Bound pixel resolution
+and physical document dimensions while preserving aspect ratio under D17 and D20. Chromium
+must work with arbitrary UID, writable HOME/XDG directories, bounded `/dev/shm`, a read-only
+root filesystem, and no network. Keep Chromium's sandbox active and never use `--no-sandbox`.
+Develop and validate a minimal seccomp and user-namespace profile first on rootless Podman and
+then on k3s. OpenShift proof is deferred and required before claiming OpenShift compatibility.
 
 Generate DOCX without `--reference-doc` in Pandoc-default mode, or with the exact selected reference
 document in versioned-template mode. Generate PDF from DOCX to preserve Word styling. Give every
@@ -808,8 +954,8 @@ timeout or cancellation.
 Templates declare expected fonts. Package and validate Liberation plus Carlito/Caladea, use DejaVu as
 the fallback, and add Noto families only for scripts explicitly required by the approved corpus or
 template contract. Validate their licenses, Fontconfig behavior and substitution order, required
-Pandoc styles, macros, external OOXML relationships, blank canonical conversion, and LibreOffice
-opening before activation.
+Pandoc styles and layouts, blank canonical conversion, and LibreOffice opening before activation.
+Apply D20 to template relationships, macros, fonts, and validation diagnostics.
 
 ## 6. Storage and job execution
 
@@ -864,8 +1010,9 @@ bounded pagination and payloads, safe errors, and private no-store downloads. Th
 receives corresponding supported operations. Secrets are write-only and never appear in OpenAPI
 examples, response bodies, logs, or generated client fixtures.
 
-Section 3.7 adds scoped API-token management (D7), OIDC login (D8), and webhook registration (D9)
-to this contract.
+Section 3.7 adds session-only token management and scoped Bearer authorization, including
+`GET /api/v1/whoami` (D7), OIDC login (D8), and owner-only webhook registration (D9). Expose
+forward-conversion warnings through D17 and apply D20 to safe validation diagnostics.
 
 Support `Idempotency-Key` for job creation. Preserve the existing forward-conversion authorization
 contract. For reverse conversions, enforce the stricter owner-only content and lifecycle contract
@@ -877,6 +1024,7 @@ readiness cheap; it must not run a conversion.
 
 - Store local passwords with a reviewed Argon2id configuration. Keep secrets outside the image and repository.
 - Enforce owner and administrator authorization on the server for every route and object lookup.
+  Apply D7's current role and account-state checks to token-authenticated requests.
 - Bound upload size, decompressed size, file count, image count, diagram count, job duration, memory, ephemeral storage, active jobs per user, and global queue depth.
 - Return `429` plus `Retry-After` for user quota exhaustion and `503` plus `Retry-After` for global capacity exhaustion.
 - Use unique workspaces, fixed subprocess argument lists, `shell=False`, environment allowlists, process groups, timeouts, cancellation, periodic expiration, and reliable cleanup.
@@ -922,7 +1070,8 @@ readiness cheap; it must not run a conversion.
 - Complete every failed, invalid, or obsolete password-hash path to exactly two current Argon2
   work-profile units without wall-clock sleeps. Count a real current-profile candidate verification
   as one unit and add two dummy units when the legacy or malformed candidate itself is not current
-  work.
+  work. Apply the dummy-hash path to OIDC accounts without a local password. D8 governs local
+  login availability and SSO role changes.
 - Return sanitized stable error envelopes for request validation and expected API failures; never
   reflect submitted passwords or Pydantic validation input.
 - T06 uses temporary in-memory account and session adapters behind persistence ports; T12 replaces
@@ -1092,7 +1241,7 @@ thresholds remain required.
 - Queue recovery, leases, idempotency, cancellation, expiration, quotas, and cleanup are deterministic.
 - Ownership and administrator permissions hold across API and UI.
 - Remote resource loading, unsafe link schemes, unsafe archives, hostile SVG, unsafe subprocess
-  input, and sensitive logs are prevented while validated HTTP(S) hyperlinks remain usable.
+  input, and sensitive logs are prevented while D18-approved hyperlinks remain usable.
 - Required checks, 90% coverage thresholds, independent review, and English-only repository artifacts are enforced.
 - Every applicable real-boundary feature has integration coverage for its primary successful path and every relevant failure behavior, and every delivered user-visible or operational workflow has E2E coverage against the final rootless image for its primary path and every relevant critical failure, authorization, cancellation, recovery, or concurrency behavior.
 
@@ -1162,6 +1311,9 @@ Only one ticket edits this specification at a time.
 - T69 also owns the measured CPU-time, wall-time, peak-memory, thread-count, and concurrency
   evidence used to define the low-compute operating envelope. T71 keeps those production budgets
   configurable and prevents reverse jobs from starving forward conversions.
+- Reverse-conversion access through D7 tokens, D9 events, or D10 tools and the extraction of
+  Composer egress and secret-handling code await an owner decision under D15/D16. OIDC device
+  authorization (D8) and remote HTTP MCP (D10) remain deferred.
 - OCR and Firecrawl's hosted Parse fallback are excluded from T69-T73. Adding either requires a
   separate product, privacy, security, cost, egress, retention, and operations decision.
 

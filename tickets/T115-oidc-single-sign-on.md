@@ -17,25 +17,39 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 
 ## Acceptance criteria
 
-- Authorization code flow with PKCE, issuer/audience/nonce validation and configurable group claim mapping to user and administrator roles.
-- Local accounts can coexist or be disabled by configuration; the administrator break-glass path is documented.
-- CLI login works with OIDC (device authorization flow or documented alternative).
-- Integration tests against a pinned disposable IdP container and final-image E2E in both profiles, including clock skew, invalid tokens and removed group membership.
+- Implement OIDC authorization code flow with D8's pinned issuer, audience validation,
+  asymmetric algorithms, clock skew, and single-use server-side state, nonce, and PKCE.
+- Store `(iss, sub)` identities, enable just-in-time creation, and support nullable password
+  hashes through the dummy-hash path. Link existing accounts only through the explicit D8
+  paths. Enforce startup admission rules for known multi-tenant issuers.
+- Map groups with userinfo fallback and explicit administrator mapping. Recompute the role on
+  login, advance `auth_version` on downgrade, and honor local deactivation. Issue normal
+  Markweave sessions and keep IdP tokens out of storage.
+- Support `MARKWEAVE_LOCAL_LOGIN=all|admins` and document and audit administrator break-glass.
+  Use D7 tokens for CLI access and apply the D8 inactivity suspension to OIDC accounts.
+- Run integration tests against a pinned disposable IdP and final-image E2E in both profiles,
+  including clock skew, invalid tokens, and removed group membership.
 
 ## Dependencies
 
 - T96 - Approve the 2026-10 scope changes in the product specification
+- T170 - Record the December 2026 security-practicality council decisions in the specification
+- T114 - Add scoped revocable API tokens
 
 ## Blocking points
 
-- Decision D8 recorded in specification section 3.7 (OIDC only; SAML and LDAP through an OIDC broker).
-- Integration tests use a lightweight pinned mock OIDC server (for example NAV's mock-oauth2-server) with configurable group claims; one E2E runs against a pinned Keycloak image (owner-approved 2026-10-09).
-- Sequencing: start only after the in-progress Composer iterations T89, T90 and T91 are Done (work-in-progress limit accepted on 2026-10-09). This is an ordering rule, not a Linear blocking relation.
+- Decision D8 recorded in specification section 3.7. Deployments that need SAML or LDAP use
+  an OIDC broker. Device authorization remains deferred.
+- Integration tests use a lightweight pinned mock OIDC server (for example NAV's mock-oauth2-server)
+  with configurable group claims. One E2E runs against a pinned Keycloak image (owner-approved
+  2026-10-09).
+- T115 and T117 can run in parallel after T114.
 
 ## Progress
 
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
   Not started.
+- 2026-12-06: Aligned acceptance and sequencing with amended D8 under T170.
 
 ## Synchronization
 
