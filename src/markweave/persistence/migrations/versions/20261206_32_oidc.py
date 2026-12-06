@@ -25,11 +25,12 @@ def upgrade() -> None:
             "user_id",
             sa.String(36),
             sa.ForeignKey("users.id", ondelete="CASCADE"),
-            nullable=False,
+            nullable=True,
             unique=True,
         ),
         sa.Column("last_issued_at", sa.BigInteger(), nullable=False),
         sa.Column("last_admitted", sa.Boolean(), nullable=False),
+        sa.Column("last_role", sa.String(32), nullable=False),
         sa.Column("claim_version", sa.BigInteger(), nullable=False),
     )
     op.create_table(

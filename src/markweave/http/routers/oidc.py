@@ -172,13 +172,13 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:  # noqa: PLR0915
                 or query.getlist("iss") not in ([], [provider.issuer])
             ):
                 raise OidcLoginError
-            identity = provider.verify(
+            user = provider.verify(
                 code=codes[0],
                 nonce=flow.nonce,
                 verifier=flow.verifier,
                 read_claim_version=repository.claim_version,
+                reconcile=lambda identity: repository.reconcile(identity, flow.link),
             )
-            user = repository.reconcile(identity, flow.link)
         except OidcLoginError, AuthenticationError:
             return result
         login = auth.issue_session(user)

@@ -52,6 +52,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-12-06: Aligned acceptance and sequencing with amended D8 under T170.
 - 2026-12-06: Started implementation on the T115 feature branch.
 - 2026-12-06: Added OIDC sign-in, explicit account linking, group reconciliation, and API token inactivity suspension. Added integration and final-image scenarios for both profiles.
+- 2026-12-06: Added durable refusal before provisioning and a bounded UserInfo retry after concurrent callbacks. Added database concurrency coverage for both profiles.
 
 ## Synchronization
 

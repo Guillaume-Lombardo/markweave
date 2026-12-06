@@ -22,8 +22,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from markweave.app import create_app
-from markweave.auth.models import Role
-from markweave.auth.oidc_models import OidcFlow, OidcIdentity, OidcLoginError
+from markweave.auth.models import Role, User
+from markweave.auth.oidc_models import OidcFlow, OidcIdentity, OidcLink, OidcLoginError
 from markweave.auth.oidc_provider import CALLBACK_PATH, OidcProvider
 from markweave.auth.security import SystemClock
 from markweave.config import ConfigurationError, Settings
@@ -41,9 +41,14 @@ from markweave.persistence.sql import (
     standalone_database_url,
 )
 from markweave.runtime import OidcAccessLogFilter
+from tests.oidc_repository_contracts import (
+    exercise_oidc_downgrade_on_userinfo_conflict,
+    exercise_oidc_refusal_before_provisioning,
+)
 from tests.settings import template_settings
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from pytest_mock import MockerFixture
@@ -588,7 +593,7 @@ def test_link_requires_a_live_local_session_at_commit(
 ) -> None:
     app = create_app(settings(tmp_path))
     auth = app.state.components.authentication
-    provider, _ = app.state.components.oidc
+    _, repository = app.state.components.oidc
     with TestClient(app, base_url=APP) as client:
         admin_csrf = {"X-CSRF-Token": login(client).json()["csrf_token"]}
         created = client.post(
@@ -602,12 +607,13 @@ def test_link_requires_a_live_local_session_at_commit(
         assert linked.status_code == 200
         state = idp.open(linked.json()["authorization_url"])
         session = client.cookies["md_converter_session"]
-        verify = provider.verify
+        reconcile = repository.reconcile
         clock_patch = None
 
-        def verify_after_session_ends(**kwargs: Any) -> OidcIdentity:
+        def reconcile_after_session_ends(
+            identity: OidcIdentity, link: OidcLink | None
+        ) -> User:
             nonlocal clock_patch
-            identity = verify(**kwargs)
             if end_session == "logout":
                 auth.logout(session)
             else:
@@ -616,9 +622,11 @@ def test_link_requires_a_live_local_session_at_commit(
                     "now",
                     return_value=datetime.now(UTC) + timedelta(days=1),
                 )
-            return identity
+            return reconcile(identity, link)
 
-        mocker.patch.object(provider, "verify", side_effect=verify_after_session_ends)
+        mocker.patch.object(
+            repository, "reconcile", side_effect=reconcile_after_session_ends
+        )
         assert callback(client, state).headers["location"] == "/tokens?sso=failed"
         assert client.get("/api/v1/session").status_code == 401
         if clock_patch is not None:
@@ -643,36 +651,52 @@ def test_initial_admin_cannot_reuse_an_oidc_account(
         pytest.fail("The configured break-glass account has no password")
 
 
-def test_overlapping_userinfo_cannot_override_a_newer_role_decision(
+@pytest.mark.parametrize("repeat_conflict", [False, True])
+def test_userinfo_downgrade_survives_conflict_and_retries_once(
     tmp_path: Path,
     idp: FixtureIdp,
     mocker: MockerFixture,
+    repeat_conflict: bool,
 ) -> None:
     app = create_app(settings(tmp_path))
     _, repository = app.state.components.oidc
     now = int(datetime.now(UTC).timestamp())
     idp.claims.update(iat=now - 2)
-    with TestClient(app, base_url=APP) as client:
-        assert callback(client, start(client, idp)).headers["location"] == "/convert"
-        assert client.get("/api/v1/session").json()["role"] == "admin"
-        idp.claims.update(iat=now)
+    with TestClient(app, base_url=APP) as client, TestClient(app, base_url=APP) as peer:
+        assert callback(peer, start(peer, idp)).headers["location"] == "/convert"
+        assert peer.get("/api/v1/session").json()["role"] == "admin"
+        idp.claims.update(iat=now - 1)
         idp.claims.pop("groups")
         request = idp.request
+        observations = 0
 
         def overlap(outbound: httpx.Request) -> httpx.Response:
-            response = request(outbound)
-            if outbound.url.path.endswith("/userinfo"):
+            nonlocal observations
+            if not outbound.url.path.endswith("/userinfo"):
+                return request(outbound)
+            observations += 1
+            if observations == 1 or repeat_conflict:
                 repository.reconcile(
-                    OidcIdentity(ISSUER, "employee-1", Role.USER, now - 1), None
+                    OidcIdentity(
+                        ISSUER, "employee-1", Role.ADMIN, now - 2 + observations
+                    ),
+                    None,
                 )
-            return response
+            # The first response observes group removal. A retry may see a
+            # more permissive replica and must keep the observed downgrade.
+            idp.userinfo["groups"] = [] if observations == 1 else ["admins"]
+            return request(outbound)
 
         mocker.patch.object(idp, "request", side_effect=overlap)
-        assert (
-            callback(client, start(client, idp)).headers["location"]
-            == "/login?sso=failed"
-        )
-        assert client.get("/api/v1/session").status_code == 401
+        response = callback(client, start(client, idp))
+        assert observations == 2
+        assert peer.get("/api/v1/session").status_code == 401
+        if repeat_conflict:
+            assert response.headers["location"] == "/login?sso=failed"
+            assert client.get("/api/v1/session").status_code == 401
+        else:
+            assert response.headers["location"] == "/convert"
+            assert client.get("/api/v1/session").json()["role"] == "user"
 
 
 def test_admission_denial_wins_over_equally_dated_claims(
@@ -703,3 +727,21 @@ def test_admission_denial_wins_over_equally_dated_claims(
         current = users.get_by_normalized_username(username)
         assert current is not None
         assert current.last_sso_at == initial.last_sso_at
+
+
+@pytest.mark.parametrize(
+    "exercise",
+    [
+        exercise_oidc_refusal_before_provisioning,
+        exercise_oidc_downgrade_on_userinfo_conflict,
+    ],
+)
+def test_sqlite_orders_oidc_decisions(
+    tmp_path: Path, exercise: Callable[[SqlOidcRepository], None]
+) -> None:
+    engine = create_database_engine(standalone_database_url(tmp_path))
+    try:
+        upgrade_database(engine)
+        exercise(SqlOidcRepository(engine, SystemClock()))
+    finally:
+        engine.dispose()

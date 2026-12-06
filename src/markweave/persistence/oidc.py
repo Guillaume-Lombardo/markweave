@@ -20,6 +20,7 @@ from markweave.auth.oidc_models import (
     OidcIdentity,
     OidcLink,
     OidcLoginError,
+    OidcUserInfoConflict,
 )
 from markweave.auth.security import digest_token
 from markweave.persistence.errors import PersistenceError
@@ -125,66 +126,134 @@ class SqlOidcRepository:
 
     def reconcile(self, identity: OidcIdentity, link: OidcLink | None) -> User:
         with self._transaction() as database:
-            if self.engine.dialect.name == "postgresql":
-                # Serialize first provisioning for a subject before an identity row exists.
-                database.execute(
-                    text(
-                        "SELECT pg_advisory_xact_lock(1296914259, hashtext(:identity))"
-                    ),
-                    {"identity": f"{identity.issuer} {identity.subject}"},
-                )
-            external = database.get(
-                ExternalIdentityRow, (identity.issuer, identity.subject)
+            subject = self._lock_subject(database, identity)
+            row = (
+                self._locked_user(database, subject.user_id)
+                if subject.user_id
+                else None
             )
-            current_version = external.claim_version if external is not None else 0
-            if (
-                identity.userinfo_version is not None
-                and identity.userinfo_version != current_version
-            ):
-                raise OidcLoginError
-            if link is not None:
-                if not identity.admitted:
-                    raise OidcLoginError
-                return self._link(database, identity, link, external)
-            if external is None:
-                if not identity.admitted:
-                    raise OidcLoginError
-                return self._provision(database, identity, self.clock.now())
+            if row is not None and not row.active:
+                # A verified callback must preserve the local refusal even if its claims are stale.
+                self._record_decision(
+                    subject, identity.issued_at, Role.USER, admitted=False
+                )
+                result = None
+                retry = False
+            else:
+                result, retry = self._reconcile_locked(
+                    database, subject, row, identity, link
+                )
+        if retry:
+            raise OidcUserInfoConflict
+        if result is None:
+            raise OidcLoginError
+        return result
 
-            row = self._locked_user(database, external.user_id)
-            if identity.issued_at < external.last_issued_at or (
-                identity.issued_at == external.last_issued_at
+    def _lock_subject(
+        self, database: Session, identity: OidcIdentity
+    ) -> ExternalIdentityRow:
+        if self.engine.dialect.name == "postgresql":
+            # The primary key guarantees one subject. The advisory lock also
+            # serializes the first write, when there is no row to lock yet.
+            database.execute(
+                text("SELECT pg_advisory_xact_lock(1296914259, hashtext(:identity))"),
+                {"identity": f"{identity.issuer} {identity.subject}"},
+            )
+        subject = database.get(ExternalIdentityRow, (identity.issuer, identity.subject))
+        if subject is None:
+            subject = ExternalIdentityRow(
+                issuer=identity.issuer,
+                subject=identity.subject,
+                last_issued_at=0,
+                last_admitted=True,
+                last_role=Role.USER.value,
+                claim_version=0,
+            )
+            database.add(subject)
+        return subject
+
+    def _reconcile_locked(
+        self,
+        database: Session,
+        subject: ExternalIdentityRow,
+        row: UserRow | None,
+        identity: OidcIdentity,
+        link: OidcLink | None,
+    ) -> tuple[User | None, bool]:
+        conflict = (
+            identity.userinfo_version is not None
+            and identity.userinfo_version != subject.claim_version
+        )
+        stale = identity.issued_at < subject.last_issued_at
+        same_timestamp = (
+            subject.claim_version > 0 and identity.issued_at == subject.last_issued_at
+        )
+        superseded = same_timestamp and (
+            (not subject.last_admitted and identity.admitted)
+            or (subject.last_role == Role.USER.value and identity.role is Role.ADMIN)
+        )
+        now = self.clock.now()
+        if conflict or stale or superseded or not identity.admitted:
+            # A restriction must survive the transaction even when the caller
+            # has to retry or the callback may not create a session.
+            if not identity.admitted or (
+                identity.role is Role.USER
                 and (
-                    (not external.last_admitted and identity.admitted)
-                    or (row.role == Role.USER.value and identity.role is Role.ADMIN)
+                    conflict
+                    or subject.last_role == Role.ADMIN.value
+                    or (row is not None and row.role == Role.ADMIN.value)
                 )
             ):
-                # When claims share a timestamp, keep the more restrictive decision.
+                self._record_decision(
+                    subject,
+                    identity.issued_at,
+                    Role.USER,
+                    admitted=subject.last_admitted and identity.admitted,
+                )
+                if row is not None:
+                    self._apply_role(database, row, Role.USER, now)
+            return None, conflict
+
+        self._record_decision(subject, identity.issued_at, identity.role, admitted=True)
+        if link is not None:
+            if row is not None:
                 raise OidcLoginError
-            external.last_issued_at = identity.issued_at
-            external.last_admitted = identity.admitted
-            external.claim_version += 1
-            operation = None
-            if row.role != identity.role.value:
-                row.role = identity.role.value
-                # Both upgrades and downgrades invalidate previously issued sessions.
-                row.auth_version += 1
-                operation = AuthenticationAuditOperation.OIDC_ROLE_CHANGE
-            now = self.clock.now()
-            if identity.admitted:
-                row.last_sso_at = now
-            user = self._finish(database, row, operation, now)
-        if not identity.admitted:
-            raise OidcLoginError
-        return user
+            result = self._link(database, identity, link)
+            subject.user_id = str(result.id)
+            return result, False
+        if row is None:
+            result = self._provision(database, identity, now)
+            subject.user_id = str(result.id)
+            return result, False
+        row.last_sso_at = now
+        return self._apply_role(database, row, identity.role, now), False
+
+    @staticmethod
+    def _record_decision(
+        subject: ExternalIdentityRow, issued_at: int, role: Role, *, admitted: bool
+    ) -> None:
+        subject.last_issued_at = max(subject.last_issued_at, issued_at)
+        subject.last_admitted = admitted
+        subject.last_role = role.value
+        subject.claim_version += 1
+
+    def _apply_role(
+        self, database: Session, row: UserRow, role: Role, now: datetime
+    ) -> User:
+        operation = None
+        if row.role != role.value:
+            row.role = role.value
+            row.auth_version += 1
+            operation = AuthenticationAuditOperation.OIDC_ROLE_CHANGE
+        return self._finish(database, row, operation, now)
 
     @staticmethod
     def _locked_user(database: Session, user_id: str) -> UserRow:
         row = database.scalar(
             select(UserRow).where(UserRow.id == user_id).with_for_update()
         )
-        if row is None or not row.active:
-            raise OidcLoginError
+        if row is None:
+            raise PersistenceError
         return row
 
     def _link(
@@ -192,11 +261,10 @@ class SqlOidcRepository:
         database: Session,
         identity: OidcIdentity,
         link: OidcLink,
-        external: ExternalIdentityRow | None,
     ) -> User:
         row = self._locked_user(database, str(link.user_id))
         if (
-            external is not None
+            not row.active
             or row.last_sso_at is not None
             or row.auth_version != link.auth_version
             or row.password_hash is None
@@ -221,16 +289,6 @@ class SqlOidcRepository:
         row.password_hash = None
         row.auth_version += 1
         row.last_sso_at = now
-        database.add(
-            ExternalIdentityRow(
-                issuer=identity.issuer,
-                subject=identity.subject,
-                user_id=row.id,
-                last_issued_at=identity.issued_at,
-                last_admitted=True,
-                claim_version=1,
-            )
-        )
         return self._finish(database, row, AuthenticationAuditOperation.OIDC_LINK, now)
 
     def _provision(
@@ -250,16 +308,6 @@ class SqlOidcRepository:
         )
         database.add(row)
         database.flush()
-        database.add(
-            ExternalIdentityRow(
-                issuer=identity.issuer,
-                subject=identity.subject,
-                user_id=row.id,
-                last_issued_at=identity.issued_at,
-                last_admitted=True,
-                claim_version=1,
-            )
-        )
         return self._finish(
             database, row, AuthenticationAuditOperation.OIDC_CREATE, now
         )

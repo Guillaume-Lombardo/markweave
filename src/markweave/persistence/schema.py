@@ -47,17 +47,18 @@ class UserRow(Base):
 
 
 class ExternalIdentityRow(Base):
-    """Verified issuer and subject associated with one Markweave account."""
+    """A verified subject's login decisions and optional Markweave account."""
 
     __tablename__ = "external_identities"
 
     issuer: Mapped[str] = mapped_column(String(1024), primary_key=True)
     subject: Mapped[str] = mapped_column(String(255), primary_key=True)
-    user_id: Mapped[str] = mapped_column(
+    user_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="CASCADE"), unique=True
     )
     last_issued_at: Mapped[int] = mapped_column(BigInteger)
     last_admitted: Mapped[bool] = mapped_column(Boolean)
+    last_role: Mapped[str] = mapped_column(String(32))
     claim_version: Mapped[int] = mapped_column(BigInteger)
 
 

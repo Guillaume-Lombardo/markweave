@@ -5,15 +5,19 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
 
 import httpx
 import jwt
 
-from markweave.auth.models import Role
-from markweave.auth.oidc_models import OidcIdentity, OidcLoginError
+from markweave.auth.models import Role, User
+from markweave.auth.oidc_models import (
+    OidcIdentity,
+    OidcLoginError,
+    OidcUserInfoConflict,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -99,7 +103,8 @@ class OidcProvider:
         nonce: str,
         verifier: str,
         read_claim_version: Callable[[str, str], int],
-    ) -> OidcIdentity:
+        reconcile: Callable[[OidcIdentity], User],
+    ) -> User:
         with self._client() as client:
             metadata = self._discover(client)
             tokens = self._request(
@@ -121,7 +126,21 @@ class OidcProvider:
             userinfo, version = self._userinfo(
                 client, metadata, tokens, claims, read_claim_version
             )
-        return self._identity(claims, userinfo, version)
+            identity = self._identity(claims, userinfo, version)
+            try:
+                return reconcile(identity)
+            except OidcUserInfoConflict:
+                userinfo, version = self._userinfo(
+                    client, metadata, tokens, claims, read_claim_version
+                )
+                refreshed = self._identity(claims, userinfo, version)
+                admitted = identity.admitted and refreshed.admitted
+                role = (
+                    Role.ADMIN
+                    if admitted and identity.role is refreshed.role is Role.ADMIN
+                    else Role.USER
+                )
+                return reconcile(replace(refreshed, admitted=admitted, role=role))
 
     @staticmethod
     def _client() -> httpx.Client:

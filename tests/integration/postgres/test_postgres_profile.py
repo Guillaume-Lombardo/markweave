@@ -2,6 +2,7 @@
 
 import os
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -35,6 +36,10 @@ from markweave.templates.models import TemplateSearch
 from tests.idle_session_policy_contracts import (
     exercise_idle_session_policy_audit_retention_contract,
     exercise_idle_session_policy_repository_contract,
+)
+from tests.oidc_repository_contracts import (
+    exercise_oidc_downgrade_on_userinfo_conflict,
+    exercise_oidc_refusal_before_provisioning,
 )
 from tests.session_policy_service_contracts import (
     exercise_assembled_idle_session_policy_contract,
@@ -411,5 +416,25 @@ def test_oidc_identity_and_flow_are_atomic_across_postgres_connections() -> None
         assert downgraded.auth_version == accounts[0].auth_version + 1
         with engine.begin() as connection:
             connection.execute(delete(UserRow).where(UserRow.id == str(downgraded.id)))
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.requires_postgres
+@pytest.mark.parametrize(
+    "exercise",
+    [
+        exercise_oidc_refusal_before_provisioning,
+        exercise_oidc_downgrade_on_userinfo_conflict,
+    ],
+)
+def test_postgres_orders_oidc_decisions(
+    exercise: Callable[[SqlOidcRepository], None],
+) -> None:
+    engine = create_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"])
+    try:
+        upgrade_database(engine)
+        exercise(SqlOidcRepository(engine, SystemClock()))
     finally:
         engine.dispose()

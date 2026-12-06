@@ -11,6 +11,10 @@ class OidcLoginError(Exception):
     """The authorization request or verified account cannot be accepted."""
 
 
+class OidcUserInfoConflict(OidcLoginError):
+    """The provider must refresh its mutable claims before attempting login."""
+
+
 @dataclass(frozen=True, slots=True)
 class OidcLink:
     user_id: UUID
