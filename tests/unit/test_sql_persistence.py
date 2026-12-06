@@ -179,6 +179,9 @@ def test_inprocess_sql_repository_control_flow() -> None:
         "typed_template_versions",
         "typed_templates",
         "users",
+        "webhook_audit",
+        "webhook_deliveries",
+        "webhook_endpoints",
     }
     job_columns = {
         column["name"] for column in inspect(engine).get_columns("conversion_jobs")

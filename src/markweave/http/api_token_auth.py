@@ -76,6 +76,18 @@ TOKEN_OPERATIONS: dict[tuple[str, str], TokenScope | None] = {
     ("/api/v1/admin/users", "POST"): TokenScope.ADMIN,
     ("/api/v1/admin/users/{user_id}/active", "PATCH"): TokenScope.ADMIN,
     ("/api/v1/audit", "GET"): TokenScope.ADMIN,
+    ("/api/v1/webhooks", "GET"): TokenScope.WEBHOOKS,
+    ("/api/v1/webhooks", "POST"): TokenScope.WEBHOOKS,
+    ("/api/v1/webhooks/{endpoint_id}", "GET"): TokenScope.WEBHOOKS,
+    ("/api/v1/webhooks/{endpoint_id}", "PATCH"): TokenScope.WEBHOOKS,
+    ("/api/v1/webhooks/{endpoint_id}", "DELETE"): TokenScope.WEBHOOKS,
+    ("/api/v1/webhooks/{endpoint_id}/rotate-secret", "POST"): TokenScope.WEBHOOKS,
+    ("/api/v1/webhooks/{endpoint_id}/test", "POST"): TokenScope.WEBHOOKS,
+    ("/api/v1/webhooks/{endpoint_id}/deliveries", "GET"): TokenScope.WEBHOOKS,
+    (
+        "/api/v1/webhooks/{endpoint_id}/deliveries/{delivery_id}/redeliver",
+        "POST",
+    ): TokenScope.WEBHOOKS,
 }
 
 _BEARER_SCHEME = re.compile(r"(?:^|,)\s*bearer\b", re.IGNORECASE | re.ASCII)

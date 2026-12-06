@@ -31,8 +31,8 @@ from markweave.egress.transport import (
     EgressPolicyError,
     EgressResponseError,
     EgressUnavailableError,
-    IPAddress,
     IPNetwork,
+    PinnedAddress,
     PinnedRequest,
     Resolver,
     exchange,
@@ -343,7 +343,7 @@ class ConnectionEgress:
         timeout: float | None = None,
         cancel_event: threading.Event | None = None,
         policy: ConnectionPolicy | None = None,
-    ) -> IPAddress:
+    ) -> PinnedAddress:
         effective_policy = policy or self.policy
         return resolve_pinned(
             endpoint.host,
@@ -359,7 +359,7 @@ class ConnectionEgress:
 
 def _exchange(
     endpoint: ValidatedEndpoint,
-    address: IPAddress,
+    address: PinnedAddress,
     context: ssl.SSLContext,
     payload: _ExchangePayload,
 ) -> bytes:
