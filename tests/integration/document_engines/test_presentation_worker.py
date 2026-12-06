@@ -56,7 +56,7 @@ def test_real_worker_generates_without_any_template(tmp_path, output, archive_in
             headers=headers,
             files={"source": (filename, original)},
         )
-        assert preview.status_code == 200
+        assert preview.status_code == 200, preview.text
         assert preview.json()["titles"] == ["First", "Second"]
         created = client.post(
             "/api/v1/conversions",

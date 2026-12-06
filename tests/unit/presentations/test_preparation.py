@@ -9,7 +9,13 @@ import pytest
 from markweave.conversion.archive import ApprovedDocument
 from markweave.conversion.errors import ConversionError
 from markweave.presentations.models import PresentationDialect, PresentationOptions
-from markweave.presentations.preparation import plan_presentation
+from markweave.presentations.preparation import plan_presentation, prepare_source
+from tests.unit.conversion.test_archive import (
+    IMAGE_LIMITS,
+    LIMITS,
+    archive_bytes,
+    png_bytes,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -76,7 +82,7 @@ def test_divs_revealed_by_html_translation_are_unwrapped(opening: str):
     [
         "<script>alert(1)</script>",
         '<img src="file:///etc/passwd">',
-        "![remote](https://example.com/a.png)",
+        "![remote](ftp://example.com/a.png)",
         "![escape](../a.png)",
         "---\n- not a mapping\n---\nText",
         "---\nmarp: false\n---\nText",
@@ -298,3 +304,140 @@ def test_marp_html_diagnostics_use_lines_from_the_uploaded_source(
             PresentationOptions(),
             strict=strict,
         )
+
+
+def test_marp_notes_keep_referenced_archive_images() -> None:
+    data = archive_bytes(
+        [
+            (
+                "README.md",
+                b"---\nmarp: true\n---\n\n# Slide\n\n<!-- notes: ![Logo](logo.png) -->",
+            ),
+            ("logo.png", png_bytes()),
+        ]
+    )
+    document = prepare_source(
+        data, archive=True, archive_limits=LIMITS, image_limits=IMAGE_LIMITS
+    )
+    prepared = plan_presentation(document, PresentationOptions())
+    assert len(prepared.document.resources) == 1
+    assert "::: notes\n![Logo](logo.png)\n:::" in prepared.document.markdown
+
+
+def test_presentation_plan_surfaces_an_omitted_badge() -> None:
+    result = plan("## Slide\n\n![Ready](https://example.test/badge.svg)")
+    assert "[Ready](<https://example.test/badge.svg>)" in result.document.markdown
+    assert any(
+        warning.startswith("remote_image_omitted") for warning in result.warnings
+    )
+
+
+@pytest.mark.parametrize("title", ["Title", "<b>Title</b>"])
+def test_metadata_warning_points_to_original_scalar_after_sorting(title: str) -> None:
+    source = f"---\ntitle: '{title}'\n\n\nauthor:    '[Jane](jane.md)'\n---\n\n# Slide"
+    result = plan(source)
+    assert "file_link_removed at 5:12: File link rendered as text." in result.warnings
+    with pytest.raises(ConversionError) as error:
+        plan_presentation(
+            ApprovedDocument(source, PurePosixPath("slides.md"), ()),
+            PresentationOptions(),
+            strict=True,
+        )
+    assert error.value.category == "file_link_removed"
+    assert error.value.location == (5, 12)
+
+
+def test_link_revealed_by_div_unwrapping_updates_outline_and_strict_validation() -> (
+    None
+):
+    source = "# [Guide][doc]\n\n::: {.page-break}\n[doc]: guide.md\n:::\n\n## End"
+    result = plan(source)
+    assert result.titles == ("Guide", "End")
+    assert any(
+        warning.startswith("file_link_removed at 1:3") for warning in result.warnings
+    )
+    assert "[Guide][doc]" not in result.document.markdown
+    with pytest.raises(ConversionError) as error:
+        plan_presentation(
+            ApprovedDocument(source, PurePosixPath("slides.md"), ()),
+            PresentationOptions(),
+            strict=True,
+        )
+    assert error.value.category == "file_link_removed"
+    assert error.value.location == (1, 3)
+
+
+def test_archive_keeps_image_revealed_by_div_unwrapping() -> None:
+    data = archive_bytes(
+        [
+            (
+                "README.md",
+                b"# Slide\n\n![Logo][pic]\n\n::: {.page-break}\n[pic]: logo.png\n:::",
+            ),
+            ("logo.png", png_bytes()),
+        ]
+    )
+    document = prepare_source(
+        data, archive=True, archive_limits=LIMITS, image_limits=IMAGE_LIMITS
+    )
+    prepared = plan_presentation(document, PresentationOptions())
+    assert [resource.path for resource in prepared.document.resources] == [
+        PurePosixPath("logo.png")
+    ]
+
+
+@pytest.mark.parametrize("label", ["---", "# Reference"])
+def test_removed_file_link_label_stays_inline(label: str) -> None:
+    result = plan(f"[{label}](docs.md)")
+    assert not result.explicit_breaks
+    assert result.titles == ("Untitled slide",)
+    assert label in result.document.markdown
+    assert any(warning.startswith("file_link_removed") for warning in result.warnings)
+
+
+@pytest.mark.parametrize(
+    "source",
+    ("## [Guide](docs.md)", "---\ntitle: '[Guide](docs.md)'\n---\n\n# Slide"),
+)
+def test_outline_omits_internal_spans_from_neutralized_link_titles(source: str) -> None:
+    result = plan(source)
+    assert result.titles[0] == "Guide"
+    assert "{.markweave-html-structure}" in result.document.markdown
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    (
+        ("## `[]{.markweave-html-structure}`", "`[]{.markweave-html-structure}`"),
+        (
+            "---\ntitle: '`[]{.markweave-html-structure}`'\n---\n\n# Slide",
+            "`[]{.markweave-html-structure}`",
+        ),
+        (
+            "## [`[]{.markweave-html-structure}`](docs.md)",
+            "`[]{.markweave-html-structure}`",
+        ),
+        (r"## \[]{.markweave-html-structure}", r"\[]{.markweave-html-structure}"),
+    ),
+)
+def test_outline_preserves_literal_structural_span_text(
+    source: str, expected: str
+) -> None:
+    assert plan(source).titles[0] == expected
+
+
+def test_outline_removes_structural_spans_at_offsets_inside_image_labels() -> None:
+    data = archive_bytes(
+        [
+            (
+                "README.md",
+                b"Section ![Alt <!-- comment\nstill -->](pic.png) [Guide](docs.md)\n===\n",
+            ),
+            ("pic.png", png_bytes()),
+        ]
+    )
+    document = prepare_source(
+        data, archive=True, archive_limits=LIMITS, image_limits=IMAGE_LIMITS
+    )
+    prepared = plan_presentation(document, PresentationOptions())
+    assert prepared.titles == ("Section ![Alt \n](pic.png) Guide",)

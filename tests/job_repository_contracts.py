@@ -209,13 +209,16 @@ def exercise_job_repository_contract(  # noqa: PLR0915
             "worker-failure",
             failed_claim.lease_token,
             "safe_failure",
-            "Conversion failed safely.",
+            "Conversion failed safely. " + "Long diagnostic. " * 120,
             NOW,
             RETENTION_END,
         )
     )
     assert failure.state is JobState.FAILED
     assert failure.error_code == "safe_failure"
+    assert failure.error_message is not None
+    assert failure.error_message.startswith("Conversion failed safely.")
+    assert len(failure.error_message) == 1024
 
     recover_submission = submission(owner_id, created_at=NOW + timedelta(seconds=4))
     recoverable, _ = repository.create(recover_submission)

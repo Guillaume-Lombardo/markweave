@@ -2,7 +2,7 @@
 ticket: T116
 linear_id: G1L-645
 linear_url: https://linear.app/g1lom/issue/G1L-645/t116-add-signed-job-completion-webhooks
-status: Backlog
+status: In Progress
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -45,6 +45,14 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
   Not started.
 - 2026-12-06: Aligned forward-event acceptance and sequencing with amended D9 under T170.
+- 2026-12-06: Hardened the shared egress module with an opt-in special-purpose denylist,
+  resolver-issued pinned addresses, refusal of non-verifying TLS contexts, and plain HTTP limited
+  to operator private CIDRs; Composer keeps its behavior with the denylist off.
+- 2026-12-06: Implemented owner-managed endpoints with the `webhooks` token scope, sealed URLs and
+  secrets, Standard Webhooks signing with 24-hour dual-secret rotation, a transactional outbox
+  with leased delivery in both profiles, D9 retries and auto-disable, test pings, redelivery,
+  audit entries, and content-free logs. Added unit and SSRF tests, real-socket integration tests
+  on SQLite and PostgreSQL with a private CA, a final-image workflow, and the webhooks guide.
 
 ## Synchronization
 

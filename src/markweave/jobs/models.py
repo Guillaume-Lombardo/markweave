@@ -9,6 +9,7 @@ from uuid import UUID, uuid5
 
 from markweave.conversion.document_options import DocumentOptions
 from markweave.conversion.size_policy import SizeLimit
+from markweave.conversion.source_format import MARKDOWN_SUFFIXES
 from markweave.observability import require_correlation_id
 from markweave.presentations.models import PresentationOptions
 
@@ -17,9 +18,11 @@ COMPLETE_PROGRESS = 100
 RESULT_OBJECT_NAME_PREFIX = "result-attempt:"
 RESULT_MANIFEST_OBJECT_NAME_PREFIX = "result-manifest-attempt:"
 MAX_SOURCE_FILENAME_CHARACTERS = 255
+MAX_JOB_ERROR_MESSAGE_CHARACTERS = 1024
 MAX_TEMPLATE_VERSION_CHARACTERS = 255
 FIRST_CONTROL_CODEPOINT = 32
 DELETE_CODEPOINT = 127
+COMPOSER_GENERATION_JOB_KEY_PREFIX = "composer-generation:"
 
 
 def result_object_id(job_id: UUID, attempt: int) -> UUID:
@@ -112,12 +115,13 @@ def source_kind_for_filename(filename: str) -> SourceKind:
         )
     ):
         raise ValueError("Source filename is invalid")
-    suffix = filename.rsplit(".", 1)[-1].casefold() if "." in filename else ""
-    if suffix == "md":
+    _, dot, extension = filename.rpartition(".")
+    suffix = dot + extension.casefold() if dot else ""
+    if suffix in MARKDOWN_SUFFIXES:
         return SourceKind.MARKDOWN
-    if suffix == "zip":
+    if suffix == ".zip":
         return SourceKind.ARCHIVE
-    raise ValueError("Source filename must end in .md or .zip")
+    raise ValueError("Source filename must end in .md, .markdown, .mkd, or .zip")
 
 
 def _validate_sha256(value: str) -> None:
@@ -238,6 +242,7 @@ class ConversionJob:
     presentation_options: PresentationOptions | None = None
     document_options: DocumentOptions | None = None
     large_archive_confirmed: bool = False
+    composer_archive: bool = False
     warnings: tuple[str, ...] = ()
     strict: bool = False
 

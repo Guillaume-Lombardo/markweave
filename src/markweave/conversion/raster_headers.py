@@ -129,42 +129,87 @@ def _skip_gif_extension(data: bytes, marker_offset: int) -> int:
     return offset
 
 
-def webp_dimensions(data: bytes) -> Iterator[tuple[int, int]]:
-    """Read RIFF WebP canvas and static frame headers as specified by RFC 9649."""
+def _webp_chunks(data: bytes, start: int, end: int) -> Iterator[tuple[bytes, int, int]]:
+    while start + _WEBP_CHUNK_HEADER.size <= end:
+        kind, length = _WEBP_CHUNK_HEADER.unpack_from(data, start)
+        payload = start + _WEBP_CHUNK_HEADER.size
+        start = payload + length + (length % 2)
+        if start > end:
+            raise _invalid_image()
+        yield kind, payload, length
+    if start != end:
+        raise _invalid_image()
+
+
+def webp_dimensions(  # noqa: PLR0912 - fixed RIFF chunk checks
+    data: bytes, *, allow_animation: bool = False
+) -> Iterator[tuple[int, int]]:
+    """Check RIFF WebP canvas, frame extents, and coded dimension headers."""
+
     if data[:4] != b"RIFF" or data[8:12] != b"WEBP":
         raise _invalid_image()
     end = int.from_bytes(data[4:8], "little") + 8
     if end != len(data) or end < _WEBP_HEADER_BYTES:
         raise _invalid_image()
-    frame_seen = False
-    offset = _WEBP_HEADER_BYTES
-    while offset + _WEBP_CHUNK_HEADER.size <= end:
-        kind, length = _WEBP_CHUNK_HEADER.unpack_from(data, offset)
-        start = offset + _WEBP_CHUNK_HEADER.size
-        offset = start + length + (length % 2)
-        if offset > end:
-            raise _invalid_image()
-        if kind in {b"ANIM", b"ANMF"}:
-            raise validation_error("Animated images are not supported.")
+    canvas = None
+    animated = frame_seen = False
+    for kind, start, length in _webp_chunks(data, _WEBP_HEADER_BYTES, end):
         if kind == b"VP8X":
-            yield _webp_canvas(data[start : start + min(length, 10)])
-        if kind in {b"VP8 ", b"VP8L"}:
-            if frame_seen:
+            if canvas is not None or length != _WEBP_CANVAS_BYTES:
+                raise _invalid_image()
+            animated = bool(data[start] & _WEBP_FLAG_ANIMATED)
+            if animated and not allow_animation:
+                raise validation_error("Animated images are not supported.")
+            canvas = (_uint24(data, start + 4) + 1, _uint24(data, start + 7) + 1)
+            yield canvas
+        elif kind in {b"ANIM", b"ANMF"}:
+            if not allow_animation:
+                raise validation_error("Animated images are not supported.")
+            if not animated or canvas is None:
+                raise _invalid_image()
+            if kind == b"ANMF":
+                yield _webp_animation_frame(data, start, length, canvas)
+                frame_seen = True
+        elif kind in {b"VP8 ", b"VP8L"}:
+            if frame_seen or animated:
                 raise _invalid_image()
             frame_seen = True
-            yield _webp_frame(kind, data[start : start + min(length, 10)])
-    if not frame_seen or offset != end:
+            yield _webp_frame(
+                kind, data[start : start + min(length, _VP8_HEADER_BYTES)]
+            )
+    if not frame_seen:
         raise _invalid_image()
 
 
-def _webp_canvas(header: bytes) -> tuple[int, int]:
-    if len(header) != _WEBP_CANVAS_BYTES:
+def _uint24(data: bytes, offset: int) -> int:
+    return int.from_bytes(data[offset : offset + 3], "little")
+
+
+def _webp_animation_frame(
+    data: bytes, start: int, length: int, canvas: tuple[int, int]
+) -> tuple[int, int]:
+    frame_header_bytes = 16
+    if length <= frame_header_bytes:
         raise _invalid_image()
-    if header[0] & _WEBP_FLAG_ANIMATED:
-        raise validation_error("Animated images are not supported.")
-    return int.from_bytes(header[4:7], "little") + 1, int.from_bytes(
-        header[7:10], "little"
-    ) + 1
+    width, height = _uint24(data, start + 6) + 1, _uint24(data, start + 9) + 1
+    if (
+        2 * _uint24(data, start) + width > canvas[0]
+        or 2 * _uint24(data, start + 3) + height > canvas[1]
+    ):
+        raise _invalid_image()
+    coded = None
+    for kind, payload, size in _webp_chunks(
+        data, start + frame_header_bytes, start + length
+    ):
+        if kind in {b"VP8 ", b"VP8L"}:
+            if coded is not None:
+                raise _invalid_image()
+            coded = _webp_frame(
+                kind, data[payload : payload + min(size, _VP8_HEADER_BYTES)]
+            )
+    if coded != (width, height):
+        raise _invalid_image()
+    return width, height
 
 
 def _webp_frame(kind: bytes, header: bytes) -> tuple[int, int]:

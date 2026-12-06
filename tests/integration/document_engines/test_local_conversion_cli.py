@@ -20,7 +20,7 @@ import sys
 import time
 import zipfile
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from PIL import Image
@@ -180,13 +180,17 @@ def test_real_pandoc_local_docx_with_template_and_required_pins(
 
 
 @pytest.mark.requires_pandoc
-def test_real_pandoc_local_archive_binds_normalized_images(tmp_path: Path) -> None:
+@pytest.mark.parametrize("entrypoint", ["document.md", "docs/report.md"])
+def test_real_pandoc_local_archive_binds_normalized_images(
+    tmp_path: Path, entrypoint: str
+) -> None:
     image = io.BytesIO()
     Image.new("RGB", (8, 8), (12, 34, 56)).save(image, format="PNG")
     package = tmp_path / "bundle.zip"
     with zipfile.ZipFile(package, "w") as archive:
-        archive.writestr("document.md", "# Packaged\n\n![Pixel](assets/pixel.png)\n")
-        archive.writestr("assets/pixel.png", image.getvalue())
+        archive.writestr(entrypoint, "# Packaged\n\n![Pixel](assets/pixel.png)\n")
+        image_path = PurePosixPath(entrypoint).parent / "assets/pixel.png"
+        archive.writestr(image_path.as_posix(), image.getvalue())
     output = tmp_path / "out"
     output.mkdir()
 
@@ -196,7 +200,10 @@ def test_real_pandoc_local_archive_binds_normalized_images(tmp_path: Path) -> No
 
     assert completed.returncode == 0, completed.stderr
     with zipfile.ZipFile(output / "bundle.docx") as archive:
-        assert any(name.startswith("word/media/") for name in archive.namelist())
+        (media,) = [
+            name for name in archive.namelist() if name.startswith("word/media/")
+        ]
+        assert archive.read(media).startswith(b"\x89PNG\r\n\x1a\n")
     manifest = json.loads((output / "bundle.traceability.json").read_bytes())
     assert manifest["source"]["kind"] == "archive"
 
@@ -206,11 +213,14 @@ def test_real_pandoc_local_archive_binds_normalized_images(tmp_path: Path) -> No
     ("markdown", "message"),
     [
         ("<script>sample</script>\n", "Markdown input contains raw HTML."),
-        ("![x](https://example.com/x.png)\n", None),
+        (
+            "![x](file:///image.png)\n",
+            "[markdown_image at 1:1] Markdown input contains a remote resource.",
+        ),
     ],
 )
 def test_invalid_local_input_fails_before_publication(
-    tmp_path: Path, markdown: str, message: str | None
+    tmp_path: Path, markdown: str, message: str
 ) -> None:
     source, output = _inputs(tmp_path, markdown)
     error = _error(
@@ -219,9 +229,30 @@ def test_invalid_local_input_fails_before_publication(
         )
     )
     assert error["code"] == "validation"
-    if message is not None:
-        assert error["message"].startswith(message)
+    assert error["message"].startswith(message)
     assert list(output.iterdir()) == []
+
+
+@pytest.mark.requires_pandoc
+def test_local_cli_keeps_remote_image_description_as_https_link(tmp_path: Path) -> None:
+    source, output = _inputs(
+        tmp_path, "![Build status](http://example.test/status.png)\n"
+    )
+
+    completed = _run(
+        _environment(tmp_path), "convert", str(source), "--local", "-o", str(output)
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout)["warnings"] == [
+        "remote_image_omitted at 1:1: Remote image replaced with its description.",
+    ]
+    with zipfile.ZipFile(output / "document.docx") as archive:
+        assert b"Build status" in archive.read("word/document.xml")
+        assert b"https://example.test/status.png" in archive.read(
+            "word/_rels/document.xml.rels"
+        )
+        assert not any(name.startswith("word/media/") for name in archive.namelist())
 
 
 @pytest.mark.requires_pandoc

@@ -204,7 +204,7 @@ test("file validation, drop cardinality, output changes, and duplicate submit ar
   fireEvent.change(input, { target: { files: [new File(["x"], "bad.txt")] } });
   fireEvent.submit(form);
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "ending in .md or .zip",
+    "Choose a .md, .markdown, .mkd, or .zip file.",
   );
   fireEvent.change(input, {
     target: { files: [new File(["# ok"], "source.md")] },
@@ -306,14 +306,16 @@ test("validated downloads use the server filename and dropped files reach submis
     download,
   });
   const source = new File(["# dropped"], "dropped.md");
-  const hint = await screen.findByText(/Drop a \.md, \.zip or folder/);
+  const hint = await screen.findByText(/Drop a Markdown file, ZIP, or folder/);
   // Settle the debounced initial search before asserting later download errors.
   await vi.waitFor(() => expect(json).toHaveBeenCalledTimes(3));
   const dropZone = hint.closest("[data-source-dropzone]")!;
   fireEvent.dragEnter(dropZone);
   expect(dropZone).toHaveClass("bg-accent-wash");
   fireEvent.dragLeave(dropZone);
-  expect(screen.getByText(/Drop a \.md, \.zip or folder/)).toBeVisible();
+  expect(
+    screen.getByText(/Drop a Markdown file, ZIP, or folder/),
+  ).toBeVisible();
   fireEvent.dragEnter(dropZone);
   fireEvent.dragOver(dropZone);
   fireEvent.drop(dropZone, { dataTransfer: { files: [source] } });
@@ -699,7 +701,7 @@ test("a recent conversion opened during a deferred read wins over saved history"
 test.each(["upload", "decompressed"] as const)(
   "the workspace confirms the %s limit before creating the job",
   async (dimension) => {
-    const warning = "assets/photo.png was resized from 120 × 80 to 60 × 40 px.";
+    const warning = "Remote image replaced with its description.";
     const sizeMessage =
       dimension === "upload"
         ? "Upload is 11 B. The standard limit is 10 B and the hard limit is 40 B."
@@ -708,9 +710,7 @@ test.each(["upload", "decompressed"] as const)(
       ...accepted,
       data: {
         ...conversionJob,
-        warnings: [
-          "[image_resized] Image 'assets/photo.png' resized from 120×80 to 60×40.",
-        ],
+        warnings: [`remote_image_omitted at 2:1: ${warning}`],
       },
     });
     if (dimension === "decompressed") {
@@ -766,9 +766,40 @@ test.each(["upload", "decompressed"] as const)(
         name: "Confirm and start conversion",
       }),
     );
-    expect(await screen.findByText(warning)).toBeVisible();
+    expect(await screen.findByText(warning)).toHaveAttribute(
+      "title",
+      "remote_image_omitted at 2:1",
+    );
     expect(multipart.mock.lastCall?.[1].get("allow_large_archive")).toBe(
       "true",
     );
+  },
+);
+
+test.each(["markdown", "mkd"])(
+  "submits a standalone .%s source",
+  async (extension) => {
+    const multipart = vi.fn().mockResolvedValue(accepted);
+    renderWorkspace({
+      json: vi
+        .fn()
+        .mockResolvedValueOnce({
+          conversion_upload_max_bytes: 100,
+          resolved_template: null,
+          selection_source: "pandoc_default",
+          template_version_id: null,
+        })
+        .mockResolvedValue({ items: [], limit: 10, offset: 0, total: 0 }),
+      multipartWithMetadata: multipart,
+    });
+    const button = await screen.findByRole("button", {
+      name: "Convert",
+    });
+    const file = new File(["# README"], `readme.${extension}`);
+    fireEvent.change(screen.getByLabelText(/Source file/), {
+      target: { files: [file] },
+    });
+    fireEvent.submit(button.closest("form")!);
+    await vi.waitFor(() => expect(multipart).toHaveBeenCalledOnce());
   },
 );

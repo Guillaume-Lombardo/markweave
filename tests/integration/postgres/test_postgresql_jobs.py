@@ -16,6 +16,7 @@ from sqlalchemy import delete, inspect, update
 
 from markweave.auth.models import Role, User
 from markweave.conversion.errors import ConversionErrorCode
+from markweave.conversion.processor import build_production_processor
 from markweave.jobs.models import (
     ConversionJob,
     JobOutput,
@@ -30,16 +31,26 @@ from markweave.jobs.worker import WorkerPolicy
 from markweave.persistence.jobs import SqlJobRepository
 from markweave.persistence.migrations import downgrade_database, upgrade_database
 from markweave.persistence.schema import ConversionJobRow, TemplateRow, UserRow
-from markweave.persistence.sql import SqlUserRepository, create_database_engine
+from markweave.persistence.sql import (
+    SqlUserRepository,
+    create_database_engine,
+    managed_database_engine,
+)
 from markweave.persistence.templates import (
     SqlTemplateCatalogRepository,
     SqlTemplateSelectionRepository,
 )
-from markweave.storage import ObjectKey, ObjectScope, S3ObjectStore
+from markweave.storage import (
+    FilesystemObjectStore,
+    ObjectKey,
+    ObjectScope,
+    S3ObjectStore,
+)
 from markweave.templates.models import TemplateVersion
 from markweave.templates.processor import build_template_conversion_worker
 from markweave.templates.service import TemplateRecoveryPolicy, TemplateService
 from markweave.templates.validation import ValidatedTemplate
+from tests.functional.test_presentation_api import settings_for
 from tests.job_repository_contracts import (
     LEASE_END,
     NOW,
@@ -275,6 +286,54 @@ def test_postgresql_repository_persists_pandoc_default_job() -> None:
             )
             connection.execute(delete(UserRow).where(UserRow.id == str(owner.id)))
         engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.requires_postgres
+def test_postgresql_worker_finishes_job_with_long_missing_image_reference(
+    tmp_path, mocker
+) -> None:
+    with managed_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"]) as engine:
+        upgrade_database(engine)
+        owner = User(
+            uuid4(), "Owner", f"missing-image-{uuid4().hex}", "hash:owner", Role.USER
+        )
+        SqlUserRepository(engine).create(owner)
+        repository = SqlJobRepository(engine)
+        objects = FilesystemObjectStore(tmp_path)
+        source = f"![Chart](reports/{'annual-summary/' * 150}chart.png)".encode()
+        queued, _ = JobService(repository, objects, JobServicePolicy(60)).submit(
+            JobRequest(
+                owner.id,
+                source,
+                None,
+                None,
+                JobOutput.DOCX,
+                (("md-converter", "0.1.0"),),
+                NOW,
+            ),
+            None,
+        )
+        worker = build_template_conversion_worker(
+            worker_id="missing-image",
+            repository=repository,
+            objects=objects,
+            resolver=mocker.Mock(spec=TemplateService),
+            processor=build_production_processor(settings_for(tmp_path), objects),
+            clock=lambda: NOW,
+            policy=WorkerPolicy(30, 5, 60, 60),
+        )
+
+        assert worker.run_once()
+        failed = repository.get(queued.id)
+        assert failed is not None
+        assert failed.state is JobState.FAILED
+        assert failed.error_code == ConversionErrorCode.VALIDATION.value
+        assert failed.error_message is not None
+        assert "Reference: 'reports/annual-summary/" in failed.error_message
+        assert "…'. Attach the folder or a ZIP" in failed.error_message
+        assert len(failed.error_message) < 1024
+        assert not worker.run_once()
 
 
 @pytest.mark.integration

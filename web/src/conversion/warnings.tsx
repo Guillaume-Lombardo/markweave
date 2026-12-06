@@ -6,7 +6,11 @@ export function formatWarning(warning: string): {
   code?: string;
   text: string;
 } {
-  const match = /^\[([^\]]+)\]\s*(.*)$/.exec(warning);
+  const match =
+    /^\[([^\]]+)\]\s*([\s\S]*)$/.exec(warning) ??
+    /^([a-z][a-z0-9]*(?:_[a-z0-9]+)+(?: at \d+(?::\d+)?)?):\s+([\s\S]*)$/.exec(
+      warning,
+    );
   const code = match?.[1];
   const text = match?.[2] ?? warning;
   if (code === "slide_layout") return { code, text: slideLayoutHint };

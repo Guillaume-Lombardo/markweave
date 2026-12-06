@@ -36,6 +36,8 @@ import {
 
 const SOURCE_ACCEPT = [
   ".md",
+  ".markdown",
+  ".mkd",
   ".zip",
   "text/markdown",
   "application/zip",
@@ -409,7 +411,7 @@ export function ConversionWorkspace({
                   ) : (
                     <>
                       <p className="font-semibold">
-                        Drop a .md, .zip or folder
+                        Drop a Markdown file, ZIP, or folder
                       </p>
                       {state.maximumBytes !== undefined && (
                         <p className="text-[13px]/[18px] text-muted">
@@ -619,7 +621,7 @@ export function ConversionWorkspace({
                     }
                     type="checkbox"
                   />
-                  Fail on HTML warnings
+                  Fail on input warnings
                 </label>
               </div>
             </details>

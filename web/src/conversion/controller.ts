@@ -920,8 +920,8 @@ export function validateSource(
   maximumBytes: number | undefined,
 ): string | undefined {
   if (!file) return "Choose a Markdown or ZIP file.";
-  if (!/\.(md|zip)$/i.test(file.name))
-    return "Choose a file ending in .md or .zip.";
+  if (!/\.(md|markdown|mkd|zip)$/i.test(file.name))
+    return "Choose a .md, .markdown, .mkd, or .zip file.";
   if (file.size < 1) return "The selected file is empty.";
   if (!maximumBytes || file.size > maximumBytes)
     return "The selected file exceeds the configured upload limit.";

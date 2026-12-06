@@ -118,7 +118,7 @@ def test_presentation_plan_admission_idempotency_and_cancellation(tmp_path):
     "source",
     [
         b"<script>alert(1)</script>",
-        b"![bad](https://example.com/image.png)",
+        b"![bad](ftp://example.com/image.png)",
         b"---\n- invalid\n---\n",
         b"\xff",
     ],
@@ -159,7 +159,7 @@ def test_worker_source_bundle_and_default_reference_boundary(
         if archive_input:
             buffer = io.BytesIO()
             with zipfile.ZipFile(buffer, "w") as archive:
-                archive.writestr("slides.md", source)
+                archive.writestr("document.md", source)
             source = buffer.getvalue()
             filename = "slides.zip"
         created = client.post(
@@ -298,3 +298,24 @@ def test_presentation_plan_uses_upload_confirmation_and_safe_reason(tmp_path):
         assert error["code"] == "CONVERSION_VALIDATION"
         assert error["message"].startswith("[yaml_front_matter at ")
         assert "private" not in error["message"]
+
+
+@pytest.mark.light_coverage
+def test_plan_formats_badges_and_file_link_titles(tmp_path) -> None:
+    with client_for(tmp_path) as client:
+        response = client.post(
+            "/api/v1/presentation-plan",
+            headers=authenticate(client),
+            files={
+                "source": (
+                    "slides.mkd",
+                    b"## [Ready](guide.md)\n\n![CI](https://example.test/ci.svg)",
+                )
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["titles"] == ["Ready"]
+        assert any(
+            warning.startswith("remote_image_omitted")
+            for warning in response.json()["warnings"]
+        )

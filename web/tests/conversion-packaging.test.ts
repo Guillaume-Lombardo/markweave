@@ -227,7 +227,7 @@ test("a flat selection matches an image by its unique file name", async () => {
       entry("x.png"),
       entry("other/x.png"),
     ]),
-  ).rejects.toThrow(new PackageError(MISSING_IMAGE));
+  ).rejects.toThrow('Reference: "images/x.png"');
 });
 
 test("a single file and Markdown without local images are uploaded unchanged", async () => {
@@ -266,13 +266,11 @@ test.each([
     MIXED_ARCHIVE_SELECTION,
   ],
   [
-    [entry("doc.md", new Uint8Array([0xff, 0xfe])), entry("x.png")],
+    [entry("doc.md", new Uint8Array([0xff, 0xfe, 1])), entry("x.png")],
     INVALID_UTF8,
   ],
 ])("selection %# fails with the stable message", async (selection, message) => {
-  await expect(prepareSelection(selection)).rejects.toThrow(
-    new PackageError(message),
-  );
+  await expect(prepareSelection(selection)).rejects.toThrow(message);
 });
 
 test("the package builder uses stored entries in path order", async () => {
@@ -414,4 +412,22 @@ test("multiline metadata references survive YAML errors and are packaged", async
     ENTRYPOINT,
     "logo.png",
   ]);
+});
+
+test("packages a BOM-marked Markdown variant and ignores image query and fragment", async () => {
+  const markdown = "# Readme\n\n![Logo](logo.png?raw=1#detail)";
+  const bytes = Uint8Array.from([
+    0xff,
+    0xfe,
+    ...Array.from(markdown).flatMap((character) => [
+      character.charCodeAt(0),
+      0,
+    ]),
+  ]);
+  const result = await prepareSelection([
+    entry("readme.markdown", bytes),
+    entry("logo.png"),
+  ]);
+  expect(result.file.name).toBe("readme.zip");
+  expect(result.imageCount).toBe(1);
 });

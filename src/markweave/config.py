@@ -353,6 +353,19 @@ class Settings(ConversionLimitSettings):
         default=None, gt=0, allow_inf_nan=False
     )
     composer_draft_retention_seconds: int | None = Field(default=None, gt=0)
+    webhooks_enabled: bool = False
+    webhook_secret_key_path: Path | None = None
+    webhook_allowed_ports: tuple[int, ...] = (443,)
+    webhook_allowed_hosts: tuple[str, ...] = ()
+    webhook_private_networks: tuple[str, ...] = ()
+    webhook_http_networks: tuple[str, ...] = ()
+    webhook_ca_bundle_path: Path | None = None
+    webhook_max_endpoints_per_user: int = Field(default=10, ge=1, le=100)
+    webhook_delivery_concurrency: int = Field(default=2, ge=1, le=32)
+    webhook_poll_seconds: float = Field(default=1.0, gt=0, le=60, allow_inf_nan=False)
+    webhook_delivery_retention_seconds: int = Field(
+        default=7 * 24 * 60 * 60, ge=24 * 60 * 60
+    )
 
     @field_validator("public_origin")
     @classmethod
@@ -382,6 +395,18 @@ class Settings(ConversionLimitSettings):
     @classmethod
     def parse_composer_allowlists(cls, value: Any) -> Any:
         """Decode explicit JSON allowlists from operator configuration."""
+        return json.loads(value) if isinstance(value, str) else value
+
+    @field_validator(
+        "webhook_allowed_ports",
+        "webhook_allowed_hosts",
+        "webhook_private_networks",
+        "webhook_http_networks",
+        mode="before",
+    )
+    @classmethod
+    def parse_webhook_lists(cls, value: Any) -> Any:
+        """Decode webhook destination policy arrays from the environment."""
         return json.loads(value) if isinstance(value, str) else value
 
     @field_validator(
@@ -444,6 +469,28 @@ class Settings(ConversionLimitSettings):
                 "worker metrics observation limit must not exceed connection limit"
             )
         self._validate_storage_profile()
+        return self
+
+    @model_validator(mode="after")
+    def validate_webhooks(self) -> Self:
+        """Keep webhook egress closed unless its destination policy is coherent."""
+        if not self.webhooks_enabled:
+            return self
+        # Imported lazily: configuration loading stays independent of egress code.
+        from markweave.webhooks.destinations import (  # noqa: PLC0415
+            WebhookDestinationPolicy,
+        )
+
+        if (
+            self.webhook_secret_key_path is None
+            or not self.webhook_secret_key_path.is_absolute()
+            or (
+                self.webhook_ca_bundle_path is not None
+                and not self.webhook_ca_bundle_path.is_absolute()
+            )
+        ):
+            raise ValueError("Webhooks require an absolute secret key path")
+        WebhookDestinationPolicy.from_settings(self)
         return self
 
     @model_validator(mode="after")

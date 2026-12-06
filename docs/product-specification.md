@@ -868,7 +868,8 @@ ticket (such as T107) may delete the tests that belong only to the code it remov
     size, and ratio limits. Never extract ignored members. Keep archive traversal, symlink,
     encryption, bomb, and hard-limit checks.
   - Select root `document.md`, otherwise the sole root candidate among `README.md` and
-    `index.md`. Reject a missing or ambiguous entrypoint with a message naming the expected file.
+    `index.md`, otherwise the archive's sole Markdown file. Reject a missing or ambiguous
+    entrypoint with a message naming the expected file.
     Normalize only referenced images and drop unreferenced images with a warning.
   - Keep the first frame of animated GIF and WebP files and warn. Keep existing decode limits.
   - Convert SVG `pt`, `pc`, `in`, `cm`, and `mm` dimensions at 96 DPI. Use the

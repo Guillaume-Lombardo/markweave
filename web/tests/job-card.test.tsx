@@ -55,7 +55,7 @@ test.each([
 
 test("preserves image warnings and displays a ZIP download for a combined result", () => {
   const warning =
-    "[image_resized] Image 'diagram.png' resized from 2600 × 1000 to 2000 × 769.";
+    "[image_resize] Image 'diagram.png' resized from 2600 × 1000 to 2000 × 769.";
   render(
     <JobCard
       cancelling={false}
@@ -68,7 +68,7 @@ test("preserves image warnings and displays a ZIP download for a combined result
     screen.getByText(
       "diagram.png was resized from 2600 × 1000 to 2000 × 769 px.",
     ),
-  ).toHaveAttribute("title", "image_resized");
+  ).toHaveAttribute("title", "image_resize");
   expect(screen.queryByRole("list")).toBeNull();
   expect(screen.getByRole("button", { name: "Download .zip" })).toBeVisible();
 });
@@ -103,7 +103,7 @@ test("combines multiple warnings in a list and suppresses slide hints shown in t
         warnings: [
           "[slide_layout] Long slide",
           "[slide_layout] Another long slide",
-          "[missing_image] Logo could not be found.",
+          "archive_unused_images: Unreferenced images were skipped.",
           "Check the document headings.",
         ],
       }}
@@ -113,9 +113,9 @@ test("combines multiple warnings in a list and suppresses slide hints shown in t
     />,
   );
   expect(screen.getAllByRole("listitem")).toHaveLength(2);
-  expect(screen.getByText("Logo could not be found.")).toHaveAttribute(
+  expect(screen.getByText("Unreferenced images were skipped.")).toHaveAttribute(
     "title",
-    "missing_image",
+    "archive_unused_images",
   );
   expect(screen.queryByText(/slide overflow/)).toBeNull();
 });

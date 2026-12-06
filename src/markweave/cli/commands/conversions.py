@@ -34,6 +34,7 @@ from markweave.cli.markdown_package import (
 from markweave.cli.output import OutputWriter
 from markweave.cli.profiles import ProfileStore, validate_profile_name
 from markweave.cli.types import CommandContext
+from markweave.conversion.source_format import MARKDOWN_SUFFIXES
 
 _DEFAULT_PROFILE = "default"
 _TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled", "expired"})
@@ -139,7 +140,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     convert.add_argument(
         "--strict",
         action=_FlagOption,
-        help="Treat HTML policy warnings as validation errors.",
+        help="Treat input validation warnings as errors.",
     )
     convert.add_argument(
         "--no-package",
@@ -353,7 +354,9 @@ def _prepared_source(
     replacing the directory or an ancestor later cannot redirect reads outside
     the tree the Markdown came from.
     """
-    if source_path.suffix.lower() != ".md" or request.values.get("no_package"):
+    if source_path.suffix.casefold() not in MARKDOWN_SUFFIXES or request.values.get(
+        "no_package"
+    ):
         source_kind, source = _read_source(source_path)
         return source_kind, source, None
     try:
@@ -532,8 +535,8 @@ def _client(
 
 
 def _read_source(path: Path, *, directory: int | None = None) -> tuple[str, bytes]:
-    source_kind = path.suffix.lower().removeprefix(".")
-    if source_kind not in {"md", "zip"}:
+    suffix = path.suffix.casefold()
+    if suffix not in MARKDOWN_SUFFIXES | {".zip"}:
         raise CliError(
             "source_type_invalid", "The conversion source must be Markdown or ZIP."
         )
@@ -567,7 +570,7 @@ def _read_source(path: Path, *, directory: int | None = None) -> tuple[str, byte
             os.close(descriptor)
     if not content:
         raise CliError("source_empty", "The conversion source is empty.")
-    return source_kind, content
+    return ("zip" if suffix == ".zip" else "md"), content
 
 
 def _payload(

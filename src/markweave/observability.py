@@ -58,6 +58,13 @@ _LOG_EVENTS = frozenset(
         "reversion_runtime_status_changed",
         "reversion_step_completed",
         "reversion_worker_retry_scheduled",
+        "webhook_delivery_failed",
+        "webhook_delivery_retry_scheduled",
+        "webhook_delivery_succeeded",
+        "webhook_dispatch_failed",
+        "webhook_endpoint_auto_disabled",
+        "webhook_http_port_closed",
+        "webhooks_unavailable",
         "worker_retry_scheduled",
     }
 )
@@ -120,6 +127,14 @@ _LOG_ERROR_CODES = frozenset(
         "lease_lost",
         "persistence_failure",
         "object_store_failure",
+        "destination_not_allowed",
+        "redirect",
+        "destination_unavailable",
+        "local_capacity",
+        "http_status",
+        "endpoint_unavailable",
+        "expired",
+        "unexpected_failure",
     }
 )
 _REVERSION_OPERATIONS = frozenset(

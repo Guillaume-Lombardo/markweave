@@ -160,7 +160,7 @@ def test_override_defaults_and_admin_disable() -> None:
         )
 
 
-def test_confirmed_extraction_keeps_member_and_hard_total_limits() -> None:
+def test_confirmed_extraction_scales_member_and_keeps_hard_total_limit() -> None:
     limits = ArchiveLimits(
         250,
         10,
@@ -180,7 +180,7 @@ def test_confirmed_extraction_keeps_member_and_hard_total_limits() -> None:
             archive.writestr("other.md", b"y" * other)
         return result.getvalue()
 
-    for markdown, other in ((81, 1), (80, 61)):
+    for markdown, other in ((113, 1), (80, 61)):
         with pytest.raises(ConversionError, match="exceeds configured limits"):
             prepare_archive(
                 archive_with(markdown, other),
@@ -346,9 +346,11 @@ def test_hierarchical_jpeg_is_rejected_before_open(mocker) -> None:
     open_image.assert_not_called()
 
 
-def test_animated_gif_remains_rejected_under_resize_policy() -> None:
+@pytest.mark.parametrize("size", [(30, 10), (2500, 1000)])
+@pytest.mark.parametrize("folder", ["", "reports/" * 150])
+def test_animated_gif_keeps_its_first_frame_under_resize_policy(size, folder) -> None:
     source = io.BytesIO()
-    frame = Image.new("RGB", (30, 10), "blue")
+    frame = Image.new("RGB", size, "blue")
     frame.save(
         source,
         format="GIF",
@@ -356,10 +358,32 @@ def test_animated_gif_remains_rejected_under_resize_policy() -> None:
         append_images=[Image.new("RGB", frame.size, "red")],
         duration=100,
     )
-    with pytest.raises(ConversionError, match="Animated images are not supported"):
-        normalize_conversion_image(
-            PurePosixPath("animation.gif"), source.getvalue(), IMAGE_LIMITS, "resize"
+    result = normalize_conversion_image(
+        PurePosixPath(f"{folder}animation.gif"),
+        source.getvalue(),
+        IMAGE_LIMITS,
+        "resize",
+    )
+    assert result.animation_warning is not None
+    assert result.animation_warning.startswith("[image_first_frame] Image '")
+    assert result.animation_warning.endswith(
+        "is animated. Only its first frame was kept."
+    )
+    if folder:
+        assert "reports/" in result.animation_warning
+        assert "…'" in result.animation_warning
+        assert len(result.animation_warning) < 200
+    else:
+        assert "'animation.gif'" in result.animation_warning
+    if size[0] > IMAGE_LIMITS.max_width_pixels:
+        assert result.warning is not None and result.warning.startswith(
+            "[image_resize]"
         )
+        assert len(result.warning) < 200
+    else:
+        assert result.warning is None
+    with Image.open(io.BytesIO(result.content)) as embedded:
+        assert embedded.convert("RGB").getpixel((0, 0)) == (0, 0, 255)
 
 
 def test_resize_reject_policy_accepts_a_bounded_raster_without_warning() -> None:

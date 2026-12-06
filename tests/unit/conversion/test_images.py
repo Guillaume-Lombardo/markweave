@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import cast
@@ -16,6 +17,7 @@ from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.conversion.images import (
     ImageLimits,
     _has_external_css_reference,
+    normalize_conversion_image,
     normalize_image,
     render_svg_with_cairo,
     validate_normalized_png,
@@ -403,3 +405,96 @@ def test_image_limits_require_positive_integers(
 def test_image_limits_reject_unsafe_svg_nesting_depth() -> None:
     with pytest.raises(ValueError, match="nesting depth cannot exceed 64"):
         ImageLimits(1, 1, 1, 1, 1, 65)
+
+
+@pytest.mark.parametrize("kind", ["GIF", "WEBP"])
+@pytest.mark.parametrize("policy", ["resize", "reject"])
+def test_forward_conversion_keeps_first_animation_frame(kind, policy) -> None:
+    encoded = io.BytesIO()
+    size = (24, 16)
+    Image.new("RGB", size, "red").save(
+        encoded,
+        kind,
+        save_all=True,
+        append_images=[Image.new("RGB", size, "blue")],
+        duration=100,
+        lossless=True,
+    )
+    path = PurePosixPath(f"photo.{kind.lower()}")
+    result = normalize_conversion_image(path, encoded.getvalue(), LIMITS, policy)
+    assert (
+        result.animation_warning is not None
+        and "first frame" in result.animation_warning
+    )
+    with Image.open(io.BytesIO(result.content)) as raster:
+        assert getattr(raster, "n_frames", 1) == 1
+        assert raster.getpixel((0, 0)) == (255, 0, 0)
+    with pytest.raises(ConversionError, match="hard decoding limit"):
+        normalize_conversion_image(
+            path, encoded.getvalue(), replace(LIMITS, max_decode_pixels=100), policy
+        )
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [("72pt", "6pc"), ("1in", "2.54cm"), ("25.4mm", "100%"), ("8em", "9em")],
+)
+def test_forward_svg_units_and_external_doctype_are_serialized_safely(
+    width: str, height: str, mocker
+) -> None:
+    renderer = mocker.patch(
+        "markweave.conversion.images.render_svg_with_cairo",
+        side_effect=_blank_svg_renderer,
+    )
+    svg = (
+        '<!DOCTYPE svg SYSTEM "https://schemas.example.test/vector.dtd">'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 96 96">'
+        '<rect width="100%" height="100%"/></svg>'
+    )
+    result = normalize_conversion_image(
+        PurePosixPath("art.svg"), svg.encode("utf-16"), LIMITS, "reject"
+    )
+    sanitized, w, h = renderer.call_args.args
+    assert (w, h) == (96, 96)
+    assert b"DOCTYPE" not in sanitized
+    assert b"schemas.example.test" not in sanitized
+    assert b'width="96"' in sanitized
+    assert result.warning is None
+
+
+@pytest.mark.parametrize(
+    "doctype",
+    [
+        "<!DOCTYPE svg []>",
+        '<!DOCTYPE svg [<!ENTITY x "sample">]>',
+    ],
+)
+def test_forward_svg_rejects_doctype_subsets_before_rasterization(
+    doctype: str, mocker
+) -> None:
+    renderer = mocker.patch("markweave.conversion.images.render_svg_with_cairo")
+    svg = doctype + '<svg xmlns="http://www.w3.org/2000/svg" height="1" width="1"/>'
+    with pytest.raises(ConversionError, match="invalid image"):
+        normalize_conversion_image(
+            PurePosixPath("art.svg"), svg.encode(), LIMITS, "resize"
+        )
+    renderer.assert_not_called()
+
+
+def test_forward_oversized_svg_fits_proportionally_or_rejects(mocker) -> None:
+    renderer = mocker.patch(
+        "markweave.conversion.images.render_svg_with_cairo",
+        side_effect=_blank_svg_renderer,
+    )
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" height="2in" width="4in"/>'
+    path = PurePosixPath("art.svg")
+    limits = replace(LIMITS, max_width_pixels=100, max_height_pixels=100)
+    with pytest.raises(ConversionError, match="configured limits"):
+        normalize_conversion_image(path, svg, limits, "reject")
+    renderer.assert_not_called()
+    result = normalize_conversion_image(path, svg, limits, "resize")
+    assert result.warning == (
+        "[image_resize] Image 'art.svg' resized from 384\u00d7192 to 100\u00d750."
+    )
+    with Image.open(io.BytesIO(result.content)) as raster:
+        assert raster.size == (100, 50)

@@ -10,8 +10,9 @@ pre-removal matrix passed in both storage profiles.
 
 ## Start a conversion
 
-1. Choose or drop one `.md` or `.zip` file, or a Markdown file together with its images. Use
-   **Choose folder**, or drop a folder, to keep the images' relative paths. See
+1. Choose or drop one `.md`, `.markdown`, `.mkd`, or `.zip` file. Select a Markdown file
+   together with its images when it references local resources. Use **Choose folder**, or drop a
+   folder, to keep the images' relative paths. See
    [Markdown with local images](#markdown-with-local-images).
 2. Choose **DOCX**, **PDF**, or **DOCX + PDF**. The combined result downloads as a ZIP archive.
 3. Keep the current template or open **Template** to search and select a different one. **Use Pandoc
@@ -32,7 +33,7 @@ for explicit page breaks and how to refresh a DOCX table of contents.
 The 2docx and 2pptx workspaces accept several files, a selected folder, or a dropped folder. The
 browser packages the selection before upload (specification section 3.7, decision D2):
 
-- The Markdown entrypoint is a root `document.md`, otherwise the only `.md` file in the selection.
+- The Markdown entrypoint is a root `document.md`, otherwise the only Markdown file in the selection.
   When a whole folder is selected or dropped, the folder itself is the selection root.
 - Only images referenced by that Markdown are packaged, at their referenced paths beside a root
   `document.md`, in an uncompressed ZIP named after the Markdown file (`report.md` becomes

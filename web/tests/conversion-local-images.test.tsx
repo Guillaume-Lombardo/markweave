@@ -233,7 +233,9 @@ test.each([false, true])(
     expect(input.getAttribute("accept")).toContain(".png");
     const folder = screen.getByLabelText(/Markdown folder/);
     expect(folder).toHaveAttribute("webkitdirectory");
-    expect(screen.getByText(/Drop a \.md, \.zip or folder/)).toBeVisible();
+    expect(
+      screen.getByText(/Drop a Markdown file, ZIP, or folder/),
+    ).toBeVisible();
 
     fireEvent.change(input, {
       target: {
@@ -254,7 +256,9 @@ test.each([false, true])(
       value: "folder/doc.md",
     });
     fireEvent.change(folder, { target: { files: [markdown, nested] } });
-    expect(await screen.findByText(MISSING_IMAGE)).toBeVisible();
+    expect(
+      await screen.findByText((value) => value.startsWith(MISSING_IMAGE)),
+    ).toBeVisible();
     fireEvent.change(folder, { target: { files: null } });
 
     const dropZone = input.closest("[data-source-dropzone]")!;

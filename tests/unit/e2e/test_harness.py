@@ -386,7 +386,7 @@ def test_every_final_image_container_monitor_inherits_owned_directory() -> None:
         if line.lstrip().startswith("podman run")
     ]
 
-    assert len(podman_runs) == 17
+    assert len(podman_runs) == 18
     assert all(
         any(
             '"$temporary_directory" "$temporary_directory_identity"' in line

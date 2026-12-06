@@ -56,7 +56,7 @@ symbolic link in an image path, including one swapped in during packaging, is re
 from `conversion-options` and refuses a package that would exceed it with the service's
 `conversion_request_invalid` error: file sizes are checked before reading, and the built archive
 is checked before upload. Remote image URLs are
-never fetched; the service rejects them. Markdown without local image references is uploaded
+never fetched. The service replaces HTTP(S) images with their descriptions and approved HTTPS links. Markdown without local image references is uploaded
 unchanged.
 
 Successful output reports `packaged_images` in JSON and the packaged image count in human output.
@@ -69,7 +69,7 @@ Markdown image path escapes the archive.
 Markdown image path is invalid.
 ```
 
-The HTTP input contract is unchanged. The service applies every archive, path, image, SVG, size,
+The service applies every archive, path, image, SVG, size,
 count, and malware-scanning rule to the package; a package above the configured upload limit is
 refused with `conversion_request_invalid` or `conversion_request_too_large`, and image limits fail
 the job with the stable `validation` error.
@@ -131,7 +131,7 @@ The CLI prompts on a terminal when an upload or uncompressed ZIP exceeds the sta
 limit. In a script, pass `--allow-large-archive` to confirm in advance. Hard ceilings still
 apply. `markweave jobs show` and `markweave jobs wait` display conversion warnings, including
 image resizing and skipped Mermaid diagrams, on standard error or in the `warnings` field
-with `--json`. Pass `--strict` to `markweave convert` to fail on HTML policy warnings in both
+with `--json`. Pass `--strict` to `markweave convert` to fail on input warnings in both
 local and remote conversions.
 
 ## Convert locally without a server
@@ -211,7 +211,7 @@ traceability records its digest. A missing, invalid, conflicting, or removed var
 
 ### Inputs, outputs, and templates
 
-`SOURCE` is a `.md` file or a `.zip` archive in the [approved layout](archive-images.md). The local
+`SOURCE` is a `.md`, `.markdown`, `.mkd`, or `.zip` file in the [approved layout](archive-images.md). The local
 file is read without following a final symbolic link, must be a non-empty regular file, and is
 bounded by `MARKWEAVE_CONVERSION_UPLOAD_MAX_BYTES` by default. Local mode also honors
 `--allow-large-archive` and the configured hard ceilings. A standalone Markdown file must not reference

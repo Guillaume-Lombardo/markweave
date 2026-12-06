@@ -79,7 +79,8 @@ def run_external_worker(settings: Settings | None = None) -> None:
     resolved = settings or Settings.load()
     if resolved.storage_profile is not StorageProfile.DISTRIBUTED:
         raise ConfigurationError("External worker requires distributed storage")
-    components = build_components(resolved)
+    # Workers write webhook events to the outbox; only the API delivers them.
+    components = build_components(resolved, webhook_delivery=False)
     stop = Event()
     previous_handlers: dict[
         signal.Signals, int | Callable[[int, FrameType | None], Any] | None

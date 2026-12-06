@@ -64,6 +64,7 @@ class PresentationProcessor:
         deadline_monotonic: float | None,
         progress: Callable[[JobStep, int], None],
     ) -> JobProcessResult:
+        options = job.presentation_options or PresentationOptions()
         document = prepare_source(
             source,
             archive=job.source_kind is SourceKind.ARCHIVE,
@@ -72,10 +73,12 @@ class PresentationProcessor:
             ),
             raster_policy=self._raster_policy,
             image_limits=self._image_limits,
+            dialect=options.dialect,
+            forward=not job.composer_archive,
         )
         plan = plan_presentation(
             document,
-            job.presentation_options or PresentationOptions(),
+            options,
             html_policy=self._html_policy,
             strict=job.strict,
         )

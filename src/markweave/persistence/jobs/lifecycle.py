@@ -15,6 +15,7 @@ from markweave.jobs.errors import (
     JobRepositoryError,
 )
 from markweave.jobs.models import (
+    MAX_JOB_ERROR_MESSAGE_CHARACTERS,
     ConversionJob,
     JobFailure,
     JobState,
@@ -77,6 +78,11 @@ class _JobTerminalRepository(_SqlJobStore):
                     str(job_id),
                 )
                 if row is not None:
+                    self._enqueue_webhook_events(
+                        database,
+                        ((row.id, row.owner_id, row.state, row.error_code),),
+                        now,
+                    )
                     return _job(row)
                 existing = database.scalar(
                     select(ConversionJobRow).where(
@@ -128,7 +134,7 @@ class _JobTerminalRepository(_SqlJobStore):
         values = {
             "state": JobState.FAILED.value,
             "error_code": failure.code,
-            "error_message": failure.message,
+            "error_message": failure.message[:MAX_JOB_ERROR_MESSAGE_CHARACTERS],
             "updated_at": failure.now,
             "expires_at": failure.expires_at,
             **self._cleared_lease(),
@@ -216,6 +222,11 @@ class _JobTerminalRepository(_SqlJobStore):
                     )
                 if row is None:
                     raise JobLeaseLostError("Conversion job lease was lost")
+                self._enqueue_webhook_events(
+                    database,
+                    ((row.id, row.owner_id, row.state, row.error_code),),
+                    now,
+                )
                 return _job(row)
         except JobLeaseLostError:
             raise

@@ -110,10 +110,25 @@ ClamAV, PostgreSQL, and S3-compatible storage. Engines receive fixed local paths
 It sends each request over verified HTTPS to one address resolved and pinned for that request,
 refuses any resolved address outside the operator's allowed networks, never re-resolves the host
 between resolution and connection, treats every redirect as a failure, and bounds resolution
-time, request time, cancellation, and response size. Composer model calls use it today; the
-webhook dispatcher (T116) must use it too. `markweave.egress.secrets` seals the operator-keyed
-secrets those destinations need with AES-GCM bound to a feature scope, record, and field. New
-outbound HTTP features reuse these two modules rather than opening their own client or cipher.
+time, request time, cancellation, and response size. Only `resolve_pinned` can produce the
+pinned address that `exchange` accepts, and `exchange` refuses a TLS context that does not verify
+the certificate and host name. A policy can opt into the special-purpose denylist, which refuses
+loopback, link-local, metadata, multicast, reserved, unspecified, CGNAT, benchmarking,
+documentation, NAT64, 6to4, and Teredo addresses, and checks IPv4-mapped and IPv4-compatible IPv6
+answers against the IPv4 rules; operator private CIDRs can re-allow only private ranges. Plain
+HTTP is possible only to addresses inside operator-listed private CIDRs. Errors and object
+representations never contain the host, URL, or address. Composer model calls and the webhook
+dispatcher use it. `markweave.egress.secrets` seals the operator-keyed secrets those destinations
+need with AES-GCM bound to a feature scope, record, and field. New outbound HTTP features reuse
+these two modules rather than opening their own client or cipher.
+
+Optional signed webhooks (D9) add a transactional outbox: the transaction that commits a
+terminal forward-conversion state inserts one content-free delivery row per enabled endpoint of
+the job owner. A dispatcher thread in each API process leases due rows (`FOR UPDATE SKIP LOCKED`
+on PostgreSQL, serialized writes on SQLite), re-resolves and pins the destination on every
+attempt with the special-purpose denylist enabled, signs with Standard Webhooks, and records the
+outcome under the lease token. Conversion workers and document engines never reach the network.
+See the [webhooks guide](webhooks.md).
 
 The final image runs as an arbitrary non-root UID with no capabilities, `no-new-privileges`, a
 read-only root filesystem, dedicated bounded `/tmp`, `/work`, and `/dev/shm`, and the reviewed

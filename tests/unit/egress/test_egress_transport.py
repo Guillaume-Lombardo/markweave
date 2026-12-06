@@ -23,6 +23,7 @@ from markweave.egress.transport import (
     EgressPolicyError,
     EgressUnavailableError,
     IPNetwork,
+    PinnedAddress,
     PinnedHTTPSConnection,
     PinnedRequest,
     PinnedResponse,
@@ -48,7 +49,7 @@ def _resolve(  # noqa: PLR0913 - mirrors resolve_pinned keywords
     timeout: float = 2,
     cancel_event: threading.Event | None = None,
     messages: EgressMessages | None = None,
-) -> object:
+) -> PinnedAddress:
     return resolve_pinned(
         "service.example",
         443,
@@ -61,10 +62,23 @@ def _resolve(  # noqa: PLR0913 - mirrors resolve_pinned keywords
     )
 
 
+def _pinned(
+    address: str, host: str = "service.example", port: int = 443
+) -> PinnedAddress:
+    return resolve_pinned(
+        host,
+        port,
+        resolver=lambda _host, _port: (address,),
+        slots=threading.BoundedSemaphore(1),
+        allowed_networks=PUBLIC,
+        timeout=2,
+    )
+
+
 BASE_REQUEST = PinnedRequest(
     host="service.example",
     port=443,
-    address=ip_address("203.0.113.7"),
+    address=_pinned("203.0.113.7"),
     method="POST",
     path="/hook?token=private",
     body=b"private body",
@@ -187,7 +201,7 @@ def test_system_resolver_keeps_only_ip_addresses(mocker: MockerFixture) -> None:
 
 def test_resolve_pinned_returns_allowed_address_and_releases_slot() -> None:
     slots = threading.BoundedSemaphore(1)
-    assert _resolve(["203.0.113.4"], slots=slots) == ip_address("203.0.113.4")
+    assert _resolve(["203.0.113.4"], slots=slots).address == ip_address("203.0.113.4")
     deadline = time.monotonic() + 2
     while not slots.acquire(blocking=False):
         assert time.monotonic() < deadline

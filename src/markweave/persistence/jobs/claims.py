@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+from dataclasses import replace
 from datetime import datetime
 from uuid import UUID, uuid4
 
@@ -13,16 +15,54 @@ from markweave.jobs.errors import (
     JobRepositoryError,
 )
 from markweave.jobs.models import (
+    COMPOSER_GENERATION_JOB_KEY_PREFIX,
     ConversionJob,
     JobState,
     JobStep,
     LeaseHeartbeat,
+    SourceKind,
 )
 from markweave.persistence.jobs.common import _job, _SqlJobStore
 from markweave.persistence.schema import (
+    ComposerGenerationRow,
     ConversionJobRow,
 )
 from markweave.persistence.sql import serialize_sqlite_write
+
+_INCOMPLETE_CODE = "source_upload_incomplete"
+
+
+def _is_composer_archive(database: DatabaseSession, row: ConversionJobRow) -> bool:
+    if (
+        row.source_kind != SourceKind.ARCHIVE.value
+        or row.source_filename != "source.zip"
+        or row.idempotency_digest is None
+        or row.document_options is not None
+    ):
+        return False
+    # The generation reservation exists before the job becomes claimable.
+    # Check its generated key even before the association has been attached.
+    reservations = database.scalars(
+        select(ComposerGenerationRow.id)
+        .where(
+            ComposerGenerationRow.owner_id == row.owner_id,
+            ComposerGenerationRow.input_sha256 == row.source_sha256,
+            ComposerGenerationRow.output == row.output,
+            (ComposerGenerationRow.job_id == row.id)
+            | ComposerGenerationRow.job_id.is_(None),
+        )
+        .execution_options(yield_per=100)
+    )
+    try:
+        return any(
+            hashlib.sha256(
+                f"{COMPOSER_GENERATION_JOB_KEY_PREFIX}{generation_id}".encode()
+            ).hexdigest()
+            == row.idempotency_digest
+            for generation_id in reservations
+        )
+    finally:
+        reservations.close()
 
 
 class _JobClaimRepository(_SqlJobStore):
@@ -81,7 +121,9 @@ class _JobClaimRepository(_SqlJobStore):
                     return None
                 database.flush()
                 database.refresh(row)
-                return _job(row)
+                return replace(
+                    _job(row), composer_archive=_is_composer_archive(database, row)
+                )
         except SQLAlchemyError:
             raise JobRepositoryError from None
 
@@ -199,28 +241,67 @@ class _JobClaimRepository(_SqlJobStore):
                     )
                     .values(
                         state=JobState.FAILED.value,
-                        error_code="source_upload_incomplete",
+                        error_code=_INCOMPLETE_CODE,
                         error_message="Source upload did not complete.",
                         updated_at=now,
                         expires_at=expires_at,
                     )
                 )
+                transitions: list[tuple[str, str, str, str | None]]
                 if self._engine.dialect.name == "sqlite":
+                    # SQLite serializes writers, so the selected rows are exactly
+                    # the rows the following updates change.
+                    cancelled_rows = database.execute(
+                        select(ConversionJobRow.id, ConversionJobRow.owner_id).where(
+                            ConversionJobRow.state == JobState.RUNNING.value,
+                            ConversionJobRow.lease_expires_at < now,
+                            ConversionJobRow.cancel_requested.is_(True),
+                        )
+                    ).all()
+                    incomplete_rows = database.execute(
+                        select(ConversionJobRow.id, ConversionJobRow.owner_id).where(
+                            ConversionJobRow.state == JobState.QUEUED.value,
+                            ConversionJobRow.source_ready.is_(False),
+                            ConversionJobRow.created_at <= incomplete_before,
+                        )
+                    ).all()
                     recovered_count = int(
                         getattr(database.execute(recover_statement), "rowcount", 0)
                     )
                     incomplete_count = int(
                         getattr(database.execute(incomplete_statement), "rowcount", 0)
                     )
-                    return recovered_count + incomplete_count
-                recovered = tuple(
-                    database.scalars(recover_statement.returning(ConversionJobRow.id))
-                )
-                incomplete = tuple(
-                    database.scalars(
-                        incomplete_statement.returning(ConversionJobRow.id)
+                    transitions = [
+                        (job_id, owner_id, JobState.CANCELLED.value, None)
+                        for job_id, owner_id in cancelled_rows
+                    ]
+                    transitions.extend(
+                        (job_id, owner_id, JobState.FAILED.value, _INCOMPLETE_CODE)
+                        for job_id, owner_id in incomplete_rows
                     )
+                    self._enqueue_webhook_events(database, transitions, now)
+                    return recovered_count + incomplete_count
+                recovered = database.execute(
+                    recover_statement.returning(
+                        ConversionJobRow.id,
+                        ConversionJobRow.owner_id,
+                        ConversionJobRow.state,
+                    )
+                ).all()
+                incomplete = database.execute(
+                    incomplete_statement.returning(
+                        ConversionJobRow.id, ConversionJobRow.owner_id
+                    )
+                ).all()
+                transitions = [
+                    (job_id, owner_id, state, None)
+                    for job_id, owner_id, state in recovered
+                ]
+                transitions.extend(
+                    (job_id, owner_id, JobState.FAILED.value, _INCOMPLETE_CODE)
+                    for job_id, owner_id in incomplete
                 )
+                self._enqueue_webhook_events(database, transitions, now)
                 return len(recovered) + len(incomplete)
         except SQLAlchemyError:
             raise JobRepositoryError from None

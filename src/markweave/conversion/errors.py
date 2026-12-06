@@ -2,6 +2,15 @@
 
 from enum import StrEnum
 
+_REFERENCE_PREVIEW_CHARACTERS = 80
+
+
+def reference_preview(value: str) -> str:
+    """Bound a reference before escaping it for a user-facing diagnostic."""
+    if len(value) <= _REFERENCE_PREVIEW_CHARACTERS:
+        return value
+    return value[:_REFERENCE_PREVIEW_CHARACTERS] + "…"
+
 
 class ConversionErrorCode(StrEnum):
     """Stable machine-readable failure categories."""

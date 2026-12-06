@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -27,6 +28,7 @@ from markweave.jobs.policy import JobAdmissionPolicy
 from markweave.persistence.schema import (
     ConversionJobRow,
 )
+from markweave.persistence.webhook_outbox import enqueue_conversion_events
 from markweave.presentations.models import PresentationOptions
 
 
@@ -120,12 +122,28 @@ class _SqlJobStore:
     """Validated SQL engine and shared atomic-update helpers."""
 
     def __init__(
-        self, engine: Engine, admission_policy: JobAdmissionPolicy | None = None
+        self,
+        engine: Engine,
+        admission_policy: JobAdmissionPolicy | None = None,
+        *,
+        webhook_events: bool = False,
     ) -> None:
         if engine.dialect.name not in {"sqlite", "postgresql"}:
             raise ValueError("Job repository requires SQLite or PostgreSQL")
         self._engine = engine
         self._admission_policy = admission_policy
+        self._webhook_events = webhook_events
+
+    def _enqueue_webhook_events(
+        self,
+        database: DatabaseSession,
+        transitions: Iterable[tuple[str, str, str, str | None]],
+        now: datetime,
+    ) -> None:
+        """Write outbox rows only while the operator keeps webhooks enabled."""
+
+        if self._webhook_events:
+            enqueue_conversion_events(database, transitions, now)
 
     @staticmethod
     def _owned_lease(
