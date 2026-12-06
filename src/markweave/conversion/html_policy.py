@@ -128,9 +128,7 @@ _ANGLE_CONTENT = re.compile(r"[^<>\s]*$")
 _INDENT_MARGIN = re.compile(r"[ \t]+")
 _MATH_END_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*")
 _MATH_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*(?=[$+*^_=,.)}\]\\-])")
-_MATH_OPERAND_BEFORE_CLOSE = re.compile(r"<[A-Za-z][A-Za-z0-9]*\s*\$")
-# Characters that can close a tag or carry a quoted value past the next '<'.
-_MATH_TAG_MARKS = re.compile("[\"'>]")
+_QUOTE_MARK = re.compile("[\"']")
 _INLINE_MATH = math_inline_dollar(allow_space=False, allow_double=True)
 _ESCAPED_PIPE = re.compile(r"\\(?=\|)")
 _ENTITY_PUNCTUATION = re.compile(r"[!-/:-@\[-`{-~]")
@@ -816,14 +814,19 @@ def _apply_edits(
         cursor = end
     result = "".join((*pieces, text[cursor:]))
     # Decide from the surviving text. Separate deletions can both contribute
-    # to a tag or autolink after a literal angle bracket.
+    # to a tag or autolink after a literal angle bracket. Go from right to
+    # left: escaping a later angle can extend the text an earlier one reaches.
+    literal: set[int] = set()
+    for angle, original in reversed(angles):
+        in_math = _math_contains(source.math_ranges, original, original + 1)
+        if _tag_or_autolink_after_angle(
+            result, angle, in_math=in_math, literal=literal
+        ) and not _is_escaped(result, angle):
+            literal.add(angle)
     cursor = 0
     pieces.clear()
     for angle, original in angles:
-        in_math = _math_contains(source.math_ranges, original, original + 1)
-        if _tag_or_autolink_after_angle(result, angle, in_math=in_math) and not (
-            _is_escaped(result, angle)
-        ):
+        if angle in literal:
             pieces.extend((result[cursor:angle], "&lt;"))
             cursor = angle + 1
             diagnostics.warn(
@@ -998,9 +1001,11 @@ def _keep_code_boundaries(
             anchor = None
 
 
-def _tag_or_autolink_after_angle(text: str, angle: int, *, in_math: bool) -> bool:
+def _tag_or_autolink_after_angle(
+    text: str, angle: int, *, in_math: bool, literal: set[int]
+) -> bool:
     if _AFTER_ANGLE.match(text, angle + 1) and (
-        not in_math or _tag_after_math_angle(text, angle)
+        not in_math or _tag_after_math_angle(text, angle, literal)
     ):
         return True
     match = _ANGLE_DESTINATION.match(text, angle + 1)
@@ -1010,26 +1015,32 @@ def _tag_or_autolink_after_angle(text: str, angle: int, *, in_math: bool) -> boo
     )
 
 
-def _tag_after_math_angle(text: str, angle: int) -> bool:
+def _tag_after_math_angle(text: str, angle: int, literal: set[int]) -> bool:
     """Classify a joined angle in math without searching for a terminator."""
     if text.startswith(("<!", "<?", "</"), angle):
         return True
     # Every candidate is a literal '<', so windows ending at the next '<' never
-    # overlap and the whole pass stays linear, even when no '>' follows.
+    # overlap and the whole pass stays linear, even when no '>' follows. An
+    # angle escaped later no longer ends the window: fail toward escaping.
     next_angle = text.find("<", angle + 1)
-    window = text[angle : len(text) if next_angle == -1 else next_angle]
-    if not (
-        _MATH_OPERAND.match(window) or _MATH_OPERAND_BEFORE_CLOSE.match(window)
-    ) or _MATH_TAG_MARKS.search(window):
+    if next_angle in literal:
         return True
-    # Without quotes or '>', no tag can close and the service parser reads
-    # exactly the window. Keep the comparison unless its name or attributes
-    # would make the reject re-validation refuse it.
+    window = text[angle : len(text) if next_angle == -1 else next_angle]
+    head = _TAG_START.match(window)
+    # A quoted value could cross the next '<'.
+    if head is None or not _MATH_OPERAND.match(window) or _QUOTE_MARK.search(window):
+        return True
+    # Without quotes, the service parser reads exactly the window. Keep the
+    # comparison unless it raises on a name or an attribute, or the text is
+    # shaped like a tag, duplicate attributes included.
     try:
         _parse_tag(window, 0, "")
     except ConversionError:
         return True
-    return False
+    offset = head.end()
+    while attribute := _TAG_ATTRIBUTE.match(window, offset):
+        offset = attribute.end()
+    return _TAG_END.match(window, offset) is not None
 
 
 def _is_escaped(text: str, offset: int) -> bool:

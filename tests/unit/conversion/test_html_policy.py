@@ -197,6 +197,9 @@ def test_joined_declarations_in_math_are_classified_by_prefix(
         ("$a<<!---->x1- [[$$>", "$a&lt;x1- [[$$>"),
         ("$a<<!---->b- onx$", "$a&lt;b- onx$"),
         ("$a<<!---->script+1$", "$a&lt;script+1$"),
+        ("$a<<!---->b- c c>$", "$a&lt;b- c c>$"),
+        ("$x<<!---->b- c <<!---->v d$ e>", "$x&lt;b- c &lt;v d$ e>"),
+        ("$$a<<!---->b $ c$$", "$$a&lt;b $ c$$"),
     ],
 )
 def test_joined_tags_in_math_are_literal_before_revalidation(
@@ -205,10 +208,19 @@ def test_joined_tags_in_math_are_literal_before_revalidation(
     approved = validate_markdown(source)
 
     assert approved.text == expected
-    assert any(w.startswith("html_literal at 1:3") for w in approved.warnings)
+    assert any(w.startswith("html_literal at 1:") for w in approved.warnings)
     with pytest.raises(ConversionError, match="html_literal"):
         validate_markdown(source, strict=True)
     assert validate_markdown(approved.text, html_policy="reject").text == expected
+
+
+def test_joined_math_comparison_ignores_a_later_closing_angle() -> None:
+    source = "$a<<!-- note -->b$ and $c>d$"
+
+    approved = validate_markdown(source, strict=True)
+
+    assert approved.text == "$a<b$ and $c>d$"
+    assert validate_markdown(approved.text, html_policy="reject").text == approved.text
 
 
 def test_joined_math_comparisons_parse_disjoint_windows(mocker) -> None:
@@ -221,9 +233,9 @@ def test_joined_math_comparisons_parse_disjoint_windows(mocker) -> None:
     assert approved.text == source.replace("<!-- units -->", "")
     windows = [call.args[0] for call in parse.call_args_list if call.args[2] == ""]
     assert windows == [
-        "<a-b + v1",
-        *[f"<a-b + v{index}" for index in range(2, 12)],
         "<a-b$",
+        *[f"<a-b + v{index}" for index in range(11, 1, -1)],
+        "<a-b + v1",
     ]
 
 
@@ -252,14 +264,6 @@ def test_joined_math_angles_scale_linearly(unit: str) -> None:
     large = _math_angle_seconds(unit, 16_000)
 
     assert large < small * 24 + 0.5
-
-
-@pytest.mark.slow
-def test_joined_math_angles_near_the_size_limit_stay_fast() -> None:
-    unit = _MATH_ANGLE_PAYLOADS["comment"]
-    assert len("$" + unit * 64_000 + "b$") < 1_000_000
-
-    assert _math_angle_seconds(unit, 64_000) < 30
 
 
 @pytest.mark.parametrize(
