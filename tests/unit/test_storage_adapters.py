@@ -682,7 +682,7 @@ def test_distributed_wiring_allows_aws_credential_provider_defaults(
     components = build_components(settings)
     request.addfinalizer(components.close)
     assert create_engine.call_args_list == [
-        mocker.call(database_url),
+        mocker.call(database_url, connect_timeout_seconds=5),
         mocker.call(database_url, timeout_seconds=2.0, pool_pre_ping=False),
         mocker.call(database_url, timeout_seconds=2.0, pool_pre_ping=False),
     ]

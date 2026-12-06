@@ -118,6 +118,10 @@ class FairWorkerLoop:
                 ("forward", "reverse") if prefer_forward else ("reverse", "forward")
             )
             for family in families:
+                # Each operation may wait for a bounded database connection;
+                # observe SIGTERM between them instead of after the full turn.
+                if stop.is_set():
+                    break
                 now = self._clock()
                 if family == "forward" and now >= forward_retry_at:
                     try:
@@ -166,7 +170,7 @@ class FairWorkerLoop:
                     prefer_forward = family != "forward"
                     break
             now = self._clock()
-            if now >= next_forward_cleanup:
+            if not stop.is_set() and now >= next_forward_cleanup:
                 next_forward_cleanup = (
                     now + self._forward_schedule.cleanup_interval_seconds
                 )

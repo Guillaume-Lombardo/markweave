@@ -44,7 +44,9 @@ adding workers.
 There is no administrative drain endpoint. For a planned shutdown:
 
 1. stop new submissions by removing API replicas from service or scaling them down;
-2. stop workers with `SIGTERM` and allow their graceful path to finish or release work;
+2. stop workers with `SIGTERM` and allow their graceful path to finish or release work; the
+   [container deployment guide](container-deployment.md) documents the shutdown bound that the
+   termination grace period must exceed;
 3. watch queue, running-job, lease-recovery, and failure metrics until the bounded drain condition
    is met;
 4. account for the configured job maximum duration and lease interval before declaring abandoned

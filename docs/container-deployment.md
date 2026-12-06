@@ -177,7 +177,13 @@ Mermaid rendering, DOCX creation, and PDF creation to the existing bounded adapt
 traceability is published as a canonical sidecar; `both` output is also a
 deterministic ZIP containing `document.docx`, `document.pdf`, and `traceability.json`. Embedded
 worker failure makes standalone readiness fail. External workers expose process-local metrics and
-stop on SIGINT or SIGTERM.
+stop on SIGINT or SIGTERM. A worker observes the signal between operations. When PostgreSQL is
+unreachable, a pending connection attempt ends within `MARKWEAVE_DATABASE_CONNECT_TIMEOUT_SECONDS`
+(default 5 s), then the metrics listener stops within twice
+`MARKWEAVE_WORKER_METRICS_REQUEST_TIMEOUT_SECONDS` plus one second. With the defaults an idle or
+retrying worker exits within about 10 s. A running conversion is interrupted through the same
+cancellation checks as a lost lease, so also allow for
+`MARKWEAVE_TEMPLATE_ENGINE_TERMINATION_GRACE_SECONDS` when you set the termination grace period.
 
 The UBI runtime provides SQLite 3.34.1. SQLite mutations acquire `BEGIN IMMEDIATE`, execute their
 conditional update, and select the result in the same transaction; PostgreSQL keeps

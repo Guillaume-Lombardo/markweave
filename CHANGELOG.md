@@ -20,6 +20,9 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 ### Fixed
 
 - Keep the conversion retry warning visible when a template search starts or fails.
+- Stop external workers promptly on SIGTERM while PostgreSQL is unreachable. Each PostgreSQL
+  connection attempt now ends within `MARKWEAVE_DATABASE_CONNECT_TIMEOUT_SECONDS` (default 5 s)
+  instead of the driver's 130-second default, which outlasted container stop grace periods.
 
 ### Security
 

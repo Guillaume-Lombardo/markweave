@@ -315,6 +315,7 @@ class Settings(ConversionLimitSettings):
     template_min_retained_versions: int = Field(default=10, ge=10)
     audit_retention_seconds: int = Field(default=365 * 24 * 60 * 60, gt=0)
     readiness_timeout_seconds: float = Field(gt=0, allow_inf_nan=False)
+    database_connect_timeout_seconds: int = Field(default=5, ge=2)
     template_engine_workspace_root: Path | None = None
     malware_scanning_mode: MalwareScanningMode = MalwareScanningMode.CLAMAV
     clamav_host: str = Field(default="127.0.0.1", min_length=1)
