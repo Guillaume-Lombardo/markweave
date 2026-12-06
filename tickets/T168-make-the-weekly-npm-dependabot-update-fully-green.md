@@ -33,3 +33,11 @@ Adopt the compatible root workspace updates from Dependabot PR #374 and resolve 
 - 2026-11-30: Workspace, browser support, frontend checks, 905 Vitest tests, build, and five production tests passed on Node.js 24.19.0. The hosted CI gate and the 2026-12-07 scheduled run remain the acceptance evidence.
 - 2026-11-30: Dependabot CLI 1.97.0 processed the root job with the hosted Node.js version and the same direct-dependency group, applying the new ignores with no update errors. The local CLI API does not serve the hosted blocked-versions feed, so the rehearsal omitted that hosted experiment.
 - 2026-11-30: PR #375 exposed a shared field race in both shard-2 browser jobs. A template search cleared the conversion retry warning after the server accepted a request whose response was lost. Reproduced the race against the CI frontend image, gave template search its own alert, and added coverage for preserving the warning when search succeeds or fails.
+- 2026-12-06: The reviewed root workspace updates landed in PR #375. The remaining T168
+  acceptance check is the scheduled 2026-12-07 npm Dependabot job for `/`. Record its hosted
+  run link and successful conclusion before closing the ticket.
+- 2026-12-06: Adopted the isolated Mermaid lock update from Dependabot PR #384. The lock
+  changes only DOMPurify from 3.4.17 to 3.5.1. Updated the reviewed SHA-256 in the
+  document-engine job and both regression checks, along with the canonical CI workflow digest.
+  Verified the registry tarball integrity and unchanged license file. The frozen production graph
+  installs and its npm audit went from one high-severity finding to zero findings.
