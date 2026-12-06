@@ -42,7 +42,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 ## Blocking points
 
 - D7 in specification section 3.7 authorizes scopes for forward conversion, templates,
-  webhooks, and administration. Reverse-conversion access requires the D15/D16 owner decision.
+  webhooks, and administration. Reverse conversion stays session-only under owner decision D21.
 - Deliver the shared authorization and CLI support before T115 and T117.
 
 ## Progress
