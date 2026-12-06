@@ -82,7 +82,7 @@ class SqlOidcRepository:
             if excess > 0:
                 oldest = (
                     select(OidcFlowRow.state_digest)
-                    .order_by(OidcFlowRow.expires_at, OidcFlowRow.state_digest)
+                    .order_by(OidcFlowRow.expires_at)
                     .limit(excess)
                 )
                 database.execute(
