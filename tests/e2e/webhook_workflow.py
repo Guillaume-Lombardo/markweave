@@ -327,11 +327,11 @@ def exercise(arguments: argparse.Namespace) -> None:  # noqa: PLR0912, PLR0915
 
     failed = submit(
         api,
-        b"# Remote image\n\n![blocked](https://images.example.invalid/pixel.png)\n",
-        "remote.md",
+        b"# File URI image\n\n![blocked](file:///image.png)\n",
+        "file-uri-image.md",
     )
-    if failed.get("state") != "failed":
-        raise WorkflowFailure("conversion: failure expected")
+    if (failed.get("state"), failed.get("error_code")) != ("failed", "validation"):
+        raise WorkflowFailure("conversion: validation failure expected")
     failed_record = receiver.wait_for(
         _event("/ok", "conversion.failed", failed["id"]), "conversion.failed"
     )[0]
