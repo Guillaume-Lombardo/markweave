@@ -54,13 +54,18 @@ def build_lifespan(
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         del _app
         worker_started = False
+        dispatcher = components.webhook_dispatcher
         try:
             if embedded_worker is not None:
                 embedded_worker.start()
                 worker_started = True
+            if dispatcher is not None:
+                dispatcher.start()
             yield
         finally:
             try:
+                if dispatcher is not None:
+                    dispatcher.stop()
                 if embedded_worker is not None and worker_started:
                     embedded_worker.stop(
                         timeout_seconds=embedded_worker_stop_timeout_seconds

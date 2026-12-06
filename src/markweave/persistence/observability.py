@@ -45,6 +45,7 @@ from markweave.persistence.schema import (
     ReversionJobRow,
     ReversionOrphanProofRow,
     TemplateAuditRow,
+    WebhookAuditRow,
 )
 from markweave.reversion_jobs.models import ReversionJobState
 
@@ -447,6 +448,23 @@ class SqlAuditReader:
                         literal(None, type_=String),
                         ApiTokenAuditRow.administrator_intervention,
                         ApiTokenAuditRow.created_at,
+                        literal(None, type_=Integer),
+                        literal(None, type_=Integer),
+                        literal(None, type_=Integer),
+                        literal(None, type_=Integer),
+                        literal(None, type_=String),
+                    ),
+                    select(
+                        WebhookAuditRow.id,
+                        WebhookAuditRow.actor_id,
+                        WebhookAuditRow.owner_id,
+                        WebhookAuditRow.operation,
+                        WebhookAuditRow.target_id,
+                        literal("webhook_endpoint"),
+                        cast(WebhookAuditRow.target_version, String),
+                        literal(None, type_=String),
+                        literal(False),
+                        WebhookAuditRow.created_at,
                         literal(None, type_=Integer),
                         literal(None, type_=Integer),
                         literal(None, type_=Integer),

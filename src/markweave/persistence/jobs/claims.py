@@ -24,6 +24,8 @@ from markweave.persistence.schema import (
 )
 from markweave.persistence.sql import serialize_sqlite_write
 
+_INCOMPLETE_CODE = "source_upload_incomplete"
+
 
 class _JobClaimRepository(_SqlJobStore):
     """Worker claims, renewable leases, cancellation probes, and recovery."""
@@ -199,28 +201,67 @@ class _JobClaimRepository(_SqlJobStore):
                     )
                     .values(
                         state=JobState.FAILED.value,
-                        error_code="source_upload_incomplete",
+                        error_code=_INCOMPLETE_CODE,
                         error_message="Source upload did not complete.",
                         updated_at=now,
                         expires_at=expires_at,
                     )
                 )
+                transitions: list[tuple[str, str, str, str | None]]
                 if self._engine.dialect.name == "sqlite":
+                    # SQLite serializes writers, so the selected rows are exactly
+                    # the rows the following updates change.
+                    cancelled_rows = database.execute(
+                        select(ConversionJobRow.id, ConversionJobRow.owner_id).where(
+                            ConversionJobRow.state == JobState.RUNNING.value,
+                            ConversionJobRow.lease_expires_at < now,
+                            ConversionJobRow.cancel_requested.is_(True),
+                        )
+                    ).all()
+                    incomplete_rows = database.execute(
+                        select(ConversionJobRow.id, ConversionJobRow.owner_id).where(
+                            ConversionJobRow.state == JobState.QUEUED.value,
+                            ConversionJobRow.source_ready.is_(False),
+                            ConversionJobRow.created_at <= incomplete_before,
+                        )
+                    ).all()
                     recovered_count = int(
                         getattr(database.execute(recover_statement), "rowcount", 0)
                     )
                     incomplete_count = int(
                         getattr(database.execute(incomplete_statement), "rowcount", 0)
                     )
-                    return recovered_count + incomplete_count
-                recovered = tuple(
-                    database.scalars(recover_statement.returning(ConversionJobRow.id))
-                )
-                incomplete = tuple(
-                    database.scalars(
-                        incomplete_statement.returning(ConversionJobRow.id)
+                    transitions = [
+                        (job_id, owner_id, JobState.CANCELLED.value, None)
+                        for job_id, owner_id in cancelled_rows
+                    ]
+                    transitions.extend(
+                        (job_id, owner_id, JobState.FAILED.value, _INCOMPLETE_CODE)
+                        for job_id, owner_id in incomplete_rows
                     )
+                    self._enqueue_webhook_events(database, transitions, now)
+                    return recovered_count + incomplete_count
+                recovered = database.execute(
+                    recover_statement.returning(
+                        ConversionJobRow.id,
+                        ConversionJobRow.owner_id,
+                        ConversionJobRow.state,
+                    )
+                ).all()
+                incomplete = database.execute(
+                    incomplete_statement.returning(
+                        ConversionJobRow.id, ConversionJobRow.owner_id
+                    )
+                ).all()
+                transitions = [
+                    (job_id, owner_id, state, None)
+                    for job_id, owner_id, state in recovered
+                ]
+                transitions.extend(
+                    (job_id, owner_id, JobState.FAILED.value, _INCOMPLETE_CODE)
+                    for job_id, owner_id in incomplete
                 )
+                self._enqueue_webhook_events(database, transitions, now)
                 return len(recovered) + len(incomplete)
         except SQLAlchemyError:
             raise JobRepositoryError from None

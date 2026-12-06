@@ -20,6 +20,7 @@ from markweave.persistence.schema import (
     TemplateAuditRow,
     TemplateRow,
     TemplateVersionRow,
+    WebhookAuditRow,
 )
 from markweave.persistence.sql import serialize_sqlite_write
 from markweave.persistence.templates.common import _version
@@ -179,6 +180,11 @@ class SqlRetentionRepository:
                         ConversionSizeAuditRow.created_at,
                         literal("conversion_size"),
                     ).where(ConversionSizeAuditRow.created_at < cutoff_at),
+                    select(
+                        WebhookAuditRow.id,
+                        WebhookAuditRow.created_at,
+                        literal("webhook"),
+                    ).where(WebhookAuditRow.created_at < cutoff_at),
                 ).subquery()
                 candidates = tuple(
                     database.execute(
@@ -229,6 +235,14 @@ class SqlRetentionRepository:
                                 candidate.id
                                 for candidate in candidates
                                 if candidate.record_type == "api_token"
+                            ],
+                        ),
+                        (
+                            WebhookAuditRow,
+                            [
+                                candidate.id
+                                for candidate in candidates
+                                if candidate.record_type == "webhook"
                             ],
                         ),
                     ):

@@ -2208,6 +2208,16 @@ export type CreateApiTokenRequest = {
 };
 
 /**
+ * CreateWebhookRequest
+ */
+export type CreateWebhookRequest = {
+    /**
+     * Url
+     */
+    url: string;
+};
+
+/**
  * CreatedApiTokenResponse
  */
 export type CreatedApiTokenResponse = {
@@ -2274,6 +2284,16 @@ export type CredentialWriteRequest = {
      */
     revoke?: boolean;
 };
+
+/**
+ * DeliveryState
+ */
+export type DeliveryState = 'pending' | 'delivering' | 'succeeded' | 'failed' | 'discarded';
+
+/**
+ * DisabledReason
+ */
+export type DisabledReason = 'owner' | 'failures';
 
 /**
  * DocumentOptions
@@ -3672,6 +3692,16 @@ export type TypedTemplateVersionResponse = {
 };
 
 /**
+ * UpdateWebhookRequest
+ */
+export type UpdateWebhookRequest = {
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+};
+
+/**
  * UserCreateRequest
  *
  * Administrator local-account creation request.
@@ -3754,6 +3784,167 @@ export type ValidationError = {
  * ValueProvenance
  */
 export type ValueProvenance = 'supplied' | 'cited' | 'model_suggested' | 'human_approved' | 'human_edited' | 'unresolved';
+
+/**
+ * WebhookDeliveryListResponse
+ */
+export type WebhookDeliveryListResponse = {
+    /**
+     * Deliveries
+     */
+    deliveries: Array<WebhookDeliveryResponse>;
+};
+
+/**
+ * WebhookDeliveryResponse
+ */
+export type WebhookDeliveryResponse = {
+    /**
+     * Attempts
+     */
+    attempts: number;
+    /**
+     * Completed At
+     */
+    completed_at: string | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Endpoint Id
+     */
+    endpoint_id: string;
+    /**
+     * Event Type
+     */
+    event_type: string;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Job Id
+     */
+    job_id: string | null;
+    /**
+     * Last Error
+     */
+    last_error: string | null;
+    /**
+     * Last Status
+     */
+    last_status: number | null;
+    /**
+     * Message Id
+     */
+    message_id: string;
+    /**
+     * Next Attempt At
+     */
+    next_attempt_at: string;
+    state: DeliveryState;
+};
+
+/**
+ * WebhookEndpointResponse
+ *
+ * Endpoint metadata; ``destination`` is the origin only, never the full URL.
+ */
+export type WebhookEndpointResponse = {
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Destination
+     */
+    destination: string;
+    disabled_reason: DisabledReason | null;
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+    /**
+     * Failing Since
+     */
+    failing_since: string | null;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Previous Secret Expires At
+     */
+    previous_secret_expires_at: string | null;
+    /**
+     * Secret Generation
+     */
+    secret_generation: number;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
+ * WebhookListResponse
+ */
+export type WebhookListResponse = {
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+    /**
+     * Endpoints
+     */
+    endpoints: Array<WebhookEndpointResponse>;
+};
+
+/**
+ * WebhookSecretResponse
+ *
+ * Returned once at creation and rotation; the secret is not readable later.
+ */
+export type WebhookSecretResponse = {
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Destination
+     */
+    destination: string;
+    disabled_reason: DisabledReason | null;
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+    /**
+     * Failing Since
+     */
+    failing_since: string | null;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Previous Secret Expires At
+     */
+    previous_secret_expires_at: string | null;
+    /**
+     * Secret
+     */
+    secret: string;
+    /**
+     * Secret Generation
+     */
+    secret_generation: number;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
 
 /**
  * WhoAmIResponse
@@ -11358,6 +11549,508 @@ export type RevokeApiTokenApiV1TokensTokenIdDeleteResponses = {
 };
 
 export type RevokeApiTokenApiV1TokensTokenIdDeleteResponse = RevokeApiTokenApiV1TokensTokenIdDeleteResponses[keyof RevokeApiTokenApiV1TokensTokenIdDeleteResponses];
+
+export type ListWebhooksApiV1WebhooksGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Offset
+         */
+        offset?: number;
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/api/v1/webhooks';
+};
+
+export type ListWebhooksApiV1WebhooksGetErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type ListWebhooksApiV1WebhooksGetError = ListWebhooksApiV1WebhooksGetErrors[keyof ListWebhooksApiV1WebhooksGetErrors];
+
+export type ListWebhooksApiV1WebhooksGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: WebhookListResponse;
+};
+
+export type ListWebhooksApiV1WebhooksGetResponse = ListWebhooksApiV1WebhooksGetResponses[keyof ListWebhooksApiV1WebhooksGetResponses];
+
+export type CreateWebhookApiV1WebhooksPostData = {
+    body: CreateWebhookRequest;
+    headers?: {
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/webhooks';
+};
+
+export type CreateWebhookApiV1WebhooksPostErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The request conflicts with current state
+     */
+    409: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type CreateWebhookApiV1WebhooksPostError = CreateWebhookApiV1WebhooksPostErrors[keyof CreateWebhookApiV1WebhooksPostErrors];
+
+export type CreateWebhookApiV1WebhooksPostResponses = {
+    /**
+     * Successful Response
+     */
+    201: WebhookSecretResponse;
+};
+
+export type CreateWebhookApiV1WebhooksPostResponse = CreateWebhookApiV1WebhooksPostResponses[keyof CreateWebhookApiV1WebhooksPostResponses];
+
+export type DeleteWebhookApiV1WebhooksEndpointIdDeleteData = {
+    body?: never;
+    headers?: {
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path: {
+        /**
+         * Endpoint Id
+         */
+        endpoint_id: string;
+    };
+    query?: never;
+    url: '/api/v1/webhooks/{endpoint_id}';
+};
+
+export type DeleteWebhookApiV1WebhooksEndpointIdDeleteErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type DeleteWebhookApiV1WebhooksEndpointIdDeleteError = DeleteWebhookApiV1WebhooksEndpointIdDeleteErrors[keyof DeleteWebhookApiV1WebhooksEndpointIdDeleteErrors];
+
+export type DeleteWebhookApiV1WebhooksEndpointIdDeleteResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteWebhookApiV1WebhooksEndpointIdDeleteResponse = DeleteWebhookApiV1WebhooksEndpointIdDeleteResponses[keyof DeleteWebhookApiV1WebhooksEndpointIdDeleteResponses];
+
+export type GetWebhookApiV1WebhooksEndpointIdGetData = {
+    body?: never;
+    path: {
+        /**
+         * Endpoint Id
+         */
+        endpoint_id: string;
+    };
+    query?: never;
+    url: '/api/v1/webhooks/{endpoint_id}';
+};
+
+export type GetWebhookApiV1WebhooksEndpointIdGetErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type GetWebhookApiV1WebhooksEndpointIdGetError = GetWebhookApiV1WebhooksEndpointIdGetErrors[keyof GetWebhookApiV1WebhooksEndpointIdGetErrors];
+
+export type GetWebhookApiV1WebhooksEndpointIdGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: WebhookEndpointResponse;
+};
+
+export type GetWebhookApiV1WebhooksEndpointIdGetResponse = GetWebhookApiV1WebhooksEndpointIdGetResponses[keyof GetWebhookApiV1WebhooksEndpointIdGetResponses];
+
+export type UpdateWebhookApiV1WebhooksEndpointIdPatchData = {
+    body: UpdateWebhookRequest;
+    headers?: {
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path: {
+        /**
+         * Endpoint Id
+         */
+        endpoint_id: string;
+    };
+    query?: never;
+    url: '/api/v1/webhooks/{endpoint_id}';
+};
+
+export type UpdateWebhookApiV1WebhooksEndpointIdPatchErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type UpdateWebhookApiV1WebhooksEndpointIdPatchError = UpdateWebhookApiV1WebhooksEndpointIdPatchErrors[keyof UpdateWebhookApiV1WebhooksEndpointIdPatchErrors];
+
+export type UpdateWebhookApiV1WebhooksEndpointIdPatchResponses = {
+    /**
+     * Successful Response
+     */
+    200: WebhookEndpointResponse;
+};
+
+export type UpdateWebhookApiV1WebhooksEndpointIdPatchResponse = UpdateWebhookApiV1WebhooksEndpointIdPatchResponses[keyof UpdateWebhookApiV1WebhooksEndpointIdPatchResponses];
+
+export type ListWebhookDeliveriesApiV1WebhooksEndpointIdDeliveriesGetData = {
+    body?: never;
+    path: {
+        /**
+         * Endpoint Id
+         */
+        endpoint_id: string;
+    };
+    query?: {
+        /**
+         * Offset
+         */
+        offset?: number;
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/api/v1/webhooks/{endpoint_id}/deliveries';
+};
+
+export type ListWebhookDeliveriesApiV1WebhooksEndpointIdDeliveriesGetErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type ListWebhookDeliveriesApiV1WebhooksEndpointIdDeliveriesGetError = ListWebhookDeliveriesApiV1WebhooksEndpointIdDeliveriesGetErrors[keyof ListWebhookDeliveriesApiV1WebhooksEndpointIdDeliveriesGetErrors];
+
+export type ListWebhookDeliveriesApiV1WebhooksEndpointIdDeliveriesGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: WebhookDeliveryListResponse;
+};
+
+export type ListWebhookDeliveriesApiV1WebhooksEndpointIdDeliveriesGetResponse = ListWebhookDeliveriesApiV1WebhooksEndpointIdDeliveriesGetResponses[keyof ListWebhookDeliveriesApiV1WebhooksEndpointIdDeliveriesGetResponses];
+
+export type RedeliverWebhookApiV1WebhooksEndpointIdDeliveriesDeliveryIdRedeliverPostData = {
+    body?: never;
+    headers?: {
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path: {
+        /**
+         * Endpoint Id
+         */
+        endpoint_id: string;
+        /**
+         * Delivery Id
+         */
+        delivery_id: string;
+    };
+    query?: never;
+    url: '/api/v1/webhooks/{endpoint_id}/deliveries/{delivery_id}/redeliver';
+};
+
+export type RedeliverWebhookApiV1WebhooksEndpointIdDeliveriesDeliveryIdRedeliverPostErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * The request conflicts with current state
+     */
+    409: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type RedeliverWebhookApiV1WebhooksEndpointIdDeliveriesDeliveryIdRedeliverPostError = RedeliverWebhookApiV1WebhooksEndpointIdDeliveriesDeliveryIdRedeliverPostErrors[keyof RedeliverWebhookApiV1WebhooksEndpointIdDeliveriesDeliveryIdRedeliverPostErrors];
+
+export type RedeliverWebhookApiV1WebhooksEndpointIdDeliveriesDeliveryIdRedeliverPostResponses = {
+    /**
+     * Successful Response
+     */
+    202: WebhookDeliveryResponse;
+};
+
+export type RedeliverWebhookApiV1WebhooksEndpointIdDeliveriesDeliveryIdRedeliverPostResponse = RedeliverWebhookApiV1WebhooksEndpointIdDeliveriesDeliveryIdRedeliverPostResponses[keyof RedeliverWebhookApiV1WebhooksEndpointIdDeliveriesDeliveryIdRedeliverPostResponses];
+
+export type RotateWebhookSecretApiV1WebhooksEndpointIdRotateSecretPostData = {
+    body?: never;
+    headers?: {
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path: {
+        /**
+         * Endpoint Id
+         */
+        endpoint_id: string;
+    };
+    query?: never;
+    url: '/api/v1/webhooks/{endpoint_id}/rotate-secret';
+};
+
+export type RotateWebhookSecretApiV1WebhooksEndpointIdRotateSecretPostErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type RotateWebhookSecretApiV1WebhooksEndpointIdRotateSecretPostError = RotateWebhookSecretApiV1WebhooksEndpointIdRotateSecretPostErrors[keyof RotateWebhookSecretApiV1WebhooksEndpointIdRotateSecretPostErrors];
+
+export type RotateWebhookSecretApiV1WebhooksEndpointIdRotateSecretPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: WebhookSecretResponse;
+};
+
+export type RotateWebhookSecretApiV1WebhooksEndpointIdRotateSecretPostResponse = RotateWebhookSecretApiV1WebhooksEndpointIdRotateSecretPostResponses[keyof RotateWebhookSecretApiV1WebhooksEndpointIdRotateSecretPostResponses];
+
+export type TestWebhookApiV1WebhooksEndpointIdTestPostData = {
+    body?: never;
+    headers?: {
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path: {
+        /**
+         * Endpoint Id
+         */
+        endpoint_id: string;
+    };
+    query?: never;
+    url: '/api/v1/webhooks/{endpoint_id}/test';
+};
+
+export type TestWebhookApiV1WebhooksEndpointIdTestPostErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * The request conflicts with current state
+     */
+    409: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type TestWebhookApiV1WebhooksEndpointIdTestPostError = TestWebhookApiV1WebhooksEndpointIdTestPostErrors[keyof TestWebhookApiV1WebhooksEndpointIdTestPostErrors];
+
+export type TestWebhookApiV1WebhooksEndpointIdTestPostResponses = {
+    /**
+     * Successful Response
+     */
+    202: WebhookDeliveryResponse;
+};
+
+export type TestWebhookApiV1WebhooksEndpointIdTestPostResponse = TestWebhookApiV1WebhooksEndpointIdTestPostResponses[keyof TestWebhookApiV1WebhooksEndpointIdTestPostResponses];
 
 export type WhoamiApiV1WhoamiGetData = {
     body?: never;

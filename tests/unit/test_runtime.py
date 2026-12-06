@@ -103,10 +103,13 @@ def test_external_runtime_runs_signal_aware_loop_and_closes_components(
     processor = mocker.Mock()
     runtime = mocker.Mock()
     components.build_external_worker_runtime.return_value = runtime
-    mocker.patch("markweave.runtime.build_components", return_value=components)
+    build = mocker.patch("markweave.runtime.build_components", return_value=components)
     mocker.patch("markweave.runtime.build_production_processor", return_value=processor)
 
     run_external_worker(settings)
+
+    # Workers queue webhook events but never open the key or deliver.
+    build.assert_called_once_with(settings, webhook_delivery=False)
 
     components.build_external_worker_runtime.assert_called_once_with(
         worker_id=mocker.ANY, processor=processor

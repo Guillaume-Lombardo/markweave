@@ -53,6 +53,8 @@ Start with the guide for your role:
   private document previews when an authorized model connection is available.
 - [API guide](api-guide.md): authentication, CSRF protection, conversion and template endpoints,
   idempotency, errors, and result retrieval.
+- [Signed job webhooks](webhooks.md): owner endpoints, content-free events, signature
+  verification, retries, and private receivers.
 - [Command-line interface](cli.md): stable output, profiles, remote command families, and local
   operational commands.
 - [MCP server](mcp.md): connect a local stdio client to scoped conversion and template tools.

@@ -5,14 +5,18 @@ from uuid import uuid4
 
 import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from markweave.auth.models import Role, User
 from markweave.jobs.errors import JobRepositoryError
 from markweave.persistence.jobs import SqlJobRepository
 from markweave.persistence.migrations import upgrade_database
+from markweave.persistence.schema import WebhookDeliveryRow, WebhookEndpointRow
 from markweave.persistence.sql import SqlUserRepository, create_database_engine
 from tests.job_repository_contracts import (
+    NOW,
     TEMPLATE_ID,
     TEMPLATE_VERSION_ID,
     exercise_job_repository_contract,
@@ -102,3 +106,38 @@ def test_job_repository_sanitizes_each_bounded_store_failure(
             operation()
         assert "private" not in repr(caught.value)
         assert caught.value.__suppress_context__
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_terminal_transitions_feed_the_outbox_only_while_enabled(
+    enabled: bool,
+) -> None:
+    engine = create_database_engine("sqlite+pysqlite://")
+    upgrade_database(engine)
+    owner = User(uuid4(), "Owner", "hook-owner", "hash:owner", Role.USER)
+    SqlUserRepository(engine).create(owner)
+    publish_template_pair(engine, owner.id, TEMPLATE_ID, TEMPLATE_VERSION_ID)
+    with Session(engine) as database, database.begin():
+        database.add(
+            WebhookEndpointRow(
+                id=str(uuid4()),
+                owner_id=str(owner.id),
+                url_ciphertext=b"sealed",
+                secret_ciphertext=b"sealed",
+                secret_generation=1,
+                enabled=True,
+                created_at=NOW,
+                updated_at=NOW,
+            )
+        )
+    repository = SqlJobRepository(engine, webhook_events=enabled)
+    job, _ = repository.create(submission(owner.id))
+    repository.activate_source(job.id, NOW)
+    cancelled = repository.request_cancel(
+        job.id, owner.id, NOW, NOW + timedelta(hours=1)
+    )
+    assert cancelled is not None
+    with Session(engine) as database:
+        queued = database.scalars(select(WebhookDeliveryRow.event_type)).all()
+    assert queued == (["conversion.cancelled"] if enabled else [])
+    engine.dispose()
