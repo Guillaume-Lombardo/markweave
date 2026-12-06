@@ -1,7 +1,7 @@
 """Persist the per-job HTML strict option.
 
-Revision ID: 20261206_30
-Revises: 20261127_29
+Revision ID: 20261206_31
+Revises: 20261206_30
 """
 
 from collections.abc import Sequence
@@ -9,8 +9,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20261206_30"
-down_revision: str | None = "20261127_29"
+revision: str = "20261206_31"
+down_revision: str | None = "20261206_30"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

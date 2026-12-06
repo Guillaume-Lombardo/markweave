@@ -56,6 +56,8 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   Shared escaped-pipe projection per table row. Comment removal preserves literal angles,
   existing autolinks, and native equations in paragraphs and tables. Downstream conversion
   stages reject residual HTML.
+- 2026-12-06: Chained the strict-option migration after the scoped API token migration.
+  Verified that the upgrade and downgrade preserve the API token tables and SQLite triggers.
 
 ## Synchronization
 
