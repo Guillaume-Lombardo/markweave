@@ -425,12 +425,14 @@ def _div_edits(
                     (source_lines[index], column),
                 )
             )
+        if not page_break and ">" in prefix and not prefix.strip(" \t>"):
+            synthetic_quote_lines.add(source_lines[index])
         edits.append((index, index + 1, replacement))
         if div.closer is not None:
             index = _marker_line(div.closer)
             column = div.closer.meta["column"]
             prefix = lines[index][: column - 1]
-            if page_break and ">" in prefix:
+            if ">" in prefix:
                 synthetic_quote_lines.add(source_lines[index])
             edits.append((index, index + 1, prefix + "\n"))
     return edits, synthetic_quote_lines
@@ -460,12 +462,19 @@ def _remove_empty_quote_wrappers(
         if source_lines[index] in synthetic
     }
     retained.difference_update(literal_lines)
-    changed = False
-    for index, line in enumerate(source_lines):
-        if line in synthetic and index not in retained:
-            lines[index] = "\n"
-            changed = True
-    return changed
+    removed = [
+        index
+        for index, source_line in enumerate(source_lines)
+        if source_line in synthetic
+        and index not in retained
+        and ">" in lines[index]
+        and not lines[index].strip(" \t\r\n>")
+    ]
+    for index in reversed(removed):
+        # A blank line can change a tight list into a loose one.
+        del lines[index]
+        del source_lines[index]
+    return bool(removed)
 
 
 def _rule_boundaries(  # noqa: PLR0912 - mirror the retained PowerPoint block boundaries

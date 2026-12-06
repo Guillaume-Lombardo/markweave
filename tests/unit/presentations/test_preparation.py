@@ -233,5 +233,14 @@ def test_quote_continuation_does_not_render_as_literal_code_after_a_break():
 
 def test_unwrapping_other_divs_does_not_loosen_the_enclosing_list():
     result = plan("# One\n\n- Before\n  > ::: {.box}\n  > :::\n- After\n")
-    assert "  > \n  > \n- After" in result.document.markdown
+    assert "- Before\n- After" in result.document.markdown
     assert result.titles == ("One",)
+
+
+def test_closing_quote_from_an_outer_unsupported_div_leaves_no_slide():
+    result = plan(
+        "# One\n\n> :::: {.box}\n> Some text\n> ::: {.page-break}\n> :::\n> ::::\n"
+    )
+    assert result.titles == ("One",)
+    assert "> Some text" in result.document.markdown
+    assert result.document.markdown.rstrip().endswith("---")
