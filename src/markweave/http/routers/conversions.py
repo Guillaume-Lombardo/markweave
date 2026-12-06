@@ -39,6 +39,7 @@ from markweave.http.errors import (
     ConversionRequestTooLarge,
     ConversionUploadCapacityExceeded,
     ConversionUploadTimedOut,
+    ConversionValidationHTTPError,
     capacity_error_responses,
     error_responses,
 )
@@ -199,8 +200,8 @@ async def _admit_source(
             settings,
             archive=source_kind is SourceKind.ARCHIVE,
         )
-    except ConversionError:
-        raise JobRequestError from None
+    except ConversionError as error:
+        raise ConversionValidationHTTPError(str(error)) from None
     override = require_size_confirmation(limits, confirmed=confirmed)
     return content, limits if override else ()
 

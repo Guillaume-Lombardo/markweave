@@ -36,5 +36,19 @@ class ConversionError(RuntimeError):
         self.code = code
 
 
-def validation_error(message: str) -> ConversionError:
+def diagnostic(
+    category: str, message: str, location: tuple[int, int] | None = None
+) -> str:
+    marker = f" at {location[0]}:{location[1]}" if location is not None else ""
+    return f"[{category}{marker}] {message}"
+
+
+def validation_error(
+    message: str,
+    *,
+    category: str = "validation",
+    location: tuple[int, int] | None = None,
+) -> ConversionError:
+    if category != "validation" or location is not None:
+        message = diagnostic(category, message, location)
     return ConversionError(ConversionErrorCode.VALIDATION, message)

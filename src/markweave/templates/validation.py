@@ -5,18 +5,23 @@ from __future__ import annotations
 import hashlib
 import io
 import math
+import re
 import stat
 import unicodedata
 import zipfile
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
 
 from defusedxml import ElementTree as DefusedElementTree
+from defusedxml import minidom
 from defusedxml.common import DefusedXmlException
 
+from markweave.conversion.errors import diagnostic
+from markweave.conversion.image_references import decoded_destination_variants
+from markweave.conversion.validation import _is_safe_external_link
 from markweave.presentations.templates import inspect_layouts, presentation_fonts
 from markweave.templates.errors import (
     TemplateValidationError,
@@ -42,12 +47,25 @@ _ZIP_SYSTEM_UNIX = 3
 _SUPPORTED_COMPRESSION = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 _FONT_ATTRIBUTES = frozenset({"ascii", "hAnsi", "eastAsia", "cs"})
 _PROHIBITED_REL_SUFFIXES = (
-    "/attachedtemplate",
     "/afchunk",
     "/oleobject",
     "/package",
     "/control",
     "/vbaproject",
+)
+_HYPERLINK_REL = f"{_OFFICE_REL_NS}/hyperlink"
+_ATTACHED_TEMPLATE_REL = f"{_OFFICE_REL_NS}/attachedTemplate"
+_REL_ID = f"{{{_OFFICE_REL_NS}}}id"
+_HYPERLINK_ELEMENTS = frozenset(
+    {
+        f"{{{_WORD_NS}}}hyperlink",
+        f"{{{_DRAWING_NS}}}hlinkClick",
+        f"{{{_DRAWING_NS}}}hlinkHover",
+    }
+)
+_MAILBOX = re.compile(
+    r"[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*@"
+    r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?:\.[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)+"
 )
 _PROHIBITED_PART_SEGMENTS = frozenset({"activex", "customui", "embeddings"})
 _PROHIBITED_CONTENT_TYPE_MARKERS = (
@@ -202,8 +220,10 @@ class TemplateFontDeclaration:
             ):
                 _font_contract()
             key = _font_key(clean)
-            if key in keys or policy.resolve(clean) is None:
+            if key in keys:
                 _font_contract()
+            if policy.resolve(clean) is None:
+                _font_contract(clean)
             keys.add(key)
             normalized.append(clean)
         return tuple(normalized)
@@ -262,6 +282,8 @@ class ValidatedTemplate:
     referenced_fonts: tuple[str, ...]
     resolved_fonts: tuple[tuple[str, str], ...]
     kind: TemplateKind = TemplateKind.DOCX
+    engine_content: bytes | None = field(default=None, repr=False)
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -288,11 +310,11 @@ def _limit_exceeded() -> None:
     )
 
 
-def _font_contract() -> None:
-    _error(
-        TemplateValidationErrorCode.FONT_CONTRACT,
-        "Word template font contract is invalid.",
-    )
+def _font_contract(family: str | None = None) -> None:
+    message = "Template font contract is invalid."
+    if family is not None:
+        message = f"Template font {family[:100]!r} is unavailable or missing from the font declaration."
+    _error(TemplateValidationErrorCode.FONT_CONTRACT, message)
 
 
 def _part_key(name: str) -> str:
@@ -468,13 +490,49 @@ def _internal_target(source: PurePosixPath, target: str) -> str:
     return PurePosixPath(*parts).as_posix()
 
 
+def _safe_template_hyperlink(target: str) -> bool:
+    if target.lower().startswith("mailto:"):
+        return all(
+            _MAILBOX.fullmatch(value[7:])
+            for value in decoded_destination_variants(target)
+        )
+    return (
+        target.lower().startswith(("http://", "https://"))
+        and not any(char.isspace() for char in target)
+        and _is_safe_external_link(target)
+    )
+
+
+@dataclass
+class _Relationships:
+    identifiers: dict[str, frozenset[str]] = field(default_factory=dict)
+    hyperlinks: dict[str, set[str]] = field(default_factory=dict)
+    attached_templates: dict[str, set[str]] = field(default_factory=dict)
+    changed_parts: dict[str, tuple[str, str, str | None, str, set[str]]] = field(
+        default_factory=dict
+    )
+
+
 def _inspect_relationships(
     roots: dict[str, ElementTree.Element],
     part_keys: set[str],
     main_part: str = "word/document.xml",
 ) -> dict[str, frozenset[str]]:
+    """Inspect internal relationships for Composer's existing package policy."""
+    return _inspect_package_relationships(
+        roots, part_keys, main_part, forward=False
+    ).identifiers
+
+
+def _inspect_package_relationships(
+    roots: dict[str, ElementTree.Element],
+    part_keys: set[str],
+    main_part: str,
+    *,
+    forward: bool = True,
+) -> _Relationships:
     office_targets: list[str] = []
-    identifiers_by_source: dict[str, frozenset[str]] = {}
+    relationships = _Relationships()
     for part_name, root in roots.items():
         if not part_name.endswith(".rels"):
             continue
@@ -487,10 +545,16 @@ def _inspect_relationships(
         ):
             _invalid_package()
         identifiers: set[str] = set()
-        for node in root.iter(f"{{{_REL_NS}}}Relationship"):
-            identifier = node.attrib.get("Id", "")
-            relationship_type = node.attrib.get("Type", "")
-            target = node.attrib.get("Target", "")
+        source_name = source.as_posix()
+        nodes = root.iter(f"{{{_REL_NS}}}Relationship")
+        if forward and any(
+            node.tag != f"{{{_REL_NS}}}Relationship" or len(node) for node in root
+        ):
+            _invalid_package()
+        for node in nodes:
+            identifier = node.get("Id", "")
+            relationship_type = node.get("Type", "")
+            target = node.get("Target", "")
             if (
                 not identifier
                 or identifier in identifiers
@@ -499,46 +563,137 @@ def _inspect_relationships(
             ):
                 _invalid_package()
             identifiers.add(identifier)
-            target_mode = node.attrib.get("TargetMode", "").casefold()
-            if target_mode == "external":
-                _error(
-                    TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
-                    "Word template contains an external relationship.",
-                )
-            if target_mode not in {"", "internal"}:
-                _invalid_package()
-            lowered_type = relationship_type.casefold()
-            if lowered_type.endswith(_PROHIBITED_REL_SUFFIXES):
-                _error(
-                    TemplateValidationErrorCode.ACTIVE_CONTENT,
-                    "Word template contains active content.",
-                )
+            if _allow_forward_relationship(
+                node, part_name, source_name, relationships, forward
+            ):
+                continue
             resolved = _internal_target(source, target)
             if _part_key(resolved) not in part_keys:
                 _invalid_package()
             if part_name == _ROOT_RELS and relationship_type == _OFFICE_DOCUMENT_REL:
                 office_targets.append(resolved)
-        identifiers_by_source[source.as_posix()] = frozenset(identifiers)
+        relationships.identifiers[source_name] = frozenset(identifiers)
     if office_targets != [main_part]:
         _invalid_package()
-    return identifiers_by_source
+    return relationships
+
+
+def _allow_forward_relationship(
+    node: ElementTree.Element,
+    part: str,
+    source: str,
+    relationships: _Relationships,
+    forward: bool,
+) -> bool:
+    target_mode = node.get("TargetMode", "").casefold()
+    relationship_type = node.get("Type", "")
+    identifier = node.get("Id", "")
+    if target_mode not in {"", "internal", "external"}:
+        _invalid_package()
+    if forward and relationship_type == _ATTACHED_TEMPLATE_REL:
+        removed = relationships.attached_templates.setdefault(source, set())
+        removed.add(identifier)
+        relationships.changed_parts[part] = (
+            _REL_NS,
+            "Relationship",
+            None,
+            "Id",
+            removed,
+        )
+        return True
+    if target_mode == "external":
+        if (
+            forward
+            and relationship_type == _HYPERLINK_REL
+            and _safe_template_hyperlink(node.get("Target", ""))
+        ):
+            relationships.hyperlinks.setdefault(source, set()).add(identifier)
+            return True
+        _error(
+            TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
+            "Word template contains an external relationship.",
+        )
+    suffixes = (
+        ("/frame", "/subdocument", "/subdoc") if forward else ("/attachedtemplate",)
+    )
+    if relationship_type.casefold().endswith((*_PROHIBITED_REL_SUFFIXES, *suffixes)):
+        _error(
+            TemplateValidationErrorCode.ACTIVE_CONTENT,
+            "Word template contains active content.",
+        )
+    return False
 
 
 def _inspect_relationship_references(
     roots: dict[str, ElementTree.Element],
     identifiers_by_source: dict[str, frozenset[str]],
+    relationships: _Relationships | None = None,
 ) -> None:
     for part_name, root in roots.items():
         if part_name.endswith(".rels") or part_name == _CONTENT_TYPES:
             continue
         identifiers = identifiers_by_source.get(part_name, frozenset())
+        links = (
+            relationships.hyperlinks.get(part_name, set()) if relationships else set()
+        )
+        removed = (
+            relationships.attached_templates.get(part_name, set())
+            if relationships
+            else set()
+        )
         for node in root.iter():
             for attribute, value in node.attrib.items():
-                if (
-                    attribute.startswith(f"{{{_OFFICE_REL_NS}}}")
-                    and value not in identifiers
-                ):
+                if not attribute.startswith(f"{{{_OFFICE_REL_NS}}}"):
+                    continue
+                if value not in identifiers:
                     _invalid_package()
+                if value in links and (
+                    attribute != _REL_ID or node.tag not in _HYPERLINK_ELEMENTS
+                ):
+                    _error(
+                        TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
+                        "Template contains a non-hyperlink reference to an external relationship.",
+                    )
+                if relationships is not None and value in removed:
+                    if (
+                        attribute != _REL_ID
+                        or node.tag != f"{{{_WORD_NS}}}attachedTemplate"
+                    ):
+                        _invalid_package()
+                    relationships.changed_parts[part_name] = (
+                        _WORD_NS,
+                        "attachedTemplate",
+                        _OFFICE_REL_NS,
+                        "id",
+                        removed,
+                    )
+
+
+def _engine_package(
+    payloads: dict[str, bytes], relationships: _Relationships, limits: TemplateLimits
+) -> bytes | None:
+    if not relationships.changed_parts:
+        return None
+    for part, (
+        namespace,
+        tag,
+        attribute_ns,
+        attribute,
+        identifiers,
+    ) in relationships.changed_parts.items():
+        # DOM preserves namespace prefixes used in markup-compatibility attributes.
+        with minidom.parseString(payloads[part]) as document:
+            for node in document.getElementsByTagNameNS(namespace, tag):
+                if node.getAttributeNS(attribute_ns, attribute) in identifiers:
+                    node.parentNode.removeChild(node)
+            payloads[part] = document.toxml(encoding="UTF-8")
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, payload in payloads.items():
+            archive.writestr(name, payload)
+    if output.tell() > limits.max_archive_bytes:
+        _limit_exceeded()
+    return output.getvalue()
 
 
 def _inspect_content_types(
@@ -603,44 +758,27 @@ def _inspect_styles(root: ElementTree.Element) -> None:
         ):
             _error(
                 TemplateValidationErrorCode.REQUIRED_STYLES,
-                "Word template style contract is invalid.",
+                f"Word template is missing required {required.style_type} style {required.name!r}.",
             )
 
 
-def _referenced_fonts(
-    roots: dict[str, ElementTree.Element], policy: FontPolicy
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def _referenced_fonts(roots: dict[str, ElementTree.Element]) -> tuple[str, ...]:
     fonts: dict[str, str] = {}
-    scripts: dict[str, str] = {}
-    supported_scripts = {_font_key(value) for value in policy.supported_scripts}
     for root in roots.values():
         for node in root.iter():
-            local_name = node.tag.rsplit("}", 1)[-1]
-            if local_name == "font":
-                value = node.attrib.get(f"{{{_WORD_NS}}}name")
+            if node.tag == f"{{{_WORD_NS}}}font":
+                value = node.get(f"{{{_WORD_NS}}}name")
                 if value:
                     fonts.setdefault(_font_key(value), value)
-            if local_name == "rFonts":
+            elif node.tag == f"{{{_WORD_NS}}}rFonts":
                 for attribute, value in node.attrib.items():
                     if attribute.rsplit("}", 1)[-1] in _FONT_ATTRIBUTES and value:
                         fonts.setdefault(_font_key(value), value)
-            if local_name in {"latin", "ea", "cs"}:
-                value = node.attrib.get("typeface")
+            elif node.tag == f"{{{_DRAWING_NS}}}latin":
+                value = node.get("typeface")
                 if value:
                     fonts.setdefault(_font_key(value), value)
-            if node.tag == f"{{{_DRAWING_NS}}}font":
-                family = node.attrib.get("typeface", "")
-                script = node.attrib.get("script", "")
-                if family:
-                    script_key = _font_key(script)
-                    if not script_key or script_key not in supported_scripts:
-                        _font_contract()
-                    fonts.setdefault(_font_key(family), family)
-                    scripts.setdefault(script_key, script)
-    return (
-        tuple(fonts[key] for key in sorted(fonts)),
-        tuple(scripts[key] for key in sorted(scripts)),
-    )
+    return tuple(fonts[key] for key in sorted(fonts))
 
 
 def _inspect_active_parts(payloads: dict[str, bytes]) -> None:
@@ -658,17 +796,26 @@ def _inspect_active_parts(payloads: dict[str, bytes]) -> None:
             )
 
 
-def _validate_template(
-    data: bytes,
-    declaration: TemplateFontDeclaration,
-    limits: TemplateLimits,
-    policy: FontPolicy,
-    *,
-    enforce_referenced_fonts: bool,
-) -> ValidatedTemplate:
-    """Inspect one DOCX without extraction or relationship access."""
+def _validate_referenced_fonts(
+    referenced: tuple[str, ...], declared: tuple[str, ...], policy: FontPolicy
+) -> None:
+    allowed = {_font_key(family) for family in declared}
+    allowed.update(
+        _font_key(resolved)
+        for family in declared
+        if (resolved := policy.resolve(family)) is not None
+    )
+    for family in referenced:
+        missing = (
+            _font_key(family) not in allowed
+            if declared
+            else policy.resolve(family) is None
+        )
+        if missing:
+            _font_contract(family)
 
-    declared = declaration.validate(limits, policy)
+
+def _load_template(data: bytes, limits: TemplateLimits) -> dict[str, bytes]:
     if type(data) is not bytes or not data:
         _invalid_package()
     if len(data) > limits.max_archive_bytes:
@@ -687,6 +834,21 @@ def _validate_template(
             payloads[member.name], total_read = _read_member(
                 archive, member, limits, total_read
             )
+    return payloads
+
+
+def _validate_template(
+    data: bytes,
+    declaration: TemplateFontDeclaration,
+    limits: TemplateLimits,
+    policy: FontPolicy,
+    *,
+    enforce_referenced_fonts: bool,
+) -> ValidatedTemplate:
+    """Inspect one DOCX without extraction or relationship access."""
+
+    declared = declaration.validate(limits, policy)
+    payloads = _load_template(data, limits)
     kind = (
         TemplateKind.PPTX if "ppt/presentation.xml" in payloads else TemplateKind.DOCX
     )
@@ -714,31 +876,29 @@ def _validate_template(
     if roots[main_part].tag != expected_root:
         _invalid_package()
     _inspect_content_types(roots[_CONTENT_TYPES], main_part)
-    relationship_ids = _inspect_relationships(
+    relationships = _inspect_package_relationships(
         roots, {_part_key(name) for name in payloads}, main_part
     )
-    _inspect_relationship_references(roots, relationship_ids)
+    _inspect_relationship_references(roots, relationships.identifiers, relationships)
     if kind is TemplateKind.DOCX:
         _inspect_styles(roots["word/styles.xml"])
-        referenced, _ = _referenced_fonts(roots, policy)
+        referenced = _referenced_fonts(roots)
     else:
         inspect_layouts(roots)
         referenced = presentation_fonts(roots)
-    declared_keys = {_font_key(family) for family in declared}
-    resolved_keys = {
-        _font_key(resolved)
-        for family in declared
-        if (resolved := policy.resolve(family)) is not None
-    }
-    if enforce_referenced_fonts and any(
+    if enforce_referenced_fonts:
+        _validate_referenced_fonts(referenced, declared, policy)
+    engine_content = _engine_package(payloads, relationships, limits)
+    warnings = (
         (
-            policy.resolve(family) is None
-            if not declared
-            else _font_key(family) not in declared_keys | resolved_keys
+            diagnostic(
+                "template_attached_template",
+                "Removed attached template relationships before conversion.",
+            ),
         )
-        for family in referenced
-    ):
-        _font_contract()
+        if engine_content is not None
+        else ()
+    )
     resolved = tuple((family, policy.resolve(family) or "") for family in declared)
     return ValidatedTemplate(
         hashlib.sha256(data).hexdigest(),
@@ -747,6 +907,8 @@ def _validate_template(
         referenced,
         resolved,
         kind,
+        engine_content,
+        warnings,
     )
 
 

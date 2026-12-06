@@ -132,6 +132,17 @@ class ConversionUploadHTTPError(HTTPException):
     code: str
 
 
+class ConversionValidationHTTPError(ConversionUploadHTTPError):
+    """Expose a content-free validation reason to an authorized client."""
+
+    code = "CONVERSION_VALIDATION"
+
+    def __init__(self, message: str) -> None:
+        super().__init__(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=message
+        )
+
+
 class ConversionRequestTooLarge(ConversionUploadHTTPError):
     """Abort multipart parsing when the conversion body exceeds its ceiling."""
 

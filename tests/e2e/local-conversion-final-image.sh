@@ -46,13 +46,54 @@ cat >"$work/input/diagram.md" <<'MARKDOWN'
 # Diagram
 
 ```mermaid
+```
+
+```mermaid
+%%{init: { "theme": "dark", "securityLevel": "loose" }}%%
+---
+title: A graph
+config:
+  fontFamily: Untrusted font
+---
 flowchart LR
   A --> B
 ```
 MARKDOWN
+printf '```mermaid\n```\n' >"$work/input/empty-diagram.md"
 printf '<b>raw</b>\n' >"$work/input/invalid.md"
+printf '# Diagram\n\n```mermaid\nflowchart LR\nPrivate input -->\n```\n' >"$work/input/invalid-diagram.md"
 base64 --decode "$repository/examples/quickstart-template.docx.base64" \
   >"$work/input/template.docx"
+uv run python - "$work/input/template.docx" <<'PY'
+import io
+import sys
+import zipfile
+from pathlib import Path
+
+path = Path(sys.argv[1])
+output = io.BytesIO()
+office = b"http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+opc = b"http://schemas.openxmlformats.org/package/2006/relationships"
+rels = "word/_rels/settings.xml.rels"
+link = (
+    b'<Relationship Id="linkedTemplate" Type="' + office + b'/attachedTemplate" '
+    b'TargetMode="External" Target="https://example.invalid/template.dotx"/>'
+)
+with zipfile.ZipFile(path) as source, zipfile.ZipFile(output, "w") as target:
+    for info in source.infolist():
+        payload = source.read(info)
+        if info.filename == "word/settings.xml":
+            payload = payload.replace(
+                b"</w:settings>",
+                b'<w:attachedTemplate xmlns:r="' + office + b'" r:id="linkedTemplate"/></w:settings>',
+            )
+        elif info.filename == rels:
+            payload = payload.replace(b"</Relationships>", link + b"</Relationships>")
+        target.writestr(info, payload)
+    if rels not in source.namelist():
+        target.writestr(rels, b'<Relationships xmlns="' + opc + b'">' + link + b'</Relationships>')
+path.write_bytes(output.getvalue())
+PY
 cat >"$work/input/slow-pandoc" <<'ENGINE'
 #!/bin/sh
 if [ "$1" = --version ]; then echo "pandoc 3.10.2"; exit 0; fi
@@ -142,7 +183,9 @@ result = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 output = Path(sys.argv[2])
 assert result["status"] == "succeeded", result
 assert result["engines_pinned"] is True, result
-assert result["warnings"] == [], result
+assert result["warnings"] == [
+    "[template_attached_template] Removed attached template relationships before conversion."
+], result
 assert sorted(path.name for path in output.iterdir()) == [
     "document.docx",
     "document.pdf",
@@ -150,6 +193,7 @@ assert sorted(path.name for path in output.iterdir()) == [
 ]
 with zipfile.ZipFile(io.BytesIO((output / "document.docx").read_bytes())) as docx:
     assert b"without a server" in docx.read("word/document.xml")
+    assert b"attachedTemplate" not in docx.read("word/settings.xml")
 assert 5 < len(PdfReader(output / "document.pdf").pages) <= 50
 manifest = json.loads((output / "document.traceability.json").read_bytes())
 assert manifest["mode"] == "local"
@@ -167,7 +211,7 @@ local_run "$mermaid_output" "$image" --json convert /work/input/diagram.md \
   --local -o /work/output >"$work/mermaid.json"
 reclaim "$mermaid_output"
 mmdc_version="$(local_run "$mermaid_output" --entrypoint mmdc "$image" --version)"
-uv run python - "$mermaid_output" "$mmdc_version" <<'PY'
+uv run python - "$mermaid_output" "$mmdc_version" "$work/mermaid.json" <<'PY'
 import json
 import sys
 import zipfile
@@ -181,7 +225,18 @@ engines = {engine["name"]: engine for engine in manifest["engines"]}
 assert set(engines) == {"pandoc", "mermaid-cli", "chromium"}, engines
 assert engines["mermaid-cli"]["actual_version"] == sys.argv[2].strip(), engines
 assert engines["chromium"]["actual_version"], engines
+warnings = json.loads(Path(sys.argv[3]).read_bytes())["warnings"]
+assert any(item.startswith("[mermaid_empty at 3:1]") for item in warnings), warnings
+assert any(item.startswith("[mermaid_directive at 6:1]") for item in warnings), warnings
+assert any(item.startswith("[mermaid_metadata at 6:1]") for item in warnings), warnings
 PY
+
+empty_output="$(new_output empty-diagram)"
+local_run "$empty_output" "$image" --json convert /work/input/empty-diagram.md \
+  --local -o /work/output >"$work/empty-diagram.json"
+reclaim "$empty_output"
+test -s "$empty_output/empty-diagram.docx"
+grep -q 'mermaid_empty at 1:1' "$work/empty-diagram.json"
 
 # Failure paths leave no outputs and keep stable, content-free errors.
 expect_failure missing-engine engine_missing \
@@ -189,6 +244,17 @@ expect_failure missing-engine engine_missing \
   "$image" --json convert /work/input/document.md --local --to pdf -o /work/output
 expect_failure invalid-input validation \
   "$image" --json convert /work/input/invalid.md --local -o /work/output
+expect_failure invalid-diagram mermaid_failure \
+  "$image" --json convert /work/input/invalid-diagram.md --local -o /work/output
+uv run python - "$work/invalid-diagram.err" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+error = json.loads(Path(sys.argv[1]).read_bytes())["error"]
+assert "[mermaid_failure at 3:1] Mermaid diagram 1" in error["message"], error
+assert "Private input" not in error["message"], error
+PY
 expect_failure unpinned engine_version_unpinned \
   --env MARKWEAVE_TEMPLATE_PANDOC_EXECUTABLE=/work/input/older-pandoc \
   "$image" --json convert /work/input/document.md --local --require-pinned \

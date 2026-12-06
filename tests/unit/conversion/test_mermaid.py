@@ -6,8 +6,9 @@ import io
 import json
 import os
 import subprocess
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import pytest
 from PIL import Image
@@ -15,7 +16,7 @@ from PIL import Image
 from markweave.conversion.archive import ApprovedResource
 from markweave.conversion.engine_launcher import isolated_engine_command
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
-from markweave.conversion.images import ImageLimits, normalize_image
+from markweave.conversion.images import ImageLimits, NormalizedImage, normalize_image
 from markweave.conversion.mermaid import (
     MermaidCliRenderer,
     MermaidConfig,
@@ -46,7 +47,8 @@ def _png(width: int = 8, height: int = 6) -> bytes:
 def _patch_normalization(mocker, png: bytes | None = None) -> bytes:
     normalized = png or _png()
     mocker.patch(
-        "markweave.conversion.mermaid.normalize_image", return_value=normalized
+        "markweave.conversion.mermaid.normalize_conversion_image",
+        return_value=NormalizedImage(normalized),
     )
     return normalized
 
@@ -214,35 +216,102 @@ def test_source_limits_fail_before_renderer(mocker, limits: MermaidLimits) -> No
     renderer.render.assert_not_called()
 
 
-def test_empty_mermaid_fence_fails_before_renderer(mocker) -> None:
+def test_empty_mermaid_fence_warns_and_skips_renderer(mocker) -> None:
     renderer = mocker.Mock()
-    with pytest.raises(ConversionError, match="configured Mermaid limits"):
-        render_mermaid(
-            ApprovedMarkdown("```mermaid\n\n```"), renderer, LIMITS, IMAGE_LIMITS
-        )
+    warnings: list[str] = []
+    markdown = ApprovedMarkdown("```mermaid\n%% only a comment\n```")
+    rendered = render_mermaid(markdown, renderer, LIMITS, warnings=warnings)
+    assert not rendered.text.strip()
+    assert not contains_mermaid(markdown.text)
+    assert warnings == ["[mermaid_empty at 1:1] Skipped empty Mermaid diagram 1."]
     renderer.render.assert_not_called()
 
 
 @pytest.mark.parametrize(
-    "source",
+    ("prefix", "sanitized", "category"),
     [
-        '%%{init: {"securityLevel": "loose"}}%%\nflowchart LR\nA-->B',
-        "%% { initialize: { theme: 'dark' } } %%\nflowchart LR\nA-->B",
-        "---\nconfig:\n  securityLevel: loose\n---\nflowchart LR\nA-->B",
+        ('%%{init: {"securityLevel": "loose"}}%%\n', "", "mermaid_directive"),
+        ("%% { initialize: { theme: 'dark' } } %%\n", "", "mermaid_directive"),
+        (
+            "---\ntitle: Diagram\nconfig:\n  securityLevel: loose\n---\n",
+            '---\ntitle: "Diagram"\n---\n',
+            "mermaid_metadata",
+        ),
     ],
 )
-def test_document_configuration_directives_fail_before_renderer(
-    mocker, source: str
-) -> None:
+def test_configuration_is_stripped_before_renderer(mocker, prefix, sanitized, category):
     renderer = mocker.Mock()
-    with pytest.raises(ConversionError, match="unsupported Mermaid configuration"):
+    renderer.render.return_value = _png()
+    warnings: list[str] = []
+    render_mermaid(
+        ApprovedMarkdown(f"```mermaid\n{prefix}flowchart LR\nA-->B\n```"),
+        renderer,
+        LIMITS,
+        IMAGE_LIMITS,
+        warnings=warnings,
+    )
+    renderer.render.assert_called_once_with(
+        sanitized + "flowchart LR\nA-->B\n", LIMITS.max_output_bytes
+    )
+    assert warnings[0].startswith(f"[{category} at 1:1]")
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["%%{init:", "---\nconfig: [", "---\nconfig: [\n---", "---\n---\n---\n---"],
+)
+def test_malformed_mermaid_configuration_is_located(mocker, source):
+    renderer = mocker.Mock()
+    with pytest.raises(
+        ConversionError, match=r"\[mermaid_syntax at 3:3\] Mermaid diagram 1"
+    ):
         render_mermaid(
-            ApprovedMarkdown(f"```mermaid\n{source}\n```"),
+            ApprovedMarkdown(f"# Intro\n\n  ```mermaid\n  {source}\n  ```"),
             renderer,
             LIMITS,
             IMAGE_LIMITS,
         )
     renderer.render.assert_not_called()
+
+
+def test_oversize_mermaid_obeys_resize_reject_and_hard_decode_policies(mocker):
+    renderer = mocker.Mock()
+    renderer.render.return_value = _png(80, 40)
+    source = ApprovedMarkdown("```mermaid\nflowchart LR\n```")
+    image_limits = replace(IMAGE_LIMITS, max_width_pixels=20, max_decode_pixels=4_000)
+    warnings: list[str] = []
+    rendered = render_mermaid(source, renderer, LIMITS, image_limits, warnings=warnings)
+    with Image.open(io.BytesIO(rendered.resources[0].content)) as image:
+        assert image.size == (20, 10)
+    assert warnings == [
+        "[mermaid_resize at 1:1] Resized Mermaid diagram 1 to 20 x 10 pixels to fit configured limits."
+    ]
+    policies: list[tuple[ImageLimits, Literal["resize", "reject"]]] = [
+        (image_limits, "reject"),
+        (replace(image_limits, max_decode_pixels=3_000), "resize"),
+    ]
+    for limits, policy in policies:
+        with pytest.raises(ConversionError, match=r"\[invalid_mermaid_output at 1:1\]"):
+            render_mermaid(source, renderer, LIMITS, limits, raster_policy=policy)
+
+
+def test_renderer_failure_names_original_second_diagram_position(mocker):
+    renderer = mocker.Mock()
+    renderer.render.side_effect = ConversionError(
+        ConversionErrorCode.MERMAID_FAILURE, "Rendering failed."
+    )
+    with pytest.raises(
+        ConversionError, match=r"\[mermaid_failure at 7:3\] Mermaid diagram 2"
+    ):
+        render_mermaid(
+            ApprovedMarkdown(
+                "```mermaid\n```\n\n> ```mermaid\n> private\n> ```",
+                source_lines=(2, 3, 5, 7, 8, 9),
+            ),
+            renderer,
+            LIMITS,
+            IMAGE_LIMITS,
+        )
 
 
 def test_generated_resource_collision_fails_before_renderer(mocker) -> None:
@@ -301,7 +370,7 @@ def test_invalid_renderer_output_is_content_free(mocker, output: bytes) -> None:
 
 def test_normalization_failure_is_mapped_to_mermaid_output_error(mocker) -> None:
     mocker.patch(
-        "markweave.conversion.mermaid.normalize_image",
+        "markweave.conversion.mermaid.normalize_conversion_image",
         side_effect=ConversionError(ConversionErrorCode.VALIDATION, "image detail"),
     )
     renderer = mocker.Mock()
@@ -319,7 +388,8 @@ def test_normalization_failure_is_mapped_to_mermaid_output_error(mocker) -> None
 
 def test_normalized_output_must_stay_within_per_diagram_limit(mocker) -> None:
     mocker.patch(
-        "markweave.conversion.mermaid.normalize_image", return_value=b"x" * 101
+        "markweave.conversion.mermaid.normalize_conversion_image",
+        return_value=NormalizedImage(b"x" * 101),
     )
     renderer = mocker.Mock()
     renderer.render.return_value = b"raw"
@@ -483,6 +553,16 @@ def test_cli_uses_fixed_arguments_environment_and_private_workspace(
         }
         assert json.loads((workspace / "mermaid.json").read_text()) == {
             "securityLevel": "strict",
+            "secure": [
+                "secure",
+                "securityLevel",
+                "startOnLoad",
+                "maxTextSize",
+                "suppressErrorRendering",
+                "maxEdges",
+                "theme",
+                "fontFamily",
+            ],
             "theme": "default",
             "fontFamily": "Liberation Sans",
         }

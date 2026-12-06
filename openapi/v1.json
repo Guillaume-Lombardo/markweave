@@ -851,6 +851,11 @@
       },
       "Body_preview_presentation_api_v1_presentation_plan_post": {
         "properties": {
+          "allow_large_archive": {
+            "default": false,
+            "title": "Allow Large Archive",
+            "type": "boolean"
+          },
           "dialect": {
             "$ref": "#/components/schemas/PresentationDialect",
             "default": "auto"

@@ -2,7 +2,7 @@
 ticket: T172
 linear_id: G1L-934
 linear_url: https://linear.app/g1lom/issue/G1L-934
-status: Backlog
+status: In Progress
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -38,6 +38,9 @@ Implement D20 for Mermaid, presentations, templates, and validation diagnostics.
 ## Progress
 
 - 2026-12-06: Scoped D20 implementation, including Mermaid output downscaling.
+- 2026-12-06: Implemented D20 preprocessing and diagnostics for Mermaid, PowerPoint plans,
+  and forward-conversion templates. Added coverage for located warnings, D17 confirmation and
+  resizing, engine-safe template relationships, and final-image CLI and browser workflows.
 
 ## Synchronization
 

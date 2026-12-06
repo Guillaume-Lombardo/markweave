@@ -8,7 +8,7 @@ import json
 import os
 import zipfile
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Literal
 
 from markweave.config import ConfigurationError, Settings
@@ -55,7 +55,15 @@ from markweave.storage import (
     ObjectStore,
     ObjectStoreError,
 )
+from markweave.templates.errors import TemplateValidationError
 from markweave.templates.models import TemplateVersion
+from markweave.templates.runtime import template_limits
+from markweave.templates.validation import (
+    APPROVED_FONT_POLICY,
+    TemplateFontDeclaration,
+    TemplateLimits,
+    validate_template,
+)
 from markweave.version import VERSION
 
 CONVERSION_CONTRACT_VERSION = "2"
@@ -84,6 +92,7 @@ class ProductionTemplateAwareProcessor:
         image_limits: ImageLimits,
         traceability: ProcessorTraceability,
         presentations: PresentationProcessor | None = None,
+        reference_limits: TemplateLimits | None = None,
         raster_policy: Literal["resize", "reject"] | None = None,
     ) -> None:
         self._objects = objects
@@ -93,6 +102,7 @@ class ProductionTemplateAwareProcessor:
         self._image_limits = image_limits
         self._traceability = traceability
         self._presentations = presentations
+        self._reference_limits = reference_limits
         self._raster_policy = raster_policy
 
     def process_with_template(  # noqa: PLR0913 - explicit worker boundary
@@ -105,7 +115,24 @@ class ProductionTemplateAwareProcessor:
         deadline_monotonic: float | None,
         progress: Callable[[JobStep, int], None],
     ) -> JobProcessResult:
-        return self._process(
+        warnings: tuple[str, ...] = ()
+        if self._reference_limits is not None:
+            self._require_active(cancelled)
+            try:
+                validated = validate_template(
+                    template_content,
+                    TemplateFontDeclaration(template.declared_fonts),
+                    self._reference_limits,
+                    APPROVED_FONT_POLICY,
+                )
+            except TemplateValidationError as error:
+                raise ConversionError(
+                    ConversionErrorCode.TEMPLATE_INTEGRITY,
+                    f"[{error.code.value}] {error}",
+                ) from None
+            template_content = validated.engine_content or template_content
+            warnings = validated.warnings
+        result = self._process(
             job,
             template,
             template_content,
@@ -113,6 +140,7 @@ class ProductionTemplateAwareProcessor:
             deadline_monotonic=deadline_monotonic,
             progress=progress,
         )
+        return replace(result, warnings=(*warnings, *result.warnings))
 
     def process_without_template(
         self,
@@ -389,7 +417,11 @@ def build_document_engines(
         settings.conversion_mermaid_max_height_pixels,
     )
     mermaid = MermaidPreprocessingConverter(
-        pandoc, renderer, mermaid_limits, image_limits
+        pandoc,
+        renderer,
+        mermaid_limits,
+        image_limits,
+        raster_policy=settings.conversion_image_oversize_policy,
     )
     pdf = LibreOfficePdfConverter(
         LibreOfficeConfig(
@@ -453,6 +485,7 @@ def build_production_processor(
             raster_policy=settings.conversion_image_oversize_policy,
         ),
         docx=engines.docx,
+        reference_limits=template_limits(settings),
         pdf=engines.pdf,
         archive_limits=engines.archive_limits,
         image_limits=engines.image_limits,

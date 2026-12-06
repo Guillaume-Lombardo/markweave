@@ -623,33 +623,19 @@ def test_each_xml_complexity_limit_is_enforced(
     assert captured.value.code is TemplateValidationErrorCode.LIMIT_EXCEEDED
 
 
-def test_theme_and_font_table_references_are_inventory_observations() -> None:
+def test_theme_and_font_table_references_ignore_unused_script_mappings() -> None:
     root = ElementTree.fromstring(  # noqa: S314 - fixed test literal
         f'<root xmlns:w="{WORD_NS}" '
         'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
-        '<w:font w:name="Carlito"/><latin typeface="Caladea"/><ea typeface=""/>'
-        '<cs typeface="DejaVu Serif"/><a:font script="Grek" typeface="Carlito"/></root>'
+        '<w:font w:name="Carlito"/><a:latin typeface="Caladea"/>'
+        '<a:ea typeface="Unused"/><a:font script="Jpan" typeface="Yu Mincho"/>'
+        '<w:rFonts w:eastAsia="DejaVu Serif"/></root>'
     )
-    assert template_validation._referenced_fonts(
-        {"theme.xml": root}, FontPolicy(("Carlito",), ())
-    ) == (
-        ("Caladea", "Carlito", "DejaVu Serif"),
-        ("Grek",),
+    assert template_validation._referenced_fonts({"theme.xml": root}) == (
+        "Caladea",
+        "Carlito",
+        "DejaVu Serif",
     )
-
-
-@pytest.mark.parametrize("script", ("Jpan", ""))
-def test_unsupported_drawingml_script_font_is_rejected(
-    script: str,
-    font_policy: FontPolicy,
-) -> None:
-    root = ElementTree.fromstring(  # noqa: S314 - fixed test literal
-        '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
-        f'<a:font script="{script}" typeface="Yu Mincho"/></a:theme>'
-    )
-    with pytest.raises(TemplateValidationError) as captured:
-        template_validation._referenced_fonts({"theme.xml": root}, font_policy)
-    assert captured.value.code is TemplateValidationErrorCode.FONT_CONTRACT
 
 
 def test_duplicate_style_name_and_missing_name_are_rejected() -> None:
@@ -666,3 +652,110 @@ def test_duplicate_style_name_and_missing_name_are_rejected() -> None:
         with pytest.raises(TemplateValidationError) as captured:
             template_validation._inspect_styles(root)
         assert captured.value.code is TemplateValidationErrorCode.REQUIRED_STYLES
+
+
+def _relationship(target: str, kind: str, *, external: bool = True) -> bytes:
+    namespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    mode = ' TargetMode="External"' if external else ""
+    return (
+        f'<Relationships xmlns="{REL_NS}">'
+        f'<Relationship Id="linked" Type="{namespace}/{kind}" Target="{target}"{mode}/>'
+        "</Relationships>"
+    ).encode()
+
+
+@pytest.mark.parametrize(
+    ("target", "kind", "accepted"),
+    [
+        ("https://example.test/a", "hyperlink", True),
+        ("http://example.test/a", "hyperlink", True),
+        ("mailto:person+tag@example.test", "hyperlink", True),
+        ("mailto:person@example.test%0aBcc:private", "hyperlink", False),
+        ("mailto:missing-domain", "hyperlink", False),
+        ("https://user@example.test/a", "hyperlink", False),
+        ("https://example.test/a%0d", "hyperlink", False),
+        ("https://example.test/a b", "hyperlink", False),
+        ("file:///private", "hyperlink", False),
+        ("https://example.test/a", "image", False),
+        ("https://example.test/a", "oleObject", False),
+        ("https://example.test/a", "frame", False),
+        ("https://example.test/a", "subDocument", False),
+    ],
+)
+def test_forward_template_approved_external_hyperlinks_only(  # noqa: PLR0913, PLR0917 - parameterized policy cases
+    limits, declaration, font_policy, target, kind, accepted
+):
+    template = _docx({"word/_rels/document.xml.rels": _relationship(target, kind)})
+    if accepted:
+        validated = validate_template(template, declaration, limits, font_policy)
+        assert not validated.warnings
+    else:
+        _assert_code(
+            template,
+            TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
+            limits,
+            declaration,
+            font_policy,
+        )
+
+
+@pytest.mark.parametrize("role", ["hyperlink", "drawing"])
+def test_hyperlink_relationship_cannot_be_used_as_another_resource(
+    limits, declaration, font_policy, role
+):
+    namespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    payload = (
+        f'<w:document xmlns:w="{WORD_NS}" xmlns:r="{namespace}">'
+        f'<w:body><w:{role} r:id="linked"/></w:body></w:document>'
+    ).encode()
+    template = _docx(
+        {
+            "word/document.xml": payload,
+            "word/_rels/document.xml.rels": _relationship(
+                "https://example.test", "hyperlink"
+            ),
+        }
+    )
+    if role == "hyperlink":
+        validate_template(template, declaration, limits, font_policy)
+    else:
+        _assert_code(
+            template,
+            TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
+            limits,
+            declaration,
+            font_policy,
+        )
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_attached_template_removes_relationship_and_reference(
+    limits, declaration, font_policy, external
+):
+    namespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    template = _docx(
+        {
+            "word/settings.xml": (
+                f'<w:settings xmlns:w="{WORD_NS}" xmlns:r="{namespace}">'
+                '<w:attachedTemplate r:id="linked"/><w:zoom w:percent="100"/></w:settings>'
+            ).encode(),
+            "word/_rels/settings.xml.rels": _relationship(
+                "https://example.test/private-name" if external else "unused.dotx",
+                "attachedTemplate",
+                external=external,
+            ),
+        }
+    )
+    validated = validate_template(template, declaration, limits, font_policy)
+    assert validated.warnings == (
+        "[template_attached_template] Removed attached template relationships before conversion.",
+    )
+    assert validated.engine_content is not None
+    with zipfile.ZipFile(io.BytesIO(validated.engine_content)) as archive:
+        assert b"attachedTemplate" not in archive.read("word/settings.xml")
+        assert b"attachedTemplate" not in archive.read("word/_rels/settings.xml.rels")
+        assert b'w:zoom w:percent="100"' in archive.read("word/settings.xml")
+    sanitized = validate_template(
+        validated.engine_content, declaration, limits, font_policy
+    )
+    assert sanitized.engine_content is None

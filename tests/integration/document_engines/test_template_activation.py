@@ -177,14 +177,9 @@ def _executable(tmp_path: Path, name: str, program: str) -> Path:
 
 
 @pytest.mark.requires_pandoc
-def test_pandoc_3102_sample_external_links_are_removed_from_candidate() -> None:
-    with pytest.raises(TemplateValidationError) as captured:
-        validate_template(
-            _default_reference(), DEFAULT_REFERENCE_FONTS, LIMITS, APPROVED_FONT_POLICY
-        )
-    assert captured.value.code is TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP
+def test_pandoc_3102_reference_allows_sample_hyperlinks_and_dormant_fonts() -> None:
     validated = validate_template(
-        _candidate_reference(), DEFAULT_REFERENCE_FONTS, LIMITS, APPROVED_FONT_POLICY
+        _default_reference(), DEFAULT_REFERENCE_FONTS, LIMITS, APPROVED_FONT_POLICY
     )
     assert validated.referenced_fonts == (
         "Aptos",
@@ -221,9 +216,27 @@ def test_real_blank_pandoc_and_libreoffice_opening_precede_activation(
         TemplateEngineConfig("pandoc", "soffice", 30.0, 2.0, tmp_path),
         os.environ,
     )
+    original = _default_reference()
+    data = io.BytesIO()
+    opc = "http://schemas.openxmlformats.org/package/2006/relationships"
+    office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    with (
+        zipfile.ZipFile(io.BytesIO(original)) as source,
+        zipfile.ZipFile(data, "w") as target,
+    ):
+        for part in source.namelist():
+            target.writestr(part, source.read(part))
+        target.writestr(
+            "word/_rels/settings.xml.rels",
+            f'<Relationships xmlns="{opc}"><Relationship Id="linked" '
+            f'Type="{office}/attachedTemplate" TargetMode="External" '
+            'Target="https://example.invalid/template.dotx"/></Relationships>',
+        )
     validated = validate_template_for_activation(
-        _candidate_reference(), DEFAULT_REFERENCE_FONTS, context
+        data.getvalue(), DEFAULT_REFERENCE_FONTS, context
     )
+    assert validated.engine_content is not None
+    assert validated.warnings[0].startswith("[template_attached_template]")
     assert validated.resolved_fonts == (
         ("Aptos", "Carlito"),
         ("Aptos Display", "Carlito"),

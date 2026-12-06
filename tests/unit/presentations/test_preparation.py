@@ -53,7 +53,6 @@ def test_code_is_not_treated_as_marp_directives_or_slide_boundaries():
         '<img src="file:///etc/passwd">',
         "![remote](https://example.com/a.png)",
         "![escape](../a.png)",
-        '::: {background-image="/etc/passwd"}\nBad\n:::',
         "---\n- not a mapping\n---\nText",
         "---\nmarp: false\n---\nText",
     ],
@@ -92,3 +91,23 @@ def test_metadata_cover_and_notes_do_not_create_false_slide_breaks():
     )
     assert not result.explicit_breaks
     assert result.titles == ("My deck", "One", "Two")
+
+
+def test_unsupported_divs_unwrap_and_page_breaks_keep_their_content():
+    result = plan(
+        "# One\n\n:::: {.private}\n::: {.page-break .other} :::\n:::\n\n# Two\n\nRetained\n::::\n"
+    )
+    assert result.titles == ("One", "Two")
+    assert result.explicit_breaks
+    assert ".private" not in result.document.markdown
+    assert ".page-break" not in result.document.markdown
+    assert "Retained" in result.document.markdown
+    assert result.warnings[0].startswith("[presentation_div at 3:1]")
+    assert ".private" not in result.warnings[0]
+
+
+def test_validation_reason_points_to_original_location_after_div_edit():
+    with pytest.raises(ConversionError, match=r"\[markdown_html at 7:1\]"):
+        plan(
+            "# Slide\n\n::: {.page-break .other} :::\n:::\n\n# Next\n<script>private</script>\n"
+        )

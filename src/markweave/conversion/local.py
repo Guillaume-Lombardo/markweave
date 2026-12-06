@@ -47,6 +47,7 @@ from markweave.templates.runtime import template_limits
 from markweave.templates.validation import (
     APPROVED_FONT_POLICY,
     TemplateFontDeclaration,
+    ValidatedTemplate,
     validate_template,
 )
 from markweave.version import VERSION
@@ -149,7 +150,14 @@ class LocalConverter:
 
         cancelled = cancellation_requested or (lambda: False)
         self._checkpoint(deadline_monotonic, cancelled)
-        template_sha256 = self._validate_template(request.template)
+        validated_template = self._validate_template(request.template)
+        template_sha256 = validated_template.sha256 if validated_template else None
+        reference = request.template
+        if (
+            validated_template is not None
+            and validated_template.engine_content is not None
+        ):
+            reference = validated_template.engine_content
         options = (
             {
                 "document_options": request.document_options.resolve(
@@ -185,12 +193,14 @@ class LocalConverter:
             raise LocalConversionError("engine_version_unpinned", warnings[0])
         if document is not None:
             warnings += document.warnings
+        if validated_template is not None:
+            warnings += validated_template.warnings
         self._checkpoint(deadline_monotonic, cancelled)
         conversion_warnings: list[str] = []
         if document is None:
             docx = pipeline.docx.convert(
                 markdown,
-                request.template,
+                reference,
                 **options,
                 deadline_monotonic=deadline_monotonic,
                 cancellation_requested=cancelled,
@@ -199,7 +209,7 @@ class LocalConverter:
         else:
             docx = pipeline.docx.convert_document(
                 document,
-                request.template,
+                reference,
                 **options,
                 deadline_monotonic=deadline_monotonic,
                 cancellation_requested=cancelled,
@@ -248,7 +258,7 @@ class LocalConverter:
             outputs, manifest, engines, (*warnings, *conversion_warnings)
         )
 
-    def _validate_template(self, template: bytes | None) -> str | None:
+    def _validate_template(self, template: bytes | None) -> ValidatedTemplate | None:
         if template is None:
             return None
         try:
@@ -261,13 +271,13 @@ class LocalConverter:
         except TemplateValidationError as error:
             raise LocalConversionError(
                 f"template_{error.code.value}",
-                f"The Word template is invalid ({error.code.value.replace('_', ' ')}).",
+                str(error),
             ) from None
         if validated.kind is not TemplateKind.DOCX:
             raise LocalConversionError(
                 "template_invalid_package", "The template must be a Word document."
             )
-        return validated.sha256
+        return validated
 
     def _prepare_source(
         self, request: LocalConversionRequest, pipeline: DocumentEngines

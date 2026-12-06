@@ -70,7 +70,7 @@ def test_raw_html_is_rejected_before_converter_call(mocker, raw_html: str) -> No
     with pytest.raises(ConversionError) as captured:
         service.convert(raw_html, b"reference")
     assert captured.value.code is ConversionErrorCode.VALIDATION
-    assert str(captured.value) == "Markdown input contains raw HTML."
+    assert "Markdown input contains raw HTML." in str(captured.value)
     converter.convert.assert_not_called()
 
 
@@ -181,7 +181,7 @@ def test_remote_resources_are_rejected_before_converter_call(
     with pytest.raises(ConversionError) as captured:
         service.convert(remote, b"reference")
     assert captured.value.code is ConversionErrorCode.VALIDATION
-    assert str(captured.value) == "Markdown input contains a remote resource."
+    assert "Markdown input contains a remote resource." in str(captured.value)
     converter.convert.assert_not_called()
 
 
@@ -264,7 +264,7 @@ def test_local_images_are_rejected_until_normalized_assets_are_available(
     with pytest.raises(ConversionError) as captured:
         service.convert(image, b"reference")
     assert captured.value.code is ConversionErrorCode.VALIDATION
-    assert str(captured.value) == "Markdown input contains an unapproved image."
+    assert "Markdown input contains an unapproved image." in str(captured.value)
     converter.convert.assert_not_called()
 
 
@@ -407,7 +407,7 @@ def test_pandoc_raw_attributes_are_rejected_before_converter_call(
     with pytest.raises(ConversionError) as captured:
         service.convert(raw_attribute, b"reference")
     assert captured.value.code is ConversionErrorCode.VALIDATION
-    assert str(captured.value) == "Markdown input contains a raw attribute."
+    assert "Markdown input contains a raw attribute." in str(captured.value)
     converter.convert.assert_not_called()
 
 
@@ -457,7 +457,7 @@ def test_invalid_yaml_metadata_has_stable_validation_error(
     with pytest.raises(ConversionError) as captured:
         service.convert(markdown, b"reference")
     assert captured.value.code is ConversionErrorCode.VALIDATION
-    assert str(captured.value) == "Markdown input contains invalid YAML metadata."
+    assert "Markdown input contains invalid YAML metadata." in str(captured.value)
     converter.convert.assert_not_called()
 
 
@@ -468,3 +468,13 @@ def test_empty_markdown_has_stable_validation_error(empty: str) -> None:
         validate_markdown(empty)
     assert captured.value.code is ConversionErrorCode.VALIDATION
     assert str(captured.value) == "Markdown input must not be empty."
+
+
+@pytest.mark.unit
+def test_invalid_yaml_diagnostic_contains_location_and_repair_but_no_input():
+    with pytest.raises(ConversionError) as error:
+        validate_markdown("---\ntitle: [private-data\nauthor: someone\n---\n# Body\n")
+    message = str(error.value)
+    assert message.startswith("[yaml_front_matter at ")
+    assert "Check indentation, quotes, and key: value syntax" in message
+    assert "private-data" not in message

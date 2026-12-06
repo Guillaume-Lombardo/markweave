@@ -34,7 +34,10 @@ def test_real_worker_generates_without_any_template(tmp_path, output, archive_in
         assert reference.status_code == 200
         with zipfile.ZipFile(io.BytesIO(reference.content)) as package:
             assert "ppt/presentation.xml" in package.namelist()
-        original = b"## First\n\nEditable text\n\n## Second\n\n- A bullet\n"
+        original = (
+            b"## First\n\n::: {.unsupported}\nEditable text\n:::\n\n"
+            b"::: {.page-break}\n:::\n\n## Second\n\n- A bullet\n"
+        )
         filename = "slides.md"
         if archive_input:
             image = io.BytesIO()
@@ -58,6 +61,10 @@ def test_real_worker_generates_without_any_template(tmp_path, output, archive_in
         assert worker.run_once()
         finished = client.get(f"/api/v1/conversions/{job_id}").json()
         assert finished["state"] == "succeeded", finished
+        assert any(
+            warning.startswith("[presentation_div at 3:1]")
+            for warning in finished["warnings"]
+        )
         result = client.get(f"/api/v1/conversions/{job_id}/result")
         assert result.status_code == 200
         content = result.content

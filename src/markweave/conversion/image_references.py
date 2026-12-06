@@ -26,7 +26,7 @@ from markweave.conversion.errors import validation_error
 INVALID_IMAGE_PATH = "Markdown image path is invalid."
 ESCAPING_IMAGE_PATH = "Markdown image path escapes the archive."
 MISSING_IMAGE = "Markdown image is missing or unapproved."
-INVALID_METADATA = "Markdown input contains invalid YAML metadata."
+INVALID_METADATA = "Markdown input contains invalid YAML metadata. Check indentation, quotes, and key: value syntax between the front matter delimiters."
 
 REMOTE_RESOURCE = re.compile(r"(?i)^(?:[a-z][a-z0-9+.-]*(?::|%3a)|//|%2f%2f)")
 _MAX_URL_DECODE_PASSES = 2
@@ -47,6 +47,11 @@ MARKDOWN = (
 METADATA_MARKDOWN = _ResourceParser("commonmark", {"html": True}).use(footnote_plugin)
 
 
+def markdown_lines(text: str) -> list[str]:
+    """Split at the same line endings as CommonMark, preserving the terminators."""
+    return re.findall(r"[^\r\n]*(?:\r\n?|\n)|[^\r\n]+$", text)
+
+
 def walk(tokens: list[Token]) -> Iterator[Token]:
     """Yield every token, including inline children, in document order."""
 
@@ -56,13 +61,35 @@ def walk(tokens: list[Token]) -> Iterator[Token]:
             yield from walk(token.children)
 
 
-def metadata_scalars(metadata: str) -> Iterator[str]:
-    """Yield every YAML scalar value of one front-matter block."""
-
+def yaml_mapping(metadata: str, opening_line: int) -> MappingNode | None:
+    """Parse bounded front matter without constructing YAML values."""
     try:
         root = yaml.compose(metadata, Loader=yaml.SafeLoader)
-    except yaml.YAMLError, RecursionError:
-        raise validation_error(INVALID_METADATA) from None
+    except (yaml.YAMLError, RecursionError) as error:
+        mark = getattr(error, "problem_mark", None)
+        location = (
+            (opening_line + 1 + mark.line, mark.column + 1)
+            if mark is not None
+            else (opening_line, 1)
+        )
+        raise validation_error(
+            INVALID_METADATA, category="yaml_front_matter", location=location
+        ) from None
+    if root is not None and not isinstance(root, MappingNode):
+        raise validation_error(
+            "YAML front matter must contain a mapping. Use key: value pairs.",
+            category="yaml_front_matter",
+            location=(
+                opening_line + 1 + root.start_mark.line,
+                root.start_mark.column + 1,
+            ),
+        )
+    return root
+
+
+def metadata_scalars(metadata: str, opening_line: int = 1) -> Iterator[ScalarNode]:
+    """Yield every YAML scalar node of one front-matter block."""
+    root = yaml_mapping(metadata, opening_line)
     if root is None:
         return
     pending: list[Node] = [root]
@@ -74,7 +101,7 @@ def metadata_scalars(metadata: str) -> Iterator[str]:
             continue
         seen.add(identity)
         if isinstance(node, ScalarNode):
-            yield node.value
+            yield node
         elif isinstance(node, SequenceNode):
             pending.extend(node.value)
         elif isinstance(node, MappingNode):
@@ -91,11 +118,13 @@ def image_destinations(markdown: str) -> tuple[str, ...]:
 
     tokens = tuple(walk(MARKDOWN.parse(markdown)))
     destinations = [_image_source(token) for token in tokens if token.type == "image"]
-    for metadata in (token.content for token in tokens if token.type == "front_matter"):
-        for scalar in metadata_scalars(metadata):
+    for token in tokens:
+        if token.type != "front_matter" or token.map is None:
+            continue
+        for scalar in metadata_scalars(token.content, token.map[0] + 1):
             destinations.extend(
                 _image_source(token)
-                for token in walk(METADATA_MARKDOWN.parse(scalar))
+                for token in walk(METADATA_MARKDOWN.parse(scalar.value))
                 if token.type == "image"
             )
     return tuple(destinations)

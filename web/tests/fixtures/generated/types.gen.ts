@@ -475,6 +475,10 @@ export type BodyCreateTemplateApiV1TemplatesPost = {
  * Body_preview_presentation_api_v1_presentation_plan_post
  */
 export type BodyPreviewPresentationApiV1PresentationPlanPost = {
+    /**
+     * Allow Large Archive
+     */
+    allow_large_archive?: boolean;
     dialect?: PresentationDialect;
     /**
      * Slide Level
