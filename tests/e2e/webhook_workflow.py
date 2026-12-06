@@ -288,7 +288,7 @@ def exercise(arguments: argparse.Namespace) -> None:  # noqa: PLR0912, PLR0915
         ("https://127.0.0.1:8443/ok", "loopback literal"),
         ("http://hooks.e2e.test:8443/ok", "plain HTTP"),
         ("https://hooks.e2e.test:9443/ok", "port"),
-        ("https://e2e-llm:8443/ok", "single-label host"),
+        ("https://user@hooks.e2e.test:8443/ok", "userinfo"),
     ):
         require_error(
             api.request("POST", "/api/v1/webhooks", {"url": url}),

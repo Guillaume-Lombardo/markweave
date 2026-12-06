@@ -94,6 +94,8 @@ scope. The [API guide](api-guide.md#webhooks) lists the routes.
   Events for a disabled endpoint are not queued, and queued deliveries are discarded.
 - **Delete** with `DELETE /api/v1/webhooks/{endpoint_id}`. Its delivery history is deleted too.
 - **Test** with `POST /api/v1/webhooks/{endpoint_id}/test`, which queues a `webhook.test` ping.
+  Test pings and redeliveries are refused with `409 WEBHOOK_BACKLOG` while the endpoint already
+  has 10 unfinished deliveries.
 - **Inspect** recent attempts with `GET /api/v1/webhooks/{endpoint_id}/deliveries`. Records show
   the event type, job ID, state, attempt count, last HTTP status, and a stable error code.
 - **Redeliver** a finished delivery with

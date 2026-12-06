@@ -554,6 +554,7 @@ rotation. Stable errors:
 | `409 WEBHOOK_LIMIT` | The per-user endpoint limit is reached |
 | `409 WEBHOOK_DISABLED` | A test ping was requested for a disabled endpoint |
 | `409 WEBHOOK_DELIVERY_IN_PROGRESS` | Redelivery of a delivery that has not finished |
+| `409 WEBHOOK_BACKLOG` | A test ping or redelivery was requested while the endpoint already has 10 unfinished deliveries |
 | `409 WEBHOOK_ROTATION_IN_PROGRESS` | A rotation was requested while the previous secret still signs |
 | `422 WEBHOOK_URL_NOT_ALLOWED` | The URL scheme, host, port, or literal address is not allowed |
 | `503 WEBHOOK_ENDPOINT_UNAVAILABLE` | The stored secret cannot be decrypted with the current key |

@@ -35,6 +35,7 @@ from markweave.webhooks.events import ping_event
 from markweave.webhooks.models import (
     AUTO_DISABLE_AFTER,
     MAX_ATTEMPTS,
+    MAX_MANUAL_BACKLOG,
     MAX_PENDING_AGE,
     RETRY_DELAYS,
     SECRET_ROTATION_OVERLAP,
@@ -300,6 +301,7 @@ class SqlWebhookStore:
             self._assert_current_actor(database, actor)
             row = self._owned(database, actor, endpoint_id)
             _require_enabled(row)
+            _require_backlog_room(database, row)
             now = self._clock.now()
             delivery = add_delivery(
                 database, row.id, row.owner_id, ping_event(now), now
@@ -338,6 +340,7 @@ class SqlWebhookStore:
             self._assert_current_actor(database, actor)
             endpoint = self._owned(database, actor, endpoint_id)
             _require_enabled(endpoint)
+            _require_backlog_room(database, endpoint)
             source = database.scalar(
                 select(WebhookDeliveryRow).where(
                     WebhookDeliveryRow.id == str(delivery_id),
@@ -436,7 +439,7 @@ class SqlWebhookStore:
             endpoint is None
             or not endpoint.enabled
             or owner is None
-            or not owner.active
+            or not token_owner_eligible(_user(owner))
             or endpoint.owner_id != row.owner_id
         ):
             _finish(row, DeliveryState.DISCARDED, now)
@@ -646,6 +649,32 @@ class SqlWebhookStore:
                     )
                 )
             return len(identifiers)
+
+
+def _require_backlog_room(database: Session, endpoint: WebhookEndpointRow) -> None:
+    """Refuse manual queueing while the endpoint already has a backlog.
+
+    Pings and redeliveries share the dispatcher with every owner's events, so
+    an unanswered endpoint must not let its owner queue without bound. The
+    caller holds the endpoint lock, which serializes this check.
+    """
+
+    backlog = database.scalar(
+        select(func.count())
+        .select_from(WebhookDeliveryRow)
+        .where(
+            WebhookDeliveryRow.endpoint_id == endpoint.id,
+            WebhookDeliveryRow.state.not_in(
+                [state.value for state in TERMINAL_DELIVERY_STATES]
+            ),
+        )
+    )
+    if (backlog or 0) >= MAX_MANUAL_BACKLOG:
+        raise WebhookError(
+            409,
+            "WEBHOOK_BACKLOG",
+            "The webhook endpoint has too many unfinished deliveries.",
+        )
 
 
 def _require_enabled(row: WebhookEndpointRow) -> None:

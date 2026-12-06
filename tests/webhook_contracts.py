@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 
 from markweave.egress.transport import PRIVATE_NETWORKS, tls_context
 from markweave.persistence.schema import (
+    UserRow,
     WebhookAuditRow,
     WebhookDeliveryRow,
     WebhookEndpointRow,
@@ -45,6 +46,7 @@ from markweave.webhooks.dispatcher import WebhookDispatcher
 from markweave.webhooks.models import (
     AUTO_DISABLE_AFTER,
     MAX_ATTEMPTS,
+    MAX_MANUAL_BACKLOG,
     RETRY_DELAYS,
     DeliveryState,
 )
@@ -801,18 +803,27 @@ def concurrent_claim_contract(client: TestClient) -> None:
     admin = session(client)
     _, alice = create_user(client, admin, "alice")
     store = store_of(client)
-    endpoint_id = client.post(
-        "/api/v1/webhooks",
-        headers=alice,
-        json={"url": f"https://{HOOK_HOST}/concurrent"},
-    ).json()["id"]
-    for _ in range(24):
-        assert (
-            client.post(
-                f"/api/v1/webhooks/{endpoint_id}/test", headers=alice
-            ).status_code
-            == 202
-        )
+    endpoint_ids = [
+        client.post(
+            "/api/v1/webhooks",
+            headers=alice,
+            json={"url": f"https://{HOOK_HOST}/concurrent{index}"},
+        ).json()["id"]
+        for index in range(3)
+    ]
+    for endpoint_id in endpoint_ids:
+        for _ in range(MAX_MANUAL_BACKLOG):
+            assert (
+                client.post(
+                    f"/api/v1/webhooks/{endpoint_id}/test", headers=alice
+                ).status_code
+                == 202
+            )
+    # An unanswered backlog caps manual queueing on that endpoint only.
+    refused = client.post(f"/api/v1/webhooks/{endpoint_ids[0]}/test", headers=alice)
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "WEBHOOK_BACKLOG"
+    expected = 3 * MAX_MANUAL_BACKLOG
     barrier = threading.Barrier(4, timeout=10)
 
     def drain(worker: int) -> list[str]:
@@ -825,18 +836,19 @@ def concurrent_claim_contract(client: TestClient) -> None:
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(drain, range(4)))
     claimed = [identifier for batch in results for identifier in batch]
-    assert len(claimed) == 24
-    assert len(set(claimed)) == 24
-    rows = deliveries(engine_of(client), endpoint_id)
-    assert {row.state for row in rows} == {"delivering"}
-    assert {row.attempts for row in rows} == {1}
+    assert len(claimed) == expected
+    assert len(set(claimed)) == expected
+    for endpoint_id in endpoint_ids:
+        rows = deliveries(engine_of(client), endpoint_id)
+        assert {row.state for row in rows} == {"delivering"}
+        assert {row.attempts for row in rows} == {1}
 
 
 def key_and_disabled_contract(client: TestClient, directory: Path) -> None:
     """Sealed records stay bound to the key and endpoint."""
 
     admin = session(client)
-    _, alice = create_user(client, admin, "alice")
+    alice_id, alice = create_user(client, admin, "alice")
     endpoint_id = client.post(
         "/api/v1/webhooks",
         headers=alice,
@@ -869,6 +881,17 @@ def key_and_disabled_contract(client: TestClient, directory: Path) -> None:
     assert (row.state, row.last_error) == ("failed", "destination_not_allowed")
     listed = client.get("/api/v1/webhooks", headers=alice).json()["endpoints"]
     assert listed[0]["destination"] == f"https://{HOOK_HOST}"
+
+    # An owner forced to change password, as after a compromise, receives nothing.
+    client.post(f"/api/v1/webhooks/{endpoint_id}/test", headers=alice)
+    with Session(engine_of(client)) as database, database.begin():
+        database.execute(
+            update(UserRow)
+            .where(UserRow.id == alice_id)
+            .values(password_change_required=True)
+        )
+    assert store.claim("reset", limit=5, lease_seconds=30) == []
+    assert deliveries(engine_of(client), endpoint_id)[-1].state == "discarded"
 
 
 def _utc(value: datetime) -> datetime:
