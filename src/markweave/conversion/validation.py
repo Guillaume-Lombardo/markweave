@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+from typing import Any
 from urllib.parse import urlsplit
 
 from markdown_it.token import Token
@@ -14,6 +16,7 @@ from markweave.conversion import image_references as _references
 from markweave.conversion.archive import ApprovedDocument, ApprovedResource
 from markweave.conversion.document_options import DocumentOptions
 from markweave.conversion.errors import ConversionError, validation_error
+from markweave.conversion.html_policy import RAW_HTML, HtmlPolicy, sanitize_html
 from markweave.conversion.images import (
     SUPPORTED_IMAGE_SUFFIXES,
     ImageLimits,
@@ -48,6 +51,7 @@ class ApprovedMarkdown:
     resources: tuple[ApprovedResource, ...] = ()
     image_limits: ImageLimits | None = None
     document_options: DocumentOptions | None = None
+    warnings: tuple[str, ...] = ()
 
 
 def _is_raw_attribute(value: str, *, complete: bool) -> bool:
@@ -148,47 +152,91 @@ def _validate_tokens(
             ):
                 raise validation_error("Markdown input contains a raw attribute.")
     if any(token.type in {"html_block", "html_inline"} for token in tokens):
-        raise validation_error("Markdown input contains raw HTML.")
+        raise validation_error(RAW_HTML)
     for token in tokens:
         if token.type in {"code_block", "code_inline", "fence"}:
             continue
         resource = token.attrGet("src") or token.attrGet("href")
-        if token.type == "image":
-            if isinstance(resource, str) and _is_remote_destination(resource):
-                raise validation_error("Markdown input contains a remote resource.")
-            if not isinstance(resource, str) or not approved_paths:
-                raise validation_error("Markdown input contains an unapproved image.")
-            _resolve_local_image(resource, entrypoint, approved_paths)
-        elif (
-            isinstance(resource, str)
-            and _is_remote_destination(resource)
-            and not _is_safe_external_link(resource)
-        ):
-            raise validation_error("Markdown input contains a remote resource.")
+        if token.type == "image" or isinstance(resource, str):
+            _validate_destination(
+                resource,
+                image=token.type == "image",
+                entrypoint=entrypoint,
+                approved_paths=approved_paths,
+            )
 
 
-def validate_markdown(markdown: str) -> ApprovedMarkdown:
-    """Reject forbidden constructs before any document engine can be invoked."""
+def _validate_destination(
+    resource: object,
+    *,
+    image: bool,
+    entrypoint: PurePosixPath,
+    approved_paths: frozenset[PurePosixPath],
+) -> None:
+    if (
+        isinstance(resource, str)
+        and _is_remote_destination(resource)
+        and (image or not _is_safe_external_link(resource))
+    ):
+        raise validation_error("Markdown input contains a remote resource.")
+    if image:
+        if not isinstance(resource, str) or not approved_paths:
+            raise validation_error("Markdown input contains an unapproved image.")
+        _resolve_local_image(resource, entrypoint, approved_paths)
 
-    if not isinstance(markdown, str) or not markdown.strip():
-        raise validation_error("Markdown input must not be empty.")
+
+def _validate_source(
+    markdown: str, entrypoint: PurePosixPath, approved_paths: frozenset[PurePosixPath]
+) -> None:
     tokens = tuple(_walk(_MARKDOWN.parse(markdown)))
     _validate_tokens(
         tokens,
-        entrypoint=PurePosixPath("input.md"),
-        approved_paths=frozenset(),
+        entrypoint=entrypoint,
+        approved_paths=approved_paths,
     )
     for metadata in (token.content for token in tokens if token.type == "front_matter"):
         for scalar in _metadata_scalars(metadata):
             _validate_tokens(
                 tuple(_walk(_METADATA_MARKDOWN.parse(scalar))),
-                entrypoint=PurePosixPath("input.md"),
-                approved_paths=frozenset(),
+                entrypoint=entrypoint,
+                approved_paths=approved_paths,
             )
-    return ApprovedMarkdown(markdown)
 
 
-def validate_document(document: ApprovedDocument) -> ApprovedMarkdown:
+def _prepare_source(
+    markdown: str,
+    entrypoint: PurePosixPath,
+    approved_paths: frozenset[PurePosixPath],
+    *,
+    html_policy: HtmlPolicy,
+    strict: bool,
+) -> tuple[str, tuple[str, ...]]:
+    if not isinstance(markdown, str) or not markdown.strip():
+        raise validation_error("Markdown input must not be empty.")
+    text, warnings = sanitize_html(markdown, policy=html_policy)
+    if strict and warnings:
+        raise validation_error(warnings[0])
+    _validate_source(text, entrypoint, approved_paths)
+    return text, warnings
+
+
+def validate_markdown(
+    markdown: str, *, html_policy: HtmlPolicy = "sanitize", strict: bool = False
+) -> ApprovedMarkdown:
+    """Translate approved HTML and reject forbidden constructs before conversion."""
+    entrypoint = PurePosixPath("input.md")
+    text, warnings = _prepare_source(
+        markdown, entrypoint, frozenset(), html_policy=html_policy, strict=strict
+    )
+    return ApprovedMarkdown(text, entrypoint=entrypoint, warnings=warnings)
+
+
+def validate_document(
+    document: ApprovedDocument,
+    *,
+    html_policy: HtmlPolicy = "sanitize",
+    strict: bool = False,
+) -> ApprovedMarkdown:
     """Bind every local image reference to one normalized archive resource."""
 
     if not isinstance(document, ApprovedDocument):
@@ -221,27 +269,109 @@ def validate_document(document: ApprovedDocument) -> ApprovedMarkdown:
         document.resources
     ) or not _package_paths_are_distinct(package_paths):
         raise validation_error("Document package is invalid.")
-    if not document.markdown.strip():
-        raise validation_error("Markdown input must not be empty.")
-    tokens = tuple(_walk(_MARKDOWN.parse(document.markdown)))
-    _validate_tokens(
-        tokens,
-        entrypoint=document.entrypoint,
-        approved_paths=approved_paths,
-    )
-    for metadata in (token.content for token in tokens if token.type == "front_matter"):
-        for scalar in _metadata_scalars(metadata):
-            _validate_tokens(
-                tuple(_walk(_METADATA_MARKDOWN.parse(scalar))),
-                entrypoint=document.entrypoint,
-                approved_paths=approved_paths,
-            )
-    return ApprovedMarkdown(
+    text, warnings = _prepare_source(
         document.markdown,
+        document.entrypoint,
+        approved_paths,
+        html_policy=html_policy,
+        strict=strict,
+    )
+    return ApprovedMarkdown(
+        text,
         entrypoint=document.entrypoint,
         resources=document.resources,
         image_limits=document.image_limits,
+        warnings=warnings,
     )
+
+
+_AstEvent = tuple[str, Any]
+_AST_FIELDS = {
+    "pandoc-api-version": "start_array",
+    "blocks": "start_array",
+    "meta": "start_map",
+}
+
+
+def validate_pandoc_ast(
+    events: Iterator[_AstEvent], markdown: ApprovedMarkdown
+) -> None:
+    """Validate bounded JSON events without materializing blocks or metadata."""
+    if next(events, None) != ("start_map", None):
+        raise validation_error(RAW_HTML)
+    validator = _PandocAstValidator(
+        events,
+        markdown.entrypoint,
+        frozenset(resource.path for resource in markdown.resources),
+    )
+    fields = set()
+    for event, key in events:
+        if event == "end_map":
+            break
+        member = next(events)
+        if key in _AST_FIELDS:
+            if key in fields or member[0] != _AST_FIELDS[key]:
+                raise validation_error(RAW_HTML)
+            fields.add(key)
+        validator.value(member)
+    if fields != _AST_FIELDS.keys() or next(events, None) is not None:
+        raise validation_error(RAW_HTML)
+
+
+@dataclass(slots=True)
+class _PandocAstValidator:
+    events: Iterator[_AstEvent]
+    entrypoint: PurePosixPath
+    approved_paths: frozenset[PurePosixPath]
+
+    def value(
+        self, member: _AstEvent, select: tuple[int, ...] | None = None
+    ) -> str | None:
+        event, value = member
+        if event == "start_map":
+            self.object()
+        elif event == "start_array":
+            target = None
+            for index, child in enumerate(self.events):
+                if child[0] == "end_array":
+                    break
+                if select and index == select[0]:
+                    target = self.value(child, select[1:])
+                else:
+                    self.value(child)
+            return target
+        elif select == () and event == "string":
+            return value
+        return None
+
+    def object(self) -> None:
+        kind = target = None
+        seen = set()
+        for event, key in self.events:
+            if event == "end_map":
+                break
+            member = next(self.events)
+            if key in {"t", "c"}:
+                if key in seen:
+                    raise validation_error(RAW_HTML)
+                seen.add(key)
+            if key == "t" and member[0] == "string":
+                kind = member[1]
+                if kind in {"RawBlock", "RawInline"}:
+                    raise validation_error(RAW_HTML)
+            else:
+                value = self.value(member, (2, 0) if key == "c" else None)
+                if key == "c":
+                    target = value
+        if kind in {"Image", "Link"}:
+            if target is None:
+                raise validation_error(RAW_HTML)
+            _validate_destination(
+                target,
+                image=kind == "Image",
+                entrypoint=self.entrypoint,
+                approved_paths=self.approved_paths,
+            )
 
 
 def _validate_resource_images(document: ApprovedDocument) -> None:

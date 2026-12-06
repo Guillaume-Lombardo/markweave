@@ -12,6 +12,7 @@ from markweave.conversion.archive import (
     prepare_archive,
 )
 from markweave.conversion.document_options import DocumentOptions
+from markweave.conversion.html_policy import HtmlPolicy
 from markweave.conversion.images import ImageLimits
 from markweave.conversion.validation import (
     ApprovedMarkdown,
@@ -42,9 +43,12 @@ class DocxConversionService:
         self,
         converter: DocxConverter,
         archive_budget: ArchiveResourceBudget | None = None,
+        *,
+        html_policy: HtmlPolicy = "sanitize",
     ) -> None:
         self._converter = converter
         self._archive_budget = archive_budget
+        self._html_policy = html_policy
 
     def convert(  # noqa: PLR0913 - explicit conversion options
         self,
@@ -54,11 +58,15 @@ class DocxConversionService:
         document_options: DocumentOptions | None = None,
         deadline_monotonic: float | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
+        strict: bool = False,
         warnings: list[str] | None = None,
     ) -> bytes:
         approved = replace(
-            validate_markdown(markdown), document_options=document_options
+            validate_markdown(markdown, html_policy=self._html_policy, strict=strict),
+            document_options=document_options,
         )
+        if warnings is not None:
+            warnings.extend(approved.warnings)
         if (
             deadline_monotonic is None
             and cancellation_requested is None
@@ -81,13 +89,17 @@ class DocxConversionService:
         document_options: DocumentOptions | None = None,
         deadline_monotonic: float | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
+        strict: bool = False,
         warnings: list[str] | None = None,
     ) -> bytes:
         """Convert an already bounded package after binding every local image."""
 
         approved = replace(
-            validate_document(document), document_options=document_options
+            validate_document(document, html_policy=self._html_policy, strict=strict),
+            document_options=document_options,
         )
+        if warnings is not None:
+            warnings.extend(approved.warnings)
         if (
             deadline_monotonic is None
             and cancellation_requested is None

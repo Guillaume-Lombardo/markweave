@@ -32,7 +32,11 @@ from markweave.conversion.mermaid import (
     MermaidLimits,
     MermaidPreprocessingConverter,
 )
-from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter
+from markweave.conversion.pandoc import (
+    PANDOC_AST_VALIDATION_CAP,
+    PandocConfig,
+    PandocDocxConverter,
+)
 from markweave.conversion.runtime_manifest import COMPONENT_VERSIONS
 from markweave.conversion.service import DocxConversionService
 from markweave.conversion.validation import PANDOC_READER
@@ -254,6 +258,7 @@ class ProductionTemplateAwareProcessor:
             document = prepare_archive(
                 source, limits, self._image_limits, raster_policy=self._raster_policy
             )
+            warnings.extend(document.warnings)
             content = self._docx.convert_document(
                 document,
                 template_content,
@@ -261,8 +266,9 @@ class ProductionTemplateAwareProcessor:
                 deadline_monotonic=deadline_monotonic,
                 cancellation_requested=cancellation_requested,
                 warnings=warnings,
+                strict=job.strict,
             )
-            return content, (*document.warnings, *warnings)
+            return content, tuple(warnings)
         if source_kind is not SourceKind.MARKDOWN or source[:4] in {
             b"PK\x03\x04",
             b"PK\x05\x06",
@@ -283,6 +289,7 @@ class ProductionTemplateAwareProcessor:
             deadline_monotonic=deadline_monotonic,
             cancellation_requested=cancellation_requested,
             warnings=warnings,
+            strict=job.strict,
         )
 
         return content, tuple(warnings)
@@ -364,6 +371,22 @@ def build_document_engines(
         settings.template_engine_termination_grace_seconds,
         workspace,
         settings.conversion_pdf_cancellation_poll_seconds,
+        ast_max_bytes=min(
+            PANDOC_AST_VALIDATION_CAP,
+            min(
+                # Leave space for the parser's largest scalar and the worker.
+                max(settings.worker_memory_budget_bytes // 8, 1),
+                settings.worker_ephemeral_storage_budget_bytes,
+            )
+            if isinstance(settings, Settings)
+            # A local read expands tables and other compact Markdown constructs.
+            # Base the workspace budget on admitted source size for all outputs.
+            else 64
+            * max(
+                settings.effective_conversion_hard_max_decompressed_bytes,
+                settings.effective_conversion_upload_hard_max_bytes,
+            ),
+        ),
     )
     pandoc = PandocDocxConverter(pandoc_config, environment)
     renderer = MermaidCliRenderer(
@@ -417,7 +440,9 @@ def build_document_engines(
         environment,
     )
     return DocumentEngines(
-        docx=DocxConversionService(mermaid),
+        docx=DocxConversionService(
+            mermaid, html_policy=settings.conversion_html_policy
+        ),
         pdf=pdf,
         archive_limits=archive_limits,
         image_limits=image_limits,
@@ -451,6 +476,7 @@ def build_production_processor(
             archive_limits=engines.archive_limits,
             image_limits=engines.image_limits,
             raster_policy=settings.conversion_image_oversize_policy,
+            html_policy=settings.conversion_html_policy,
         ),
         docx=engines.docx,
         pdf=engines.pdf,

@@ -90,6 +90,8 @@ def _request_digest(
         and request.document_options != DocumentOptions()
     ):
         fields.append(request.document_options.canonical_json().encode("utf-8"))
+    if request.strict:
+        fields.append(b"strict")
     return _digest(b"\0".join(fields))
 
 
@@ -146,6 +148,7 @@ class JobService:
                 presentation_options=request.presentation_options,
                 document_options=request.document_options,
                 size_override=request.size_override,
+                strict=request.strict,
             )
         )
         if replayed:

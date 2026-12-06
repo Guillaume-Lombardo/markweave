@@ -176,6 +176,7 @@ class JobSubmission:
     presentation_options: PresentationOptions | None = None
     document_options: DocumentOptions | None = None
     size_override: tuple[SizeLimit, ...] = ()
+    strict: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "created_at", _utc(self.created_at))
@@ -238,6 +239,7 @@ class ConversionJob:
     document_options: DocumentOptions | None = None
     large_archive_confirmed: bool = False
     warnings: tuple[str, ...] = ()
+    strict: bool = False
 
     def __post_init__(self) -> None:
         correlation_id = self.correlation_id or str(self.id)
@@ -388,6 +390,7 @@ class JobRequest:
     presentation_options: PresentationOptions | None = None
     document_options: DocumentOptions | None = None
     size_override: tuple[SizeLimit, ...] = ()
+    strict: bool = False
 
     def __post_init__(self) -> None:
         if self.correlation_id:

@@ -205,7 +205,7 @@ def test_real_pandoc_local_archive_binds_normalized_images(tmp_path: Path) -> No
 @pytest.mark.parametrize(
     ("markdown", "message"),
     [
-        ("<b>raw</b>\n", "Markdown input contains raw HTML."),
+        ("<script>sample</script>\n", "Markdown input contains raw HTML."),
         ("![x](https://example.com/x.png)\n", None),
     ],
 )
@@ -220,8 +220,51 @@ def test_invalid_local_input_fails_before_publication(
     )
     assert error["code"] == "validation"
     if message is not None:
-        assert error["message"] == message
+        assert error["message"].startswith(message)
     assert list(output.iterdir()) == []
+
+
+@pytest.mark.requires_pandoc
+def test_html_warnings_reach_local_cli_and_strict_fails(tmp_path: Path) -> None:
+    source, output = _inputs(tmp_path, "A <b>safe</b> <stack> name.\n")
+    environment = _environment(tmp_path)
+    command = ("convert", str(source), "--local", "-o", str(output))
+    error = _error(_run(environment, *command, "--strict"))
+    assert error["code"] == "validation"
+    assert error["message"].startswith("html_literal at 1:")
+    assert list(output.iterdir()) == []
+
+    completed = _run(environment, *command)
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout)
+    assert result["warnings"] == [
+        "html_literal at 1:15: Tag-like text rendered literally.",
+    ]
+
+
+@pytest.mark.requires_pandoc
+def test_local_docx_ast_budget_allows_table_expansion_under_small_pdf_limit(
+    tmp_path: Path,
+) -> None:
+    markdown = "| Left | Right |\n| --- | --- |\n" + "| a | b |\n" * 25
+    source, output = _inputs(tmp_path, markdown)
+    completed = _run(
+        _environment(
+            tmp_path,
+            MARKWEAVE_CONVERSION_PDF_MAX_BYTES="1",
+            MARKWEAVE_CONVERSION_MAX_DECOMPRESSED_BYTES="512",
+            MARKWEAVE_CONVERSION_HARD_MAX_DECOMPRESSED_BYTES="1024",
+            MARKWEAVE_CONVERSION_UPLOAD_MAX_BYTES="512",
+            MARKWEAVE_CONVERSION_UPLOAD_HARD_MAX_BYTES="1024",
+        ),
+        "convert",
+        str(source),
+        "--local",
+        "-o",
+        str(output),
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert (output / "document.docx").is_file()
 
 
 def test_missing_required_engine_fails_clearly(tmp_path: Path) -> None:

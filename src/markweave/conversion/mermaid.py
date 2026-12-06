@@ -358,7 +358,8 @@ def render_mermaid(  # noqa: PLR0913 - explicit rendering policy and cancellatio
         image_limits,
     )
     return replace(
-        validate_document(document), document_options=markdown.document_options
+        validate_document(document, html_policy="reject"),
+        document_options=markdown.document_options,
     )
 
 

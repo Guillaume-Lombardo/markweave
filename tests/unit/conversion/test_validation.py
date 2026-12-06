@@ -66,11 +66,11 @@ def test_reader_expression_is_the_approved_fixed_dialect() -> None:
 )
 def test_raw_html_is_rejected_before_converter_call(mocker, raw_html: str) -> None:
     converter = mocker.Mock()
-    service = DocxConversionService(converter)
+    service = DocxConversionService(converter, html_policy="reject")
     with pytest.raises(ConversionError) as captured:
         service.convert(raw_html, b"reference")
     assert captured.value.code is ConversionErrorCode.VALIDATION
-    assert str(captured.value) == "Markdown input contains raw HTML."
+    assert str(captured.value).startswith("Markdown input contains raw HTML.")
     converter.convert.assert_not_called()
 
 
@@ -232,14 +232,12 @@ literal
 <section>still literal code</section>
 """,
         "Documentation example: https://example.test/resource",
-        '---\ntitle: "x <foo y"\n---\n# Safe',
     ],
     ids=[
         "safe-links-in-metadata-and-footnotes",
         "html-and-urls-as-code-examples",
         "nonclosing-fence-keeps-content-literal",
         "plain-url-text-is-not-a-resource",
-        "incomplete-tag-text-in-metadata-is-not-html",
     ],
 )
 def test_safe_or_literal_markdown_is_accepted_unchanged(markdown: str) -> None:

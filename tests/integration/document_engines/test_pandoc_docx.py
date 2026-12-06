@@ -144,7 +144,10 @@ def test_real_pandoc_preserves_safe_external_hyperlinks_without_loading_them(
     [
         ("raise SystemExit(7)", ConversionErrorCode.PANDOC_FAILURE),
         (
-            "from pathlib import Path; Path('output.docx').write_bytes(b'invalid')",
+            "from pathlib import Path; "
+            "print("
+            '\'{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[]}\'); '
+            "Path('output.docx').write_bytes(b'invalid')",
             ConversionErrorCode.INVALID_DOCX,
         ),
         ("import time; time.sleep(30)", ConversionErrorCode.PANDOC_TIMEOUT),
@@ -158,7 +161,7 @@ def test_real_process_boundary_normalizes_failures(
     executable.write_text(f"#!/usr/bin/env python3\n{program}\n", encoding="utf-8")
     executable.chmod(0o700)
     converter = PandocDocxConverter(
-        PandocConfig(str(executable), 0.1, 0.2, tmp_path), os.environ
+        PandocConfig(str(executable), 0.5, 0.2, tmp_path), os.environ
     )
     with pytest.raises(ConversionError) as captured:
         converter.convert(ApprovedMarkdown("# Safe"), b"opaque-reference")

@@ -1172,6 +1172,7 @@ export const vBodyCreateConversionApiV1ConversionsPost = v.object({
     presentation_dialect: v.nullish(vPresentationDialect),
     slide_level: v.nullish(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(6))),
     source: v.string(),
+    strict: v.optional(v.boolean(), false),
     template_id: v.nullish(v.pipe(v.string(), v.uuid())),
     template_version_id: v.nullish(v.pipe(v.string(), v.uuid())),
     toc: v.nullish(v.boolean()),

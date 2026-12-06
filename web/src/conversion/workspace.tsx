@@ -487,6 +487,17 @@ export function ConversionWorkspace({
                   options={documentOptions}
                 />
               )}
+              <label className="flex items-center gap-2">
+                <input
+                  checked={state.strict ?? false}
+                  disabled={state.submitting}
+                  onChange={(event) =>
+                    controller.setStrict(event.target.checked)
+                  }
+                  type="checkbox"
+                />
+                Fail on HTML warnings
+              </label>
               {state.archiveConfirmation && (
                 <p role="status">{state.archiveConfirmation}</p>
               )}

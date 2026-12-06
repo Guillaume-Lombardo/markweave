@@ -108,6 +108,7 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_CONVERSION_IMAGE_MAX_HEIGHT_PIXELS` | Required positive integer | Both |
 | `MARKWEAVE_CONVERSION_IMAGE_MAX_PIXELS` | Required positive integer | Forward output area. Also the strict area limit for SVG |
 | `MARKWEAVE_CONVERSION_IMAGE_OVERSIZE_POLICY` | `resize` (default) or `reject` | Forward conversion only. The hard raster decoding ceiling applies in either mode |
+| `MARKWEAVE_CONVERSION_HTML_POLICY` | `sanitize` (default) or `reject` | Apply the [HTML policy](pandoc-docx.md#html-in-markdown) to forward conversions |
 | `MARKWEAVE_CONVERSION_IMAGE_DECODE_MAX_PIXELS` | Positive integer, defaults to 32,000,000 | Hard forward raster limit checked before decoding. Pillow's own ceiling also applies |
 | `MARKWEAVE_CONVERSION_IMAGE_MAX_SVG_ELEMENTS` | Required positive integer | Both |
 | `MARKWEAVE_CONVERSION_IMAGE_MAX_SVG_DEPTH` | Required integer from 1 to 64 | Both |
