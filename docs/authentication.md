@@ -228,7 +228,9 @@ access to discovery, the token endpoint, the key set, and userinfo when used. Wh
 ingress or proxy, exclude the callback query from access logs.
 OIDC requests connect directly, ignoring proxy environment variables. TLS uses the system trust
 store and honors `SSL_CERT_FILE`. Markweave limits pending SSO flows to 1,024 per database and
-purges expired flows before accepting a new one.
+purges expired flows before accepting a new one. Rate-limit
+`GET /api/v1/auth/oidc/login` per client at the ingress. If the flow limit is reached, Markweave
+rejects new sign-in and linking attempts until an existing flow finishes or expires.
 
 Set `MARKWEAVE_OIDC_GROUP_CLAIM` to the provider's array claim and add any required provider scope
 to `MARKWEAVE_OIDC_SCOPES`. Markweave reads groups from the signed ID token, then from userinfo when
