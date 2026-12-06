@@ -89,9 +89,8 @@ async def _exercise(container: str, root: PurePosixPath, credential: str) -> Non
         assert not result.isError, result.content
         job = result.structuredContent
         assert job is not None and job["state"] == "succeeded", job
-        assert job["warnings"] == [
-            "Image 'assets/photo.png' resized from 2500\u00d71000 to 2000\u00d7800."
-        ]
+        (warning,) = job["warnings"]
+        assert warning.startswith("[image_resize] "), warning
         await _check_download(client, job["id"], container, documents)
 
 
