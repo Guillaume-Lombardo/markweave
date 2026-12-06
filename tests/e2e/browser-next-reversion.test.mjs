@@ -90,6 +90,13 @@ async function inspectRecoveredResult(page, context, profile) {
 }
 
 async function openReversionWorkspace(page) {
+  if (new URL(page.url()).pathname === "/composer") {
+    await page
+      .getByRole("group", { name: "Workspace" })
+      .getByRole("link", { name: "Convert", exact: true })
+      .click();
+    await page.waitForURL("**/convert");
+  }
   const capabilities = page.waitForResponse(
     (response) =>
       response.url().endsWith("/api/v1/reversions/capabilities") &&
@@ -137,8 +144,7 @@ async function exerciseStructuredPptx(page) {
   await nativePreview.getByText("Slide 1 of 2").waitFor();
   await nativePreview.getByRole("button", { name: "Next slide" }).click();
   await nativePreview.getByText("Slide 2 of 2").waitFor();
-  await page.getByRole("link", { name: "2md, Experimental" }).click();
-  await page.waitForURL("**/revert");
+  await openReversionWorkspace(page);
   await page.getByText("Selected markweave-t83-edited.pptx").waitFor();
   await page.reload({ waitUntil: "networkidle" });
   await page.getByText("Selected markweave-t83-edited.pptx").waitFor();
@@ -193,8 +199,7 @@ async function exerciseStructuredPptx(page) {
   await page.waitForURL(/\/composer\?draft=[0-9a-f-]{36}$/);
   await page.getByRole("heading", { name: "Composer", exact: true }).waitFor();
   await page.getByText("application/zip", { exact: false }).waitFor();
-  await page.getByRole("link", { name: "2md, Experimental" }).click();
-  await page.waitForURL("**/revert");
+  await openReversionWorkspace(page);
   await page.getByText("Selected markweave-t83-edited.pptx").waitFor();
 }
 
