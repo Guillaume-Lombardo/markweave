@@ -1,12 +1,14 @@
 """Defensive policy tests for literal text and approved HTML translations."""
 
 import json
+import re
 import time
 from pathlib import PurePosixPath
 
 import ijson
 import pytest
 import yaml
+from markdown_it.common.html_re import open_tag
 
 from markweave.conversion import html_policy
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
@@ -200,6 +202,7 @@ def test_joined_declarations_in_math_are_classified_by_prefix(
         ("$a<<!---->b- c c>$", "$a&lt;b- c c>$"),
         ("$x<<!---->b- c <<!---->v d$ e>", "$x&lt;b- c &lt;v d$ e>"),
         ("$$a<<!---->b $ c$$", "$$a&lt;b $ c$$"),
+        ("$x<<!---->b- a=x\u00a0/y>$", "$x&lt;b- a=x\u00a0/y>$"),
     ],
 )
 def test_joined_tags_in_math_are_literal_before_revalidation(
@@ -237,6 +240,41 @@ def test_joined_math_comparisons_parse_disjoint_windows(mocker) -> None:
         *[f"<a-b + v{index}" for index in range(11, 1, -1)],
         "<a-b + v1",
     ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "<b>",
+        "<b-1 />",
+        "<b a>",
+        "<b a = 'x>y' c=\"<\" d=e/>",
+        "<b a=x\u00a0/y>",
+        "<b a=x\u00a0y=z>",
+        "<b a=x\u00a0y\u00a0=z>",
+        "<b a=x\u00a0=z>",
+        "<b a=>",
+        "<b =a>",
+        "<b a/ >",
+        "<b a='x' c>",
+        "<b a='x'c>",
+        "<b\u00a0a>",
+        "<b:c>",
+        "<b a",
+        "<b a=x\u00a0y\u00a0",
+    ],
+)
+def test_open_tag_automaton_matches_the_markdown_it_grammar(source: str) -> None:
+    expected = re.compile(open_tag).match(source) is not None
+    assert html_policy._is_open_tag(source, 0) is expected
+
+
+def test_open_tag_automaton_stays_linear_with_unicode_spaces() -> None:
+    source = "<b-" + " a=x\u00a0y" * 20_000 + " zz=foo=bar> + 1"
+    started = time.perf_counter()
+
+    assert not html_policy._is_open_tag(source, 0)
+    assert time.perf_counter() - started < 5
 
 
 _MATH_ANGLE_PAYLOADS = {

@@ -6,13 +6,13 @@ import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import lru_cache
 from html import unescape
 from typing import Literal
 from urllib.parse import quote
 
 import yaml
 from markdown_it import MarkdownIt
-from markdown_it.common.html_re import HTML_TAG_RE
 from markdown_it.rules_block import StateBlock, paragraph
 from markdown_it.rules_core import StateCore
 from markdown_it.rules_inline import StateInline, html_inline, image, link
@@ -332,7 +332,7 @@ def _source_markup(state: StateInline, silent: bool) -> bool:
             or (
                 state.pos < math_end
                 and _MATH_OPERAND.match(state.src, state.pos)
-                and not HTML_TAG_RE.match(text, start)
+                and not _is_open_tag(text, start)
             )
         ):
             return False
@@ -1030,9 +1030,9 @@ def _tag_after_math_angle(text: str, angle: int, literal: set[int]) -> bool:
     # A quoted value could cross the next '<'.
     if head is None or not _MATH_OPERAND.match(window) or _QUOTE_MARK.search(window):
         return True
-    # Without quotes, the service parser reads exactly the window. Keep the
-    # comparison unless it raises on a name or an attribute, or the text is
-    # shaped like a tag, duplicate attributes included.
+    # Without quotes, both parsers read exactly the window. Keep the
+    # comparison unless the service parser raises on a name or an attribute,
+    # or either grammar sees a tag, duplicate attributes included.
     try:
         _parse_tag(window, 0, "")
     except ConversionError:
@@ -1040,7 +1040,83 @@ def _tag_after_math_angle(text: str, angle: int, literal: set[int]) -> bool:
     offset = head.end()
     while attribute := _TAG_ATTRIBUTE.match(window, offset):
         offset = attribute.end()
-    return _TAG_END.match(window, offset) is not None
+    return _TAG_END.match(window, offset) is not None or _is_open_tag(window, 0)
+
+
+# States of the CommonMark open-tag automaton, as bit flags.
+_AFTER_VALUE, _SPACE, _NAME, _NAME_SPACE, _EQUALS = 1, 2, 4, 8, 16
+_UNQUOTED, _SINGLE, _DOUBLE, _SLASH, _CLOSED = 32, 64, 128, 256, 512
+# Character kinds, as bit flags. A character can have several kinds.
+_IS_SPACE, _IS_NAME_START, _IS_NAME, _IS_UNQUOTED = 1, 2, 4, 8
+_IS_EQUALS, _IS_APOSTROPHE, _IS_QUOTE, _IS_SLASH, _IS_GREATER = 16, 32, 64, 128, 256
+_NOT_APOSTROPHE, _NOT_QUOTE = 512, 1024
+_CAN_END = _AFTER_VALUE | _SPACE | _NAME | _NAME_SPACE | _UNQUOTED
+# markdown-it's open_tag: name, then (\s+ name (\s* = \s* value)?)*, \s* /? >.
+_OPEN_TAG_MOVES = (
+    (_CAN_END, _IS_SPACE, _SPACE),
+    (_NAME | _NAME_SPACE, _IS_SPACE, _NAME_SPACE),
+    (_SPACE | _NAME_SPACE, _IS_NAME_START, _NAME),
+    (_NAME, _IS_NAME, _NAME),
+    (_NAME | _NAME_SPACE, _IS_EQUALS, _EQUALS),
+    (_EQUALS, _IS_SPACE, _EQUALS),
+    (_EQUALS, _IS_APOSTROPHE, _SINGLE),
+    (_EQUALS, _IS_QUOTE, _DOUBLE),
+    (_EQUALS | _UNQUOTED, _IS_UNQUOTED, _UNQUOTED),
+    (_SINGLE, _IS_APOSTROPHE, _AFTER_VALUE),
+    (_SINGLE, _NOT_APOSTROPHE, _SINGLE),
+    (_DOUBLE, _IS_QUOTE, _AFTER_VALUE),
+    (_DOUBLE, _NOT_QUOTE, _DOUBLE),
+    (_CAN_END, _IS_SLASH, _SLASH),
+    (_CAN_END | _SLASH, _IS_GREATER, _CLOSED),
+)
+_TAG_NAME = re.compile(r"<[A-Za-z][A-Za-z0-9-]*")
+_ATTRIBUTE_NAME_START = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_:"
+)
+_ATTRIBUTE_NAME_CHARACTER = _ATTRIBUTE_NAME_START | frozenset("0123456789.-")
+_NOT_UNQUOTED = frozenset("\"'=<>`")
+
+
+@lru_cache(maxsize=1024)
+def _open_tag_kind(character: str) -> int:
+    return (
+        (_IS_SPACE if character.isspace() else 0)
+        | (_IS_NAME_START if character in _ATTRIBUTE_NAME_START else 0)
+        | (_IS_NAME if character in _ATTRIBUTE_NAME_CHARACTER else 0)
+        | (_IS_UNQUOTED if character > " " and character not in _NOT_UNQUOTED else 0)
+        | {"=": _IS_EQUALS, "/": _IS_SLASH, ">": _IS_GREATER}.get(character, 0)
+        | (_IS_APOSTROPHE if character == "'" else _NOT_APOSTROPHE)
+        | (_IS_QUOTE if character == '"' else _NOT_QUOTE)
+    )
+
+
+@lru_cache(maxsize=4096)
+def _open_tag_step(states: int, kind: int) -> int:
+    following = 0
+    for source, needed, target in _OPEN_TAG_MOVES:
+        if states & source and kind & needed:
+            following |= target
+    return following
+
+
+def _is_open_tag(text: str, start: int) -> bool:
+    """Match markdown-it's ``open_tag`` at ``start`` in linear time.
+
+    Its regular expression backtracks exponentially because a Unicode space
+    can both continue an unquoted value and separate attributes. Follow every
+    state of the same grammar at once instead.
+    """
+    head = _TAG_NAME.match(text, start)
+    if head is None:
+        return False
+    states = _AFTER_VALUE
+    for character in text[head.end() :]:
+        states = _open_tag_step(states, _open_tag_kind(character))
+        if states & _CLOSED:
+            return True
+        if not states:
+            return False
+    return False
 
 
 def _is_escaped(text: str, offset: int) -> bool:
