@@ -250,7 +250,7 @@ def validate_template_for_activation(
         reference = workspace / f"reference.{extension}"
         blank = workspace / "blank.md"
         canonical = workspace / "pandoc" / f"canonical.{extension}"
-        reference.write_bytes(data)
+        reference.write_bytes(validated.engine_content or data)
         blank.write_bytes(b"## Template validation\n" if extension == "pptx" else b"")
         environment = _environment(workspace, context.host_environment)
         _run(
@@ -267,7 +267,11 @@ def validate_template_for_activation(
             config,
         )
         canonical_data = _bounded_regular_file(canonical, limits.max_archive_bytes)
-        validate_template(canonical_data, declaration, limits, policy)
+        canonical_template = validate_template(
+            canonical_data, declaration, limits, policy
+        )
+        if canonical_template.engine_content is not None:
+            canonical.write_bytes(canonical_template.engine_content)
         profile = workspace / "libreoffice-profile"
         profile.mkdir(mode=0o700)
         _run(

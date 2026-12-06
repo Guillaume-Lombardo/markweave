@@ -38,7 +38,12 @@ from markweave.jobs.models import (
     SourceKind,
 )
 from markweave.storage import ObjectKey, ObjectNotFoundError, ObjectScope
+from markweave.templates.errors import (
+    TemplateValidationError,
+    TemplateValidationErrorCode,
+)
 from markweave.templates.models import TemplateVersion
+from markweave.templates.validation import TemplateLimits, ValidatedTemplate
 from tests.settings import template_settings
 
 pytestmark = pytest.mark.unit
@@ -132,7 +137,9 @@ def _manifest() -> PdfTraceabilityManifest:
     )
 
 
-def _processor(mocker, source: bytes):
+def _processor(
+    mocker, source: bytes, *, reference_limits: TemplateLimits | None = None
+):
     objects = mocker.Mock()
     objects.get.return_value = source
     docx = mocker.Mock()
@@ -144,6 +151,7 @@ def _processor(mocker, source: bytes):
         objects=objects,
         docx=docx,
         pdf=pdf,
+        reference_limits=reference_limits,
         archive_limits=ArchiveLimits(1000, 10, 1000, 2000, 100, 1000, 3),
         image_limits=ImageLimits(1000, 100, 100, 10_000, 100, 10),
         traceability=ProcessorTraceability("0.1.0", "1", "commonmark_x", "5" * 64),
@@ -199,6 +207,67 @@ def test_processor_uses_frozen_source_template_and_traceability(
                 "traceability.json",
             ]
             assert archive.read("document.docx") == b"docx"
+
+
+def test_worker_uses_sanitized_reference_and_publishes_its_warning(mocker) -> None:
+    job = _job(JobOutput.DOCX)
+    original = b"frozen template"
+    frozen = _template(job, original)
+    warning = "[template_attached_template] Removed attached template relationships before conversion."
+    validation = mocker.patch(
+        "markweave.conversion.processor.validate_template",
+        return_value=ValidatedTemplate(
+            frozen.sha256,
+            (),
+            (),
+            (),
+            (),
+            engine_content=b"clean template",
+            warnings=(warning,),
+        ),
+    )
+    limits = mocker.Mock(spec=TemplateLimits)
+    processor, _, docx, _ = _processor(mocker, b"# Frozen\n", reference_limits=limits)
+    result = processor.process_with_template(
+        job,
+        frozen,
+        original,
+        cancelled=_Cancellation(),
+        deadline_monotonic=None,
+        progress=mocker.Mock(),
+    )
+    assert validation.call_args.args[0] == original
+    assert validation.call_args.args[2] is limits
+    assert docx.convert.call_args.args[1] == b"clean template"
+    assert result.warnings == (warning,)
+
+
+def test_worker_blocks_invalid_reference_before_reading_source(mocker) -> None:
+    job = _job(JobOutput.DOCX)
+    original = b"invalid template"
+    mocker.patch(
+        "markweave.conversion.processor.validate_template",
+        side_effect=TemplateValidationError(
+            TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
+            "Word template contains an external relationship.",
+        ),
+    )
+    limits = mocker.Mock(spec=TemplateLimits)
+    processor, objects, docx, _ = _processor(
+        mocker, b"# Frozen\n", reference_limits=limits
+    )
+    with pytest.raises(ConversionError, match=r"\[external_relationship\]") as error:
+        processor.process_with_template(
+            job,
+            _template(job, original),
+            original,
+            cancelled=_Cancellation(),
+            deadline_monotonic=None,
+            progress=mocker.Mock(),
+        )
+    assert error.value.code is ConversionErrorCode.TEMPLATE_INTEGRITY
+    objects.get.assert_not_called()
+    docx.convert.assert_not_called()
 
 
 def test_processor_uses_pandoc_default_and_nullable_traceability(mocker) -> None:

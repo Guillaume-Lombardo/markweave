@@ -416,6 +416,24 @@ def test_template_uses_the_service_static_validation(
     assert probe.calls == []
 
 
+def test_local_conversion_uses_sanitized_reference_but_records_original_digest(
+    pipeline, mocker
+):
+    docx, _, _ = pipeline
+    digest = hashlib.sha256(TEMPLATE).hexdigest()
+    warning = "[template_attached_template] Removed attached template relationships before conversion."
+    validated = local_module.ValidatedTemplate(
+        digest, (), (), (), (), engine_content=b"clean template", warnings=(warning,)
+    )
+    mocker.patch.object(local_module, "validate_template", return_value=validated)
+    result = LocalConverter(local_conversion_settings(), {}, probe=FakeProbe()).convert(
+        request(template=TEMPLATE)
+    )
+    assert docx.calls == [("markdown", "# Local\n", b"clean template")]
+    assert result.warnings == (warning,)
+    assert json.loads(result.manifest)["template"]["sha256"] == digest
+
+
 def test_powerpoint_template_is_refused(pipeline, mocker) -> None:
     validated = mocker.Mock(kind=mocker.sentinel.pptx, sha256="0" * 64)
     mocker.patch.object(local_module, "validate_template", return_value=validated)

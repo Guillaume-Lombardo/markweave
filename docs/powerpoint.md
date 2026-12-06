@@ -9,7 +9,9 @@ Word preferences and the system Word fallback do not override this choice.
 
 For ordinary Markdown, choose the heading level that starts slides (default: 2).
 Horizontal rules (`---`, separated from surrounding text by blank lines) explicitly
-separate slides. The outline preview shows proposed titles and warnings before submission.
+separate slides. A fenced div with the `.page-break` class also starts a new slide.
+The outline preview shows proposed titles and warnings before submission. It applies the same
+upload, archive, and image limits as conversion, including confirmation for large uploads.
 Text is not summarized or truncated. Check the result in PowerPoint for overflow.
 
 Marp files are detected from `marp: true` front matter, or select Marp explicitly.
@@ -17,7 +19,9 @@ Slide separators, text, lists, tables, local images and presenter-note comments 
 supported. CSS, themes, backgrounds and other Marp styling directives are not rendered;
 preview warnings identify ignored styling. The PowerPoint reference controls appearance.
 Raw HTML and remote images are rejected. Mermaid uses the existing local renderer.
-Pandoc `notes`, `columns` and `column` fenced blocks are supported.
+Pandoc `notes`, `columns` and `column` fenced blocks are supported. Other fenced divs
+are unwrapped with a warning and their contents are kept. Preview warnings also appear on
+the completed conversion.
 
 Inline `$...$` and display `$$...$$` math become native, editable PowerPoint equations (OMML).
 Raw TeX outside dollar delimiters stays ordinary text. Malformed TeX, such as `$x^$`, does not fail

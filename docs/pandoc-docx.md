@@ -3,6 +3,15 @@
 The worker's synchronous Markdown-to-DOCX component accepts only Markdown that passes pre-engine
 validation and invokes Pandoc with a fixed reader and fixed output arguments.
 
+Mermaid diagrams render locally. The converter keeps the front matter `title`, strips diagram
+configuration with a warning, and skips empty diagrams. An invalid diagram reports its number and
+source location. Oversized diagram PNGs are resized proportionally by default within the image
+decoding ceiling. The administrator can require rejection instead.
+
+Validation diagnostics include a stable category and a source position when the parser can locate
+the problem. Check the indicated line and column when correcting YAML front matter. Conversion
+warnings appear with the result in the browser, in the API `warnings` field, and in the CLI.
+
 ## Accepted dialect and validation
 
 The reader is fixed to:

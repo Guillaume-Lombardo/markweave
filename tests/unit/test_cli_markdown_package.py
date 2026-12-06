@@ -136,7 +136,7 @@ def test_invalid_metadata_reuses_the_service_message(tmp_path: Path) -> None:
     with pytest.raises(PackageError) as raised:
         _package(tmp_path / "doc.md", b"---\n: [\n---\n![x](x.png)")
 
-    assert raised.value.message == INVALID_METADATA
+    assert raised.value.message == f"[yaml_front_matter at 2:1] {INVALID_METADATA}"
     assert raised.value.code == "validation"
 
 

@@ -71,7 +71,7 @@ def test_confirmed_archive_and_resized_docx() -> None:
     finished = wait_for_job(client, location)
     assert finished["state"] == "succeeded", finished.get("error_code")
     assert finished["warnings"] == [
-        "Image 'assets/photo.png' resized from 2500\u00d71000 to 2000\u00d7800."
+        "[image_resize] Image 'assets/photo.png' resized from 2500\u00d71000 to 2000\u00d7800."
     ]
     download = client.request("GET", location + "/result")
     expect(download, 200, "download resized DOCX")

@@ -9,16 +9,20 @@ from typing import Literal
 
 import yaml
 from markdown_it import MarkdownIt
+from markdown_it.rules_block import StateBlock
 from markdown_it.token import Token
 from mdit_py_plugins.front_matter import front_matter_plugin
+from mdit_py_plugins.utils import is_code_block
+from yaml.nodes import ScalarNode
 
 from markweave.conversion.archive import (
     ApprovedDocument,
     ArchiveLimits,
     prepare_archive,
 )
-from markweave.conversion.errors import validation_error
+from markweave.conversion.errors import diagnostic, validation_error
 from markweave.conversion.html_policy import HtmlPolicy
+from markweave.conversion.image_references import markdown_lines, yaml_mapping
 from markweave.conversion.images import ImageLimits
 from markweave.conversion.markdown_html import linear_html_plugin
 from markweave.conversion.validation import validate_document
@@ -34,10 +38,90 @@ _METADATA = frozenset(
     {"title", "author", "date", "subtitle", "description", "keywords"}
 )
 _DIRECTIVE = re.compile(r"^_?([A-Za-z][\w-]*)\s*:")
-_FENCE = re.compile(r"^\s*(:{3,})\s*(.*?)\s*$")
+_FENCE = re.compile(r"(:{3,})(.*)")
+_BARE_CLASS = re.compile(r"[^\s]+")
+_SPACES = re.compile(r"[ \t]*")
+_ATTRIBUTE = re.compile(
+    r'(?:(?P<class_name>\.[\w-]+)|#[\w.:_-]+|[^\s={}<>]+=(?:"[^"]*"|[^\s=<>`}{\'"]+))'
+)
+
 _ALLOWED_DIV = re.compile(
     r"^(?:notes|columns|column|\{\.(?:notes|columns|column)(?:\s+width=\"?(?:100|[1-9][0-9]?)%\"?)?\})$"
 )
+
+
+def _div_marker(state: StateBlock, start: int, _end: int, silent: bool) -> bool:
+    """Tokenize only Pandoc div markers within the current Markdown container."""
+    if is_code_block(state, start):
+        return False
+    offset = state.bMarks[start] + state.tShift[start]
+    match = _FENCE.fullmatch(state.src[offset : state.eMarks[start]])
+    if match is None:
+        return False
+    info = match[2].strip(" \t")
+    if (classes := _div_classes(info)) is None:
+        return False
+    if not silent:
+        token = state.push("presentation_div", "", 0)
+        token.map = [start, start + 1]
+        token.markup = match[1]
+        token.info = info
+        token.meta["classes"] = classes
+        token.meta["column"] = offset - state.src.rfind("\n", 0, offset)
+        state.line = start + 1
+    return True
+
+
+def _bare_class(attributes: str) -> frozenset[str] | None:
+    return frozenset({attributes}) if _BARE_CLASS.fullmatch(attributes) else None
+
+
+def _div_classes(attributes: str) -> frozenset[str] | None:
+    if not attributes:
+        return frozenset()
+    if not attributes.startswith("{"):
+        return _bare_class(attributes)
+    offset = 0
+    classes: set[str] = set()
+    while offset < len(attributes) and attributes[offset] == "{":
+        offset += 1
+        values = 0
+        while offset < len(attributes):
+            whitespace = _SPACES.match(attributes, offset)
+            if whitespace is not None:
+                offset = whitespace.end()
+            if offset < len(attributes) and attributes[offset] == "}" and values:
+                offset += 1
+                break
+            match = _ATTRIBUTE.match(attributes, offset)
+            if match is None or (
+                match.end() < len(attributes) and attributes[match.end()] not in " \t}"
+            ):
+                return _bare_class(attributes)
+            if name := match["class_name"]:
+                classes.add(name[1:])
+            offset = match.end()
+            values += 1
+        else:
+            return _bare_class(attributes)
+    if offset == len(attributes):
+        return frozenset(classes)
+    return _bare_class(attributes)
+
+
+_PARSER.block.ruler.before(
+    "fence",
+    "presentation_div",
+    _div_marker,
+    {"alt": ["paragraph", "reference", "blockquote", "list"]},
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _Div:
+    opener: Token
+    closer: Token | None
+    end: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,9 +163,9 @@ def plan_presentation(
     strict: bool = False,
 ) -> PresentationPlan:
     """Normalize only known syntax, preserving code and warning about ignored styling."""
-    lines = document.markdown.splitlines(keepends=True)
+    lines = markdown_lines(document.markdown)
     tokens = _PARSER.parse(document.markdown)
-    warnings: list[str] = []
+    warnings = list(document.warnings)
     edits: list[tuple[int, int, str]] = []
     dialect = options.dialect
     dialect, edits = _metadata_edits(tokens, dialect, warnings)
@@ -99,34 +183,52 @@ def plan_presentation(
         directive = _DIRECTIVE.match(body)
         if directive and directive.group(1) != "notes":
             warnings.append(
-                "Unsupported Marp directive is not applied; the PowerPoint template controls appearance."
+                diagnostic(
+                    "marp_directive",
+                    "Unsupported Marp directive is not applied; the PowerPoint template controls appearance.",
+                    (token.map[0] + 1, 1),
+                )
             )
             replacement = ""
         else:
             note = body[directive.end() :].strip() if directive else body
             replacement = "::: notes\n" + note + "\n:::\n"
         edits.append((token.map[0], token.map[1], replacement))
-    for start, end, replacement in sorted(edits, reverse=True):
-        lines[start:end] = [replacement]
-    normalized = "".join(lines)
+    source_lines = list(range(1, len(lines) + 1))
+    _apply_edits(lines, source_lines, edits)
     approved = validate_document(
-        replace(document, markdown=normalized), html_policy=html_policy, strict=strict
+        replace(document, markdown="".join(lines), source_lines=tuple(source_lines)),
+        html_policy=html_policy,
+        strict=strict,
     )
-    normalized = approved.text
-    _validate_divs(normalized)
-    prepared = replace(document, markdown=normalized)
     warnings.extend(approved.warnings)
-    outline_tokens = _visible_tokens(normalized)
+    lines = markdown_lines(approved.text)
+    source_lines = list(approved.source_lines)
+    div_edits, synthetic_quote_lines = _div_edits(lines, source_lines, warnings)
+    _apply_edits(lines, source_lines, div_edits)
+    tokens = _PARSER.parse("".join(lines))
+    if _remove_empty_quote_wrappers(lines, source_lines, tokens, synthetic_quote_lines):
+        tokens = _PARSER.parse("".join(lines))
+    normalized = "".join(lines)
+    prepared = replace(document, markdown=normalized, source_lines=tuple(source_lines))
+    validate_document(prepared, html_policy="reject")
+    outline_tokens = _visible_tokens(tokens, len(lines))
     explicit = any(t.type == "hr" and t.level == 0 for t in outline_tokens)
     titles, crowded = _outline(
         outline_tokens, normalized, options.slide_level, explicit
     )
     if crowded:
         warnings.append(
-            "Some slides contain substantial text. Check their layout in PowerPoint and split them if necessary; no text was removed."
+            diagnostic(
+                "slide_density",
+                "Some slides contain substantial text. Check their layout in PowerPoint and split them if necessary.",
+            )
         )
     warnings.append(
-        "Layout overflow is not measured automatically. Review the generated slides before presenting."
+        diagnostic(
+            "slide_layout",
+            "Layout overflow is not measured automatically. Review the generated slides before presenting.",
+        )
     )
     return PresentationPlan(
         prepared,
@@ -145,30 +247,60 @@ def _metadata_edits(
     for token in tokens:
         if token.type != "front_matter" or token.map is None:
             continue
-        try:
-            metadata = yaml.safe_load(token.content) or {}
-        except yaml.YAMLError, RecursionError:
-            raise validation_error("Presentation metadata is invalid.") from None
-        if not isinstance(metadata, dict) or any(
-            not isinstance(k, str) for k in metadata
-        ):
-            raise validation_error("Presentation metadata must be a mapping.")
-        if dialect is PresentationDialect.AUTO:
-            dialect = (
-                PresentationDialect.MARP
-                if metadata.get("marp") is True
-                else PresentationDialect.MARKDOWN
+        opening_line = token.map[0] + 1
+        mapping = yaml_mapping(token.content, opening_line)
+        entries = mapping.value if mapping is not None else []
+        metadata = {}
+        for key_node, value_node in entries:
+            location = (
+                opening_line + 1 + key_node.start_mark.line,
+                key_node.start_mark.column + 1,
             )
+            if (
+                not isinstance(key_node, ScalarNode)
+                or key_node.tag != "tag:yaml.org,2002:str"
+            ):
+                raise validation_error(
+                    "Use text keys in presentation metadata.",
+                    category="yaml_front_matter",
+                    location=location,
+                )
+            metadata[key_node.value] = (value_node, location)
+        marp_value, _ = metadata.get("marp", (None, None))
+        marp = (
+            isinstance(marp_value, ScalarNode)
+            and marp_value.tag == "tag:yaml.org,2002:bool"
+            and marp_value.value.lower() in {"yes", "true", "on"}
+        )
+        if dialect is PresentationDialect.AUTO:
+            dialect = PresentationDialect.MARP if marp else PresentationDialect.MARKDOWN
         accepted = {}
-        for key, value in metadata.items():
+        for key, (node, location) in metadata.items():
             if key == "marp" and dialect is PresentationDialect.MARP:
-                if value is not True:
-                    raise validation_error("Marp metadata must declare marp: true.")
-            elif key in _METADATA and isinstance(value, (str, int, float)):
-                accepted[key] = str(value)
+                if not marp:
+                    raise validation_error(
+                        "Marp metadata must declare marp: true.",
+                        category="marp_metadata",
+                        location=location,
+                    )
+            elif (
+                key in _METADATA
+                and isinstance(node, ScalarNode)
+                and node.tag
+                in {
+                    "tag:yaml.org,2002:str",
+                    "tag:yaml.org,2002:int",
+                    "tag:yaml.org,2002:float",
+                }
+            ):
+                accepted[key] = node.value
             else:
                 warnings.append(
-                    "Unsupported metadata or styling is not applied; the PowerPoint template controls appearance."
+                    diagnostic(
+                        "presentation_metadata",
+                        "Unsupported metadata or styling is not applied; the PowerPoint template controls appearance.",
+                        location,
+                    )
                 )
         replacement = (
             "---\n"
@@ -181,44 +313,274 @@ def _metadata_edits(
     return dialect, edits
 
 
-def _validate_divs(text: str) -> None:
-    excluded: set[int] = set()
-    for token in _PARSER.parse(text):
-        if token.type in {"fence", "code_block", "front_matter"} and token.map:
-            excluded.update(range(*token.map))
-    for index, line in enumerate(text.splitlines()):
-        if index in excluded:
+def _apply_edits(
+    lines: list[str], source_lines: list[int], edits: list[tuple[int, int, str]]
+) -> None:
+    # Reverse equal-position insertions too, so outer prefixes end up first.
+    ordered = sorted(edits, key=lambda edit: edit[:2])
+    for start, end, replacement in reversed(ordered):
+        new_lines = markdown_lines(replacement)
+        original = source_lines[start:end] or source_lines[start : start + 1]
+        lines[start:end] = new_lines
+        source_lines[start:end] = [
+            original[min(index, len(original) - 1)] for index in range(len(new_lines))
+        ]
+
+
+def _divs(tokens: list[Token], line_count: int) -> list[_Div]:
+    active: list[Token] = []
+    divs: list[_Div] = []
+    for token in tokens:
+        if token.map is not None:
+            line = token.map[0]
+            while active and active[-1].level > token.level:
+                divs.append(_Div(active.pop(), None, line))
+        if token.type != "presentation_div" or token.map is None:
             continue
-        match = _FENCE.match(line)
-        if match and match[2] and not _ALLOWED_DIV.fullmatch(match[2]):
-            raise validation_error(
-                "Only notes, columns, and column presentation blocks are supported."
+        if token.info:
+            active.append(token)
+            continue
+        owner = next(
+            (
+                position
+                for position in range(len(active) - 1, -1, -1)
+                if active[position].level == token.level
+                and len(active[position].markup) <= len(token.markup)
+            ),
+            None,
+        )
+        if owner is not None:
+            divs.extend(
+                _Div(opening, None, token.map[0]) for opening in active[owner + 1 :]
             )
+            divs.append(_Div(active[owner], token, token.map[0]))
+            del active[owner:]
+    divs.extend(_Div(opening, None, line_count) for opening in active)
+    return sorted(divs, key=lambda div: _marker_line(div.opener))
+
+
+def _marker_line(token: Token) -> int:
+    assert token.map is not None  # noqa: S101 - div marker tokens have a source map
+    return token.map[0]
+
+
+def _first_retained_line(
+    lines: list[str], start: int, end: int, removed_markers: set[int]
+) -> int | None:
+    return next(
+        (
+            index
+            for index in range(start, end)
+            if index not in removed_markers and lines[index].strip(" \t\r\n>")
+        ),
+        None,
+    )
+
+
+def _list_prefix_edit(
+    lines: list[str], div: _Div, item_end: int, removed_markers: set[int]
+) -> tuple[int, int, str] | None:
+    token = div.opener
+    start = _marker_line(token)
+    first_content = _first_retained_line(lines, start + 1, item_end, removed_markers)
+    if first_content is None:
+        return None
+    # Reopen the list at its first content line, after any slide separators
+    # emitted by the removed fences. The content retains its original indent.
+    prefix = lines[start][: token.meta["column"] - 1]
+    return first_content, first_content, prefix + "\n"
+
+
+def _is_page_break(token: Token) -> bool:
+    return bool({"page-break", ".page-break"} & token.meta["classes"])
+
+
+def _div_edits(
+    lines: list[str], source_lines: list[int], warnings: list[str]
+) -> tuple[list[tuple[int, int, str]], set[int]]:
+    edits: list[tuple[int, int, str]] = []
+    synthetic_quote_lines: set[int] = set()
+    tokens = _PARSER.parse("".join(lines))
+    item_ends = {
+        token.map[0]: token.map[1]
+        for token in tokens
+        if token.type == "list_item_open" and token.map is not None
+    }
+    removed = [
+        div
+        for div in _divs(tokens, len(lines))
+        if not _ALLOWED_DIV.fullmatch(div.opener.info)
+    ]
+    removed_markers = {
+        _marker_line(token)
+        for div in removed
+        for token in (div.opener, div.closer)
+        if token is not None
+    }
+    # An unwrapped div may itself open a nested list item. Its source line
+    # retains the nested marker and is a valid place to reopen the outer list.
+    removed_markers.difference_update(
+        index
+        for div in removed
+        if not _is_page_break(div.opener)
+        and (index := _marker_line(div.opener)) in item_ends
+    )
+    for div in removed:
+        token = div.opener
+        index = _marker_line(token)
+        column = token.meta["column"]
+        prefix = lines[index][: column - 1]
+        replacement = prefix + "\n"
+        page_break = _is_page_break(token)
+        if page_break:
+            replacement = "\n---\n\n"
+            if index in item_ends and (
+                prefix_edit := _list_prefix_edit(
+                    lines, div, item_ends[index], removed_markers
+                )
+            ):
+                edits.append(prefix_edit)
+        else:
+            warnings.append(
+                diagnostic(
+                    "presentation_div",
+                    "Unsupported fenced div was unwrapped. Its content was kept.",
+                    (source_lines[index], column),
+                )
+            )
+        if not page_break and ">" in prefix and not prefix.strip(" \t>"):
+            synthetic_quote_lines.add(source_lines[index])
+        edits.append((index, index + 1, replacement))
+        if div.closer is not None:
+            index = _marker_line(div.closer)
+            column = div.closer.meta["column"]
+            prefix = lines[index][: column - 1]
+            if ">" in prefix:
+                synthetic_quote_lines.add(source_lines[index])
+            edits.append((index, index + 1, prefix + "\n"))
+    return edits, synthetic_quote_lines
+
+
+def _remove_empty_quote_wrappers(
+    lines: list[str], source_lines: list[int], tokens: list[Token], synthetic: set[int]
+) -> bool:
+    """Keep inserted continuation markers only inside a quote with real content."""
+    if not synthetic:
+        return False
+    retained: set[int] = set()
+    for token in tokens:
+        if token.type != "blockquote_open" or token.map is None:
+            continue
+        indices = range(*token.map)
+        if any(lines[index].strip(" \t\r\n>") for index in indices):
+            retained.update(
+                index for index in indices if source_lines[index] in synthetic
+            )
+
+    literal_lines = {
+        index
+        for token in tokens
+        if token.type in {"code_block", "fence", "inline", "html_block"} and token.map
+        for index in range(*token.map)
+        if source_lines[index] in synthetic
+    }
+    retained.difference_update(literal_lines)
+    removed = {
+        index
+        for index, source_line in enumerate(source_lines)
+        if source_line in synthetic
+        and index not in retained
+        and ">" in lines[index]
+        and not lines[index].strip(" \t\r\n>")
+    }
+    # Removing a whole top-level block must not join its neighbors. In
+    # particular, a slide rule adjacent to text can become a Setext heading.
+    separators = {
+        token.map[1] - 1
+        for token in tokens
+        if token.type in {"blockquote_open", "code_block"}
+        and token.level == 0
+        and token.map is not None
+        and removed.issuperset(range(*token.map))
+    }
+    for index in sorted(removed, reverse=True):
+        if index in separators:
+            lines[index] = "\n"
+        else:
+            del lines[index]
+            del source_lines[index]
+    return bool(removed)
+
+
+def _rule_boundaries(  # noqa: PLR0912 - mirror the retained PowerPoint block boundaries
+    tokens: list[Token],
+) -> list[tuple[int, str]]:
+    boundaries: list[tuple[int, str]] = []
+    start: int | None = None
+    title: str | None = None
+    block_count = 0
+    after_columns = False
+    for index, token in enumerate(tokens):
+        if token.map is None or token.level != 0 or token.type == "front_matter":
+            continue
+        if token.type == "presentation_div":
+            if not token.info:
+                continue
+            if "notes" in token.meta["classes"] and after_columns:
+                continue
+        after_columns = False
+        if token.type == "hr":
+            if start is not None:
+                boundaries.append((start, title or "Untitled slide"))
+            start, title, block_count = None, None, 0
+            continue
+        if token.type == "presentation_div" and "columns" in token.meta["classes"]:
+            if start is not None and (block_count != 1 or title is None):
+                boundaries.append((start, title or "Untitled slide"))
+                start, title = None, None
+            boundaries.append(
+                (
+                    start if start is not None else token.map[0],
+                    title or "Untitled slide",
+                )
+            )
+            start, title, block_count = None, None, 0
+            after_columns = True
+            continue
+        if start is None:
+            start = token.map[0]
+        if token.type == "heading_open" and title is None:
+            title = tokens[index + 1].content[:200]
+        if token.type != "inline":
+            block_count += 1
+    if start is not None:
+        boundaries.append((start, title or "Untitled slide"))
+    return boundaries
 
 
 def _outline(
     tokens: list, text: str, slide_level: int, explicit: bool
 ) -> tuple[tuple[str, ...], bool]:
-    boundaries: list[tuple[int, str]] = [(0, "Untitled slide")]
-    for index, token in enumerate(tokens):
-        if token.map is None or token.level != 0:
-            continue
-        if explicit and token.type == "hr":
-            boundaries.append((token.map[1], "Untitled slide"))
-        elif token.type == "heading_open":
+    if explicit:
+        boundaries = _rule_boundaries(tokens)
+    else:
+        boundaries = [(0, "Untitled slide")]
+        for index, token in enumerate(tokens):
+            if token.map is None or token.level != 0 or token.type != "heading_open":
+                continue
             title = tokens[index + 1].content[:200]
-            if not explicit and int(token.tag[1:]) <= slide_level:
-                if boundaries[-1][0] == 0 and boundaries[-1][1] == "Untitled slide":
+            if int(token.tag[1:]) <= slide_level:
+                if boundaries[-1] == (0, "Untitled slide"):
                     boundaries[-1] = (token.map[0], title)
                 else:
                     boundaries.append((token.map[0], title))
             elif boundaries[-1][1] == "Untitled slide":
                 boundaries[-1] = (boundaries[-1][0], title)
-    lines = text.splitlines()
+    lines = markdown_lines(text)
     crowded = any(
         len(" ".join(lines[start:end]).split()) > _CROWDED_SLIDE_WORDS
         for (start, _), (end, _) in zip(
-            boundaries, [*boundaries[1:], (len(lines), "")], strict=True
+            boundaries, [*boundaries[1:], (len(lines), "")], strict=False
         )
     )
     titles = tuple(title for _, title in boundaries)
@@ -230,21 +592,14 @@ def _outline(
     return titles, crowded
 
 
-def _visible_tokens(text: str) -> list[Token]:
+def _visible_tokens(tokens: list[Token], line_count: int) -> list[Token]:
     """Do not mistake headings, rules or div syntax inside notes/code for slides."""
-    tokens = _PARSER.parse(text)
-    code_lines: set[int] = set()
-    for token in tokens:
-        if token.type in {"fence", "code_block", "front_matter"} and token.map:
-            code_lines.update(range(*token.map))
-    notes: set[int] = set()
-    in_notes = False
-    for index, line in enumerate(text.splitlines()):
-        match = None if index in code_lines else _FENCE.match(line)
-        if match and match[2] in {"notes", "{.notes}"}:
-            in_notes = True
-        elif match and not match[2] and in_notes:
-            in_notes = False
-        elif in_notes:
-            notes.add(index)
-    return [token for token in tokens if token.map is None or token.map[0] not in notes]
+    embedded = {
+        index
+        for div in _divs(tokens, line_count)
+        if div.opener.info and _ALLOWED_DIV.fullmatch(div.opener.info)
+        for index in range(_marker_line(div.opener) + 1, div.end)
+    }
+    return [
+        token for token in tokens if token.map is None or token.map[0] not in embedded
+    ]

@@ -278,7 +278,6 @@ def test_unavailable_runtime_rejects_before_reading_any_request_bytes(
     send = mocker.AsyncMock()
     middleware = BoundedRequestBody(
         downstream,
-        conversion_maximum_bytes=2_000,
         reversion_maximum_bytes=None,
         template_maximum_bytes=2_000,
         template_metadata_maximum_bytes=1_000,

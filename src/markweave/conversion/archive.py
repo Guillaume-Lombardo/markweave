@@ -115,6 +115,7 @@ class ApprovedDocument:
     resources: tuple[ApprovedResource, ...]
     image_limits: ImageLimits | None = None
     warnings: tuple[str, ...] = ()
+    source_lines: tuple[int, ...] = ()
 
 
 ImageNormalizer = Callable[[PurePosixPath, bytes, ImageLimits], bytes]

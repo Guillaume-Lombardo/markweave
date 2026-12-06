@@ -24,7 +24,11 @@ from mdit_py_plugins.front_matter import front_matter_plugin
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
 from markweave.conversion.errors import ConversionError, validation_error
-from markweave.conversion.image_references import MARKDOWN, decoded_destination_variants
+from markweave.conversion.image_references import (
+    MARKDOWN,
+    decoded_destination_variants,
+    yaml_mapping,
+)
 from markweave.conversion.markdown_html import html_inline_linear, is_open_tag
 
 HtmlPolicy = Literal["sanitize", "reject"]
@@ -182,6 +186,7 @@ class _Opening:
 @dataclass(slots=True)
 class _Diagnostics:
     warnings: dict[str, str] = field(default_factory=dict)
+    source_edits: list[tuple[int, int, str]] | None = None
 
     def warn(self, category: str, message: str, location: str) -> None:
         self.warnings.setdefault(category, f"{category}{location}: {message}")
@@ -679,14 +684,9 @@ def _format_pair(name: str) -> tuple[str, str]:
 
 
 def _front_matter(
-    fragment: str, diagnostics: _Diagnostics, *, policy: HtmlPolicy
+    fragment: str, diagnostics: _Diagnostics, *, policy: HtmlPolicy, opening_line: int
 ) -> str:
-    try:
-        root = yaml.compose(fragment, Loader=yaml.SafeLoader)
-    except yaml.YAMLError, RecursionError:
-        raise validation_error(
-            "Markdown input contains invalid YAML metadata."
-        ) from None
+    root = yaml_mapping(fragment, opening_line)
     if root is None:
         return fragment
     changed = False
@@ -787,7 +787,9 @@ def _rewrite(
         if token.type == "front_matter" and token.map is not None:
             first, last = token.map
             begin, end = offsets[first + 1], offsets[last - 1]
-            replacement = _front_matter(text[begin:end], diagnostics, policy=policy)
+            replacement = _front_matter(
+                text[begin:end], diagnostics, policy=policy, opening_line=first + 1
+            )
             edits.append((begin, end, replacement))
     _translate_markup(text, source, edits, diagnostics)
     result = _apply_edits(text, source, edits, diagnostics)
@@ -804,7 +806,10 @@ def _apply_edits(
     angles = []
     cursor = 0
     size = 0
-    for start, end, replacement in sorted(edits):
+    ordered = sorted(edits)
+    if diagnostics.source_edits is not None and not source.metadata:
+        diagnostics.source_edits.extend(ordered)
+    for start, end, replacement in ordered:
         gap = text[cursor:start]
         angle = gap.rfind("<")
         if angle >= 0 and _ANGLE_CONTENT.fullmatch(gap, angle + 1):
@@ -827,6 +832,8 @@ def _apply_edits(
     pieces.clear()
     for angle, original in angles:
         if angle in literal:
+            if diagnostics.source_edits is not None and not source.metadata:
+                diagnostics.source_edits.append((original, original + 1, "&lt;"))
             pieces.extend((result[cursor:angle], "&lt;"))
             cursor = angle + 1
             diagnostics.warn(
@@ -1296,8 +1303,12 @@ def _escape_brackets(
 
 
 def sanitize_html(
-    markdown: str, *, policy: HtmlPolicy = "sanitize", metadata: bool = False
+    markdown: str,
+    *,
+    policy: HtmlPolicy = "sanitize",
+    metadata: bool = False,
+    source_edits: list[tuple[int, int, str]] | None = None,
 ) -> tuple[str, tuple[str, ...]]:
-    diagnostics = _Diagnostics()
+    diagnostics = _Diagnostics(source_edits=source_edits)
     result = _rewrite(markdown, diagnostics, policy=policy, metadata=metadata)
     return result, tuple(diagnostics.warnings.values())

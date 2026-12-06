@@ -873,12 +873,19 @@ def exercise_cross_references(owner: ServiceClient) -> None:
         expect(response, 202, f"submit cross-references for {output}")
         location = response.headers["location"]
         terminal = wait_for_job(owner, location)
-        if terminal.get("state") != "succeeded" or terminal.get("warnings") != [
-            UNRESOLVED_WARNING
-        ]:
+        if terminal.get("state") != "succeeded":
             raise WorkflowFailure(
-                f"cross-reference result or warning differs for {output}"
+                f"cross-reference conversion did not succeed for {output}"
             )
+        expected_warnings = []
+        if output == "pptx":
+            expected_warnings.append(
+                "[slide_layout] Layout overflow is not measured automatically. "
+                "Review the generated slides before presenting."
+            )
+        expected_warnings.append(UNRESOLVED_WARNING)
+        if terminal.get("warnings") != expected_warnings:
+            raise WorkflowFailure(f"cross-reference warnings differ for {output}")
         result = owner.request("GET", f"{location}/result")
         expect(result, 200, f"download cross-references for {output}")
         if output == "both":

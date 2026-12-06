@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from collections.abc import MutableMapping
+from inspect import unwrap
 from typing import Any
 
 import pytest
@@ -228,7 +229,7 @@ def test_every_module_parser_uses_the_linear_rules() -> None:
         "markweave.presentations.preparation._PARSER",
     }
     for name, parser in parsers:
-        inline_rules = parser.inline.ruler.getRules("")
+        inline_rules = [unwrap(rule) for rule in parser.inline.ruler.getRules("")]
         block_rules = parser.block.ruler.getRules("")
         assert html_inline not in inline_rules, name
         assert html_block not in block_rules, name

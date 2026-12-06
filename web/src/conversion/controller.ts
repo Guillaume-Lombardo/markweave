@@ -50,6 +50,7 @@ export type ConversionState = {
   strict?: boolean;
   plan?: PresentationPlanResponse;
   planning: boolean;
+  planConfirmation?: string;
   packaging: boolean;
   maximumBytes?: number;
   hardMaximumBytes?: number;
@@ -466,8 +467,11 @@ export class ConversionController {
     });
   }
 
-  async preview(): Promise<void> {
-    const invalid = validateSource(this.state.source, this.state.maximumBytes);
+  async preview(confirmArchive = false): Promise<void> {
+    const invalid = validateSource(
+      this.state.source,
+      this.state.hardMaximumBytes ?? this.state.maximumBytes,
+    );
     if (invalid) {
       this.publish({ ...this.state, error: invalid });
       return;
@@ -480,10 +484,12 @@ export class ConversionController {
     form.append("source", this.state.source!);
     form.append("dialect", this.state.dialect);
     form.append("slide_level", String(this.state.slideLevel));
+    if (confirmArchive) form.append("allow_large_archive", "true");
     this.publish({
       ...this.state,
       planning: true,
       plan: undefined,
+      planConfirmation: undefined,
       error: undefined,
     });
     try {
@@ -498,6 +504,18 @@ export class ConversionController {
     } catch (error) {
       if (generation !== this.planGeneration || isAbort(error)) return;
       if (this.authoritativeExpiry(error)) return;
+      if (
+        error instanceof ApiError &&
+        error.status === 413 &&
+        error.code === "ARCHIVE_SIZE_CONFIRMATION_REQUIRED"
+      ) {
+        this.publish({
+          ...this.state,
+          planning: false,
+          planConfirmation: error.message,
+        });
+        return;
+      }
       this.publish({
         ...this.state,
         planning: false,
@@ -798,6 +816,7 @@ export class ConversionController {
       ...this.state,
       archiveConfirmation: undefined,
       plan: undefined,
+      planConfirmation: undefined,
       planning: false,
     };
     this.submissionGeneration += 1;

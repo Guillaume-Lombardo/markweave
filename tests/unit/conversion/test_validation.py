@@ -70,7 +70,7 @@ def test_raw_html_is_rejected_before_converter_call(mocker, raw_html: str) -> No
     with pytest.raises(ConversionError) as captured:
         service.convert(raw_html, b"reference")
     assert captured.value.code is ConversionErrorCode.VALIDATION
-    assert str(captured.value).startswith("Markdown input contains raw HTML.")
+    assert "Markdown input contains raw HTML." in str(captured.value)
     converter.convert.assert_not_called()
 
 
@@ -181,7 +181,7 @@ def test_remote_resources_are_rejected_before_converter_call(
     with pytest.raises(ConversionError) as captured:
         service.convert(remote, b"reference")
     assert captured.value.code is ConversionErrorCode.VALIDATION
-    assert str(captured.value) == "Markdown input contains a remote resource."
+    assert "Markdown input contains a remote resource." in str(captured.value)
     converter.convert.assert_not_called()
 
 
@@ -262,7 +262,7 @@ def test_local_images_are_rejected_until_normalized_assets_are_available(
     with pytest.raises(ConversionError) as captured:
         service.convert(image, b"reference")
     assert captured.value.code is ConversionErrorCode.VALIDATION
-    assert str(captured.value) == "Markdown input contains an unapproved image."
+    assert "Markdown input contains an unapproved image." in str(captured.value)
     converter.convert.assert_not_called()
 
 
@@ -405,7 +405,7 @@ def test_pandoc_raw_attributes_are_rejected_before_converter_call(
     with pytest.raises(ConversionError) as captured:
         service.convert(raw_attribute, b"reference")
     assert captured.value.code is ConversionErrorCode.VALIDATION
-    assert str(captured.value) == "Markdown input contains a raw attribute."
+    assert "Markdown input contains a raw attribute." in str(captured.value)
     converter.convert.assert_not_called()
 
 
@@ -455,7 +455,7 @@ def test_invalid_yaml_metadata_has_stable_validation_error(
     with pytest.raises(ConversionError) as captured:
         service.convert(markdown, b"reference")
     assert captured.value.code is ConversionErrorCode.VALIDATION
-    assert str(captured.value) == "Markdown input contains invalid YAML metadata."
+    assert "Markdown input contains invalid YAML metadata." in str(captured.value)
     converter.convert.assert_not_called()
 
 
@@ -466,3 +466,82 @@ def test_empty_markdown_has_stable_validation_error(empty: str) -> None:
         validate_markdown(empty)
     assert captured.value.code is ConversionErrorCode.VALIDATION
     assert str(captured.value) == "Markdown input must not be empty."
+
+
+@pytest.mark.unit
+def test_invalid_yaml_diagnostic_contains_location_and_repair_but_no_input():
+    with pytest.raises(ConversionError) as error:
+        validate_markdown("---\ntitle: [private-data\nauthor: someone\n---\n# Body\n")
+    message = str(error.value)
+    assert message.startswith("[yaml_front_matter at ")
+    assert "Check indentation, quotes, and key: value syntax" in message
+    assert "private-data" not in message
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "location"),
+    [
+        ("`[sample](file:///invalid)`\nHere [bad [label]](file:///invalid)\n", (2, 6)),
+        ("First paragraph line\nHere ![alt](https://example.test/a.png)\n", (2, 6)),
+        (
+            "First paragraph line\nHere ![alt][img]\n\n[img]: https://example.test/a.png\n",
+            (2, 6),
+        ),
+    ],
+)
+def test_inline_diagnostic_locates_the_construct_when_known(source, location):
+    with pytest.raises(ConversionError) as error:
+        validate_markdown(source)
+    assert error.value.location == location
+
+
+@pytest.mark.unit
+def test_retained_image_keeps_original_line_after_multiline_html_comment():
+    source = (
+        "# Intro\n\n<!-- first\nsecond -->\n\n![image](https://example.test/a.png)\n"
+    )
+    with pytest.raises(ConversionError) as error:
+        validate_markdown(source)
+    assert error.value.location == (6, 1)
+
+
+@pytest.mark.unit
+def test_rejected_html_diagnostic_includes_the_source_position():
+    source = "First paragraph line\nHere <b>HTML</b>\n"
+    with pytest.raises(ConversionError, match=r"html_rejected at 2:6"):
+        validate_markdown(source, html_policy="reject")
+
+
+@pytest.mark.unit
+def test_invalid_yaml_containing_html_keeps_its_yaml_diagnostic():
+    source = "---\ntitle: [<b>sample</b>\n---\n# Intro\n"
+    with pytest.raises(ConversionError, match=r"\[yaml_front_matter at ") as error:
+        validate_markdown(source)
+    assert "Check indentation, quotes" in str(error.value)
+    assert "sample" not in str(error.value)
+    assert error.value.category == "yaml_front_matter"
+    assert error.value.location == (3, 1)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("<b>HTML</b> some ![image](https://example.test/a.png)", (1, 18)),
+        (
+            "Before <!-- first\nsecond --> ![image](https://example.test/a.png)\n",
+            (2, 12),
+        ),
+        (
+            "---\ntitle: '<b>HTML</b>'\n\n\nsource: '![bad](https://example.test/a)'\n---\n\nBody\n",
+            (5, 9),
+        ),
+    ],
+)
+def test_html_rewriting_does_not_shift_markdown_validation_diagnostics(
+    source, expected
+):
+    with pytest.raises(ConversionError) as error:
+        validate_markdown(source)
+    assert error.value.location == expected

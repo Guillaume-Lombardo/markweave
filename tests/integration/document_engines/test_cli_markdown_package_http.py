@@ -204,7 +204,7 @@ def test_client_precheck_and_service_validation_share_stable_errors(
     failed = _job(submitted["id"], capsys)
     assert failed["state"] == "failed"
     assert failed["error_code"] == "validation"
-    assert failed["error_message"] == message
+    assert failed["error_message"] == f"[markdown_image at 1:1] {message}"
 
 
 @pytest.mark.light_coverage

@@ -26,6 +26,8 @@ def preparation_limits(settings: Settings) -> tuple[ArchiveLimits, ImageLimits]:
             settings.conversion_upload_max_bytes,
             settings.conversion_max_images,
             settings.conversion_max_files,
+            hard_archive_bytes=settings.effective_conversion_upload_hard_max_bytes,
+            hard_total_uncompressed_bytes=settings.effective_conversion_hard_max_decompressed_bytes,
         ),
         ImageLimits.from_conversion_settings(settings),
     )

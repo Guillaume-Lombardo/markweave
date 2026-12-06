@@ -59,6 +59,14 @@ export function PresentationControls({
       >
         {state.planning ? "Preparing outline…" : "Preview slide outline"}
       </button>
+      {state.planConfirmation && (
+        <div role="status">
+          <p>{state.planConfirmation}</p>
+          <button type="button" onClick={() => void controller.preview(true)}>
+            Confirm large upload for preview
+          </button>
+        </div>
+      )}
       {state.plan && (
         <div aria-live="polite" className="space-y-2">
           <h4 className="font-semibold">Slide outline</h4>

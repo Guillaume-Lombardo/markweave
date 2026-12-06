@@ -154,7 +154,7 @@ def test_worker_source_bundle_and_default_reference_boundary(
         reference = client.get("/api/v1/presentation-reference")
         assert reference.status_code == 200
         assert reference.content == b"native-reference"
-        source = b"# First\n\nText\n\n---\n\n# Second\n"
+        source = b"# First\n\n::: {.ignored}\nText\n:::\n\n::: {.page-break}\n:::\n\n# Second\n"
         filename = "slides.md"
         if archive_input:
             buffer = io.BytesIO()
@@ -177,6 +177,11 @@ def test_worker_source_bundle_and_default_reference_boundary(
             ),
         )
         assert worker.run_once()
+        status = client.get(f"/api/v1/conversions/{created.json()['id']}").json()
+        assert any(
+            warning.startswith("[presentation_div at 3:1]")
+            for warning in status["warnings"]
+        )
         result = client.get(f"/api/v1/conversions/{created.json()['id']}/result")
         assert result.status_code == 200
         with zipfile.ZipFile(io.BytesIO(result.content)) as bundle:
@@ -211,6 +216,10 @@ def test_plan_rejects_oversized_raster_before_pillow_open(
         archive.writestr("document.md", f"![Picture]({filename})")
         archive.writestr(filename, image.getvalue())
     settings = settings_for(tmp_path)
+    if ceiling == "width":
+        settings = settings.model_copy(
+            update={"conversion_image_oversize_policy": "reject"}
+        )
     if ceiling == "decode_pixels":
         settings = settings.model_copy(
             update={"conversion_image_decode_max_pixels": 100}
@@ -245,3 +254,47 @@ def test_plan_bounds_entry_count_before_zipfile(tmp_path, mocker):
         )
         assert response.status_code == 422
         open_archive.assert_not_called()
+
+
+def test_presentation_plan_uses_upload_confirmation_and_safe_reason(tmp_path):
+    settings = settings_for(tmp_path).model_copy(
+        update={
+            "conversion_upload_max_bytes": 64,
+            "conversion_upload_hard_max_bytes": 256,
+        }
+    )
+    with TestClient(
+        create_app(settings, scanner=TrustingUploadScanner()),
+        base_url="https://testserver",
+    ) as client:
+        headers = authenticate(client)
+        files = {"source": ("slides.md", b"# One\n\n" + b"word " * 20)}
+        reply = client.post("/api/v1/presentation-plan", headers=headers, files=files)
+        assert reply.status_code == 413
+        assert reply.json()["error"]["code"] == "ARCHIVE_SIZE_CONFIRMATION_REQUIRED"
+        reply = client.post(
+            "/api/v1/presentation-plan",
+            headers=headers,
+            files=files,
+            data={"allow_large_archive": "true"},
+        )
+        assert reply.status_code == 200
+        assert reply.json()["titles"] == ["One"]
+        reply = client.post(
+            "/api/v1/presentation-plan",
+            headers=headers,
+            files={"source": ("slides.md", b"# One\n\n" + b"word " * 100)},
+            data={"allow_large_archive": "true"},
+        )
+        assert reply.status_code == 413
+        assert reply.json()["error"]["code"] == "CONVERSION_SIZE_LIMIT_EXCEEDED"
+        reply = client.post(
+            "/api/v1/presentation-plan",
+            headers=headers,
+            files={"source": ("slides.md", b"---\ntitle: [private\n---\n# One")},
+        )
+        assert reply.status_code == 422
+        error = reply.json()["error"]
+        assert error["code"] == "CONVERSION_VALIDATION"
+        assert error["message"].startswith("[yaml_front_matter at ")
+        assert "private" not in error["message"]

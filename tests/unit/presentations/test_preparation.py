@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from pathlib import PurePosixPath
+from time import monotonic
 
 import pytest
 
@@ -25,6 +26,15 @@ def test_plain_markdown_outline_preserves_content():
     assert result.titles == ("First", "Second")
     assert result.document.markdown == "## First\n\n- Hello\n\n## Second\n\nWorld\n"
     assert result.options.dialect is PresentationDialect.MARKDOWN
+
+
+def test_long_non_div_line_remains_prose_without_excessive_backtracking():
+    source = f"# Example\n\n:::a{' ' * 40_000}b\n"
+    started = monotonic()
+    result = plan(source)
+
+    assert monotonic() - started < 2
+    assert result.document.markdown == source
 
 
 def test_marp_notes_and_explicit_breaks_with_style_warning():
@@ -52,9 +62,13 @@ def test_comments_are_removed_before_presentation_div_validation():
 
 
 @pytest.mark.parametrize("opening", ["<div>", "<!-- comment --><div>"])
-def test_divs_revealed_by_html_translation_are_validated(opening: str):
-    with pytest.raises(ConversionError, match="presentation blocks"):
-        plan(f"## Slide\n\n{opening}::: unsupported\nSlide body\n:::\n</div>")
+def test_divs_revealed_by_html_translation_are_unwrapped(opening: str):
+    result = plan(f"## Slide\n\n{opening}::: unsupported\nSlide body\n:::\n</div>")
+    assert "::: unsupported" not in result.document.markdown
+    assert "Slide body" in result.document.markdown
+    assert any(
+        warning.startswith("[presentation_div at 3:") for warning in result.warnings
+    )
 
 
 @pytest.mark.parametrize(
@@ -64,7 +78,6 @@ def test_divs_revealed_by_html_translation_are_validated(opening: str):
         '<img src="file:///etc/passwd">',
         "![remote](https://example.com/a.png)",
         "![escape](../a.png)",
-        '::: {background-image="/etc/passwd"}\nBad\n:::',
         "---\n- not a mapping\n---\nText",
         "---\nmarp: false\n---\nText",
     ],
@@ -103,3 +116,185 @@ def test_metadata_cover_and_notes_do_not_create_false_slide_breaks():
     )
     assert not result.explicit_breaks
     assert result.titles == ("My deck", "One", "Two")
+
+
+def test_unsupported_divs_unwrap_and_page_breaks_keep_their_content():
+    result = plan(
+        "# One\n\n:::: {.private}\n::: {.page-break .other}\n:::\n\n# Two\n\nRetained\n::::\n"
+    )
+    assert result.titles == ("One", "Two")
+    assert result.explicit_breaks
+    assert ".private" not in result.document.markdown
+    assert ".page-break" not in result.document.markdown
+    assert "Retained" in result.document.markdown
+    assert result.warnings[0].startswith("[presentation_div at 3:1]")
+    assert ".private" not in result.warnings[0]
+
+
+def test_validation_reason_points_to_original_location_after_div_edit():
+    with pytest.raises(ConversionError, match=r"\[html_active_markup at 7:1\]"):
+        plan(
+            "# Slide\n\n::: {.page-break .other}\n:::\n\n# Next\n<script>private</script>\n"
+        )
+
+
+def test_nested_divs_keep_list_quote_and_ordinary_colon_prose():
+    result = plan(
+        "## A\n\n::: This is ordinary prose\n\n"
+        "> ::: {.box}\n> Quoted\n> :::\n\n"
+        "- ::: {.box}\n  Item\n  :::\n"
+    )
+    assert "::: This is ordinary prose" in result.document.markdown
+    assert "> Quoted" in result.document.markdown
+    assert "- \n  Item\n" in result.document.markdown
+    assert "::: {.box}" not in result.document.markdown
+    assert [warning.split("]")[0] for warning in result.warnings[:2]] == [
+        "[presentation_div at 5:3",
+        "[presentation_div at 9:3",
+    ]
+
+
+def test_empty_explicit_slide_segments_are_not_listed():
+    div = "::: {.page-break}\n:::\n\n"
+    result = plan(div + "# A\n\nContents\n\n" + div * 2)
+    assert result.explicit_breaks
+    assert result.titles == ("A",)
+
+
+def test_page_break_requires_a_class_and_preserves_a_list_marker():
+    result = plan(
+        "# One\n\n::: {#section.page-break}\nOrdinary block\n:::\n\n"
+        "::: {.page-break.extra}\nAlso retained\n:::\n\n"
+        "- ::: {.page-break}\n\n  Still a bullet\n  :::\n"
+    )
+    assert result.document.markdown.count("---") == 1
+    assert "Ordinary block" in result.document.markdown
+    assert "Also retained" in result.document.markdown
+    assert "- \n  Still a bullet\n" in result.document.markdown
+    assert result.titles == ("One", "Untitled slide")
+
+
+def test_presentation_outline_keeps_note_only_and_column_slides():
+    result = plan(
+        "# First\n\n---\n\n::: notes\n## Hidden\n:::\n\n---\n\n"
+        ":::: columns\n::: column\n## Left\n:::\n::: column\nRight\n:::\n::::\n"
+        "\n# Last\n\nText\n"
+    )
+    assert result.titles == ("First", "Untitled slide", "Untitled slide", "Last")
+
+
+def test_empty_page_break_inside_a_list_does_not_create_an_empty_list():
+    result = plan("# One\n\n- ::: {.page-break}\n  :::\n")
+    assert result.titles == ("One",)
+    assert not any(
+        line.strip() == "-" for line in result.document.markdown.splitlines()
+    )
+
+
+def test_page_break_at_start_of_list_item_keeps_content_after_the_div():
+    result = plan("# One\n\n- ::: {.page-break}\n  :::\n\n  Still a bullet\n")
+    assert result.titles == ("One", "Untitled slide")
+    assert "- \n  Still a bullet\n" in result.document.markdown
+
+
+def test_consecutive_nested_page_breaks_do_not_create_empty_slides():
+    prefix = "# One\n\n- ::: {.page-break}\n  :::\n  ::: {.page-break}\n  :::\n"
+    assert plan(prefix).titles == ("One",)
+    result = plan(prefix + "  Bullet after both breaks\n")
+    assert result.titles == ("One", "Untitled slide")
+    assert result.document.markdown.count("- \n  Bullet after both breaks") == 1
+
+
+def test_nested_list_marker_is_retained_when_its_div_is_unwrapped():
+    result = plan(
+        "# One\n\n- ::: {.page-break}\n"
+        "  - ::: {.unsupported}\n    Inner bullet\n    :::\n  :::\n"
+    )
+    assert result.titles == ("One", "Untitled slide")
+    assert "- \n  - \n    Inner bullet\n" in result.document.markdown
+
+
+def test_consecutive_empty_page_breaks_inside_a_quote_do_not_add_slides():
+    result = plan(
+        "# One\n\n> - ::: {.page-break}\n>   :::\n>   ::: {.page-break}\n>   :::\n"
+    )
+    assert result.titles == ("One",)
+
+
+def test_page_break_does_not_detach_a_following_paragraph_from_a_quoted_list_item():
+    result = plan(
+        "# One\n\n> - ::: {.page-break}\n"
+        ">   First paragraph\n>   :::\n>   Second paragraph\n"
+    )
+    assert result.titles == ("One", "Untitled slide")
+    assert (
+        "> - \n>   First paragraph\n>   \n>   Second paragraph\n"
+        in result.document.markdown
+    )
+
+
+def test_trailing_nested_break_does_not_leave_an_empty_quoted_slide():
+    result = plan(
+        "# One\n\n> :::: {.page-break}\n> Retained\n"
+        "> ::: {.page-break}\n> :::\n> ::::\n"
+    )
+    assert result.titles == ("One", "Untitled slide")
+    assert "> Retained" in result.document.markdown
+    assert not result.document.markdown.rstrip().endswith(">")
+
+
+def test_empty_slide_break_in_indented_quote_does_not_emit_a_code_block():
+    result = plan("# One\n\n- List\n  - > ::: {.page-break}\n    > :::\n")
+    assert result.titles == ("One",)
+    assert result.document.markdown.rstrip().endswith("---")
+
+
+def test_quote_continuation_does_not_render_as_literal_code_after_a_break():
+    result = plan("# One\n\n> - List\n>   - > ::: {.page-break}\n>     > :::\n> Text\n")
+    assert result.titles == ("One", "Untitled slide")
+    assert result.document.markdown.rstrip().endswith("> Text")
+    assert ">     >" not in result.document.markdown
+
+
+def test_unwrapping_other_divs_does_not_loosen_the_enclosing_list():
+    result = plan("# One\n\n- Before\n  > ::: {.box}\n  > :::\n- After\n")
+    assert "- Before\n- After" in result.document.markdown
+    assert result.titles == ("One",)
+
+
+def test_closing_quote_from_an_outer_unsupported_div_leaves_no_slide():
+    result = plan(
+        "# One\n\n> :::: {.box}\n> Some text\n> ::: {.page-break}\n> :::\n> ::::\n"
+    )
+    assert result.titles == ("One",)
+    assert "> Some text" in result.document.markdown
+    assert result.document.markdown.rstrip().endswith("---")
+
+
+def test_unwrapping_empty_quote_does_not_turn_a_slide_rule_into_a_heading():
+    result = plan("# One\n\nSome text\n> ::: {.box}\n> :::\n---\n\n# Two\n")
+    assert result.explicit_breaks
+    assert result.titles == ("One", "Two")
+    assert "Some text\n\n---" in result.document.markdown
+
+
+@pytest.mark.parametrize(
+    ("markup", "strict", "category"),
+    [
+        ("<script>private</script>", False, "html_active_markup"),
+        ("<div>Body</div>", True, "html_unwrapped"),
+    ],
+)
+def test_marp_html_diagnostics_use_lines_from_the_uploaded_source(
+    markup, strict, category
+):
+    source = (
+        "---\nmarp: true\ntheme: gaia\n---\n# Slide\n\n<!-- _footer: ignored -->\n"
+        + markup
+    )
+    with pytest.raises(ConversionError, match=rf"{category} at 8:1"):
+        plan_presentation(
+            ApprovedDocument(source, PurePosixPath("slides.md"), ()),
+            PresentationOptions(),
+            strict=strict,
+        )
