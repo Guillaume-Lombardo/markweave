@@ -50,7 +50,7 @@ flowchart LR
   A --> B
 ```
 MARKDOWN
-printf '<b>raw</b>\n' >"$work/input/invalid.md"
+printf '<script>sample</script>\n' >"$work/input/invalid.md"
 base64 --decode "$repository/examples/quickstart-template.docx.base64" \
   >"$work/input/template.docx"
 cat >"$work/input/slow-pandoc" <<'ENGINE'

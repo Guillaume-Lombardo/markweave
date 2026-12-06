@@ -51,9 +51,10 @@ def test_comments_are_removed_before_presentation_div_validation():
     assert "ignored" not in result.document.markdown
 
 
-def test_divs_revealed_by_html_translation_are_validated():
+@pytest.mark.parametrize("opening", ["<div>", "<!-- comment --><div>"])
+def test_divs_revealed_by_html_translation_are_validated(opening: str):
     with pytest.raises(ConversionError, match="presentation blocks"):
-        plan("## Slide\n\n<div>::: unsupported\nSlide body\n:::\n</div>")
+        plan(f"## Slide\n\n{opening}::: unsupported\nSlide body\n:::\n</div>")
 
 
 @pytest.mark.parametrize(

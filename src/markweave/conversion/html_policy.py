@@ -719,20 +719,74 @@ def _translate_markup(
             "html_literal", "Tag-like text rendered literally.", opening.location
         )
         edits.append((opening.offset, opening.offset + 1, "&lt;"))
-    # Keep every original paragraph line through the second Markdown parse.
-    # Removing its only markup can turn adjacent continuations into code.
-    for index in range(first_edit, len(edits)):
-        start, end, replacement = edits[index]
-        if not replacement and start in multiline_offsets:
-            edits[index] = (start, end, _STRUCTURE_SPAN)
+    _keep_emptied_lines(text, source, edits, first_edit, multiline_offsets)
     _escape_brackets(text, source.brackets, paired_ranges, edits)
+
+
+def _keep_emptied_lines(
+    text: str,
+    source: _SourceMarkup,
+    edits: list[tuple[int, int, str]],
+    first_edit: int,
+    multiline_offsets: set[int],
+) -> None:
+    """Keep continuation lines without masking Markdown revealed by a deletion."""
+    by_line: dict[int, list[int]] = {}
+    ordered = sorted(range(first_edit, len(edits)), key=edits.__getitem__)
+    _keep_code_boundaries(text, edits, ordered)
+    for index in ordered:
+        start, end, _ = edits[index]
+        line = bisect_right(source.lines, start) - 1
+        if end <= source.lines[line + 1]:
+            by_line.setdefault(line, []).append(index)
+    for line, indices in by_line.items():
+        anchor = next(
+            (
+                index
+                for index in indices
+                if not edits[index][2] and edits[index][0] in multiline_offsets
+            ),
+            None,
+        )
+        if anchor is None:
+            continue
+        cursor = source.line_prefixes.get(source.lines[line], source.lines[line])
+        for start, end, replacement in (edits[index] for index in indices):
+            if text[cursor:start].strip() or replacement.strip():
+                break
+            cursor = end
+        else:
+            if not text[cursor : source.lines[line + 1]].strip():
+                start, end, _ = edits[anchor]
+                edits[anchor] = (start, end, _STRUCTURE_SPAN)
+
+
+def _keep_code_boundaries(
+    text: str, edits: list[tuple[int, int, str]], indices: list[int]
+) -> None:
+    """Prevent contiguous HTML removals from joining distinct backtick runs."""
+    anchor = None
+    boundary = -1
+    for index in indices:
+        start, end, replacement = edits[index]
+        if replacement:
+            anchor = None
+            boundary = -1
+            continue
+        if start != boundary:
+            anchor = index if start and text[start - 1] == "`" else None
+        boundary = end
+        if anchor is not None and text[end : end + 1] == "`":
+            begin, stop, _ = edits[anchor]
+            edits[anchor] = (begin, stop, _STRUCTURE_SPAN)
+            anchor = None
 
 
 def _remove_comment(text: str, element: _Markup, source: _SourceMarkup) -> str:
     start, end = element.start, element.end
     paragraph_end = source.multiline_scopes.get(element.scope, 0)
     if end <= paragraph_end:
-        return _STRUCTURE_SPAN
+        return _STRUCTURE_SPAN if "\n" in text[start:end] else ""
     # Keep separate paragraphs when the comment spans their boundary. Restore
     # the closing line's Markdown prefix if it still has a continuation.
     line_starts = [start + match.end() for match in re.finditer("\n", text[start:end])]

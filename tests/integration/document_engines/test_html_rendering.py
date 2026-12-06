@@ -189,6 +189,10 @@ def test_html_image_uses_the_same_approved_resource_as_markdown(tmp_path: Path) 
     for source in (
         '<img src="figure.png" alt="Approved image" width="32" height="24">',
         "![Approved image](figure.png){width=32 height=24}",
+        "`one`<span></span>``two`` ![Approved image](figure.png){width=32 height=24} "
+        "```tail```\ncontinued",
+        '`one`<span\nclass="hint"></span>``two`` ![Approved image](figure.png){width=32 height=24} '
+        "```tail```\ncontinued",
     ):
         document = ApprovedDocument(source, entrypoint, resources, limits)
         content = service.convert_document(document, None)

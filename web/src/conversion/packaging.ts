@@ -141,6 +141,13 @@ type HtmlSourceToken = {
   comment?: true;
 };
 
+type HtmlSourceEdit = {
+  start: number;
+  end: number;
+  replacement: string;
+  preserveLine: boolean;
+};
+
 type PartialTab = [offset: number, residual: number];
 type QuotePrefix = { depth: number; ends: number[] };
 
@@ -604,20 +611,15 @@ function removeHtmlComment(
 ): string {
   const { source } = context;
   const paragraphEnd = context.multilineScopes.get(token.scope) ?? 0;
-  if (token.end <= paragraphEnd) return HTML_STRUCTURE_SPAN;
+  const comment = source.slice(token.start, token.end);
+  if (token.end <= paragraphEnd)
+    return comment.includes("\n") ? HTML_STRUCTURE_SPAN : "";
   // Keep the closing line in its original list or quote when the comment
   // spans paragraphs and leaves a Markdown continuation on that line.
-  const lineStarts = [
-    ...source.slice(token.start, token.end).matchAll(/\n/g),
-  ].map((match) => token.start + match.index + 1);
-  let low = 0;
-  let high = context.lines.length;
-  while (low + 1 < high) {
-    const middle = Math.floor((low + high) / 2);
-    if (context.lines[middle]! <= token.start) low = middle;
-    else high = middle;
-  }
-  const openingLine = context.lines[low]!;
+  const lineStarts = [...comment.matchAll(/\n/g)].map(
+    (match) => token.start + match.index + 1,
+  );
+  const openingLine = context.lines[sourceLine(context.lines, token.start)]!;
   const openingPrefix = context.linePrefixes.get(openingLine) ?? openingLine;
   const leading =
     paragraphEnd || source.slice(openingLine, openingPrefix).trim()
@@ -639,6 +641,65 @@ function removeHtmlComment(
     )
     .join("");
   return leading + inside + "\n" + trailing;
+}
+
+function sourceLine(lines: number[], offset: number): number {
+  let low = 0;
+  let high = lines.length;
+  while (low + 1 < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (lines[middle]! <= offset) low = middle;
+    else high = middle;
+  }
+  return low;
+}
+
+function keepEmptiedLines(
+  context: HtmlSourceState,
+  edits: HtmlSourceEdit[],
+): void {
+  const byLine = new Map<number, HtmlSourceEdit[]>();
+  const { source, lines } = context;
+  keepCodeBoundaries(source, edits);
+  for (const edit of edits) {
+    const line = sourceLine(lines, edit.start);
+    if (edit.end > lines[line + 1]!) continue;
+    if (!byLine.has(line)) byLine.set(line, []);
+    byLine.get(line)!.push(edit);
+  }
+  for (const [line, lineEdits] of byLine) {
+    const anchor = lineEdits.find(
+      (edit) => !edit.replacement && edit.preserveLine,
+    );
+    if (!anchor) continue;
+    let cursor = context.linePrefixes.get(lines[line]!) ?? lines[line]!;
+    const hasContent = lineEdits.some((edit) => {
+      const gap = source.slice(cursor, edit.start);
+      cursor = edit.end;
+      return Boolean(gap.trim() || edit.replacement.trim());
+    });
+    if (!hasContent && !source.slice(cursor, lines[line + 1]!).trim())
+      anchor.replacement = HTML_STRUCTURE_SPAN;
+  }
+}
+
+function keepCodeBoundaries(source: string, edits: HtmlSourceEdit[]): void {
+  let anchor: HtmlSourceEdit | undefined;
+  let boundary = -1;
+  for (const edit of edits) {
+    if (edit.replacement) {
+      anchor = undefined;
+      boundary = -1;
+      continue;
+    }
+    if (edit.start !== boundary)
+      anchor = source[edit.start - 1] === "`" ? edit : undefined;
+    boundary = edit.end;
+    if (anchor && source[edit.end] === "`") {
+      anchor.replacement = HTML_STRUCTURE_SPAN;
+      anchor = undefined;
+    }
+  }
 }
 
 function commentQuoteEnd(
@@ -682,30 +743,40 @@ function normalizeImageMarkup(markdown: string, parser: Parser): string {
       codePairs.set(index, closings.get(key)!);
   }
 
-  let cursor = 0;
   let skipUntil = -1;
-  const chunks: string[] = [];
+  const edits: HtmlSourceEdit[] = [];
   for (const [index, token] of context.markup.entries()) {
     if (index <= skipUntil) continue;
-    chunks.push(source.slice(cursor, token.start));
-    cursor = token.end;
+    let end = token.end;
+    let replacement = "";
     if (codePairs.has(index)) {
       skipUntil = codePairs.get(index)!;
-      cursor = context.markup[skipUntil]!.end;
-      chunks.push("`code`");
+      end = context.markup[skipUntil]!.end;
+      replacement = HTML_STRUCTURE_SPAN;
     } else if (token.comment) {
-      chunks.push(removeHtmlComment(token, context));
+      replacement = removeHtmlComment(token, context);
     } else if (token.tag?.name === "img") {
-      chunks.push(
+      replacement =
         htmlImageMarkdown(token.tag) ??
-          source.slice(token.start, token.end).replaceAll("<", "&lt;"),
-      );
-    } else if (token.tag && HTML_CONTAINERS.has(token.tag.name)) {
-      if (context.multilineScopes.has(token.scope))
-        chunks.push(HTML_STRUCTURE_SPAN);
-    } else {
-      chunks.push(source.slice(token.start, token.end).replaceAll("<", "&lt;"));
+        source.slice(token.start, token.end).replaceAll("<", "&lt;");
+    } else if (!token.tag || !HTML_CONTAINERS.has(token.tag.name)) {
+      replacement = source
+        .slice(token.start, token.end)
+        .replaceAll("<", "&lt;");
     }
+    edits.push({
+      start: token.start,
+      end,
+      replacement,
+      preserveLine: context.multilineScopes.has(token.scope),
+    });
+  }
+  keepEmptiedLines(context, edits);
+  let cursor = 0;
+  const chunks: string[] = [];
+  for (const edit of edits) {
+    chunks.push(source.slice(cursor, edit.start), edit.replacement);
+    cursor = edit.end;
   }
   chunks.push(source.slice(cursor));
   return chunks.join("");
