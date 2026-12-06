@@ -433,7 +433,8 @@ def test_oidc_flow_capacity_is_shared_across_postgres_connections(mocker) -> Non
     allow_commit = Event()
     first_state, second_state = uuid4().hex, uuid4().hex
     now = datetime.now(UTC)
-    flow = OidcFlow("nonce", "verifier", now + timedelta(minutes=5), None)
+    older = OidcFlow("old", "verifier", now + timedelta(minutes=4), None)
+    newer = OidcFlow("new", "verifier", now + timedelta(minutes=5), None)
 
     @event.listens_for(engine, "after_cursor_execute")
     def pause_insert(_connection, _cursor, statement, *_arguments) -> None:
@@ -444,10 +445,10 @@ def test_oidc_flow_capacity_is_shared_across_postgres_connections(mocker) -> Non
     try:
         upgrade_database(engine)
         with ThreadPoolExecutor(max_workers=2) as workers, engine.connect() as observer:
-            first = workers.submit(repository.begin, first_state, "browser", flow, now)
+            first = workers.submit(repository.begin, first_state, "browser", older, now)
             try:
                 assert inserted.wait(timeout=10)
-                second = workers.submit(peer.begin, second_state, "browser", flow, now)
+                second = workers.submit(peer.begin, second_state, "browser", newer, now)
                 waiting_for_capacity_lock = text(
                     "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'"
                     " AND classid = 0 AND objid = :lock_id AND NOT granted)"
@@ -462,8 +463,10 @@ def test_oidc_flow_capacity_is_shared_across_postgres_connections(mocker) -> Non
             finally:
                 allow_commit.set()
             first.result(timeout=10)
-            assert isinstance(second.exception(timeout=10), OidcLoginError)
-        assert repository.consume(first_state, "browser") == flow
+            second.result(timeout=10)
+        with pytest.raises(OidcLoginError):
+            repository.consume(first_state, "browser")
+        assert repository.consume(second_state, "browser") == newer
     finally:
         with engine.begin() as connection:
             connection.execute(

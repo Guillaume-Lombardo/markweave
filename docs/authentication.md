@@ -227,10 +227,9 @@ client secret using the same secret handling as other deployment credentials. Th
 access to discovery, the token endpoint, the key set, and userinfo when used. When using a separate
 ingress or proxy, exclude the callback query from access logs.
 OIDC requests connect directly, ignoring proxy environment variables. TLS uses the system trust
-store and honors `SSL_CERT_FILE`. Markweave limits pending SSO flows to 1,024 per database and
-purges expired flows before accepting a new one. Rate-limit
-`GET /api/v1/auth/oidc/login` per client at the ingress. If the flow limit is reached, Markweave
-rejects new sign-in and linking attempts until an existing flow finishes or expires.
+store and honors `SSL_CERT_FILE`. Markweave purges expired SSO flows before accepting a new one.
+At 65,536 pending flows per database, new attempts replace the oldest pending flows. Rate-limiting
+`GET /api/v1/auth/oidc/login` per client at the ingress is recommended.
 
 Set `MARKWEAVE_OIDC_GROUP_CLAIM` to the provider's array claim and add any required provider scope
 to `MARKWEAVE_OIDC_SCOPES`. Markweave reads groups from the signed ID token, then from userinfo when
@@ -264,7 +263,8 @@ in a restricted vault and test access after enabling SSO. With `MARKWEAVE_LOCAL_
 with local-only accounts continue to sign in by password. Switch to `admins` after any desired
 account linking, to allow password sign-in only for local administrators. In that mode, any
 existing session or API token from a local-only non-administrator account is ineligible until
-`all` is restored. Successful local
+`all` is restored. Blocked requests do not refresh sessions. Switching back restores only sessions
+that have yet to expire. Successful local
 administrator login is recorded as `break_glass_login` when SSO is configured or
 `MARKWEAVE_LOCAL_LOGIN=admins` is active. During a provider outage, use the initial administrator
 on the standard sign-in page.

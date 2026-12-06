@@ -47,7 +47,7 @@ if TYPE_CHECKING:
     from markweave.auth.ports import Clock
 
 
-OIDC_FLOW_CAPACITY = 1024
+OIDC_FLOW_CAPACITY = 65_536
 OIDC_FLOW_LOCK = 720_115
 
 
@@ -78,8 +78,17 @@ class SqlOidcRepository:
             count = database.execute(
                 select(func.count()).select_from(OidcFlowRow)
             ).scalar_one()
-            if count >= OIDC_FLOW_CAPACITY:
-                raise OidcLoginError
+            excess = count - OIDC_FLOW_CAPACITY + 1
+            if excess > 0:
+                oldest = (
+                    select(OidcFlowRow.state_digest)
+                    .order_by(OidcFlowRow.expires_at, OidcFlowRow.state_digest)
+                    .limit(excess)
+                )
+                database.execute(
+                    delete(OidcFlowRow).where(OidcFlowRow.state_digest.in_(oldest)),
+                    execution_options={"synchronize_session": False},
+                )
             database.add(
                 OidcFlowRow(
                     state_digest=digest_token(state),

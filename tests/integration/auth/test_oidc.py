@@ -46,6 +46,7 @@ from markweave.persistence.schema import (
     ApiTokenAuditRow,
     AuthenticationAuditRow,
     ExternalIdentityRow,
+    OidcFlowRow,
     UserRow,
 )
 from markweave.persistence.sql import (
@@ -562,10 +563,14 @@ def test_oidc_disabled_and_discovery_failure(
         assert client.get(BASE_PATH + "/login").status_code == 404
         assert callback(client, "unknown").status_code == 404
     idp.response = httpx.Response(502)
-    with TestClient(create_app(config), base_url=APP) as client:
+    app = create_app(config)
+    with TestClient(app, base_url=APP) as client:
         response = client.get(BASE_PATH + "/login", follow_redirects=False)
         assert response.headers["location"] == "/login?sso=failed"
         assert FLOW_COOKIE not in client.cookies
+        _, repository = app.state.components.oidc
+        with Session(repository.engine) as database:
+            assert database.scalar(select(OidcFlowRow).limit(1)) is None
         idp.response = None
         assert callback(client, start(client, idp)).headers["location"] == "/convert"
 
@@ -742,23 +747,23 @@ def test_admins_only_suspends_existing_local_credentials(tmp_path: Path) -> None
         assert client.get("/api/v1/whoami", headers=token).status_code == 200
 
 
-def test_flow_capacity_is_checked_before_discovery(
+def test_saturated_flow_store_evicts_oldest_and_allows_login(
     tmp_path: Path, idp: FixtureIdp, mocker: MockerFixture
 ) -> None:
-    mocker.patch("markweave.persistence.oidc.OIDC_FLOW_CAPACITY", 1)
+    mocker.patch("markweave.persistence.oidc.OIDC_FLOW_CAPACITY", 2)
     app = create_app(settings(tmp_path))
     with TestClient(app, base_url=APP) as client:
-        provider, _ = app.state.components.oidc
-        discover = mocker.spy(provider, "authorization_url")
+        _, repository = app.state.components.oidc
+        now = repository.clock.now()
+        oldest = OidcFlow("old", "verifier", now + timedelta(minutes=1), None)
+        newer = OidcFlow("new", "verifier", now + timedelta(minutes=2), None)
+        repository.begin("old", "browser", oldest, now)
+        repository.begin("new", "browser", newer, now)
         state = start(client, idp)
-        assert (
-            client.get(BASE_PATH + "/login", follow_redirects=False).headers["location"]
-            == "/login?sso=failed"
-        )
-        assert discover.call_count == 1
+        with pytest.raises(OidcLoginError):
+            repository.consume("old", "browser")
+        assert repository.consume("new", "browser") == newer
         assert callback(client, state).headers["location"] == "/convert"
-        start(client, idp)
-        assert discover.call_count == 2
 
 
 @pytest.mark.parametrize("end_session", ["logout", "expiry"])
