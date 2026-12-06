@@ -263,11 +263,11 @@ profiles; conversion workers and document engines never reach the network. See t
 
 | Environment variable | Default and requirement | Handling |
 | --- | --- | --- |
-| `MARKWEAVE_WEBHOOKS_ENABLED` | `false` | Enables endpoint management and delivery. Requires `MARKWEAVE_WEBHOOK_SECRET_KEY_PATH`. |
+| `MARKWEAVE_WEBHOOKS_ENABLED` | `false` | Enables endpoint management, event queueing, and delivery; while it is `false`, no events are recorded for existing endpoints. Requires `MARKWEAVE_WEBHOOK_SECRET_KEY_PATH`. |
 | `MARKWEAVE_WEBHOOK_SECRET_KEY_PATH` | Absolute path, required when enabled | External operator-managed key that seals endpoint URLs and signing secrets, absent from the image and database; regular, non-symlink file containing exactly 64 hexadecimal characters for 32 random bytes, with an optional final newline; owner-only `0600` is recommended, and group write/execute or any world permissions are rejected. Use a key distinct from the Composer key. |
 | `MARKWEAVE_WEBHOOK_ALLOWED_PORTS` | JSON array, `[443]` | Destination ports an endpoint URL may use. |
 | `MARKWEAVE_WEBHOOK_ALLOWED_HOSTS` | JSON array, empty | Optional allowlist of exact lowercase host names or `*.suffix` patterns. An empty list allows any public host name. IP literals are refused when the list is set. |
-| `MARKWEAVE_WEBHOOK_PRIVATE_NETWORKS` | JSON array, empty | Private CIDRs (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `fc00::/7` or narrower) that endpoints may resolve to. Loopback, link-local, metadata, multicast, reserved, and other special-purpose ranges can never be listed. |
+| `MARKWEAVE_WEBHOOK_PRIVATE_NETWORKS` | JSON array, empty | Private CIDRs (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7` or narrower) that endpoints may resolve to. Loopback, link-local, metadata, multicast, reserved, shared (`100.64/10`), and other special-purpose ranges can never be listed. |
 | `MARKWEAVE_WEBHOOK_HTTP_NETWORKS` | JSON array, empty | Subset of the private networks where plain `http://` endpoints are allowed. Public destinations always require HTTPS. |
 | `MARKWEAVE_WEBHOOK_CA_BUNDLE_PATH` | Optional absolute path | PEM bundle of private CAs trusted in addition to the system store, for HTTPS endpoints on private networks. Limited to 1 MiB. |
 | `MARKWEAVE_WEBHOOK_MAX_ENDPOINTS_PER_USER` | `10`, 1–100 | Endpoint limit per owner. |

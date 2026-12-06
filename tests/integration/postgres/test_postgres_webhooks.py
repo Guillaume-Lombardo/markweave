@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import os
+import threading
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from markweave.app import create_app
 from markweave.config import Settings
+from markweave.persistence.webhook_outbox import enqueue_conversion_events
 from tests import webhook_contracts as contracts
 from tests.settings import template_settings
 
@@ -76,3 +81,31 @@ def test_concurrent_claims_are_exclusive(client: TestClient) -> None:
 
 def test_sealed_records_bind_key_and_policy(client: TestClient, tmp_path: Path) -> None:
     contracts.key_and_disabled_contract(client, tmp_path)
+
+
+def test_endpoint_delete_waits_for_an_open_outbox_write(client: TestClient) -> None:
+    admin = contracts.session(client)
+    owner_id, alice = contracts.create_user(client, admin, "alice")
+    endpoint_id = client.post(
+        "/api/v1/webhooks",
+        headers=alice,
+        json={"url": f"https://{contracts.HOOK_HOST}/race"},
+    ).json()["id"]
+    engine = contracts.engine_of(client)
+    deleted = threading.Event()
+
+    def delete() -> None:
+        response = client.delete(f"/api/v1/webhooks/{endpoint_id}", headers=alice)
+        assert response.status_code == 204
+        deleted.set()
+
+    worker = threading.Thread(target=delete)
+    with Session(engine) as database, database.begin():
+        transition = (str(uuid4()), owner_id, "cancelled", None)
+        assert enqueue_conversion_events(database, (transition,), datetime.now(UTC))
+        worker.start()
+        # The job transition holds the endpoint until it commits.
+        assert not deleted.wait(1)
+    worker.join(10)
+    assert deleted.is_set()
+    assert contracts.deliveries(engine, endpoint_id) == []

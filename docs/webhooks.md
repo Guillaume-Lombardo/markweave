@@ -87,7 +87,9 @@ scope. The [API guide](api-guide.md#webhooks) lists the routes.
   displayed or logged; prefer the signature to a token in the URL.
 - **Rotate** with `POST /api/v1/webhooks/{endpoint_id}/rotate-secret`. The response contains the
   new secret once. For the next 24 hours every request is signed with both the new and the
-  previous secret, so you can deploy the new secret without dropping messages.
+  previous secret, so you can deploy the new secret without dropping messages. Another rotation
+  is refused with `409 WEBHOOK_ROTATION_IN_PROGRESS` until that window closes; delete and
+  recreate the endpoint to replace a leaked secret at once.
 - **Disable or enable** with `PATCH /api/v1/webhooks/{endpoint_id}` and `{"enabled":false}`.
   Events for a disabled endpoint are not queued, and queued deliveries are discarded.
 - **Delete** with `DELETE /api/v1/webhooks/{endpoint_id}`. Its delivery history is deleted too.

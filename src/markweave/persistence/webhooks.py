@@ -265,6 +265,17 @@ class SqlWebhookStore:
         with self._transaction() as database:
             self._assert_current_actor(database, actor)
             row = self._owned(database, actor, endpoint_id)
+            now = self._clock.now()
+            if (
+                row.previous_secret_expires_at is not None
+                and _utc(row.previous_secret_expires_at) > now
+            ):
+                # A second rotation would drop the secret receivers may still use.
+                raise WebhookError(
+                    409,
+                    "WEBHOOK_ROTATION_IN_PROGRESS",
+                    "The previous secret is still valid; rotate again after it expires.",
+                )
             identifier = UUID(row.id)
             try:
                 current = self._cipher.open(
@@ -272,7 +283,6 @@ class SqlWebhookStore:
                 )
             except SecretError:
                 raise _endpoint_unavailable() from None
-            now = self._clock.now()
             row.previous_secret_ciphertext = self._cipher.seal(
                 identifier, PREVIOUS_SECRET_FIELD, current
             )
@@ -517,6 +527,12 @@ class SqlWebhookStore:
         """Record one attempt fenced by its lease; ``None`` if the lease was lost."""
 
         with self._transaction() as database:
+            # Lock the endpoint before its delivery, the order delete() uses.
+            endpoint = database.scalar(
+                select(WebhookEndpointRow)
+                .where(WebhookEndpointRow.id == claimed.endpoint_id)
+                .with_for_update()
+            )
             row = database.scalar(
                 select(WebhookDeliveryRow)
                 .where(
@@ -528,11 +544,6 @@ class SqlWebhookStore:
             )
             if row is None:
                 return None
-            endpoint = database.scalar(
-                select(WebhookEndpointRow)
-                .where(WebhookEndpointRow.id == row.endpoint_id)
-                .with_for_update()
-            )
             now = self._clock.now()
             if outcome.delivered:
                 row.last_status = outcome.status
@@ -609,6 +620,14 @@ class SqlWebhookStore:
 
         with self._transaction() as database:
             now = self._clock.now()
+            # Endpoints first, then deliveries: the lock order of delete().
+            database.execute(
+                update(WebhookEndpointRow)
+                .where(WebhookEndpointRow.previous_secret_expires_at <= now)
+                .values(
+                    previous_secret_ciphertext=None, previous_secret_expires_at=None
+                )
+            )
             identifiers = database.scalars(
                 select(WebhookDeliveryRow.id)
                 .where(
@@ -626,13 +645,6 @@ class SqlWebhookStore:
                         WebhookDeliveryRow.id.in_(identifiers)
                     )
                 )
-            database.execute(
-                update(WebhookEndpointRow)
-                .where(WebhookEndpointRow.previous_secret_expires_at <= now)
-                .values(
-                    previous_secret_ciphertext=None, previous_secret_expires_at=None
-                )
-            )
             return len(identifiers)
 
 

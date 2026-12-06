@@ -84,6 +84,7 @@ def _networks(*values: str) -> tuple[IPNetwork, ...]:
 # Always refused under ``refuse_special_purpose``; no allowlist re-opens them.
 SPECIAL_PURPOSE_NETWORKS: tuple[IPNetwork, ...] = _networks(
     "0.0.0.0/8",  # unspecified and "this network"
+    "100.64.0.0/10",  # shared address space (CGNAT), including 100.100.100.200
     "127.0.0.0/8",  # loopback
     "169.254.0.0/16",  # link-local, including 169.254.169.254 metadata
     "192.0.0.0/24",  # IETF protocol assignments, including 192.0.0.192 metadata
@@ -111,14 +112,14 @@ SPECIAL_PURPOSE_NETWORKS: tuple[IPNetwork, ...] = _networks(
     "fec0::/10",  # deprecated site-local
     "ff00::/8",  # multicast
 )
-# Cloud metadata services that sit inside otherwise re-openable ranges.
+# Cloud metadata services, refused even if a range around them is re-opened.
 METADATA_ADDRESSES: frozenset[IPAddress] = frozenset(
     ipaddress.ip_address(value) for value in ("100.100.100.200", "fd00:ec2::254")
 )
 # Non-global ranges that an explicit allowlist may re-open under
-# ``refuse_special_purpose``: RFC 1918, shared address space, and unique local.
+# ``refuse_special_purpose``: RFC 1918 and unique local.
 PRIVATE_NETWORKS: tuple[IPNetwork, ...] = _networks(
-    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"
 )
 _IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
 _NAT64 = _networks("64:ff9b::/96", "64:ff9b:1::/48")
@@ -147,8 +148,12 @@ def is_special_purpose(address: IPAddress) -> bool:
     embedded = embedded_ipv4(address)
     if embedded is not None and embedded != address and is_special_purpose(embedded):
         return True
-    return address in METADATA_ADDRESSES or any(
-        address in network for network in SPECIAL_PURPOSE_NETWORKS
+    # ``is_reserved`` also covers IPv6 space that IANA has not allocated, which
+    # Python may still report as global.
+    return (
+        address.is_reserved
+        or address in METADATA_ADDRESSES
+        or any(address in network for network in SPECIAL_PURPOSE_NETWORKS)
     )
 
 
@@ -483,6 +488,10 @@ def resolve_pinned(  # noqa: PLR0913 - explicit resolution budget and policy
 class PinnedHTTPSConnection(http.client.HTTPSConnection):
     """HTTPS to one fixed address while verifying the certificate for ``host``."""
 
+    # ``http.client`` drops ``sock`` before reading a closing response's body;
+    # this reference lets the deadline still interrupt that read.
+    live_socket: socket.socket | None = None
+
     def __init__(  # noqa: PLR0913 - pinned destination and its bounds
         self,
         host: str,
@@ -506,12 +515,12 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
             (str(self._address), self.port), timeout=self.timeout
         )
         try:
-            self.sock = plain
+            self.sock = self.live_socket = plain
             raise_if_cancelled(self._cancel_event, self._messages)
             secured = self._tls_context.wrap_socket(
                 plain, server_hostname=self.host, do_handshake_on_connect=False
             )
-            self.sock = secured
+            self.sock = self.live_socket = secured
             secured.do_handshake()
             raise_if_cancelled(self._cancel_event, self._messages)
         except Exception:
@@ -521,6 +530,8 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
 
 class PinnedHTTPConnection(http.client.HTTPConnection):
     """Plain HTTP to one fixed address, for explicitly opened private networks."""
+
+    live_socket: socket.socket | None = None
 
     def __init__(  # noqa: PLR0913 - pinned destination and its bounds
         self,
@@ -542,7 +553,7 @@ class PinnedHTTPConnection(http.client.HTTPConnection):
         plain = socket.create_connection(
             (str(self._address), self.port), timeout=self.timeout
         )
-        self.sock = plain
+        self.sock = self.live_socket = plain
         try:
             raise_if_cancelled(self._cancel_event, self._messages)
         except EgressCancelledError:
@@ -615,7 +626,7 @@ def exchange(request: PinnedRequest, context: ssl.SSLContext | None) -> PinnedRe
 
 def _pinned_connection(
     request: PinnedRequest, context: ssl.SSLContext | None
-) -> http.client.HTTPConnection:
+) -> PinnedHTTPSConnection | PinnedHTTPConnection:
     messages = request.messages
     pinned = request.address
     if not isinstance(pinned, PinnedAddress) or not pinned.pins(
@@ -719,8 +730,11 @@ def content_length_exceeds(value: str, limit: int) -> bool:
     )
 
 
-def _abort_connection(connection: http.client.HTTPConnection) -> None:
-    if connection.sock is not None:
+def _abort_connection(
+    connection: PinnedHTTPSConnection | PinnedHTTPConnection,
+) -> None:
+    live = connection.live_socket or connection.sock
+    if live is not None:
         with suppress(OSError):
-            connection.sock.shutdown(socket.SHUT_RDWR)
+            live.shutdown(socket.SHUT_RDWR)
     connection.close()

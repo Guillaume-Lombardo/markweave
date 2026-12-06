@@ -76,6 +76,9 @@ def enqueue_conversion_events(
             WebhookEndpointRow.enabled.is_(True),
         )
         .order_by(WebhookEndpointRow.id)
+        # Hold the endpoints until commit so a concurrent delete cannot break the
+        # foreign key and roll back the job transition; SQLite ignores the lock.
+        .with_for_update(read=True, key_share=True)
     ):
         endpoints.setdefault(owner_id, []).append(endpoint_id)
     count = 0

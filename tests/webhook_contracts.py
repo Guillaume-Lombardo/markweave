@@ -146,6 +146,17 @@ class _Receiver(BaseHTTPRequestHandler):
             server.release.wait(10)
             with suppress(OSError):
                 self._send(204, b"")
+        elif server.mode == "drip":
+            # Headers arrive at once; the closing body then trickles in.
+            self.send_response(200)
+            self.send_header("Content-Length", "1024")
+            self.end_headers()
+            with suppress(OSError):
+                for _ in range(100):
+                    if server.release.wait(0.1):
+                        break
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
         else:
             self._send(204, b"")
 
@@ -416,6 +427,9 @@ def endpoint_management_contract(client: TestClient) -> None:  # noqa: PLR0915 -
     assert rotated.json()["secret"] != secret
     assert rotated.json()["secret_generation"] == 2
     assert rotated.json()["previous_secret_expires_at"] is not None
+    again = client.post(f"{path}/rotate-secret", headers=alice)
+    assert again.status_code == 409
+    assert again.json()["error"]["code"] == "WEBHOOK_ROTATION_IN_PROGRESS"
     claimed = store_of(client).claim("contract", limit=10, lease_seconds=60)
     assert claimed == []
 
@@ -620,6 +634,29 @@ def delivery_contract(  # noqa: PLR0915 - one ordered scenario
         )
         tls.server.release.set()
 
+        tls.server.mode = "drip"
+        tls.server.release.clear()
+        drip_id = client.post(
+            f"/api/v1/webhooks/{endpoint_id}/test", headers=alice
+        ).json()["id"]
+        (drip,) = [
+            item
+            for item in store.claim("drip", limit=10, lease_seconds=60)
+            if item.id == drip_id
+        ]
+        started = time.monotonic()
+        outcome = slow_sender.send(
+            store.policy.parse(drip.url),
+            drip.signing_secrets,
+            drip.message_id,
+            drip.payload,
+        )
+        assert time.monotonic() - started < 3
+        assert outcome == AttemptOutcome(
+            False, True, error=DeliveryError.DESTINATION_UNAVAILABLE
+        )
+        tls.server.release.set()
+
         rebinding = WebhookSender(
             store.policy,
             tls_context(ca_bundle=tls.ca_bundle),
@@ -637,7 +674,7 @@ def delivery_contract(  # noqa: PLR0915 - one ordered scenario
         assert untrusted.send(
             store.policy.parse(tls.url()), (new_secret,), "msg_x", b"{}"
         ) == AttemptOutcome(False, True, error=DeliveryError.DESTINATION_UNAVAILABLE)
-        assert len(tls.received) == 7
+        assert len(tls.received) == 8
 
     with receiver(directory, address, secure=False) as plain:
         created = client.post(

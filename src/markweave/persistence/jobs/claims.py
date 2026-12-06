@@ -23,7 +23,6 @@ from markweave.persistence.schema import (
     ConversionJobRow,
 )
 from markweave.persistence.sql import serialize_sqlite_write
-from markweave.persistence.webhook_outbox import enqueue_conversion_events
 
 _INCOMPLETE_CODE = "source_upload_incomplete"
 
@@ -240,7 +239,7 @@ class _JobClaimRepository(_SqlJobStore):
                         (job_id, owner_id, JobState.FAILED.value, _INCOMPLETE_CODE)
                         for job_id, owner_id in incomplete_rows
                     )
-                    enqueue_conversion_events(database, transitions, now)
+                    self._enqueue_webhook_events(database, transitions, now)
                     return recovered_count + incomplete_count
                 recovered = database.execute(
                     recover_statement.returning(
@@ -262,7 +261,7 @@ class _JobClaimRepository(_SqlJobStore):
                     (job_id, owner_id, JobState.FAILED.value, _INCOMPLETE_CODE)
                     for job_id, owner_id in incomplete
                 )
-                enqueue_conversion_events(database, transitions, now)
+                self._enqueue_webhook_events(database, transitions, now)
                 return len(recovered) + len(incomplete)
         except SQLAlchemyError:
             raise JobRepositoryError from None

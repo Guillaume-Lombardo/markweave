@@ -526,7 +526,11 @@ def build_components(  # noqa: PLR0912, PLR0915 - explicit resource ownership co
             local_login=settings.local_login,
             audit_local_admin_login=settings.oidc_issuer is not None,
         )
-        job_repository = SqlJobRepository(engine, job_policies.admission)
+        job_repository = SqlJobRepository(
+            engine,
+            job_policies.admission,
+            webhook_events=settings.webhooks_enabled,
+        )
         jobs = JobService(job_repository, object_store, job_policies.service)
         reversions: ReversionService | None = None
         reversion_repository: SqlReversionJobRepository | None = None

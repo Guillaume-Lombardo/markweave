@@ -25,7 +25,6 @@ from markweave.persistence.schema import (
     ConversionJobRow,
 )
 from markweave.persistence.sql import serialize_sqlite_write
-from markweave.persistence.webhook_outbox import enqueue_conversion_events
 
 
 class _JobTerminalRepository(_SqlJobStore):
@@ -78,7 +77,7 @@ class _JobTerminalRepository(_SqlJobStore):
                     str(job_id),
                 )
                 if row is not None:
-                    enqueue_conversion_events(
+                    self._enqueue_webhook_events(
                         database,
                         ((row.id, row.owner_id, row.state, row.error_code),),
                         now,
@@ -222,7 +221,7 @@ class _JobTerminalRepository(_SqlJobStore):
                     )
                 if row is None:
                     raise JobLeaseLostError("Conversion job lease was lost")
-                enqueue_conversion_events(
+                self._enqueue_webhook_events(
                     database,
                     ((row.id, row.owner_id, row.state, row.error_code),),
                     now,

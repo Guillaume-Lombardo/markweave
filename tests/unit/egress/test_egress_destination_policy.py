@@ -38,7 +38,6 @@ PUBLIC_ONLY = AddressPolicy((), refuse_special_purpose=True, allow_global=True)
 PRIVATE_REOPENED = AddressPolicy(
     (
         ip_network("10.0.0.0/8"),
-        ip_network("100.64.0.0/10"),
         ip_network("fc00::/7"),
         ip_network("192.168.0.0/16"),
         ip_network("172.16.0.0/12"),
@@ -88,6 +87,11 @@ SPECIAL_PURPOSE = [
     "2001:20::1",
     "fec0::1",
     "5f00::1",
+    "100.64.0.1",
+    "100.127.255.254",
+    "::ffff:100.64.0.1",
+    "100:0:0:1::1",  # reserved but reported global by Python
+    "4000::1",  # unallocated but reported global by Python
 ]
 
 
@@ -103,7 +107,7 @@ def test_special_purpose_addresses_are_never_admitted(address: str) -> None:
 
 @pytest.mark.parametrize(
     "address",
-    ["10.0.0.1", "172.16.0.1", "192.168.1.1", "100.64.0.1", "fd12:3456::1"],
+    ["10.0.0.1", "172.16.0.1", "192.168.1.1", "fd12:3456::1"],
 )
 def test_private_addresses_need_an_explicit_allowlist(address: str) -> None:
     parsed = ip_address(address)
@@ -163,6 +167,7 @@ def test_embedded_special_purpose_ipv4_is_refused_even_outside_listed_ranges(
         ("::/0",),
         ("fe80::/10",),
         ("10.0.0.0/7",),
+        ("100.64.0.0/10",),
     ],
 )
 def test_allowlist_may_reopen_only_private_networks(networks: Sequence[str]) -> None:

@@ -114,7 +114,7 @@ def test_special_purpose_answers_are_refused_without_connecting(
 
 @pytest.mark.parametrize(
     "answer",
-    ["10.1.2.3", "172.16.0.1", "192.168.1.1", "100.64.0.1", "fd00::1", "fc00::1"],
+    ["10.1.2.3", "172.16.0.1", "192.168.1.1", "fd00::1", "fc00::1"],
 )
 def test_private_answers_need_an_operator_cidr(
     mocker: MockerFixture, answer: str
