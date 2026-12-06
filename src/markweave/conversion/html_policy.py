@@ -125,6 +125,7 @@ _FORMATS = {
 _ANCHOR = re.compile(r"[\w.:-]+")
 _DIMENSION = re.compile(r"[0-9]+(?:\.[0-9]+)?(?:px|%|cm|mm|in|pt|pc|em)?")
 _TAG_LIKE_LEAD = r"[A-Za-z/!?]"
+_HTML_CANDIDATE = re.compile(r"<|-->")
 _HTML_START = re.compile(rf"<(?={_TAG_LIKE_LEAD})")
 _AFTER_ANGLE = re.compile(_TAG_LIKE_LEAD)
 _ANGLE_DESTINATION = re.compile(r"[^<>\s]+(?=>)")
@@ -500,7 +501,7 @@ def _collect_source(state: StateCore) -> None:
         if (
             token.type != "inline"
             or token.map is None
-            or ("<" not in token.content and "-->" not in token.content)
+            or not state.env["inline_candidate"].search(token.content)
         ):
             continue
         first, last = token.map
@@ -684,7 +685,7 @@ def _format_pair(name: str) -> tuple[str, str]:
 
 
 def _front_matter(
-    fragment: str, diagnostics: _Diagnostics, *, policy: HtmlPolicy, opening_line: int
+    fragment: str, rewrite_scalar: Callable[[str], str], *, opening_line: int
 ) -> str:
     root = yaml_mapping(fragment, opening_line)
     if root is None:
@@ -704,7 +705,7 @@ def _front_matter(
         elif isinstance(node, SequenceNode):
             pending.extend(reversed(node.value))
         elif isinstance(node, ScalarNode):
-            sanitized = _rewrite(node.value, diagnostics, policy=policy, metadata=True)
+            sanitized = rewrite_scalar(node.value)
             changed |= sanitized != node.value
             node.value = sanitized
     if not changed:
@@ -751,6 +752,29 @@ def _render_code(text: str, markup: list[_Markup], start: int, stop: int) -> str
     return f'[]{{.markweave-html-{_FORMATS[tag.name]} text="{content.encode("utf-8").hex()}"}}'
 
 
+def _source_environment(
+    source: _SourceMarkup, policy: HtmlPolicy, candidate: re.Pattern[str]
+) -> EnvType:
+    return {
+        "markup": source.markup,
+        "inline_candidate": candidate,
+        "lines": source.lines,
+        "brackets": source.brackets,
+        "multiline_scopes": source.multiline_scopes,
+        "line_prefixes": source.line_prefixes,
+        "line_indents": source.line_indents,
+        "quote_prefixes": source.quote_prefixes,
+        "math_ranges": source.math_ranges,
+        "math_end": {},
+        "math_operand_end": {},
+        "math_sources": {},
+        "covered_until": 0,
+        "comments_exhausted": False,
+        "metadata": source.metadata,
+        "policy": policy,
+    }
+
+
 def _rewrite(
     text: str, diagnostics: _Diagnostics, *, policy: HtmlPolicy, metadata: bool
 ) -> str:
@@ -763,24 +787,7 @@ def _rewrite(
     offsets = _line_offsets(text)
     source = _SourceMarkup(offsets, metadata)
     tokens = (_SCALAR if metadata else _SOURCE).parse(
-        text,
-        {
-            "markup": source.markup,
-            "lines": source.lines,
-            "brackets": source.brackets,
-            "multiline_scopes": source.multiline_scopes,
-            "line_prefixes": source.line_prefixes,
-            "line_indents": source.line_indents,
-            "quote_prefixes": source.quote_prefixes,
-            "math_ranges": source.math_ranges,
-            "math_end": {},
-            "math_operand_end": {},
-            "math_sources": {},
-            "covered_until": 0,
-            "comments_exhausted": False,
-            "metadata": metadata,
-            "policy": policy,
-        },
+        text, _source_environment(source, policy, _HTML_CANDIDATE)
     )
     edits: list[tuple[int, int, str]] = []
     for token in tokens:
@@ -788,7 +795,11 @@ def _rewrite(
             first, last = token.map
             begin, end = offsets[first + 1], offsets[last - 1]
             replacement = _front_matter(
-                text[begin:end], diagnostics, policy=policy, opening_line=first + 1
+                text[begin:end],
+                lambda scalar: _rewrite(
+                    scalar, diagnostics, policy=policy, metadata=True
+                ),
+                opening_line=first + 1,
             )
             edits.append((begin, end, replacement))
     _translate_markup(text, source, edits, diagnostics)

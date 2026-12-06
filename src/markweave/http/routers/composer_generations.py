@@ -32,6 +32,7 @@ from markweave.http.dependencies import HttpDependencies
 from markweave.http.errors import error_responses
 from markweave.jobs.errors import JobConflictError, JobNotFoundError
 from markweave.jobs.models import (
+    COMPOSER_GENERATION_JOB_KEY_PREFIX,
     ConversionJob,
     JobOutput,
     JobRequest,
@@ -376,7 +377,7 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:  # noqa: PLR0915
                 source_kind=source_kind,
                 presentation_options=frozen_options,
             ),
-            f"composer-generation:{generation.id}",
+            f"{COMPOSER_GENERATION_JOB_KEY_PREFIX}{generation.id}",
         )
         _verify_job_identity(
             job,

@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 import io
+import json
 import math
 import stat
 import struct
 import unicodedata
 import zipfile
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from markweave.config import ConversionLimitSettings
 from markweave.conversion.errors import ConversionError, validation_error
+from markweave.conversion.image_references import (
+    image_destinations,
+    is_remote_destination,
+    resolve_local_image_path,
+)
 from markweave.conversion.images import (
     SUPPORTED_IMAGE_SUFFIXES,
     ImageLimits,
@@ -24,7 +30,14 @@ from markweave.conversion.images import (
     normalize_image,
 )
 from markweave.conversion.size_policy import SizeLimit
+from markweave.conversion.source_format import INVALID_ENCODING, decode_markdown
 
+if TYPE_CHECKING:
+    from markweave.config import Settings
+    from markweave.conversion.local_settings import LocalConversionSettings
+
+_DESKTOP_FILES = frozenset({".ds_store", "thumbs.db", "desktop.ini"})
+_BIBLIOGRAPHY_SUFFIXES = frozenset({".bib", ".json"})
 _READ_CHUNK_BYTES = 64 * 1024
 _ZIP_SYSTEM_UNIX = 3
 _DIRECTORY_HEADER = struct.Struct("<4s24xHHH12x")
@@ -54,14 +67,43 @@ class ArchiveLimits:
     hard_archive_bytes: int | None = None
     hard_total_uncompressed_bytes: int | None = None
 
+    @classmethod
+    def from_conversion_settings(
+        cls, settings: Settings | LocalConversionSettings
+    ) -> ArchiveLimits:
+        return cls(
+            max_archive_bytes=settings.conversion_upload_max_bytes,
+            max_entries=settings.conversion_max_files,
+            max_member_uncompressed_bytes=settings.conversion_max_decompressed_bytes,
+            max_total_uncompressed_bytes=settings.conversion_max_decompressed_bytes,
+            max_compression_ratio=settings.conversion_max_compression_ratio,
+            max_markdown_bytes=settings.conversion_upload_max_bytes,
+            max_images=settings.conversion_max_images,
+            max_files=settings.conversion_max_files,
+            hard_archive_bytes=settings.effective_conversion_upload_hard_max_bytes,
+            hard_total_uncompressed_bytes=settings.effective_conversion_hard_max_decompressed_bytes,
+        )
+
     def for_confirmed_archive(self, confirmed: bool) -> ArchiveLimits:
         if not confirmed:
             return self
+        hard_total = (
+            self.hard_total_uncompressed_bytes or self.max_total_uncompressed_bytes
+        )
+        hard_archive = self.hard_archive_bytes or self.max_archive_bytes
         return replace(
             self,
-            max_archive_bytes=self.hard_archive_bytes or self.max_archive_bytes,
-            max_total_uncompressed_bytes=(
-                self.hard_total_uncompressed_bytes or self.max_total_uncompressed_bytes
+            max_archive_bytes=hard_archive,
+            max_member_uncompressed_bytes=min(
+                hard_total,
+                self.max_member_uncompressed_bytes
+                * hard_total
+                // self.max_total_uncompressed_bytes,
+            ),
+            max_total_uncompressed_bytes=hard_total,
+            max_markdown_bytes=min(
+                hard_total,
+                self.max_markdown_bytes * hard_archive // self.max_archive_bytes,
             ),
         )
 
@@ -116,6 +158,7 @@ class ApprovedDocument:
     image_limits: ImageLimits | None = None
     warnings: tuple[str, ...] = ()
     source_lines: tuple[int, ...] = ()
+    bibliographies: tuple[tuple[PurePosixPath, bytes], ...] = ()
 
 
 ImageNormalizer = Callable[[PurePosixPath, bytes, ImageLimits], bytes]
@@ -140,7 +183,11 @@ def _path_key(path: PurePosixPath) -> str:
     return unicodedata.normalize("NFC", path.as_posix()).casefold()
 
 
-def _safe_member_path(name: str, *, directory: bool) -> PurePosixPath:
+def _safe_member_path(name: str, *, directory: bool, forward: bool) -> PurePosixPath:
+    if forward and directory and name == "./":
+        return PurePosixPath(".")
+    if forward:
+        name = name.removeprefix("./")
     inspected = name.removesuffix("/") if directory else name
     if (
         not inspected
@@ -169,8 +216,12 @@ def _is_regular_member(info: zipfile.ZipInfo) -> bool:
     return file_type in {0, stat.S_IFREG}
 
 
-def _inspect_member(info: zipfile.ZipInfo, limits: ArchiveLimits) -> _Member:
-    path = _safe_member_path(info.filename, directory=info.is_dir())
+def _inspect_member(
+    info: zipfile.ZipInfo, limits: ArchiveLimits, *, forward: bool
+) -> _Member:
+    path = _safe_member_path(
+        info.orig_filename, directory=info.is_dir(), forward=forward
+    )
     if (
         info.flag_bits & 1
         or not _is_regular_member(info)
@@ -184,7 +235,7 @@ def _inspect_member(info: zipfile.ZipInfo, limits: ArchiveLimits) -> _Member:
         or info.file_size / max(info.compress_size, 1) > limits.max_compression_ratio
     ):
         _archive_limit()
-    if not info.is_dir():
+    if not forward and not info.is_dir():
         suffix = path.suffix.casefold()
         if suffix != ".md" and suffix not in SUPPORTED_IMAGE_SUFFIXES:
             _invalid_archive()
@@ -201,32 +252,45 @@ def _reject_file_prefix_collisions(members: tuple[_Member, ...]) -> None:
             parent = parent.parent
 
 
-def _select_entrypoint(file_members: tuple[_Member, ...]) -> PurePosixPath:
-    root_document = next(
-        (
+def _desktop_metadata(path: PurePosixPath) -> bool:
+    return any(
+        name.casefold() in _DESKTOP_FILES
+        or name.casefold() == "__macosx"
+        or name.startswith("._")
+        for name in path.parts
+    )
+
+
+def _select_entrypoint(
+    file_members: tuple[_Member, ...], *, forward: bool
+) -> PurePosixPath:
+    if forward:
+        roots = {member.key: member.path for member in file_members}
+        if "document.md" in roots:
+            return roots["document.md"]
+        candidates = tuple(
+            roots[name] for name in ("readme.md", "index.md") if name in roots
+        )
+    else:
+        for member in file_members:
+            if member.path.as_posix() == "document.md":
+                return member.path
+        candidates = tuple(
             member.path
             for member in file_members
-            if member.path.as_posix() == "document.md"
-        ),
-        None,
-    )
-    markdown_candidates = tuple(
-        member.path for member in file_members if member.path.suffix.casefold() == ".md"
-    )
-    if root_document is not None:
-        entrypoint = root_document
-    elif len(markdown_candidates) == 1:
-        entrypoint = markdown_candidates[0]
-    else:
-        raise validation_error(
-            "Document archive has no unambiguous Markdown entrypoint."
+            if member.path.suffix.casefold() == ".md"
         )
-    return entrypoint
+    if len(candidates) != 1:
+        raise validation_error(
+            "Document archive has no unambiguous Markdown entrypoint. "
+            "Add document.md, or include only one of README.md and index.md at the ZIP root."
+        )
+    return candidates[0]
 
 
 def _preflight(
-    archive: zipfile.ZipFile, limits: ArchiveLimits
-) -> tuple[tuple[_Member, ...], PurePosixPath]:
+    archive: zipfile.ZipFile, limits: ArchiveLimits, *, forward: bool
+) -> tuple[_Member, ...]:
     infos = archive.infolist()
     if not infos:
         _invalid_archive()
@@ -238,7 +302,7 @@ def _preflight(
     file_count = 0
     image_count = 0
     for info in infos:
-        member = _inspect_member(info, limits)
+        member = _inspect_member(info, limits, forward=forward)
         if member.key in keys:
             _invalid_archive()
         keys.add(member.key)
@@ -253,13 +317,14 @@ def _preflight(
         if (
             not info.is_dir()
             and member.path.suffix.casefold() in SUPPORTED_IMAGE_SUFFIXES
+            and not (forward and _desktop_metadata(member.path))
         ):
             image_count += 1
             if image_count > limits.max_images:
                 _archive_limit()
-    file_members = tuple(member for member in members if not member.info.is_dir())
-    _reject_file_prefix_collisions(tuple(members))
-    return tuple(members), _select_entrypoint(file_members)
+    result = tuple(members)
+    _reject_file_prefix_collisions(result)
+    return result
 
 
 def _read_member_bounded(
@@ -267,6 +332,8 @@ def _read_member_bounded(
     member: _Member,
     limits: ArchiveLimits,
     total_read: int,
+    *,
+    retain: bool = True,
 ) -> tuple[bytes, int]:
     payload = bytearray()
     actual_size = 0
@@ -294,7 +361,8 @@ def _read_member_bounded(
                     or total_read + actual_size > limits.max_total_uncompressed_bytes
                 ):
                     _archive_limit()
-                payload.extend(chunk)
+                if retain:
+                    payload.extend(chunk)
     except ConversionError:
         raise
     except (
@@ -384,13 +452,49 @@ def _archive_uncompressed_size(data: bytes, max_entries: int) -> int | None:
         return None
 
 
-def prepare_archive(
+def scan_archive_members(
+    data: bytes, limits: ArchiveLimits, scan: Callable[[bytes], None]
+) -> None:
+    """Scan each bounded member independently of the scanner's ZIP handling.
+
+    Structural failures stay on the worker's existing validation path. The
+    worker repeats these same bounds before processing any member.
+    """
+
+    for payload in _archive_payloads(data, limits):
+        scan(payload)
+
+
+def _archive_payloads(data: bytes, limits: ArchiveLimits) -> Iterator[bytes]:
+    try:
+        with _open_bounded_archive(data, limits.max_entries) as archive:
+            members = _preflight(archive, limits, forward=True)
+            total = 0
+            for member in members:
+                if member.info.file_size:
+                    payload, total = _read_member_bounded(
+                        archive, member, limits, total
+                    )
+                    yield payload
+    except (
+        ConversionError,
+        OSError,
+        zipfile.BadZipFile,
+        UnicodeError,
+        NotImplementedError,
+    ):
+        return
+
+
+def prepare_archive(  # noqa: PLR0913 - explicit archive and image policy
     data: bytes,
     limits: ArchiveLimits,
     image_limits: ImageLimits,
     *,
     image_normalizer: ImageNormalizer = normalize_image,
     raster_policy: Literal["resize", "reject"] | None = None,
+    forward: bool = True,
+    discover_images: Callable[[str], tuple[str, ...]] = image_destinations,
 ) -> ApprovedDocument:
     """Validate a ZIP entirely before returning selected Markdown and safe images."""
 
@@ -403,43 +507,121 @@ def prepare_archive(
     except OSError, zipfile.BadZipFile, UnicodeError, NotImplementedError:
         _invalid_archive()
     with archive:
-        members, entrypoint = _preflight(archive, limits)
-        payloads: dict[PurePosixPath, bytes] = {}
-        total_read = 0
-        for member in members:
-            if member.info.is_dir():
-                continue
-            payload, total_read = _read_member_bounded(
-                archive, member, limits, total_read
-            )
-            payloads[member.path] = payload
+        members = _preflight(archive, limits, forward=forward)
+        entrypoint = _select_entrypoint(
+            tuple(member for member in members if not member.info.is_dir()),
+            forward=forward,
+        )
+        source = next(member for member in members if member.path == entrypoint)
+        if source.info.file_size > limits.max_markdown_bytes:
+            _archive_limit()
+        data, total_read = _read_member_bounded(archive, source, limits, 0)
+        try:
+            markdown = decode_markdown(data) if forward else data.decode("utf-8")
+        except UnicodeError:
+            raise validation_error(INVALID_ENCODING) from None
+        return _prepare_members(
+            archive,
+            members,
+            entrypoint,
+            markdown,
+            limits,
+            image_limits=image_limits,
+            total_read=total_read,
+            image_normalizer=image_normalizer,
+            raster_policy=raster_policy,
+            forward=forward,
+            discover_images=discover_images,
+        )
 
-    markdown_source = payloads[entrypoint]
-    if len(markdown_source) > limits.max_markdown_bytes:
-        _archive_limit()
-    try:
-        markdown = markdown_source.decode("utf-8")
-    except UnicodeDecodeError:
-        raise validation_error("Document Markdown is not valid UTF-8.") from None
+
+def _prepare_members(  # noqa: PLR0913 - explicit archive and image boundaries
+    archive: zipfile.ZipFile,
+    members: tuple[_Member, ...],
+    entrypoint: PurePosixPath,
+    markdown: str,
+    limits: ArchiveLimits,
+    *,
+    image_limits: ImageLimits,
+    total_read: int,
+    image_normalizer: ImageNormalizer,
+    raster_policy: Literal["resize", "reject"] | None,
+    forward: bool,
+    discover_images: Callable[[str], tuple[str, ...]],
+) -> ApprovedDocument:
+    referenced = (
+        {
+            resolve_local_image_path(destination, entrypoint)
+            for destination in discover_images(markdown)
+            if not is_remote_destination(destination)
+        }
+        if forward
+        else set()
+    )
     resources: list[ApprovedResource] = []
+    bibliographies: list[tuple[PurePosixPath, bytes]] = []
     warnings: list[str] = []
-    for path in sorted(payloads, key=str):
-        if path.suffix.casefold() not in SUPPORTED_IMAGE_SUFFIXES:
+    ignored_extras = ignored_images = False
+    for member in sorted(members, key=lambda member: member.path):
+        path = member.path
+        if path == entrypoint:
             continue
-        normalized = (
-            NormalizedImage(image_normalizer(path, payloads[path], image_limits))
-            if raster_policy is None
-            else normalize_conversion_image(
-                path, payloads[path], image_limits, raster_policy
+        suffix = path.suffix.casefold()
+        is_candidate = not member.info.is_dir() and not (
+            forward and _desktop_metadata(path)
+        )
+        is_image = is_candidate and suffix in SUPPORTED_IMAGE_SUFFIXES
+        keep_image = is_image and (not forward or path in referenced)
+        bibliography = forward and is_candidate and suffix in _BIBLIOGRAPHY_SUFFIXES
+        data, total_read = _read_member_bounded(
+            archive, member, limits, total_read, retain=keep_image or bibliography
+        )
+        if keep_image:
+            normalized = (
+                NormalizedImage(image_normalizer(path, data, image_limits))
+                if raster_policy is None
+                and (not forward or image_normalizer is not normalize_image)
+                else normalize_conversion_image(
+                    path, data, image_limits, raster_policy or "reject"
+                )
             )
-        )
-        if type(normalized.content) is not bytes or not normalized.content:
-            raise validation_error("Document contains an invalid image.")
-        resources.append(
-            ApprovedResource(path, normalized.content, normalized.media_type)
-        )
-        if normalized.warning is not None:
-            warnings.append(normalized.warning)
+            if type(normalized.content) is not bytes or not normalized.content:
+                raise validation_error("Document contains an invalid image.")
+            resources.append(
+                ApprovedResource(path, normalized.content, normalized.media_type)
+            )
+            if normalized.warning is not None:
+                warnings.append(normalized.warning)
+        elif is_image:
+            ignored_images = True
+        elif bibliography and _is_bibliography(suffix, data):
+            bibliographies.append((path, data))
+        elif is_candidate and forward:
+            ignored_extras = True
+    if ignored_images:
+        warnings.append("archive_unused_images: Unreferenced images were skipped.")
+    if ignored_extras:
+        warnings.append("archive_extra_members: Additional archive files were skipped.")
     return ApprovedDocument(
-        markdown, entrypoint, tuple(resources), image_limits, tuple(warnings)
+        markdown,
+        entrypoint,
+        tuple(resources),
+        image_limits,
+        tuple(warnings),
+        bibliographies=tuple(bibliographies),
+    )
+
+
+def _is_bibliography(suffix: str, data: bytes) -> bool:
+    if suffix == ".bib":
+        return True
+    try:
+        records = json.loads(data)
+    except ValueError, UnicodeError, RecursionError:
+        return False
+    return isinstance(records, list) and all(
+        isinstance(record, dict)
+        and isinstance(record.get("id"), str | int)
+        and isinstance(record.get("type"), str)
+        for record in records
     )

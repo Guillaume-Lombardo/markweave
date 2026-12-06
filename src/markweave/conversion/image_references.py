@@ -28,6 +28,7 @@ from markweave.conversion.markdown_html import linear_html_plugin
 INVALID_IMAGE_PATH = "Markdown image path is invalid."
 ESCAPING_IMAGE_PATH = "Markdown image path escapes the archive."
 MISSING_IMAGE = "Markdown image is missing or unapproved."
+IMAGE_ATTACHMENT_HELP = "Attach the folder or a ZIP containing the image."
 INVALID_METADATA = "Markdown input contains invalid YAML metadata. Check indentation, quotes, and key: value syntax between the front matter delimiters."
 
 REMOTE_RESOURCE = re.compile(r"(?i)^(?:[a-z][a-z0-9+.-]*(?::|%3a)|//|%2f%2f)")
@@ -171,15 +172,24 @@ def is_remote_destination(resource: str) -> bool:
     )
 
 
+def strip_image_suffix(resource: str) -> str:
+    """Remove literal query and fragment delimiters from a local image URL."""
+
+    return resource.partition("#")[0].partition("?")[0]
+
+
+def missing_image_message(resource: str) -> str:
+    return f"{MISSING_IMAGE} Reference: {resource!r}. {IMAGE_ATTACHMENT_HELP}"
+
+
 def decoded_local_path(resource: str) -> PurePosixPath:
     """Decode one local image destination or raise the stable invalid-path error."""
 
+    resource = strip_image_suffix(resource)
     try:
         parsed = urlsplit(resource)
     except ValueError:
         raise validation_error(INVALID_IMAGE_PATH) from None
-    if parsed.query or parsed.fragment:
-        raise validation_error(INVALID_IMAGE_PATH)
     if re.search(r"(?i)%(?:2e|2f|5c)", resource):
         raise validation_error(INVALID_IMAGE_PATH)
     try:

@@ -88,7 +88,9 @@ async function loadedController(
 
 test("source validation and status presentation preserve all user-visible states", () => {
   expect(validateSource(undefined, 10)).toBe("Choose a Markdown or ZIP file.");
-  expect(validateSource(new File(["x"], "source.txt"), 10)).toMatch(/ending/);
+  expect(validateSource(new File(["x"], "source.txt"), 10)).toBe(
+    "Choose a .md, .markdown, .mkd, or .zip file.",
+  );
   expect(validateSource(new File([], "source.md"), 10)).toMatch(/empty/);
   expect(validateSource(new File(["long"], "source.zip"), 2)).toMatch(
     /upload limit/,

@@ -17,7 +17,15 @@ from tests.e2e.service_workflow import (
     decode_object,
     error_payload,
     expect,
+    submit_conversion,
     wait_for_job,
+)
+from tests.golden.readme_inputs import (
+    assert_readme_docx,
+    assert_readme_pdf,
+    assert_readme_pptx,
+    assert_readme_warnings,
+    readme_package,
 )
 
 pytestmark = [pytest.mark.e2e, pytest.mark.requires_podman]
@@ -71,7 +79,8 @@ def test_confirmed_archive_and_resized_docx() -> None:
     finished = wait_for_job(client, location)
     assert finished["state"] == "succeeded", finished.get("error_code")
     assert finished["warnings"] == [
-        "[image_resize] Image 'assets/photo.png' resized from 2500\u00d71000 to 2000\u00d7800."
+        "[image_resize] Image 'assets/photo.png' resized from 2500\u00d71000 to 2000\u00d7800.",
+        "archive_extra_members: Additional archive files were skipped.",
     ]
     download = client.request("GET", location + "/result")
     expect(download, 200, "download resized DOCX")
@@ -201,3 +210,65 @@ def test_forward_upload_saturation_rejects_before_reading_and_allows_retry() -> 
         # Reacquire every slot to detect leaks among the expired uploads.
         fresh = hold_all_slots(connections)
         _finish_upload(fresh[0], body)
+
+
+def test_final_image_converts_macos_readme_without_external_images() -> None:
+    client = ServiceClient(os.environ["MARKWEAVE_E2E_CONVERSION_URL"])
+    client.login("e2e-admin", "e2e-admin-password")
+    _, location = submit_conversion(
+        client, None, "both", readme_package(), filename="readme.zip"
+    )
+    finished = wait_for_job(client, location)
+    assert finished["state"] == "succeeded", finished.get("error_message")
+    assert_readme_warnings(finished["warnings"])
+    download = client.request("GET", location + "/result")
+    expect(download, 200, "download README artifacts")
+    with zipfile.ZipFile(io.BytesIO(download.body)) as result:
+        assert_readme_docx(result.read("document.docx"))
+        assert_readme_pdf(result.read("document.pdf"))
+    _, location = submit_conversion(
+        client, None, "pptx", readme_package(), filename="readme.zip"
+    )
+    finished = wait_for_job(client, location)
+    assert finished["state"] == "succeeded", finished.get("error_message")
+    assert_readme_warnings(finished["warnings"])
+    download = client.request("GET", location + "/result")
+    expect(download, 200, "download README presentation")
+    assert_readme_pptx(download.body)
+    for filename in ("readme.markdown", "readme.mkd"):
+        _, location = submit_conversion(
+            client, None, "docx", "# UTF-16 résumé".encode("utf-16"), filename=filename
+        )
+        assert wait_for_job(client, location)["state"] == "succeeded"
+
+
+def test_final_image_scans_compressed_macos_extras() -> None:
+    client = ServiceClient(os.environ["MARKWEAVE_E2E_CONVERSION_URL"])
+    client.login("e2e-admin", "e2e-admin-password")
+    # Standard scanner test marker. Compress it to require a member-level scan.
+    marker = rb"X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+    payload = io.BytesIO()
+    with zipfile.ZipFile(payload, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("README.md", b"# Clean document")
+        archive.writestr("__MACOSX/._README.md", marker)
+    assert marker not in payload.getvalue()
+    body, media_type = multipart(
+        [("output", "docx")], [("source", "readme.zip", payload.getvalue())]
+    )
+    response = client.request(
+        "POST", "/api/v1/conversions", body=body, content_type=media_type, mutate=True
+    )
+    expect(response, 422, "scan ignored desktop entry")
+    assert error_payload(response)["code"] == "UPLOAD_MALWARE_DETECTED"
+
+
+def test_final_image_refuses_protocol_relative_links() -> None:
+    client = ServiceClient(os.environ["MARKWEAVE_E2E_CONVERSION_URL"])
+    client.login("e2e-admin", "e2e-admin-password")
+    _, location = submit_conversion(
+        client, None, "docx", b"[Guide](//files.example.test/docs)"
+    )
+    finished = wait_for_job(client, location)
+    assert finished["state"] == "failed"
+    assert finished["error_code"] == "validation"
+    expect(client.request("GET", location + "/result"), 409, "refuse unsafe URI result")

@@ -206,7 +206,7 @@ test("file validation, drop cardinality, output changes, and duplicate submit ar
   fireEvent.change(input, { target: { files: [new File(["x"], "bad.txt")] } });
   fireEvent.submit(form);
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "ending in .md or .zip",
+    "Choose a .md, .markdown, .mkd, or .zip file.",
   );
   fireEvent.change(input, {
     target: { files: [new File(["# ok"], "source.md")] },
@@ -675,7 +675,8 @@ test("a recent conversion opened during a deferred read wins over saved history"
 test.each(["upload", "decompressed"] as const)(
   "the workspace confirms the %s limit before creating the job",
   async (dimension) => {
-    const warning = "Image 'assets/photo.png' resized from 120×80 to 60×40.";
+    const warning =
+      "remote_image_omitted at 2:1: Remote image replaced with its description.";
     const sizeMessage =
       dimension === "upload"
         ? "Upload is 11 bytes. The standard limit is 10 bytes and the hard limit is 40 bytes."
@@ -741,5 +742,33 @@ test.each(["upload", "decompressed"] as const)(
     expect(multipart.mock.lastCall?.[1].get("allow_large_archive")).toBe(
       "true",
     );
+  },
+);
+
+test.each(["markdown", "mkd"])(
+  "submits a standalone .%s source",
+  async (extension) => {
+    const multipart = vi.fn().mockResolvedValue(accepted);
+    renderWorkspace({
+      json: vi
+        .fn()
+        .mockResolvedValueOnce({
+          conversion_upload_max_bytes: 100,
+          resolved_template: null,
+          selection_source: "pandoc_default",
+          template_version_id: null,
+        })
+        .mockResolvedValue({ items: [], limit: 10, offset: 0, total: 0 }),
+      multipartWithMetadata: multipart,
+    });
+    const button = await screen.findByRole("button", {
+      name: "Start conversion",
+    });
+    const file = new File(["# README"], `readme.${extension}`);
+    fireEvent.change(screen.getByLabelText(/Source file/), {
+      target: { files: [file] },
+    });
+    fireEvent.submit(button.closest("form")!);
+    await vi.waitFor(() => expect(multipart).toHaveBeenCalledOnce());
   },
 );

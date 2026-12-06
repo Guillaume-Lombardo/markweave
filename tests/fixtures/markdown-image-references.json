@@ -816,11 +816,11 @@
     },
     {
       "destination": "a.png?x=1",
-      "error": "Markdown image path is invalid."
+      "path": "a.png"
     },
     {
       "destination": "a.png#frag",
-      "error": "Markdown image path is invalid."
+      "path": "a.png"
     },
     {
       "destination": "a.png?",

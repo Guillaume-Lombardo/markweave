@@ -1,7 +1,9 @@
 """Approved Composer Markdown crosses the real document worker and publication boundary."""
 
 import hashlib
+import io
 import json
+import zipfile
 from uuid import UUID
 
 import pytest
@@ -16,15 +18,17 @@ from tests.functional.test_presentation_api import settings_for
 @pytest.mark.integration
 @pytest.mark.requires_pandoc
 @pytest.mark.parametrize(
-    "output",
+    ("output", "nested_archive"),
     [
-        "docx",
-        pytest.param("pdf", marks=pytest.mark.requires_libreoffice),
-        "pptx",
+        ("docx", False),
+        pytest.param("pdf", False, marks=pytest.mark.requires_libreoffice),
+        ("pptx", False),
+        ("docx", True),
+        ("pptx", True),
     ],
 )
 def test_approved_markdown_generates_exact_native_preview_and_download(
-    tmp_path, output
+    tmp_path, monkeypatch, output, nested_archive
 ):
     settings = settings_for(tmp_path, pandoc="pandoc").model_copy(
         update={
@@ -45,13 +49,21 @@ def test_approved_markdown_generates_exact_native_preview_and_download(
         store = app.state.components.composer_store
         assert store is not None
         markdown = "# Approved\n\nNative exact output at /opt/service/stacks/<stack>/settings.\n"
+        source = b"# Original\n"
+        source_type = "text/markdown"
+        if nested_archive:
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
+                archive.writestr("chapter/notes.md", source)
+            source = buffer.getvalue()
+            source_type = "application/zip"
         draft = store.create_draft_with_source(
             owner_id,
-            b"# Original\n",
+            source,
             "test-scanned-source",
             title="Approved",
             content=markdown,
-            media_type="text/markdown",
+            media_type=source_type,
         )
         base = f"/api/v1/composer/drafts/{draft.id}"
         approved = client.post(
@@ -63,6 +75,24 @@ def test_approved_markdown_generates_exact_native_preview_and_download(
             },
         )
         assert approved.status_code == 201, approved.text
+        components = app.state.components
+        worker = components.build_conversion_worker(
+            worker_id=f"composer-{output}",
+            processor=build_production_processor(settings, components.object_store),
+        )
+        # Exercise the reservation path for an archive claimed as soon as the
+        # conversion job is committed and before Composer records its job ID.
+        before_attachment = nested_archive and output == "docx"
+        if before_attachment:
+            attach = type(store).attach_generation_job
+
+            def attach_after_claim(repository, *args, **kwargs):
+                assert worker.run_once()
+                return attach(repository, *args, **kwargs)
+
+            monkeypatch.setattr(
+                type(store), "attach_generation_job", attach_after_claim
+            )
         started = client.post(
             f"{base}/revisions/{approved.json()['id']}/generations",
             json={"output": output},
@@ -73,12 +103,8 @@ def test_approved_markdown_generates_exact_native_preview_and_download(
             },
         )
         assert started.status_code == 202, started.text
-        components = app.state.components
-        worker = components.build_conversion_worker(
-            worker_id=f"composer-{output}",
-            processor=build_production_processor(settings, components.object_store),
-        )
-        assert worker.run_once()
+        if not before_attachment:
+            assert worker.run_once()
         ready = client.get(f"{base}/generations/{started.json()['id']}")
         assert ready.json()["status"] == "succeeded", ready.text
         assert ready.json()["publishable"] is True

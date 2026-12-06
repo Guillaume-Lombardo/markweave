@@ -21,7 +21,7 @@ from defusedxml.common import DefusedXmlException
 
 from markweave.conversion.errors import diagnostic
 from markweave.conversion.image_references import decoded_destination_variants
-from markweave.conversion.validation import _is_safe_external_link
+from markweave.conversion.link_policy import is_safe_external_link
 from markweave.presentations.templates import inspect_layouts, presentation_fonts
 from markweave.templates.errors import (
     TemplateValidationError,
@@ -514,7 +514,7 @@ def _safe_template_hyperlink(target: str) -> bool:
     return (
         target.lower().startswith(("http://", "https://"))
         and not any(char.isspace() for char in target)
-        and _is_safe_external_link(target)
+        and is_safe_external_link(target)
     )
 
 

@@ -32,7 +32,12 @@ def _source(member_bytes: int, *, compression: int) -> bytes:
 
 
 @pytest.fixture
-def service(tmp_path: Path):
+def upload_scanner():
+    return TrustingUploadScanner()
+
+
+@pytest.fixture
+def service(tmp_path: Path, upload_scanner):
     settings = Settings(
         **template_settings(
             conversion_max_decompressed_bytes=600, job_active_limit_per_user=1
@@ -50,9 +55,8 @@ def service(tmp_path: Path):
         conversion_retry_after_seconds=1,
         job_result_retention_seconds=3_600,
     )
-    scanner = TrustingUploadScanner()
     with TestClient(
-        create_app(settings, scanner=scanner), base_url="https://testserver"
+        create_app(settings, scanner=upload_scanner), base_url="https://testserver"
     ) as client:
         actor = login(client, "admin", ADMIN_PASSWORD)
         yield client, actor, settings
@@ -290,3 +294,32 @@ def test_standard_user_admission_preserves_jobs_and_audit_when_denied(
     assert client.get(path).json() == before
     login(client, "admin", ADMIN_PASSWORD)
     assert _override_audit(client) == []
+
+
+class DenyDiscardedMember:
+    replacement = b"Scanner refusal fixture"
+
+    def scan(self, content: bytes) -> None:
+        if content == self.replacement:
+            raise MalwareDetectedError("Upload rejected")
+
+
+@pytest.mark.parametrize("upload_scanner", [DenyDiscardedMember()])
+def test_compressed_desktop_member_must_pass_scanning_before_persistence(
+    service,
+) -> None:
+    client, actor, _settings = service
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("README.md", b"# Clean document")
+        archive.writestr("__MACOSX/._README.md", DenyDiscardedMember.replacement)
+    assert DenyDiscardedMember.replacement not in buffer.getvalue()
+    response = client.post(
+        "/api/v1/conversions",
+        headers={"X-CSRF-Token": actor["csrf_token"]},
+        files={"source": ("readme.zip", buffer.getvalue())},
+        data={"output": "docx"},
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "UPLOAD_MALWARE_DETECTED"
+    assert client.get("/api/v1/conversions").json()["total"] == 0

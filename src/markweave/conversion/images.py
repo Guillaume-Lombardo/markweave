@@ -46,7 +46,15 @@ _MAX_SAFE_SVG_DEPTH = 64
 _MAX_SAFE_CSS_DEPTH = 64
 _MAX_SAFE_CSS_NODES = 10_000
 _FORBIDDEN_XML = re.compile(rb"(?is)<!\s*(?:doctype|entity)\b")
-_LENGTH = re.compile(r"^(?:\d+(?:\.\d+)?|\.\d+)(?:px)?$")
+_LENGTH = re.compile(r"(\d+(?:\.\d+)?|\.\d+)(px|pt|pc|in|cm|mm|%|em)?")
+_SVG_UNIT_SCALE = {
+    "px": 1,
+    "pt": 96 / 72,
+    "pc": 16,
+    "in": 96,
+    "cm": 96 / 2.54,
+    "mm": 96 / 25.4,
+}
 _URL = re.compile(r"(?is)url\(\s*(['\"]?)(.*?)\1\s*\)")
 _VIEW_BOX_VALUES = 4
 _RASTER_FORMATS = {
@@ -160,12 +168,17 @@ def _check_decode_dimensions(width: int, height: int, limits: ImageLimits) -> No
 
 
 def _check_raster_headers(
-    source: bytes, suffix: str, limits: ImageLimits, *, strict: bool = False
+    source: bytes,
+    suffix: str,
+    limits: ImageLimits,
+    *,
+    strict: bool = False,
+    allow_animation: bool = False,
 ) -> None:
     if suffix == ".gif":
         dimensions = (gif_canvas(source),)
     elif suffix == ".webp":
-        dimensions = webp_dimensions(source)
+        dimensions = webp_dimensions(source, allow_animation=allow_animation)
     elif suffix == ".png":
         dimensions = (png_canvas(source),)
     elif suffix in {".jpg", ".jpeg"}:
@@ -343,17 +356,24 @@ def _sanitize_svg_tree(root: ElementTree.Element, limits: ImageLimits) -> bytes:
     return ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
-def _svg_dimension(root: ElementTree.Element, name: str, fallback: float) -> float:
+def _svg_dimension(
+    root: ElementTree.Element, name: str, fallback: float, *, forward: bool
+) -> float:
     value = root.attrib.get(name)
     if value is None:
         return fallback
-    stripped = value.strip()
-    if not _LENGTH.fullmatch(stripped):
+    match = _LENGTH.fullmatch(value.strip())
+    if match is None:
         _reject_image()
-    return float(stripped.removesuffix("px"))
+    unit = match[2] or "px"
+    if not forward and unit != "px":
+        _reject_image()
+    if unit in {"%", "em"}:
+        return fallback
+    return float(match[1]) * _SVG_UNIT_SCALE[unit]
 
 
-def _svg_dimensions(root: ElementTree.Element) -> tuple[int, int]:
+def _svg_dimensions(root: ElementTree.Element, *, forward: bool) -> tuple[int, int]:
     view_box = root.attrib.get("viewBox", "").replace(",", " ").split()
     fallback_width = fallback_height = math.nan
     if view_box:
@@ -366,8 +386,8 @@ def _svg_dimensions(root: ElementTree.Element) -> tuple[int, int]:
         if not all(math.isfinite(value) for value in values):
             _reject_image()
         fallback_width, fallback_height = values[2:]
-    width = _svg_dimension(root, "width", fallback_width)
-    height = _svg_dimension(root, "height", fallback_height)
+    width = _svg_dimension(root, "width", fallback_width, forward=forward)
+    height = _svg_dimension(root, "height", fallback_height, forward=forward)
     if not math.isfinite(width) or not math.isfinite(height):
         _reject_image()
     return math.ceil(width), math.ceil(height)
@@ -389,20 +409,49 @@ def render_svg_with_cairo(source: bytes, width: int, height: int) -> bytes:
         _reject_image("Document image could not be rasterized.")
 
 
-def _normalize_svg(source: bytes, limits: ImageLimits, renderer: SvgRenderer) -> bytes:
-    if _FORBIDDEN_XML.search(source):
+def _parse_svg(source: bytes, *, forward: bool) -> ElementTree.Element:
+    if not forward and _FORBIDDEN_XML.search(source):
         _reject_image()
+    parser = DefusedElementTree.DefusedXMLParser(
+        forbid_dtd=True, forbid_entities=True, forbid_external=True
+    )
+    if forward:
+
+        def reject_subset(_name, _system_id, _public_id, has_internal_subset):
+            if has_internal_subset:
+                _reject_image()
+
+        # Expat reports the declaration before reading a subset. Its external
+        # entity handler still forbids external resources and no DTD is serialized.
+        parser.parser.StartDoctypeDeclHandler = reject_subset
     try:
-        root = DefusedElementTree.fromstring(source)
+        parser.feed(source)
+        return parser.close()
     except DefusedXmlException, ElementTree.ParseError, ValueError:
         _reject_image()
-    width, height = _svg_dimensions(root)
-    _check_dimensions(width, height, limits)
+
+
+def _normalize_svg(
+    source: bytes,
+    limits: ImageLimits,
+    renderer: SvgRenderer,
+    *,
+    forward: bool = False,
+    resize: bool = False,
+) -> tuple[bytes, tuple[int, int], tuple[int, int]]:
+    root = _parse_svg(source, forward=forward)
+    original = _svg_dimensions(root, forward=forward)
+    _check_decode_dimensions(*original, limits)
+    target = _fit_dimensions(*original, limits) if resize else original
+    _check_dimensions(*target, limits)
+    if forward:
+        root.set("width", str(original[0]))
+        root.set("height", str(original[1]))
     sanitized = _sanitize_svg_tree(root, limits)
     try:
-        rendered = renderer(sanitized, width, height)
+        rendered = renderer(sanitized, *target)
         with Image.open(io.BytesIO(rendered)) as image:
-            return _normalized_png(image, limits)
+            return _normalized_png(image, limits), original, target
     except ConversionError:
         raise
     except (
@@ -431,7 +480,7 @@ def normalize_image(
     if type(source) is not bytes or not source or len(source) > limits.max_source_bytes:
         _reject_image("Document image exceeds configured limits.")
     if suffix == ".svg":
-        return _normalize_svg(source, limits, svg_renderer)
+        return _normalize_svg(source, limits, svg_renderer)[0]
     return _normalize_raster(source, suffix, limits)
 
 
@@ -444,18 +493,29 @@ def normalize_conversion_image(
     """Keep the original raster encoding when resizing an oversized input."""
 
     suffix = path.suffix.casefold()
-    if policy == "reject" or suffix not in _RASTER_FORMATS:
-        return NormalizedImage(normalize_image(path, source, limits))
+    if suffix not in SUPPORTED_IMAGE_SUFFIXES:
+        _reject_image("Document contains an unsupported image type.")
     if not source or len(source) > limits.max_source_bytes:
         _reject_image("Document image exceeds configured limits.")
-    _check_raster_headers(source, suffix, limits)
+    if suffix == ".svg":
+        data, original, target = _normalize_svg(
+            source,
+            limits,
+            render_svg_with_cairo,
+            forward=True,
+            resize=policy == "resize",
+        )
+        return NormalizedImage(data, warning=_resize_warning(path, original, target))
+    _check_raster_headers(
+        source, suffix, limits, strict=policy == "reject", allow_animation=True
+    )
     formats = sorted(_RASTER_FORMATS[suffix])
     try:
         with Image.open(io.BytesIO(source), formats=formats) as probe:
             _check_decode_dimensions(*probe.size, limits)
             probe.verify()
         with Image.open(io.BytesIO(source), formats=formats) as image:
-            return _resize_raster(path, image, limits)
+            return _resize_raster(path, image, limits, policy=policy)
     except (
         Image.DecompressionBombError,
         Image.DecompressionBombWarning,
@@ -469,37 +529,58 @@ def normalize_conversion_image(
 
 
 def _resize_raster(
-    path: PurePosixPath, image: Image.Image, limits: ImageLimits
+    path: PurePosixPath,
+    image: Image.Image,
+    limits: ImageLimits,
+    *,
+    policy: Literal["resize", "reject"],
 ) -> NormalizedImage:
     _check_decode_dimensions(*image.size, limits)
+    animation = None
     if getattr(image, "is_animated", False):
-        _reject_image("Animated images are not supported.")
+        if image.format not in {"GIF", "WEBP"}:
+            _reject_image("Animated images are not supported.")
+        animation = (
+            f"Image {path.as_posix()!r} is animated. Only its first frame was kept."
+        )
     image_format = image.format
     if image_format is None:
         _reject_image()
     original_size = image.size
     ImageOps.exif_transpose(image, in_place=True)
     width, height = image.size
+    if policy == "reject":
+        _check_dimensions(width, height, limits)
     target = _fit_dimensions(width, height, limits)
     if (
         target == image.size
         and _fit_dimensions(*original_size, limits) == original_size
     ):
-        return NormalizedImage(_encode_raster(image, "PNG"))
+        return NormalizedImage(_encode_raster(image, "PNG"), warning=animation)
     if target == image.size:
         # The source orientation exceeds its dimension budget. Apply that same
         # scale after EXIF orientation so the displayed image stays proportional.
         original_width, original_height = _fit_dimensions(*original_size, limits)
         target = (original_height, original_width)
-    new_width, new_height = target
+    resized = _resize_warning(path, (width, height), target)
+    warning = " ".join(message for message in (animation, resized) if message)
     return NormalizedImage(
         _encode_raster(image, image_format, target),
         _RASTER_MEDIA_TYPES[image_format],
-        diagnostic(
-            "image_resize",
-            f"Image {path.as_posix()!r} resized from {width}\u00d7{height} "
-            f"to {new_width}\u00d7{new_height}.",
-        ),
+        warning,
+    )
+
+
+def _resize_warning(
+    path: PurePosixPath, original: tuple[int, int], target: tuple[int, int]
+) -> str | None:
+    if target == original:
+        return None
+    width, height = original
+    new_width, new_height = target
+    return diagnostic(
+        "image_resize",
+        f"Image {path.as_posix()!r} resized from {width}\u00d7{height} to {new_width}\u00d7{new_height}.",
     )
 
 

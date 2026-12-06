@@ -2,7 +2,7 @@
 ticket: T171
 linear_id: G1L-933
 linear_url: https://linear.app/g1lom/issue/G1L-933
-status: Backlog
+status: In Progress
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -38,6 +38,8 @@ Implement D18 and D19 for forward conversion while preserving the existing secur
 ## Progress
 
 - 2026-12-06: Scoped D18 and D19 implementation. T172 owns Mermaid output downscaling under D20.
+- 2026-12-06: Cover Windows-share and UNC targets in Markdown links, HTML anchors, reference definitions, autolinks, and the PDF URI audit under D18.
+- 2026-12-06: Implemented forward input preparation, shared hyperlink validation, and README conversion coverage.
 
 ## Synchronization
 

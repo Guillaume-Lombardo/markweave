@@ -160,7 +160,7 @@ def test_override_defaults_and_admin_disable() -> None:
         )
 
 
-def test_confirmed_extraction_keeps_member_and_hard_total_limits() -> None:
+def test_confirmed_extraction_scales_member_and_keeps_hard_total_limit() -> None:
     limits = ArchiveLimits(
         250,
         10,
@@ -180,7 +180,7 @@ def test_confirmed_extraction_keeps_member_and_hard_total_limits() -> None:
             archive.writestr("other.md", b"y" * other)
         return result.getvalue()
 
-    for markdown, other in ((81, 1), (80, 61)):
+    for markdown, other in ((113, 1), (80, 61)):
         with pytest.raises(ConversionError, match="exceeds configured limits"):
             prepare_archive(
                 archive_with(markdown, other),
@@ -346,7 +346,7 @@ def test_hierarchical_jpeg_is_rejected_before_open(mocker) -> None:
     open_image.assert_not_called()
 
 
-def test_animated_gif_remains_rejected_under_resize_policy() -> None:
+def test_animated_gif_keeps_its_first_frame_under_resize_policy() -> None:
     source = io.BytesIO()
     frame = Image.new("RGB", (30, 10), "blue")
     frame.save(
@@ -356,10 +356,12 @@ def test_animated_gif_remains_rejected_under_resize_policy() -> None:
         append_images=[Image.new("RGB", frame.size, "red")],
         duration=100,
     )
-    with pytest.raises(ConversionError, match="Animated images are not supported"):
-        normalize_conversion_image(
-            PurePosixPath("animation.gif"), source.getvalue(), IMAGE_LIMITS, "resize"
-        )
+    result = normalize_conversion_image(
+        PurePosixPath("animation.gif"), source.getvalue(), IMAGE_LIMITS, "resize"
+    )
+    assert result.warning is not None and "first frame" in result.warning
+    with Image.open(io.BytesIO(result.content)) as embedded:
+        assert embedded.convert("RGB").getpixel((0, 0)) == (0, 0, 255)
 
 
 def test_resize_reject_policy_accepts_a_bounded_raster_without_warning() -> None:

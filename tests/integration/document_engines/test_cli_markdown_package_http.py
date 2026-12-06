@@ -27,7 +27,10 @@ from markweave.cli.markdown_package import build_package
 from markweave.cli.profiles import ProfileStore
 from markweave.cli.types import ConnectionProfile
 from markweave.config import Settings
-from markweave.conversion.image_references import ESCAPING_IMAGE_PATH, MISSING_IMAGE
+from markweave.conversion.image_references import (
+    ESCAPING_IMAGE_PATH,
+    missing_image_message,
+)
 from markweave.conversion.processor import build_production_processor
 from markweave.malware import TrustingUploadScanner
 from tests.settings import template_settings
@@ -160,10 +163,14 @@ def test_cli_packages_markdown_and_local_images_into_a_real_docx(
 
 @pytest.mark.light_coverage
 @pytest.mark.parametrize(
-    ("markdown", "message"),
+    ("markdown", "message", "location_prefix"),
     [
-        ("![m](assets/missing.png)", MISSING_IMAGE),
-        ("![t](../outside.png)", ESCAPING_IMAGE_PATH),
+        (
+            "![m](assets/missing.png)",
+            missing_image_message("assets/missing.png"),
+            "[markdown_image at 1:1] ",
+        ),
+        ("![t](../outside.png)", ESCAPING_IMAGE_PATH, ""),
     ],
 )
 def test_client_precheck_and_service_validation_share_stable_errors(
@@ -172,6 +179,7 @@ def test_client_precheck_and_service_validation_share_stable_errors(
     capsys: pytest.CaptureFixture[str],
     markdown: str,
     message: str,
+    location_prefix: str,
 ) -> None:
     """The client refuses early; the service refuses the same package itself."""
     _url, application, settings = service
@@ -204,7 +212,7 @@ def test_client_precheck_and_service_validation_share_stable_errors(
     failed = _job(submitted["id"], capsys)
     assert failed["state"] == "failed"
     assert failed["error_code"] == "validation"
-    assert failed["error_message"] == f"[markdown_image at 1:1] {message}"
+    assert failed["error_message"] == location_prefix + message
 
 
 @pytest.mark.light_coverage

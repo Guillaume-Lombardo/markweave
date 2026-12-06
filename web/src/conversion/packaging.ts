@@ -31,6 +31,7 @@ import { isAlias, isMap, isScalar, isSeq, parseDocument } from "yaml";
  */
 
 export const ENTRYPOINT = "document.md";
+const MARKDOWN_SUFFIX = /\.(?:md|markdown|mkd)$/i;
 export const SUPPORTED_IMAGE_SUFFIXES = new Set([
   ".gif",
   ".jpeg",
@@ -47,7 +48,8 @@ export const MISSING_IMAGE = "Markdown image is missing or unapproved.";
 export const INVALID_ARCHIVE = "Document archive is invalid.";
 export const AMBIGUOUS_ENTRYPOINT =
   "Document archive has no unambiguous Markdown entrypoint.";
-export const INVALID_UTF8 = "Document Markdown is not valid UTF-8.";
+export const INVALID_UTF8 =
+  "Markdown input must be UTF-8 or UTF-16 with a byte-order mark.";
 export const MIXED_ARCHIVE_SELECTION =
   "Choose one ZIP package, or one Markdown file with its images.";
 
@@ -978,19 +980,12 @@ export function imageReferences(markdown: string): {
 
 /**
  * Resolve one destination from the archive-root entrypoint. Remote destinations
- * return undefined: the service rejects them and the client never fetches them.
+ * return undefined. The client never fetches these destinations.
  */
 export function resolveImagePath(destination: string): string | undefined {
   if (isRemote(destination)) return undefined;
-  const fragmentAt = destination.indexOf("#");
-  const beforeFragment =
-    fragmentAt < 0 ? destination : destination.slice(0, fragmentAt);
-  const queryAt = beforeFragment.indexOf("?");
-  const path = queryAt < 0 ? beforeFragment : beforeFragment.slice(0, queryAt);
-  const query = queryAt < 0 ? "" : beforeFragment.slice(queryAt + 1);
-  const fragment = fragmentAt < 0 ? "" : destination.slice(fragmentAt + 1);
-  if (query || fragment || AMBIGUOUS_ESCAPE.test(destination))
-    throw new PackageError(INVALID_IMAGE_PATH);
+  const path = destination.split(/[?#]/, 1)[0]!;
+  if (AMBIGUOUS_ESCAPE.test(path)) throw new PackageError(INVALID_IMAGE_PATH);
   const decoded = percentDecode(path, true);
   if (
     decoded === undefined ||
@@ -1037,7 +1032,7 @@ export async function prepareSelection(
   const markdownBytes = new Uint8Array(await markdown.file.arrayBuffer());
   let text: string;
   try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(markdownBytes);
+    text = decodeMarkdown(markdownBytes);
   } catch {
     throw new PackageError(INVALID_UTF8);
   }
@@ -1068,7 +1063,11 @@ export async function prepareSelection(
       ? (scoped.get(path) ?? (flat ? byName(scoped, path) : undefined))
       : undefined;
     if (!file) {
-      if (required) throw new PackageError(MISSING_IMAGE);
+      if (required) {
+        throw new PackageError(
+          `${MISSING_IMAGE} Reference: ${JSON.stringify(destination)}. Attach the folder or a ZIP containing the image.`,
+        );
+      }
       return;
     }
     const key = path.normalize("NFC").toLowerCase();
@@ -1082,7 +1081,7 @@ export async function prepareSelection(
   for (const destination of references.required) add(destination, true);
   for (const destination of references.optional) add(destination, false);
   if (images.size === 0) return { file: markdown.file, imageCount: 0 };
-  const stem = markdown.file.name.replace(/\.md$/i, "") || "document";
+  const stem = markdown.file.name.replace(MARKDOWN_SUFFIX, "") || "document";
   const content = await buildPackage(markdownBytes, images);
   return {
     file: new File([content], `${stem}.zip`, { type: "application/zip" }),
@@ -1175,8 +1174,25 @@ function rootedSelection(entries: SelectedFile[]): SelectedFile[] {
   }));
 }
 
+function decodeMarkdown(bytes: Uint8Array): string {
+  const [first, second, third, fourth] = bytes;
+  if (first === 0xff && second === 0xfe && third === 0 && fourth === 0)
+    throw new PackageError(INVALID_UTF8);
+  const encoding =
+    first === 0xff && second === 0xfe
+      ? "utf-16le"
+      : first === 0xfe && second === 0xff
+        ? "utf-16be"
+        : "utf-8";
+  const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  if (text.includes("\0")) throw new PackageError(INVALID_UTF8);
+  return text;
+}
+
 function soleMarkdown(selection: SelectedFile[]): SelectedFile {
-  const candidates = selection.filter((entry) => hasSuffix(entry.path, ".md"));
+  const candidates = selection.filter((entry) =>
+    MARKDOWN_SUFFIX.test(entry.path),
+  );
   if (candidates.length !== 1) throw new PackageError(AMBIGUOUS_ENTRYPOINT);
   return candidates[0]!;
 }

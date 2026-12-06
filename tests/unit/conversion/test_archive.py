@@ -14,6 +14,7 @@ from markweave.conversion.archive import (
     ApprovedResource,
     ArchiveLimits,
     prepare_archive,
+    scan_archive_members,
 )
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.conversion.images import ImageLimits
@@ -52,13 +53,13 @@ def test_prepares_root_document_and_normalizes_supported_images() -> None:
         [
             ("notes.md", b"# Not selected"),
             ("assets/picture.jpg", b"jpeg"),
-            ("document.md", b"# Selected \xe2\x9c\x93"),
+            ("document.md", b"# Selected \xe2\x9c\x93\n\n![Photo](assets/picture.jpg)"),
         ]
     )
     document = prepare_archive(
         data, LIMITS, IMAGE_LIMITS, image_normalizer=normalize_stub
     )
-    assert document.markdown == "# Selected ✓"
+    assert document.markdown == "# Selected ✓\n\n![Photo](assets/picture.jpg)"
     assert document.entrypoint.as_posix() == "document.md"
     assert document.resources == (
         ApprovedResource(
@@ -111,12 +112,15 @@ def test_service_applies_shared_archive_budget_before_extraction(mocker) -> None
 
 
 @pytest.mark.unit
-def test_selects_the_only_nested_markdown_without_root_document() -> None:
-    data = archive_bytes([("package/readme.MD", b"# Selected")])
+@pytest.mark.parametrize("filename", ["README.md", "index.md"])
+def test_selects_the_sole_root_fallback_entrypoint(filename: str) -> None:
+    data = archive_bytes(
+        [(f"./{filename}", b"# Selected"), ("other/readme.md", b"# Unselected")]
+    )
     document = prepare_archive(
         data, LIMITS, IMAGE_LIMITS, image_normalizer=normalize_stub
     )
-    assert document.entrypoint.as_posix() == "package/readme.MD"
+    assert document.entrypoint.as_posix() == filename
 
 
 @pytest.mark.unit
@@ -126,6 +130,8 @@ def test_selects_the_only_nested_markdown_without_root_document() -> None:
         [],
         [("image.png", b"image")],
         [("one.md", b"one"), ("two.md", b"two")],
+        [("package/README.md", b"nested")],
+        [("README.md", b"one"), ("index.md", b"two")],
     ],
 )
 def test_rejects_missing_or_ambiguous_markdown(entries) -> None:
@@ -145,8 +151,8 @@ def test_rejects_missing_or_ambiguous_markdown(entries) -> None:
         "C:/drive.md",
         "folder\\windows.md",
         "folder//double.md",
-        "./dot.md",
-        "nul\0.md",
+        "./../escape.md",
+        ".//absolute.md",
     ],
 )
 def test_rejects_unsafe_or_noncanonical_paths(name: str) -> None:
@@ -184,7 +190,11 @@ def test_allows_explicit_directories_without_treating_them_as_collisions() -> No
     directory = zipfile.ZipInfo("assets/")
     directory.external_attr = (stat.S_IFDIR | 0o755) << 16
     data = archive_bytes(
-        [(directory, b""), ("assets/pic.png", b"x"), ("document.md", b"# Safe")]
+        [
+            (directory, b""),
+            ("assets/pic.png", b"x"),
+            ("document.md", b"![Photo](assets/pic.png)"),
+        ]
     )
     document = prepare_archive(
         data, LIMITS, IMAGE_LIMITS, image_normalizer=normalize_stub
@@ -214,10 +224,12 @@ def test_rejects_special_unix_member_disguised_as_directory() -> None:
 
 
 @pytest.mark.unit
-def test_rejects_disallowed_member_type() -> None:
+def test_composer_still_rejects_disallowed_member_type() -> None:
     data = archive_bytes([("document.md", b"# Safe"), ("secret.txt", b"secret")])
     with pytest.raises(ConversionError, match="archive is invalid"):
-        prepare_archive(data, LIMITS, IMAGE_LIMITS, image_normalizer=normalize_stub)
+        prepare_archive(
+            data, LIMITS, IMAGE_LIMITS, image_normalizer=normalize_stub, forward=False
+        )
 
 
 @pytest.mark.unit
@@ -282,7 +294,7 @@ def test_enforces_image_count_limit() -> None:
 @pytest.mark.unit
 def test_rejects_invalid_utf8_markdown() -> None:
     data = archive_bytes([("document.md", b"\xff")])
-    with pytest.raises(ConversionError, match="not valid UTF-8"):
+    with pytest.raises(ConversionError, match="must be UTF-8 or UTF-16"):
         prepare_archive(data, LIMITS, IMAGE_LIMITS, image_normalizer=normalize_stub)
 
 
@@ -307,14 +319,14 @@ def test_limits_fail_closed(invalid) -> None:
 def test_file_limit_does_not_count_directory_entries() -> None:
     directory = zipfile.ZipInfo("docs/")
     directory.external_attr = stat.S_IFDIR << 16
-    data = archive_bytes([(directory, b""), ("docs/document.md", b"# Safe")])
+    data = archive_bytes([(directory, b""), ("document.md", b"# Safe")])
     limits = ArchiveLimits(10_000, 2, 100, 100, 10.0, 100, 1, max_files=1)
 
     document = prepare_archive(
         data, limits, IMAGE_LIMITS, image_normalizer=normalize_stub
     )
 
-    assert document.entrypoint.as_posix() == "docs/document.md"
+    assert document.entrypoint.as_posix() == "document.md"
 
 
 @pytest.mark.unit
@@ -354,3 +366,112 @@ def test_declared_member_size_mismatch_is_rejected(mocker) -> None:
     mocker.patch.object(zipfile.ZipFile, "infolist", forged_members)
     with pytest.raises(ConversionError, match="archive is invalid"):
         prepare_archive(data, LIMITS, IMAGE_LIMITS, image_normalizer=normalize_stub)
+
+
+@pytest.mark.unit
+def test_desktop_entries_and_unused_images_are_skipped_after_preflight(mocker) -> None:
+    bibliography = b'[{"id":"paper","type":"article"}]'
+    data = archive_bytes(
+        [
+            ("./", b""),
+            (
+                "./README.md",
+                "# Selected\n\n![Photo](assets/a.jpg?raw=1#image)".encode("utf-16"),
+            ),
+            ("__MACOSX/._README.md", b"desktop metadata"),
+            ("__MACOSX/photo.jpg", b"desktop metadata"),
+            ("assets/._a.jpg", b"desktop metadata"),
+            (".DS_Store", b"desktop metadata"),
+            ("Thumbs.db", b"desktop metadata"),
+            ("desktop.ini", b"desktop metadata"),
+            ("assets/a.jpg", b"used"),
+            ("assets/.DS_Store", b"desktop metadata"),
+            ("assets/unused.png", b"invalid image"),
+            ("package.json", b'{"name":"demo"}'),
+            ("invalid.json", b"invalid json"),
+            ("citation.json", bibliography),
+            ("references.bib", b"@article{paper, title={A paper}}"),
+        ]
+    )
+    normalize = mocker.Mock(side_effect=normalize_stub)
+    document = prepare_archive(data, LIMITS, IMAGE_LIMITS, image_normalizer=normalize)
+    assert document.markdown.startswith("# Selected")
+    normalize.assert_called_once_with(document.resources[0].path, b"used", IMAGE_LIMITS)
+    assert document.resources[0].path.as_posix() == "assets/a.jpg"
+    assert [
+        (path.as_posix(), payload) for path, payload in document.bibliographies
+    ] == [
+        ("citation.json", bibliography),
+        ("references.bib", b"@article{paper, title={A paper}}"),
+    ]
+    assert len(document.warnings) == 2
+
+
+@pytest.mark.unit
+def test_ignored_desktop_members_still_count_and_require_valid_crc() -> None:
+    data = archive_bytes([("document.md", b"# Safe"), ("__MACOSX/._entry", b"bad CRC")])
+    count_limit = ArchiveLimits(200_000, 1, 100_000, 150_000, 100, 50_000, 5)
+    with pytest.raises(ConversionError, match="exceeds configured limits"):
+        prepare_archive(data, count_limit, IMAGE_LIMITS)
+    corrupt = data.replace(b"bad CRC", b"bad CRX")
+    with pytest.raises(ConversionError, match="archive is invalid"):
+        prepare_archive(corrupt, LIMITS, IMAGE_LIMITS)
+
+
+@pytest.mark.unit
+def test_confirmed_total_scales_member_limit_without_exceeding_hard_ceiling() -> None:
+    limits = ArchiveLimits(
+        1000, 5, 80, 100, 100, 30, 2, hard_total_uncompressed_bytes=200
+    )
+    content = archive_bytes([("README.md", b"# Example"), ("notes.txt", b"a" * 100)])
+    with pytest.raises(ConversionError, match="exceeds configured limits"):
+        prepare_archive(content, limits.for_confirmed_archive(False), IMAGE_LIMITS)
+    confirmed = limits.for_confirmed_archive(True)
+    assert confirmed.max_member_uncompressed_bytes == 160
+    assert (
+        prepare_archive(content, confirmed, IMAGE_LIMITS).entrypoint.name == "README.md"
+    )
+    content = archive_bytes([("README.md", b"# Example"), ("notes.txt", b"a" * 161)])
+    with pytest.raises(ConversionError, match="exceeds configured limits"):
+        prepare_archive(content, confirmed, IMAGE_LIMITS)
+
+
+@pytest.mark.unit
+def test_scan_upload_receives_ignored_and_selected_members(mocker) -> None:
+    data = archive_bytes(
+        [
+            ("README.md", b"# Clean document"),
+            ("__MACOSX/._README.md", b"resource fork"),
+            (".DS_Store", b"desktop metadata"),
+            ("empty.txt", b""),
+        ],
+        compression=zipfile.ZIP_DEFLATED,
+    )
+    scan = mocker.Mock()
+    scan_archive_members(data, LIMITS, scan)
+    assert scan.call_args_list == [
+        mocker.call(b"# Clean document"),
+        mocker.call(b"resource fork"),
+        mocker.call(b"desktop metadata"),
+    ]
+
+
+@pytest.mark.unit
+def test_bad_structure_and_scanner_errors_are_independent(mocker) -> None:
+    data = archive_bytes(
+        [("README.md", b"# Hello"), ("../outside.txt", b"unsafe path")]
+    )
+    scan = mocker.Mock(side_effect=OSError("scanner unavailable"))
+    scan_archive_members(data, LIMITS, scan)
+    scan.assert_not_called()
+    data = archive_bytes([("README.md", b"# Hello"), ("__MACOSX/.DS_Store", b"extras")])
+    with pytest.raises(OSError, match="scanner unavailable"):
+        scan_archive_members(data, LIMITS, scan)
+
+
+@pytest.mark.unit
+def test_member_nul_is_rejected_before_zipfile_truncates_filename() -> None:
+    data = archive_bytes([("document.md", b"# Safe"), ("noteX.txt", b"sample")])
+    data = data.replace(b"noteX.txt", b"note\0.txt")
+    with pytest.raises(ConversionError, match="archive is invalid"):
+        prepare_archive(data, LIMITS, IMAGE_LIMITS)

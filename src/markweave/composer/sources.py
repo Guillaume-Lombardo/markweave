@@ -50,7 +50,7 @@ def markdown_from_archive(data: bytes, settings: Settings) -> str:
         settings.conversion_image_max_svg_depth,
     )
     try:
-        markdown = prepare_archive(data, limits, image_limits).markdown
+        markdown = prepare_archive(data, limits, image_limits, forward=False).markdown
     except ConversionError:
         raise ComposerRequestError("Composer source archive is invalid") from None
     if not markdown:
@@ -124,7 +124,7 @@ def repack_approved_markdown(
                             )
                         _write_frozen_member(clean, info.filename, content)
             source_archive = stripped.getvalue()
-        approved = prepare_archive(source_archive, limits, image_limits)
+        approved = prepare_archive(source_archive, limits, image_limits, forward=False)
         output = io.BytesIO()
         with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) as package:
             _write_frozen_member(package, approved.entrypoint.as_posix(), markdown)
@@ -137,7 +137,7 @@ def repack_approved_markdown(
         frozen = output.getvalue()
         if len(frozen) > maximum:
             raise ComposerRequestError("Approved asset package exceeds the limit")
-        checked = prepare_archive(frozen, limits, image_limits)
+        checked = prepare_archive(frozen, limits, image_limits, forward=False)
         if checked.markdown.encode("utf-8") != markdown:
             raise ComposerRequestError("Approved asset package changed")
         return frozen

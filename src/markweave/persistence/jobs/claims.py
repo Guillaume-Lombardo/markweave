@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+from dataclasses import replace
 from datetime import datetime
 from uuid import UUID, uuid4
 
@@ -13,16 +15,52 @@ from markweave.jobs.errors import (
     JobRepositoryError,
 )
 from markweave.jobs.models import (
+    COMPOSER_GENERATION_JOB_KEY_PREFIX,
     ConversionJob,
     JobState,
     JobStep,
     LeaseHeartbeat,
+    SourceKind,
 )
 from markweave.persistence.jobs.common import _job, _SqlJobStore
 from markweave.persistence.schema import (
+    ComposerGenerationRow,
     ConversionJobRow,
 )
 from markweave.persistence.sql import serialize_sqlite_write
+
+
+def _is_composer_archive(database: DatabaseSession, row: ConversionJobRow) -> bool:
+    if (
+        row.source_kind != SourceKind.ARCHIVE.value
+        or row.source_filename != "source.zip"
+        or row.idempotency_digest is None
+        or row.document_options is not None
+    ):
+        return False
+    # The generation reservation exists before the job becomes claimable.
+    # Check its generated key even before the association has been attached.
+    reservations = database.scalars(
+        select(ComposerGenerationRow.id)
+        .where(
+            ComposerGenerationRow.owner_id == row.owner_id,
+            ComposerGenerationRow.input_sha256 == row.source_sha256,
+            ComposerGenerationRow.output == row.output,
+            (ComposerGenerationRow.job_id == row.id)
+            | ComposerGenerationRow.job_id.is_(None),
+        )
+        .execution_options(yield_per=100)
+    )
+    try:
+        return any(
+            hashlib.sha256(
+                f"{COMPOSER_GENERATION_JOB_KEY_PREFIX}{generation_id}".encode()
+            ).hexdigest()
+            == row.idempotency_digest
+            for generation_id in reservations
+        )
+    finally:
+        reservations.close()
 
 
 class _JobClaimRepository(_SqlJobStore):
@@ -81,7 +119,9 @@ class _JobClaimRepository(_SqlJobStore):
                     return None
                 database.flush()
                 database.refresh(row)
-                return _job(row)
+                return replace(
+                    _job(row), composer_archive=_is_composer_archive(database, row)
+                )
         except SQLAlchemyError:
             raise JobRepositoryError from None
 

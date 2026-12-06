@@ -378,9 +378,12 @@ def test_source_bounds_are_enforced(
     [
         (b"# not a zip", SourceKind.ARCHIVE, "Document archive is invalid."),
         (b"PK\x03\x04rest", SourceKind.MARKDOWN, "Markdown input is invalid."),
-        (b"\xff\xfe", SourceKind.MARKDOWN, "Markdown input is not valid UTF-8."),
+        (
+            b"\xff",
+            SourceKind.MARKDOWN,
+            "Markdown input must be UTF-8 or UTF-16 with a byte-order mark.",
+        ),
         (b"<script>sample</script>\n", SourceKind.MARKDOWN, None),
-        (b"![x](http://example.com/a.png)\n", SourceKind.MARKDOWN, None),
     ],
 )
 def test_invalid_input_is_rejected_before_any_engine_runs(
