@@ -2,7 +2,7 @@
 ticket: T173
 linear_id: G1L-936
 linear_url: https://linear.app/g1lom/issue/G1L-936
-status: Backlog
+status: In Progress
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -34,6 +34,12 @@ not change. Authorized by owner decision D21 as a scoped exception to the D16 Co
 ## Progress
 
 - 2026-12-06: Created from owner decision D21.
+- 2026-12-06: Moved the pinned HTTPS transport (DNS resolution and pinning, address
+  allowlist, redirect refusal, time, cancellation, and response bounds) to
+  `markweave.egress.transport` and the AES-GCM secret cipher to `markweave.egress.secrets`.
+  Composer delegates to both with its existing messages, key identity, and associated data.
+  Added direct unit tests, real-TLS integration tests, and a legacy-ciphertext compatibility
+  test; documented the shared module as the only application-initiated outbound HTTP path.
 
 ## Synchronization
 

@@ -106,6 +106,15 @@ Document-controlled network access is forbidden. Remote Markdown, image, CSS, fo
 references are rejected; the only runtime egress is to explicitly configured infrastructure such as
 ClamAV, PostgreSQL, and S3-compatible storage. Engines receive fixed local paths and no shell.
 
+`markweave.egress.transport` is the only egress path for application-initiated outbound HTTP.
+It sends each request over verified HTTPS to one address resolved and pinned for that request,
+refuses any resolved address outside the operator's allowed networks, never re-resolves the host
+between resolution and connection, treats every redirect as a failure, and bounds resolution
+time, request time, cancellation, and response size. Composer model calls use it today; the
+webhook dispatcher (T116) must use it too. `markweave.egress.secrets` seals the operator-keyed
+secrets those destinations need with AES-GCM bound to a feature scope, record, and field. New
+outbound HTTP features reuse these two modules rather than opening their own client or cipher.
+
 The final image runs as an arbitrary non-root UID with no capabilities, `no-new-privileges`, a
 read-only root filesystem, dedicated bounded `/tmp`, `/work`, and `/dev/shm`, and the reviewed
 Chrome seccomp profile on worker nodes. Input, expansion, structural, process, duration, memory,
