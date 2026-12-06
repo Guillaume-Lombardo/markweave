@@ -5,18 +5,18 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from threading import Barrier
+from threading import Event
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, inspect, text
+from sqlalchemy import delete, event, inspect, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 
 from markweave.app import create_app
 from markweave.auth.models import Role, Session, User
 from markweave.auth.oidc_models import OidcFlow, OidcIdentity, OidcLoginError
-from markweave.auth.security import SystemClock
+from markweave.auth.security import SystemClock, digest_token
 from markweave.config import Settings
 from markweave.persistence.errors import PersistenceError
 from markweave.persistence.migrations import (
@@ -24,8 +24,8 @@ from markweave.persistence.migrations import (
     downgrade_database,
     upgrade_database,
 )
-from markweave.persistence.oidc import SqlOidcRepository
-from markweave.persistence.schema import SessionRow, UserRow
+from markweave.persistence.oidc import OIDC_FLOW_LOCK, SqlOidcRepository
+from markweave.persistence.schema import OidcFlowRow, SessionRow, UserRow
 from markweave.persistence.sql import (
     DatabaseReadinessProbe,
     SqlSessionRepository,
@@ -426,27 +426,54 @@ def test_oidc_identity_and_flow_are_atomic_across_postgres_connections() -> None
 def test_oidc_flow_capacity_is_shared_across_postgres_connections(mocker) -> None:
     mocker.patch("markweave.persistence.oidc.OIDC_FLOW_CAPACITY", 1)
     engine = create_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"])
-    ready = Barrier(2, timeout=10)
+    peer_engine = create_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"])
     repository = SqlOidcRepository(engine, SystemClock())
+    peer = SqlOidcRepository(peer_engine, SystemClock())
+    inserted = Event()
+    allow_commit = Event()
+    first_state, second_state = uuid4().hex, uuid4().hex
     now = datetime.now(UTC)
     flow = OidcFlow("nonce", "verifier", now + timedelta(minutes=5), None)
 
-    def begin(state: str) -> str | None:
-        ready.wait()
-        try:
-            repository.begin(state, "browser", flow, now)
-        except OidcLoginError:
-            return None
-        return state
+    @event.listens_for(engine, "after_cursor_execute")
+    def pause_insert(_connection, _cursor, statement, *_arguments) -> None:
+        if statement.startswith("INSERT INTO oidc_flows"):
+            inserted.set()
+            assert allow_commit.wait(timeout=15)
 
     try:
         upgrade_database(engine)
-        with ThreadPoolExecutor(max_workers=2) as workers:
-            results = list(workers.map(begin, [uuid4().hex, uuid4().hex], timeout=20))
-        accepted = [state for state in results if state is not None]
-        assert len(accepted) == 1
-        assert repository.consume(accepted[0], "browser") == flow
+        with ThreadPoolExecutor(max_workers=2) as workers, engine.connect() as observer:
+            first = workers.submit(repository.begin, first_state, "browser", flow, now)
+            try:
+                assert inserted.wait(timeout=10)
+                second = workers.submit(peer.begin, second_state, "browser", flow, now)
+                waiting_for_capacity_lock = text(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'"
+                    " AND classid = 0 AND objid = :lock_id AND NOT granted)"
+                )
+                deadline = time.monotonic() + 10
+                while not observer.scalar(
+                    waiting_for_capacity_lock, {"lock_id": OIDC_FLOW_LOCK}
+                ):
+                    assert not second.done()
+                    assert time.monotonic() < deadline
+                    time.sleep(0.02)
+            finally:
+                allow_commit.set()
+            first.result(timeout=10)
+            assert isinstance(second.exception(timeout=10), OidcLoginError)
+        assert repository.consume(first_state, "browser") == flow
     finally:
+        with engine.begin() as connection:
+            connection.execute(
+                delete(OidcFlowRow).where(
+                    OidcFlowRow.state_digest.in_(
+                        (digest_token(first_state), digest_token(second_state))
+                    )
+                )
+            )
+        peer_engine.dispose()
         engine.dispose()
 
 
