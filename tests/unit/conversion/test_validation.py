@@ -90,6 +90,7 @@ def test_service_propagates_worker_deadline_to_docx_engine(mocker) -> None:
         b"reference",
         deadline_monotonic=123.5,
         cancellation_requested=None,
+        warnings=None,
     )
 
 
@@ -116,6 +117,7 @@ def test_service_uses_simple_and_cancellable_document_engine_paths(mocker) -> No
         b"reference",
         deadline_monotonic=None,
         cancellation_requested=cancellation,
+        warnings=None,
     )
 
 
