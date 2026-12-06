@@ -20,7 +20,7 @@ import sys
 import time
 import zipfile
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from PIL import Image
@@ -180,13 +180,17 @@ def test_real_pandoc_local_docx_with_template_and_required_pins(
 
 
 @pytest.mark.requires_pandoc
-def test_real_pandoc_local_archive_binds_normalized_images(tmp_path: Path) -> None:
+@pytest.mark.parametrize("entrypoint", ["document.md", "docs/report.md"])
+def test_real_pandoc_local_archive_binds_normalized_images(
+    tmp_path: Path, entrypoint: str
+) -> None:
     image = io.BytesIO()
     Image.new("RGB", (8, 8), (12, 34, 56)).save(image, format="PNG")
     package = tmp_path / "bundle.zip"
     with zipfile.ZipFile(package, "w") as archive:
-        archive.writestr("document.md", "# Packaged\n\n![Pixel](assets/pixel.png)\n")
-        archive.writestr("assets/pixel.png", image.getvalue())
+        archive.writestr(entrypoint, "# Packaged\n\n![Pixel](assets/pixel.png)\n")
+        image_path = PurePosixPath(entrypoint).parent / "assets/pixel.png"
+        archive.writestr(image_path.as_posix(), image.getvalue())
     output = tmp_path / "out"
     output.mkdir()
 
@@ -196,7 +200,10 @@ def test_real_pandoc_local_archive_binds_normalized_images(tmp_path: Path) -> No
 
     assert completed.returncode == 0, completed.stderr
     with zipfile.ZipFile(output / "bundle.docx") as archive:
-        assert any(name.startswith("word/media/") for name in archive.namelist())
+        (media,) = [
+            name for name in archive.namelist() if name.startswith("word/media/")
+        ]
+        assert archive.read(media).startswith(b"\x89PNG\r\n\x1a\n")
     manifest = json.loads((output / "bundle.traceability.json").read_bytes())
     assert manifest["source"]["kind"] == "archive"
 

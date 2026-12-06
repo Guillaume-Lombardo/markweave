@@ -30,6 +30,11 @@ from tests.golden.readme_inputs import (
 
 pytestmark = [pytest.mark.e2e, pytest.mark.requires_podman]
 
+_ARCHIVE_WARNINGS = [
+    "[image_resize] Image 'assets/photo.png' resized from 2500\u00d71000 to 2000\u00d7800.",
+    "archive_extra_members: Additional archive files were skipped.",
+]
+
 
 def _archive() -> bytes:
     image = io.BytesIO()
@@ -78,10 +83,7 @@ def test_confirmed_archive_and_resized_docx() -> None:
     location = accepted.headers["location"]
     finished = wait_for_job(client, location)
     assert finished["state"] == "succeeded", finished.get("error_code")
-    assert finished["warnings"] == [
-        "[image_resize] Image 'assets/photo.png' resized from 2500\u00d71000 to 2000\u00d7800.",
-        "archive_extra_members: Additional archive files were skipped.",
-    ]
+    assert finished["warnings"] == _ARCHIVE_WARNINGS
     download = client.request("GET", location + "/result")
     expect(download, 200, "download resized DOCX")
     with zipfile.ZipFile(io.BytesIO(download.body)) as docx:
