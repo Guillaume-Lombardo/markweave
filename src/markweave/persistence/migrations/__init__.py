@@ -1,5 +1,7 @@
 """Alembic migration runner used by both runtime profiles."""
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,36 @@ from markweave.persistence.errors import PersistenceError
 from markweave.persistence.schema import Base
 
 POSTGRES_MIGRATION_LOCK = 720_012
+
+
+@contextmanager
+def _migration_connection(engine: Engine) -> Generator[Connection]:
+    with engine.connect() as connection:
+        sqlite = connection.dialect.name == "sqlite"
+        if sqlite:
+            # SQLite table rebuilds must not cascade deletions to dependent tables.
+            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            connection.commit()
+        try:
+            with connection.begin():
+                if sqlite:
+                    connection.exec_driver_sql("BEGIN IMMEDIATE")
+                previous = _current_revision(connection) if sqlite else None
+                yield connection
+                if (
+                    sqlite
+                    and _current_revision(connection) != previous
+                    and connection.exec_driver_sql("PRAGMA foreign_key_check").first()
+                ):
+                    raise PersistenceError
+        finally:
+            if sqlite:
+                try:
+                    connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+                    connection.commit()
+                except SQLAlchemyError:
+                    connection.invalidate()
+                    raise
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,9 +128,7 @@ def _migrate_database(
 
     configuration = _configuration()
     try:
-        with engine.begin() as connection:
-            if connection.dialect.name == "sqlite":
-                connection.exec_driver_sql("BEGIN IMMEDIATE")
+        with _migration_connection(engine) as connection:
             if connection.dialect.name == "postgresql":
                 connection.execute(
                     text("SELECT pg_advisory_xact_lock(:lock_id)"),

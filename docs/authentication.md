@@ -216,6 +216,53 @@ Unit, functional ASGI, real Argon2id integration, and hardened final-image E2E c
   writes, restart and backup/restore persistence, immediate tightening and role changes, and
   non-revival after expiry or revocation.
 
+## OpenID Connect single sign-on
+
+Register Markweave as a confidential OpenID Connect client. Enable the authorization code grant,
+`client_secret_basic`, PKCE with `S256`, and an asymmetric ID token signing algorithm such as
+`RS256`. Register exactly `https://<markweave-host>/api/v1/auth/oidc/callback` as the callback URL;
+use the origin configured in `MARKWEAVE_PUBLIC_ORIGIN`. Set `MARKWEAVE_OIDC_ISSUER` to the exact
+issuer returned by discovery, including the tenant or realm when applicable. Mount or inject the
+client secret using the same secret handling as other deployment credentials. The API needs HTTPS
+access to discovery, the token endpoint, the key set, and userinfo when used. When using a separate
+ingress or proxy, exclude the callback query from access logs.
+
+Set `MARKWEAVE_OIDC_GROUP_CLAIM` to the provider's array claim and add any required provider scope
+to `MARKWEAVE_OIDC_SCOPES`. Markweave reads groups from the signed ID token, then from userinfo when
+the claim is absent. A match in `MARKWEAVE_OIDC_ADMIN_GROUPS` grants administrator access. The
+default role is user. If either admission list is set, the identity must match an allowed group or
+a verified email domain. Configure admission for shared providers such as Google or Microsoft
+Entra before starting the service. Group matching is exact. Domain matching is case-insensitive
+and does not include subdomains automatically.
+
+Users select **Sign in with SSO** on the sign-in page. The first successful login creates a
+Markweave account with a generated username. The identity key is the provider's issuer and
+subject. Markweave never matches an existing account by email or username. To retain an existing
+account's jobs and templates, sign in with its local password, go to **API tokens**, and select
+**Link SSO** before using the SSO sign-in button. Linking an already assigned external identity
+fails. Successful linking replaces local password sign-in for that account.
+
+Every successful SSO login refreshes the account's role. Role changes invalidate previous
+sessions, and API tokens use the current role on every call. Deactivation in Markweave takes
+precedence over the provider's claims. Sign-out ends the Markweave session. The provider may still
+have its own active browser session. Markweave persists no provider tokens.
+
+### Administrator break-glass
+
+The configured initial administrator remains an independent password account. Keep its credentials
+in a restricted vault and test access after enabling SSO. With `MARKWEAVE_LOCAL_LOGIN=all`, users
+with local-only accounts continue to sign in by password. Switch to `admins` after any desired
+account linking, to allow password sign-in only for local administrators. Successful local
+administrator login is recorded as `break_glass_login` when SSO is configured or
+`MARKWEAVE_LOCAL_LOGIN=admins` is active. During a provider outage, use the initial administrator
+on the standard sign-in page.
+
+Use [scoped API tokens](cli.md#token-authentication-for-scripts) for CLI access from SSO accounts.
+After 90 days without a successful SSO login, an SSO account's tokens stop authenticating. Signing
+in again resumes tokens that are otherwise valid. The inactivity threshold is configurable with
+`MARKWEAVE_OIDC_TOKEN_INACTIVITY_DAYS`. If you need to roll back to a release before OIDC after
+using SSO, restore a pre-SSO backup.
+
 ## API tokens
 
 Open **API tokens** from the signed-in navigation. Choose a preset or individual scopes,

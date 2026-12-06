@@ -165,6 +165,7 @@ def _user(row: UserRow) -> User:
         active=row.active,
         auth_version=row.auth_version,
         password_change_required=row.password_change_required,
+        last_sso_at=_utc(row.last_sso_at) if row.last_sso_at is not None else None,
     )
 
 
@@ -341,6 +342,8 @@ class SqlUserRepository:
         user_id: UUID,
         expected_auth_version: int,
         replacement_hash: str | None,
+        *,
+        audit: AuthenticationAuditContext | None = None,
     ) -> User | None:
         values: dict[str, object] = {"auth_version": UserRow.auth_version}
         if replacement_hash is not None:
@@ -359,7 +362,12 @@ class SqlUserRepository:
                     .values(**values),
                     str(user_id),
                 )
-                return _user(result) if result is not None else None
+                if result is None:
+                    return None
+                user = _user(result)
+                if audit is not None:
+                    database.add(self._audit_row(user, audit))
+                return user
         except SQLAlchemyError:
             raise PersistenceError from None
 

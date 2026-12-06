@@ -119,6 +119,8 @@ class MemoryUserRepository:
         user_id: UUID,
         expected_auth_version: int,
         replacement_hash: str | None,
+        *,
+        audit: AuthenticationAuditContext | None = None,
     ) -> User | None:
         """Compare-and-set the verified snapshot before session issuance."""
         with self._lock:

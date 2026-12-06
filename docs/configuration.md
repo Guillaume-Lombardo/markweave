@@ -55,6 +55,16 @@ deployment concerns; binding a socket does not authorize public exposure.
 | `MARKWEAVE_API_TOKEN_REQUESTS_PER_MINUTE` | `120`, positive | Shared per-token request limit for both profiles. |
 | `MARKWEAVE_PUBLIC_ORIGIN` | Optional | Both profiles; exact HTTP(S) scheme, host, optional port only |
 | `MARKWEAVE_INSECURE_EVALUATION_MODE` | `false` | Both profiles; explicit loopback-only test exception |
+| `MARKWEAVE_LOCAL_LOGIN` | `all` or `admins`; defaults to `all` | Restrict password sign-in to local administrators in `admins` mode. |
+| `MARKWEAVE_OIDC_ISSUER` | Optional exact issuer URL | Enables SSO. Requires the client credentials and an explicit public origin. |
+| `MARKWEAVE_OIDC_CLIENT_ID` | Required with OIDC | Confidential client ID registered with the identity provider. |
+| `MARKWEAVE_OIDC_CLIENT_SECRET` | Required with OIDC | Write-only client secret used for `client_secret_basic`. |
+| `MARKWEAVE_OIDC_SCOPES` | `["openid","profile","email"]` | JSON array of case-sensitive scopes. Must include `openid`. |
+| `MARKWEAVE_OIDC_GROUP_CLAIM` | `groups` | Claim containing an array of group strings. |
+| `MARKWEAVE_OIDC_ADMIN_GROUPS` | `[]` | JSON array of exact group values that grant the administrator role. |
+| `MARKWEAVE_OIDC_ALLOWED_GROUPS` | `[]` | JSON array of exact group values admitted at sign-in. |
+| `MARKWEAVE_OIDC_ALLOWED_EMAIL_DOMAINS` | `[]` | JSON array of case-insensitive domains admitted through verified email claims. |
+| `MARKWEAVE_OIDC_TOKEN_INACTIVITY_DAYS` | `90`; `0` disables suspension | Time since the owner's last SSO sign-in before their API tokens are suspended. |
 
 `MARKWEAVE_PUBLIC_ORIGIN` is authoritative for Origin checks behind a TLS-terminating proxy.
 Paths, queries, fragments, and user information are rejected. Forwarded headers remain untrusted.

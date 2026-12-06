@@ -2887,6 +2887,30 @@ export type LoginResponse = {
 };
 
 /**
+ * OidcAuthorization
+ */
+export type OidcAuthorization = {
+    /**
+     * Authorization Url
+     */
+    authorization_url: string;
+};
+
+/**
+ * OidcAvailability
+ */
+export type OidcAvailability = {
+    /**
+     * Can Link
+     */
+    can_link: boolean;
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+};
+
+/**
  * PasswordChangeRequest
  *
  * Authenticated self-service password renewal request.
@@ -4317,6 +4341,101 @@ export type ListAuditRecordsApiV1AuditGetResponses = {
 };
 
 export type ListAuditRecordsApiV1AuditGetResponse = ListAuditRecordsApiV1AuditGetResponses[keyof ListAuditRecordsApiV1AuditGetResponses];
+
+export type OidcAvailabilityApiV1AuthOidcGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/oidc';
+};
+
+export type OidcAvailabilityApiV1AuthOidcGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: OidcAvailability;
+};
+
+export type OidcAvailabilityApiV1AuthOidcGetResponse = OidcAvailabilityApiV1AuthOidcGetResponses[keyof OidcAvailabilityApiV1AuthOidcGetResponses];
+
+export type OidcCallbackApiV1AuthOidcCallbackGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/oidc/callback';
+};
+
+export type OidcCallbackApiV1AuthOidcCallbackGetErrors = {
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+};
+
+export type OidcCallbackApiV1AuthOidcCallbackGetError = OidcCallbackApiV1AuthOidcCallbackGetErrors[keyof OidcCallbackApiV1AuthOidcCallbackGetErrors];
+
+export type OidcLinkApiV1AuthOidcLinkPostData = {
+    body?: never;
+    headers?: {
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/oidc/link';
+};
+
+export type OidcLinkApiV1AuthOidcLinkPostErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type OidcLinkApiV1AuthOidcLinkPostError = OidcLinkApiV1AuthOidcLinkPostErrors[keyof OidcLinkApiV1AuthOidcLinkPostErrors];
+
+export type OidcLinkApiV1AuthOidcLinkPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: OidcAuthorization;
+};
+
+export type OidcLinkApiV1AuthOidcLinkPostResponse = OidcLinkApiV1AuthOidcLinkPostResponses[keyof OidcLinkApiV1AuthOidcLinkPostResponses];
+
+export type OidcLoginApiV1AuthOidcLoginGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/oidc/login';
+};
+
+export type OidcLoginApiV1AuthOidcLoginGetErrors = {
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+};
+
+export type OidcLoginApiV1AuthOidcLoginGetError = OidcLoginApiV1AuthOidcLoginGetErrors[keyof OidcLoginApiV1AuthOidcLoginGetErrors];
 
 export type ListAuthorsApiV1ComposerAuthorsGetData = {
     body?: never;

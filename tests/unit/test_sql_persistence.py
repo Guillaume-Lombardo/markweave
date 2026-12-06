@@ -158,6 +158,8 @@ def test_inprocess_sql_repository_control_flow() -> None:
         "composer_sources",
         "conversion_jobs",
         "conversion_size_audit",
+        "external_identities",
+        "oidc_flows",
         "idle_session_policy",
         "idle_session_policy_audit_records",
         "retention_cleanup_runs",
@@ -210,6 +212,7 @@ def test_inprocess_sql_repository_control_flow() -> None:
     assert users.commit_verified_login(admin.id, 1, None) is None
     committed = users.commit_verified_login(admin.id, 0, "hash:" + "upgraded")
     assert committed is not None
+    assert committed.password_hash is not None
     assert committed.password_hash.endswith("upgraded")
     changed = users.update_security(admin.id, active=False)
     assert changed is not None
@@ -217,6 +220,7 @@ def test_inprocess_sql_repository_control_flow() -> None:
     assert users.commit_verified_login(admin.id, 1, None) is None
     rehashed = users.update_security(admin.id, password_hash="hash:" + "reset")
     assert rehashed is not None
+    assert rehashed.password_hash is not None
     assert rehashed.password_hash.endswith("reset")
     assert users.update_security(uuid4()) is None
 

@@ -241,6 +241,10 @@ renewal request, removes the local profile, and requires a fresh login.
 Create a scoped token in the browser's **API tokens** page. Set up a profile for the HTTPS
 service URL, then use an environment secret or a file containing the credential.
 
+For an SSO account, first sign in through the browser with the organization's identity provider,
+then create a token from that session. Sign in through SSO again to resume otherwise valid
+tokens suspended by the service's inactivity policy.
+
 ```text
 markweave profile set --url https://converter.example --profile work
 markweave --token-file /run/secrets/markweave-token whoami --profile work

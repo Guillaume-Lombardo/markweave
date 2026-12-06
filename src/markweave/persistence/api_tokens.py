@@ -296,10 +296,19 @@ class SqlApiTokens:
             row.revoked_at is not None
             or _utc(row.expires_at) <= now
             or not token_owner_eligible(owner)
+            or self._oidc_owner_is_inactive(owner, now)
             or not self._enabled(database)
         ):
             raise invalid_token(identity)
         return Principal.from_token(owner, _token(row))
+
+    def _oidc_owner_is_inactive(self, owner: User, now: datetime) -> bool:
+        days = self._settings.oidc_token_inactivity_days
+        return (
+            days > 0
+            and owner.last_sso_at is not None
+            and now - owner.last_sso_at >= timedelta(days=days)
+        )
 
     def _limited_window(self, row: ApiTokenRow, now: datetime) -> datetime | None:
         started = row.window_started_at

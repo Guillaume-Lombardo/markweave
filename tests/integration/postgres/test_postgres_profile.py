@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from markweave.app import create_app
 from markweave.auth.models import Role, Session, User
+from markweave.auth.oidc_models import OidcFlow, OidcIdentity, OidcLoginError
 from markweave.config import Settings
 from markweave.persistence.errors import PersistenceError
 from markweave.persistence.migrations import (
@@ -20,6 +21,7 @@ from markweave.persistence.migrations import (
     downgrade_database,
     upgrade_database,
 )
+from markweave.persistence.oidc import SqlOidcRepository
 from markweave.persistence.schema import SessionRow, UserRow
 from markweave.persistence.sql import (
     DatabaseReadinessProbe,
@@ -365,3 +367,46 @@ def test_distributed_profile_wires_postgresql_and_s3_readiness() -> None:
         exercise_assembled_idle_session_policy_contract(app)
     finally:
         app.state.components.close()
+
+
+@pytest.mark.integration
+@pytest.mark.requires_postgres
+def test_oidc_identity_and_flow_are_atomic_across_postgres_connections() -> None:
+    engine = create_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"])
+    try:
+        upgrade_database(engine)
+        repository = SqlOidcRepository(engine)
+        state = uuid4().hex
+        now = datetime.now(UTC)
+        flow = OidcFlow("nonce", "verifier", now + timedelta(minutes=5), None)
+        repository.begin(state, "browser", flow, now)
+        identity = OidcIdentity("https://idp.example.test", uuid4().hex, Role.ADMIN)
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            consumes = [
+                workers.submit(repository.consume, state, "browser", now)
+                for _ in range(2)
+            ]
+            assert (
+                sum(
+                    isinstance(future.exception(timeout=10), OidcLoginError)
+                    for future in consumes
+                )
+                == 1
+            )
+            accounts = list(
+                workers.map(
+                    lambda _: repository.reconcile(identity, None, now), range(2)
+                )
+            )
+        assert accounts[0] == accounts[1]
+        assert accounts[0].role is Role.ADMIN
+        downgraded = repository.reconcile(
+            OidcIdentity(identity.issuer, identity.subject, Role.USER), None, now
+        )
+        assert downgraded.id == accounts[0].id
+        assert downgraded.role is Role.USER
+        assert downgraded.auth_version == accounts[0].auth_version + 1
+        with engine.begin() as connection:
+            connection.execute(delete(UserRow).where(UserRow.id == str(downgraded.id)))
+    finally:
+        engine.dispose()

@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from sqlalchemy import Engine
 
+from markweave.auth.oidc_provider import OidcProvider
 from markweave.auth.ports import ReadinessProbe
 from markweave.auth.security import (
     Argon2idPasswordHasher,
@@ -70,6 +71,7 @@ from markweave.persistence.composer.typed_templates import SqlTypedTemplateRepos
 from markweave.persistence.jobs import SqlJobRepository
 from markweave.persistence.migrations import upgrade_database
 from markweave.persistence.observability import SqlAuditReader, SqlOperationalObserver
+from markweave.persistence.oidc import SqlOidcRepository
 from markweave.persistence.retention import SqlRetentionRepository
 from markweave.persistence.reversion_jobs import SqlReversionJobRepository
 from markweave.persistence.sql import (
@@ -147,6 +149,7 @@ class AppComponents:
     queue_observer: QueueObserver | None = None
     audit_reader: AuditReader | None = None
     api_tokens: SqlApiTokens | None = None
+    oidc: tuple[OidcProvider, SqlOidcRepository] | None = None
     worker_metrics_bind_host: str = "127.0.0.1"
     worker_metrics_port: int = 9464
     worker_metrics_max_connections: int = 4
@@ -512,6 +515,8 @@ def build_components(  # noqa: PLR0912, PLR0915 - explicit resource ownership co
                 absolute_seconds=settings.session_absolute_seconds,
             ),
             idle_policies=SqlIdleSessionPolicyRepository(engine),
+            local_login=settings.local_login,
+            audit_local_admin_login=settings.oidc_issuer is not None,
         )
         job_repository = SqlJobRepository(engine, job_policies.admission)
         jobs = JobService(job_repository, object_store, job_policies.service)
@@ -669,6 +674,9 @@ def build_components(  # noqa: PLR0912, PLR0915 - explicit resource ownership co
         components = AppComponents(
             authentication=authentication,
             api_tokens=SqlApiTokens(engine, settings, authentication.clock),
+            oidc=(OidcProvider(settings), SqlOidcRepository(engine))
+            if settings.oidc_issuer is not None
+            else None,
             readiness=ProfileReadinessProbe(
                 DatabaseReadinessProbe(readiness_engine), object_readiness
             ),

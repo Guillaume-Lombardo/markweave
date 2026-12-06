@@ -8,6 +8,7 @@ import warnings
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal, Self
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import (
@@ -142,6 +143,16 @@ class Settings(ConversionLimitSettings):
     api_tokens_enabled: bool = True
     api_token_max_lifetime_days: int = Field(default=365, ge=1, le=365)
     api_token_requests_per_minute: int = Field(default=120, ge=1)
+    local_login: Literal["all", "admins"] = "all"
+    oidc_issuer: str | None = Field(default=None, min_length=1, max_length=1024)
+    oidc_client_id: str | None = Field(default=None, min_length=1)
+    oidc_client_secret: SecretStr | None = None
+    oidc_group_claim: str = Field(default="groups", min_length=1)
+    oidc_scopes: tuple[str, ...] = ("openid", "profile", "email")
+    oidc_admin_groups: frozenset[str] = frozenset()
+    oidc_allowed_groups: frozenset[str] = frozenset()
+    oidc_allowed_email_domains: frozenset[str] = frozenset()
+    oidc_token_inactivity_days: int = Field(default=90, ge=0, le=36_500)
     public_origin: AnyHttpUrl | None = None
     insecure_evaluation_mode: bool = False
     conversion_request_max_bytes: int = Field(gt=0)
@@ -370,6 +381,18 @@ class Settings(ConversionLimitSettings):
         """Decode explicit JSON allowlists from operator configuration."""
         return json.loads(value) if isinstance(value, str) else value
 
+    @field_validator(
+        "oidc_scopes",
+        "oidc_admin_groups",
+        "oidc_allowed_groups",
+        "oidc_allowed_email_domains",
+        mode="before",
+    )
+    @classmethod
+    def parse_oidc_lists(cls, value: Any) -> Any:
+        """Decode OIDC policy arrays from canonical environment variables."""
+        return json.loads(value) if isinstance(value, str) else value
+
     @property
     def conversion_hard_request_max_bytes(self) -> int:
         multipart_overhead = (
@@ -419,6 +442,86 @@ class Settings(ConversionLimitSettings):
             )
         self._validate_storage_profile()
         return self
+
+    @model_validator(mode="after")
+    def validate_oidc(self) -> Self:
+        issuer = self.oidc_issuer
+        if issuer is None:
+            if self.oidc_client_id is not None or self.oidc_client_secret is not None:
+                raise ValueError("OIDC requires an issuer")
+            return self
+        parsed = urlsplit(issuer)
+        if (
+            not self.oidc_url_allowed(issuer)
+            or parsed.query
+            or self.public_origin is None
+            or not self.oidc_url_allowed(str(self.public_origin))
+            or not self.oidc_client_id
+            or not self.oidc_client_secret
+            or not self.oidc_client_secret.get_secret_value()
+        ):
+            raise ValueError(
+                "OIDC requires a secure issuer, public origin and client credentials"
+            )
+        if "openid" not in self.oidc_scopes or any(
+            not scope or not scope.isascii() or any(ch.isspace() for ch in scope)
+            for scope in self.oidc_scopes
+        ):
+            raise ValueError(
+                "OIDC scopes must include openid and contain no whitespace"
+            )
+        known_shared_issuers = {
+            "accounts.google.com",
+            "login.microsoftonline.com",
+            "login.microsoftonline.us",
+            "login.partner.microsoftonline.cn",
+            "login.windows.net",
+        }
+        if (
+            (parsed.hostname or "").rstrip(".") in known_shared_issuers
+            and not self.oidc_allowed_groups
+            and not self.oidc_allowed_email_domains
+        ):
+            raise ValueError(
+                "This OIDC issuer requires allowed groups or email domains"
+            )
+        if any(
+            not value or value != value.strip()
+            for value in (
+                *self.oidc_admin_groups,
+                *self.oidc_allowed_groups,
+                *self.oidc_allowed_email_domains,
+            )
+        ):
+            raise ValueError(
+                "OIDC admission and role values must be nonempty and trimmed"
+            )
+        return self
+
+    def oidc_url_allowed(self, url: str) -> bool:
+        """Require HTTPS except for loopback in explicit evaluation mode."""
+        try:
+            parsed = urlsplit(url)
+            port = parsed.port
+            return (
+                bool(parsed.hostname)
+                and port != 0
+                and parsed.username is None
+                and parsed.password is None
+                and "#" not in url
+                and "\\" not in url
+                and all(ch.isprintable() and not ch.isspace() for ch in url)
+                and (
+                    parsed.scheme == "https"
+                    or (
+                        self.insecure_evaluation_mode
+                        and parsed.scheme == "http"
+                        and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+                    )
+                )
+            )
+        except ValueError:
+            return False
 
     def _validate_composer(self) -> None:
         """Keep optional model egress closed unless every policy input is explicit."""

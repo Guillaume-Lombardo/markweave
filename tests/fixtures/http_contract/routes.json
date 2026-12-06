@@ -124,6 +124,46 @@
     "response_class": "JSONResponse"
   },
   {
+    "path": "/api/v1/auth/oidc",
+    "methods": [
+      "GET"
+    ],
+    "name": "oidc_availability",
+    "include_in_schema": true,
+    "status_code": null,
+    "response_class": "JSONResponse"
+  },
+  {
+    "path": "/api/v1/auth/oidc/login",
+    "methods": [
+      "GET"
+    ],
+    "name": "oidc_login",
+    "include_in_schema": true,
+    "status_code": 303,
+    "response_class": "RedirectResponse"
+  },
+  {
+    "path": "/api/v1/auth/oidc/link",
+    "methods": [
+      "POST"
+    ],
+    "name": "oidc_link",
+    "include_in_schema": true,
+    "status_code": null,
+    "response_class": "JSONResponse"
+  },
+  {
+    "path": "/api/v1/auth/oidc/callback",
+    "methods": [
+      "GET"
+    ],
+    "name": "oidc_callback",
+    "include_in_schema": true,
+    "status_code": 303,
+    "response_class": "RedirectResponse"
+  },
+  {
     "path": "/api/v1/whoami",
     "methods": [
       "GET"

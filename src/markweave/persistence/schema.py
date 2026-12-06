@@ -36,13 +36,40 @@ class UserRow(Base):
     normalized_username: Mapped[str] = mapped_column(
         String(USERNAME_MAX_LENGTH), nullable=False, unique=True
     )
-    password_hash: Mapped[str] = mapped_column(String(1024), nullable=False)
+    password_hash: Mapped[str | None] = mapped_column(String(1024))
     role: Mapped[str] = mapped_column(String(32), nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     auth_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     password_change_required: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
+    last_sso_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ExternalIdentityRow(Base):
+    """Verified issuer and subject associated with one Markweave account."""
+
+    __tablename__ = "external_identities"
+
+    issuer: Mapped[str] = mapped_column(String(1024), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(255), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), unique=True
+    )
+
+
+class OidcFlowRow(Base):
+    """Transient browser-bound authorization requests shared by service replicas."""
+
+    __tablename__ = "oidc_flows"
+
+    state_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    browser_digest: Mapped[str] = mapped_column(String(64))
+    nonce: Mapped[str] = mapped_column(String(64))
+    verifier: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    link_user_id: Mapped[str | None] = mapped_column(String(36))
+    link_auth_version: Mapped[int | None]
 
 
 class SessionRow(Base):
