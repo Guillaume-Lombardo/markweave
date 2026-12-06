@@ -90,6 +90,7 @@ test("Keycloak login, Link SSO, role removal, replay and local deactivation", as
     assert.equal((await refused).headers().location, "/login?sso=failed");
     await invalid.getByText("Single sign-on failed.").waitFor();
     assert.equal((await sessionRequest(invalid, "/api/v1/session")).status, 401);
+    await invalid.context().close();
 
     await removeAdminGroup();
     const member = await newPage();
@@ -100,6 +101,7 @@ test("Keycloak login, Link SSO, role removal, replay and local deactivation", as
     assert.equal(after.id, localId);
     assert.equal(after.role, "user");
     assert.equal((await sessionRequest(first, "/api/v1/session")).status, 401);
+    await first.context().close();
     const deactivated = await sessionRequest(admin, "/api/v1/admin/users/" + localId + "/active", {
       method: "PATCH",
       mutate: true,
@@ -108,6 +110,8 @@ test("Keycloak login, Link SSO, role removal, replay and local deactivation", as
     });
     assert.equal(deactivated.status, 200);
     assert.equal((await sessionRequest(member, "/api/v1/session")).status, 401);
+    await member.context().close();
+    await admin.context().close();
 
     const inactive = await newPage();
     await openKeycloak(inactive);
