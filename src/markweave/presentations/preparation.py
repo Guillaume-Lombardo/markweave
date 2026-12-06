@@ -24,10 +24,15 @@ from markweave.conversion.errors import diagnostic, validation_error
 from markweave.conversion.html_policy import HtmlPolicy
 from markweave.conversion.image_references import markdown_lines, yaml_mapping
 from markweave.conversion.images import ImageLimits
+from markweave.conversion.markdown_html import linear_html_plugin
 from markweave.conversion.validation import validate_document
 from markweave.presentations.models import PresentationDialect, PresentationOptions
 
-_PARSER = MarkdownIt("commonmark", {"html": True}).use(front_matter_plugin)
+_PARSER = (
+    MarkdownIt("commonmark", {"html": True})
+    .use(linear_html_plugin)
+    .use(front_matter_plugin)
+)
 _CROWDED_SLIDE_WORDS = 150
 _METADATA = frozenset(
     {"title", "author", "date", "subtitle", "description", "keywords"}

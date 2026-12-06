@@ -16,7 +16,6 @@ from markdown_it.rules_inline import (
     StateInline,
     autolink,
     backtick,
-    html_inline,
     image,
     link,
 )
@@ -33,6 +32,7 @@ from markweave.conversion.images import (
     validate_normalized_png,
     validate_resized_raster,
 )
+from markweave.conversion.markdown_html import html_inline_linear
 
 PANDOC_READER = (
     "commonmark_x+pipe_tables+footnotes+attributes+yaml_metadata_block-raw_html"
@@ -73,7 +73,7 @@ for _rule_name, _rule, _token_type in (
     ("link", link, "link_open"),
     ("autolink", autolink, "link_open"),
     ("image", image, "image"),
-    ("html_inline", html_inline, "html_inline"),
+    ("html_inline", html_inline_linear, "html_inline"),
     ("backticks", backtick, "code_inline"),
 ):
     _MARKDOWN.inline.ruler.at(_rule_name, _track_inline_source(_rule, _token_type))

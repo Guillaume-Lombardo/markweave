@@ -43,12 +43,18 @@ from markweave.conversion.images import (
     NormalizedImage,
     normalize_conversion_image,
 )
+from markweave.conversion.markdown_html import linear_html_plugin
 from markweave.conversion.validation import ApprovedMarkdown, validate_document
 from markweave.jobs.policy import DiagramResourceBudget
 
 _GENERATED_DIRECTORY = ".md-converter-mermaid"
 _SOURCE_MAP_SIZE = 2
-_MARKDOWN = MarkdownIt("commonmark").use(front_matter_plugin).use(footnote_plugin)
+_MARKDOWN = (
+    MarkdownIt("commonmark")
+    .use(linear_html_plugin)
+    .use(front_matter_plugin)
+    .use(footnote_plugin)
+)
 _CONFIGURATION_DIRECTIVE = re.compile(r"%%\s*\{")
 _DIRECTIVE_END = re.compile(r"\}[ \t]*%%")
 _MERMAID_WHITESPACE = "\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
