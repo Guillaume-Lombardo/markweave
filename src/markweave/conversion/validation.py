@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_right
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -167,6 +168,73 @@ def _package_paths_are_distinct(paths: tuple[PurePosixPath, ...]) -> bool:
     return True
 
 
+@dataclass(frozen=True)
+class _SourcePositions:
+    """Map offsets from a rewritten HTML-bearing source back to its input."""
+
+    normalized_line_starts: tuple[int, ...]
+    original_line_starts: tuple[int, ...]
+    output_starts: tuple[int, ...]
+    source_segments: tuple[tuple[int, bool], ...]
+    original: str
+    source_lines: tuple[int, ...]
+
+    @classmethod
+    def from_edits(
+        cls,
+        original: str,
+        normalized: str,
+        edits: list[tuple[int, int, str]],
+        source_lines: tuple[int, ...],
+    ) -> _SourcePositions:
+        starts: list[int] = []
+        segments: list[tuple[int, bool]] = []
+        before, after = 0, 0
+        for start, end, replacement in sorted(edits):
+            if start > before:
+                starts.append(after)
+                segments.append((before, True))
+                after += start - before
+            if replacement:
+                starts.append(after)
+                segments.append((start, False))
+                after += len(replacement)
+            before = end
+        starts.append(after)
+        segments.append((before, True))
+        return cls(
+            _line_starts(normalized),
+            _line_starts(original),
+            tuple(starts),
+            tuple(segments),
+            original,
+            source_lines,
+        )
+
+    def locate(self, row: int, column: int | None) -> tuple[int, int | None]:
+        offset = self.normalized_line_starts[row] + ((column or 1) - 1)
+        segment = bisect_right(self.output_starts, offset) - 1
+        start, copied = self.source_segments[segment]
+        delta = offset - self.output_starts[segment]
+        source_offset = start + (delta if copied else 0)
+        source_row = bisect_right(self.original_line_starts, source_offset) - 1
+        line = (
+            self.source_lines[min(source_row, len(self.source_lines) - 1)]
+            if self.source_lines
+            else source_row + 1
+        )
+        source_column = (
+            source_offset - self.original_line_starts[source_row] + 1
+            if column is not None and (copied or delta == 0)
+            else None
+        )
+        return line, source_column
+
+
+def _line_starts(text: str) -> tuple[int, ...]:
+    return (0, *(match.end() for match in re.finditer("\n", text)))
+
+
 def _inline_location(  # noqa: PLR0913 - exact markdown location and optional fallback
     block: Token,
     token: Token,
@@ -175,6 +243,7 @@ def _inline_location(  # noqa: PLR0913 - exact markdown location and optional fa
     fallback: tuple[int, int | None] | None,
     *,
     after_token: bool = False,
+    positions: _SourcePositions | None = None,
 ) -> tuple[int, int | None] | None:
     if block.map is None or lines is None or fallback is None:
         return fallback
@@ -199,8 +268,17 @@ def _inline_location(  # noqa: PLR0913 - exact markdown location and optional fa
         or column_offset == -1
         or original.find(inline_text, column_offset + 1) != -1
     ):
-        return line_number, None
-    return line_number, column_offset + position - line_start + 1
+        return (
+            positions.locate(row, None)
+            if positions is not None
+            else (line_number, None)
+        )
+    column = column_offset + position - line_start + 1
+    return (
+        positions.locate(row, column)
+        if positions is not None
+        else (line_number, column)
+    )
 
 
 def _validate_tokens(  # noqa: PLR0913 - source positions are optional for metadata
@@ -211,6 +289,7 @@ def _validate_tokens(  # noqa: PLR0913 - source positions are optional for metad
     lines: list[str] | None = None,
     source_lines: tuple[int, ...] = (),
     metadata_location: tuple[int, int | None] | None = None,
+    positions: _SourcePositions | None = None,
 ) -> None:
     for block in blocks:
         location = metadata_location
@@ -224,7 +303,11 @@ def _validate_tokens(  # noqa: PLR0913 - source positions are optional for metad
             )
             if marker == -1:
                 marker = len(line) - len(line.lstrip())
-            location = (source_lines[index] if source_lines else index + 1, marker + 1)
+            location = (
+                positions.locate(index, marker + 1)
+                if positions is not None
+                else (source_lines[index] if source_lines else index + 1, marker + 1)
+            )
         if block.type == "fence" and _is_raw_attribute(
             block.info.strip(), complete=True
         ):
@@ -251,6 +334,7 @@ def _validate_tokens(  # noqa: PLR0913 - source positions are optional for metad
                         source_lines,
                         location,
                         after_token=True,
+                        positions=positions,
                     ),
                 )
         for token in _walk([block]):
@@ -265,6 +349,7 @@ def _validate_tokens(  # noqa: PLR0913 - source positions are optional for metad
                     lines,
                     source_lines,
                     location,
+                    positions=positions,
                 )
                 raise validation_error(
                     error.reason, category=error.category, location=diagnostic_location
@@ -318,7 +403,8 @@ def _validate_text(
     markdown: str,
     entrypoint: PurePosixPath,
     approved_paths: frozenset[PurePosixPath],
-    source_lines: tuple[int, ...] = (),
+    source_lines: tuple[int, ...],
+    positions: _SourcePositions | None,
 ) -> None:
     tokens = _MARKDOWN.parse(markdown)
     _validate_tokens(
@@ -327,21 +413,61 @@ def _validate_text(
         approved_paths=approved_paths,
         lines=_references.markdown_lines(markdown),
         source_lines=source_lines,
+        positions=positions,
     )
+    if positions is not None:
+        # Metadata serialization can change line numbers. Check the original
+        # scalar positions before rechecking the translated metadata.
+        _validate_metadata(
+            _MARKDOWN.parse(positions.original),
+            entrypoint,
+            approved_paths,
+            positions.source_lines,
+            sanitize_scalars=True,
+        )
+    _validate_metadata(tokens, entrypoint, approved_paths, source_lines)
+
+
+def _validate_metadata(
+    tokens: list[Token],
+    entrypoint: PurePosixPath,
+    approved_paths: frozenset[PurePosixPath],
+    source_lines: tuple[int, ...],
+    *,
+    sanitize_scalars: bool = False,
+) -> None:
     for token in tokens:
         if token.type != "front_matter" or token.map is None:
             continue
         opening_line = source_lines[token.map[0]] if source_lines else token.map[0] + 1
         for scalar in _metadata_scalars(token.content, opening_line):
             mark = scalar.start_mark
+            value = scalar.value
+            if sanitize_scalars:
+                value, _ = sanitize_html(value, metadata=True)
             _validate_tokens(
-                _METADATA_MARKDOWN.parse(scalar.value),
+                _METADATA_MARKDOWN.parse(value),
                 entrypoint=entrypoint,
                 approved_paths=approved_paths,
                 metadata_location=(opening_line + 1 + mark.line, mark.column + 1)
                 if mark is not None
                 else (opening_line, 1),
             )
+
+
+_HTML_LOCATION = re.compile(r" at (\d+):(\d+)")
+
+
+def _original_html_location(message: str, source_lines: tuple[int, ...]) -> str:
+    if not source_lines:
+        return message
+
+    def replace_location(match: re.Match[str]) -> str:
+        row = int(match[1]) - 1
+        line = source_lines[row] if row < len(source_lines) else row + 1
+        return f" at {line}:{match[2]}"
+
+    return _HTML_LOCATION.sub(replace_location, message)
 
 
 def _prepare_source(
@@ -351,19 +477,32 @@ def _prepare_source(
     strict: bool,
     allow_empty: bool = False,
     source_lines: tuple[int, ...] = (),
-) -> tuple[str, tuple[str, ...], tuple[int, ...]]:
+) -> tuple[str, tuple[str, ...], tuple[int, ...], _SourcePositions | None]:
     if not isinstance(markdown, str) or (not allow_empty and not markdown.strip()):
         raise validation_error("Markdown input must not be empty.")
-    origins: list[int] = []
-    text, warnings = sanitize_html(markdown, policy=policy, line_origins=origins)
+    edits: list[tuple[int, int, str]] = []
+    try:
+        text, warnings = sanitize_html(markdown, policy=policy, source_edits=edits)
+    except ConversionError as error:
+        raise validation_error(
+            _original_html_location(str(error), source_lines)
+        ) from None
+    warnings = tuple(
+        _original_html_location(warning, source_lines) for warning in warnings
+    )
     if strict and warnings:
         raise validation_error(warnings[0])
-    if origins:
-        source_lines = tuple(
-            source_lines[min(row, len(source_lines) - 1)] if source_lines else row + 1
-            for row in origins
+    positions = None
+    if text != markdown:
+        original = (
+            markdown.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "\ufffd")
         )
-    return text, warnings, source_lines
+        positions = _SourcePositions.from_edits(original, text, edits, source_lines)
+        source_lines = tuple(
+            positions.locate(index, 1)[0]
+            for index in range(len(_references.markdown_lines(text)))
+        )
+    return text, warnings, source_lines, positions
 
 
 def validate_markdown(
@@ -371,10 +510,10 @@ def validate_markdown(
 ) -> ApprovedMarkdown:
     """Translate approved HTML and reject forbidden constructs before conversion."""
     entrypoint = PurePosixPath("input.md")
-    text, warnings, source_lines = _prepare_source(
+    text, warnings, source_lines, positions = _prepare_source(
         markdown, policy=html_policy, strict=strict
     )
-    _validate_text(text, entrypoint, frozenset(), source_lines)
+    _validate_text(text, entrypoint, frozenset(), source_lines, positions)
     return ApprovedMarkdown(
         text, entrypoint=entrypoint, source_lines=source_lines, warnings=warnings
     )
@@ -419,14 +558,14 @@ def validate_document(
         document.resources
     ) or not _package_paths_are_distinct(package_paths):
         raise validation_error("Document package is invalid.")
-    text, warnings, source_lines = _prepare_source(
+    text, warnings, source_lines, positions = _prepare_source(
         document.markdown,
         policy=html_policy,
         strict=strict,
         allow_empty=allow_empty,
         source_lines=document.source_lines,
     )
-    _validate_text(text, document.entrypoint, approved_paths, source_lines)
+    _validate_text(text, document.entrypoint, approved_paths, source_lines, positions)
     return ApprovedMarkdown(
         text,
         entrypoint=document.entrypoint,

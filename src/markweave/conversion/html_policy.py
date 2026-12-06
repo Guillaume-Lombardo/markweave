@@ -186,7 +186,7 @@ class _Opening:
 @dataclass(slots=True)
 class _Diagnostics:
     warnings: dict[str, str] = field(default_factory=dict)
-    line_origins: list[int] | None = None
+    source_edits: list[tuple[int, int, str]] | None = None
 
     def warn(self, category: str, message: str, location: str) -> None:
         self.warnings.setdefault(category, f"{category}{location}: {message}")
@@ -796,34 +796,6 @@ def _rewrite(
     return original if result == text else result
 
 
-def _record_line_origins(
-    text: str, offsets: list[int], edits: list[tuple[int, int, str]], rows: list[int]
-) -> None:
-    """Record original line indices as the sanitizer emits unchanged or replacement text."""
-    at_line_start = True
-
-    def append(fragment: str, offset: int, *, replacement: bool = False) -> None:
-        nonlocal at_line_start
-        if not fragment:
-            return
-        row = bisect_right(offsets, offset) - 1
-        if at_line_start:
-            rows.append(row)
-        for newline in re.finditer("\n", fragment):
-            if not replacement:
-                row += 1
-            if newline.end() < len(fragment):
-                rows.append(row)
-        at_line_start = fragment.endswith("\n")
-
-    cursor = 0
-    for start, end, replacement in edits:
-        append(text[cursor:start], cursor)
-        append(replacement, start, replacement=True)
-        cursor = end
-    append(text[cursor:], cursor)
-
-
 def _apply_edits(
     text: str,
     source: _SourceMarkup,
@@ -835,8 +807,8 @@ def _apply_edits(
     cursor = 0
     size = 0
     ordered = sorted(edits)
-    if diagnostics.line_origins is not None and not source.metadata and ordered:
-        _record_line_origins(text, source.lines, ordered, diagnostics.line_origins)
+    if diagnostics.source_edits is not None and not source.metadata:
+        diagnostics.source_edits.extend(ordered)
     for start, end, replacement in ordered:
         gap = text[cursor:start]
         angle = gap.rfind("<")
@@ -860,6 +832,8 @@ def _apply_edits(
     pieces.clear()
     for angle, original in angles:
         if angle in literal:
+            if diagnostics.source_edits is not None and not source.metadata:
+                diagnostics.source_edits.append((original, original + 1, "&lt;"))
             pieces.extend((result[cursor:angle], "&lt;"))
             cursor = angle + 1
             diagnostics.warn(
@@ -1410,8 +1384,8 @@ def sanitize_html(
     *,
     policy: HtmlPolicy = "sanitize",
     metadata: bool = False,
-    line_origins: list[int] | None = None,
+    source_edits: list[tuple[int, int, str]] | None = None,
 ) -> tuple[str, tuple[str, ...]]:
-    diagnostics = _Diagnostics(line_origins=line_origins)
+    diagnostics = _Diagnostics(source_edits=source_edits)
     result = _rewrite(markdown, diagnostics, policy=policy, metadata=metadata)
     return result, tuple(diagnostics.warnings.values())

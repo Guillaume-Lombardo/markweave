@@ -520,3 +520,26 @@ def test_invalid_yaml_containing_html_keeps_its_yaml_diagnostic():
         validate_markdown(source)
     assert "Check indentation, quotes" in str(error.value)
     assert "sample" not in str(error.value)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("<b>HTML</b> some ![image](https://example.test/a.png)", (1, 18)),
+        (
+            "Before <!-- first\nsecond --> ![image](https://example.test/a.png)\n",
+            (2, 12),
+        ),
+        (
+            "---\ntitle: '<b>HTML</b>'\n\n\nsource: '![bad](https://example.test/a)'\n---\n\nBody\n",
+            (5, 9),
+        ),
+    ],
+)
+def test_html_rewriting_does_not_shift_markdown_validation_diagnostics(
+    source, expected
+):
+    with pytest.raises(ConversionError) as error:
+        validate_markdown(source)
+    assert error.value.location == expected

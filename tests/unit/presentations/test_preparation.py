@@ -266,3 +266,25 @@ def test_unwrapping_empty_quote_does_not_turn_a_slide_rule_into_a_heading():
     assert result.explicit_breaks
     assert result.titles == ("One", "Two")
     assert "Some text\n\n---" in result.document.markdown
+
+
+@pytest.mark.parametrize(
+    ("markup", "strict", "category"),
+    [
+        ("<script>private</script>", False, "html_active_markup"),
+        ("<div>Body</div>", True, "html_unwrapped"),
+    ],
+)
+def test_marp_html_diagnostics_use_lines_from_the_uploaded_source(
+    markup, strict, category
+):
+    source = (
+        "---\nmarp: true\ntheme: gaia\n---\n# Slide\n\n<!-- _footer: ignored -->\n"
+        + markup
+    )
+    with pytest.raises(ConversionError, match=rf"{category} at 8:1"):
+        plan_presentation(
+            ApprovedDocument(source, PurePosixPath("slides.md"), ()),
+            PresentationOptions(),
+            strict=strict,
+        )
