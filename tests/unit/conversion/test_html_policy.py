@@ -5,6 +5,7 @@ from pathlib import PurePosixPath
 
 import ijson
 import pytest
+import yaml
 
 from markweave.conversion import html_policy
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
@@ -87,6 +88,30 @@ def test_yaml_scalar_uses_offsets_after_carriage_return_normalization() -> None:
     assert approved.warnings and approved.warnings[0].startswith("html_unwrapped")
 
 
+def test_html_in_a_yaml_sequence_preserves_aliases() -> None:
+    source = (
+        "---\nlabels: &labels\n"
+        '  - "<b>Summary</b>"\n'
+        '  - "<!-- editor note -->Description"\n'
+        "copy: *labels\n---\n\nBody\n"
+    )
+    approved = validate_markdown(source, strict=True)
+    metadata = yaml.safe_load(approved.text.split("---", 2)[1])
+
+    assert metadata["labels"] == ["[Summary]{.markweave-html-strong}", "Description"]
+    assert metadata["copy"] is metadata["labels"]
+    assert not approved.warnings
+
+
+@pytest.mark.parametrize(
+    "metadata", ["# Blank metadata", "label: 'Keep this quoting' # Keep this comment"]
+)
+def test_html_in_code_does_not_reserialize_unchanged_yaml(metadata: str) -> None:
+    source = f"---\n{metadata}\n---\n\nShow `<b>` literally."
+
+    assert validate_markdown(source, strict=True).text == source
+
+
 @pytest.mark.parametrize("comment", ["<!-- note -->", "<!-- one --><!-- two -->"])
 def test_comment_removal_keeps_adjacent_comparison_literal(comment: str) -> None:
     source = f"Limit <{comment}threshold."
@@ -141,6 +166,27 @@ def test_native_math_comparisons_pass_both_html_policy_modes(operand: str) -> No
 def test_native_math_does_not_hide_active_markup() -> None:
     with pytest.raises(ConversionError, match=r"html_active_markup at 1:2"):
         validate_markdown("$<script>sample</script>$")
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("$<!-- note --> x<y$", "$x<y$"),
+        ("$x<y <!-- note -->$", "$x<y$"),
+        ("> Compare $<!-- note -->\n> x<y$.", "> Compare $x<y$."),
+        ("> Compare $x<y\n> <!-- note -->$.", "> Compare $x<y$."),
+        ("$$\nx\n<!-- note\nmore -->\n+y\n$$", "$$\nx\n+y\n$$"),
+        ("$x<!-- first --> <!-- next -->+y$", "$x +y$"),
+    ],
+)
+def test_math_comments_preserve_source_for_strict_and_reject(
+    source: str, expected: str
+) -> None:
+    approved = validate_markdown(source, strict=True)
+
+    assert approved.text == expected
+    assert not approved.warnings
+    assert validate_markdown(approved.text, html_policy="reject").text == expected
 
 
 def test_duplicate_attributes_in_math_remain_literal_markup() -> None:
@@ -301,11 +347,19 @@ def test_final_ast_is_validated_through_metadata(
         )
 
 
-def test_final_ast_requires_pandoc_document_shape() -> None:
+@pytest.mark.parametrize(
+    "ast",
+    [
+        b"[]",
+        b'{"blocks":[]}',
+        b'{"blocks":[],"meta":[],"pandoc-api-version":[1]}',
+        b'{"blocks":[],"blocks":[],"meta":{},"pandoc-api-version":[1]}',
+        b'{"blocks":[{"t":"Str","t":"Str","c":"sample"}],"meta":{},"pandoc-api-version":[1]}',
+    ],
+)
+def test_final_ast_requires_pandoc_document_shape(ast: bytes) -> None:
     with pytest.raises(ConversionError, match="raw HTML"):
-        validate_pandoc_ast(
-            ijson.basic_parse(b'{"blocks":[]}'), ApprovedMarkdown("safe")
-        )
+        validate_pandoc_ast(ijson.basic_parse(ast), ApprovedMarkdown("safe"))
 
 
 def test_final_ast_validates_destinations_with_reordered_object_keys() -> None:
