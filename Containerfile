@@ -98,7 +98,7 @@ COPY src ./src
 ENV UV_PROJECT_ENVIRONMENT=/opt/md-converter/venv \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy
-RUN uv sync --locked --no-dev --no-editable --extra all --no-cache \
+RUN uv sync --locked --no-dev --no-editable --extra all --extra mcp --no-cache \
     && /opt/md-converter/venv/bin/python -c \
         'import markweave, sys; assert markweave.__version__ == sys.argv[1]' \
         "${APPLICATION_VERSION}" \

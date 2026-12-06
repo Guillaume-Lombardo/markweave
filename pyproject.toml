@@ -69,6 +69,9 @@ reverse-attempt = [
     "pillow>=13,<14",
     "tinycss2>=1.5,<2",
 ]
+mcp = [
+    "mcp>=1.30,<2",
+]
 
 [project.scripts]
 markweave = "markweave.cli.main:main"
@@ -85,7 +88,7 @@ Support = "https://github.com/Guillaume-Lombardo/markweave/discussions"
 build = ["hatchling==1.33.0"]
 dev = [
     "httpx>=0.28,<1",
-    "markweave[all,reverse-attempt]",
+    "markweave[all,mcp,reverse-attempt]",
     "mutmut==3.9.0",
     "pypdfium2>=5.13,<6",
     "pytest>=9.0,<10",

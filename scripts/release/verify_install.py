@@ -25,7 +25,9 @@ INSTALL_TIMEOUT_SECONDS = 300
 IMPORT_TIMEOUT_SECONDS = 60
 CONSOLE_TIMEOUT_SECONDS = 60
 CONTAINERFILE_NAME = "Containerfile"
-FINAL_IMAGE_INSTALL_COMMAND = "uv sync --locked --no-dev --no-editable --extra all"
+FINAL_IMAGE_INSTALL_COMMAND = (
+    "uv sync --locked --no-dev --no-editable --extra all --extra mcp"
+)
 
 PUBLIC_IMPORT_CHECK = """\
 from importlib.metadata import version
@@ -74,6 +76,17 @@ if references is None or references.image_destinations("![a](a.png)") != ("a.png
 for forbidden in ("PIL", "cairosvg", "fastapi", "sqlalchemy"):
     if forbidden in sys.modules or find_spec(forbidden) is not None:
         raise SystemExit(f"packaging install contains server dependency: {forbidden}")
+"""
+
+MCP_IMPORT_CHECK = """\
+from importlib.util import find_spec
+from markweave.mcp.server import serve
+
+if not callable(serve):
+    raise SystemExit("MCP server is unavailable")
+for module in ("fastapi", "sqlalchemy", "boto3", "psycopg"):
+    if find_spec(module) is not None:
+        raise SystemExit(f"MCP install contains service dependency: {module}")
 """
 
 REVERSE_ATTEMPT_IMPORT_CHECK = """\
@@ -219,6 +232,7 @@ adapter.close()
 """
 
 BASE_FORBIDDEN_MODULES = (
+    "mcp",
     "markdown_it",
     "mdit_py_plugins",
     "yaml",
@@ -290,6 +304,7 @@ SUPPORTED_INSTALLATION_PROFILES = (
         "distributed", "distributed", (*_SERVER_MODULES, "boto3", "psycopg")
     ),
     InstallationProfile("all", "all", (*_SERVER_MODULES, "boto3", "psycopg")),
+    InstallationProfile("mcp", "mcp", ("mcp",), MCP_IMPORT_CHECK),
     InstallationProfile(
         "reverse-attempt",
         "reverse-attempt",
@@ -317,7 +332,7 @@ def verify_final_image_dependency_union(project_root: Path) -> None:
     except OSError as error:
         raise ArtifactError(f"cannot read final image definition: {error}") from error
     if FINAL_IMAGE_INSTALL_COMMAND not in content:
-        raise ArtifactError("final image does not install the markweave[all] union")
+        raise ArtifactError("final image does not install markweave[all,mcp]")
 
 
 def _copy_manifest_bound_wheel(source: Path, destination: Path, digest: str) -> None:

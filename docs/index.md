@@ -55,6 +55,7 @@ Start with the guide for your role:
   idempotency, errors, and result retrieval.
 - [Command-line interface](cli.md): stable output, profiles, remote command families, and local
   operational commands.
+- [MCP server](mcp.md): connect a local stdio client to scoped conversion and template tools.
 - [Python distribution](python-distribution.md): base installation, optional dependency groups,
   public imports, and package verification.
 - [Template administration](templates.md): immutable versions, visibility, preferences, fallback,

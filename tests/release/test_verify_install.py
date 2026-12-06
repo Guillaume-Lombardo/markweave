@@ -398,17 +398,18 @@ def test_blocked_subprocess_times_out_and_cleans_up(
     assert roots and not roots[0].exists()
 
 
-def test_final_image_dependency_union_requires_the_all_extra(tmp_path: Path) -> None:
-    """The final image must not accidentally fall back to the base CLI install."""
+def test_final_image_dependency_union_requires_all_and_mcp(tmp_path: Path) -> None:
+    """The final image includes the service and the stdio command."""
     containerfile = tmp_path / "Containerfile"
     containerfile.write_text(
-        "RUN uv sync --locked --no-dev --no-editable\n", encoding="utf-8"
+        "RUN uv sync --locked --no-dev --no-editable --extra all\n", encoding="utf-8"
     )
 
-    with pytest.raises(ArtifactError, match=r"markweave\[all\]"):
+    with pytest.raises(ArtifactError, match=r"markweave\[all,mcp\]"):
         verify_final_image_dependency_union(tmp_path)
 
     containerfile.write_text(
-        "RUN uv sync --locked --no-dev --no-editable --extra all\n", encoding="utf-8"
+        "RUN uv sync --locked --no-dev --no-editable --extra all --extra mcp\n",
+        encoding="utf-8",
     )
     verify_final_image_dependency_union(tmp_path)

@@ -50,6 +50,7 @@ def test_distribution_metadata_declares_the_supported_dependency_matrix() -> Non
     assert set(extras) == {
         "all",
         "distributed",
+        "mcp",
         "packaging",
         "reverse-attempt",
         "server",
@@ -71,6 +72,7 @@ def test_distribution_metadata_declares_the_supported_dependency_matrix() -> Non
         "psycopg[binary]>=3.3.4,<4",
     ]
     assert extras["all"] == ["markweave[standalone,distributed]"]
+    assert extras["mcp"] == ["mcp>=1.30,<2"]
     assert extras["reverse-attempt"] == [
         "cairosvg>=2.8,<3",
         "defusedxml>=0.7,<1",
@@ -80,7 +82,7 @@ def test_distribution_metadata_declares_the_supported_dependency_matrix() -> Non
     ]
     assert "boto3>=1.43.82,<2" not in extras["server"]
     assert "psycopg[binary]>=3.3.4,<4" not in extras["server"]
-    assert "markweave[all,reverse-attempt]" in metadata["dependency-groups"]["dev"]
+    assert "markweave[all,mcp,reverse-attempt]" in metadata["dependency-groups"]["dev"]
 
 
 @pytest.mark.unit

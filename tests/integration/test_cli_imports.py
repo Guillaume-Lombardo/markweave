@@ -34,6 +34,7 @@ for forbidden in (
     "boto3",
     "botocore",
     "pydantic",
+    "mcp",
     "psycopg",
     "sqlalchemy",
     "fastapi",
