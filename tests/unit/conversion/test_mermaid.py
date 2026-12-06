@@ -250,6 +250,11 @@ def test_empty_mermaid_fence_warns_and_skips_renderer(mocker) -> None:
             "mermaid_metadata",
         ),
         (
+            "\ufeff ---\ntitle: Diagram\nconfig:\n  htmlLabels: true\n\ufeff ---\n",
+            '---\ntitle: "Diagram"\n---\n',
+            "mermaid_metadata",
+        ),
+        (
             "  ---\ntitle: |-\n  Diagram\n  ---\n",
             '---\ntitle: "Diagram"\n---\n',
             None,

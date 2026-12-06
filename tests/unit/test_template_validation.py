@@ -725,6 +725,7 @@ def test_forward_template_approved_external_hyperlinks_only(  # noqa: PLR0913, P
         ('<a:hlinkClick r:id="linked"/>', True),
         ('<a:hlinkClick r:id="linked" action="ppaction://hlinksldjump"/>', True),
         ('<a:hlinkHover sr:id="linked" action="ppaction://hlinkshowjump"/>', True),
+        ('<a:hlinkMouseOver r:id="linked"/>', False),
     ],
 )
 def test_hyperlink_relationship_cannot_be_used_as_another_resource(
@@ -761,22 +762,42 @@ def test_hyperlink_relationship_cannot_be_used_as_another_resource(
         )
 
 
-def test_forward_template_rejects_unapproved_drawing_hyperlink_action(
-    limits, declaration, font_policy
+@pytest.mark.parametrize(
+    ("markup", "expected"),
+    [
+        (
+            '<a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=nextslide"/>',
+            None,
+        ),
+        ('<a:hlinkHover r:id="" action="ppaction://hlinkshowjump?jump=3"/>', None),
+        (
+            '<a:hlinkClick r:id="" action="ppaction://hlinksldjump"/>',
+            TemplateValidationErrorCode.INVALID_PACKAGE,
+        ),
+        (
+            '<a:hlinkClick action="ppaction://hlinkshowjump?jump=unknown"/>',
+            TemplateValidationErrorCode.ACTIVE_CONTENT,
+        ),
+        (
+            '<a:hlinkMouseOver action="ppaction://program"/>',
+            TemplateValidationErrorCode.ACTIVE_CONTENT,
+        ),
+    ],
+)
+def test_forward_template_validates_drawing_hyperlink_actions(
+    limits, declaration, font_policy, markup, expected
 ):
+    namespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     payload = (
-        f'<w:document xmlns:w="{WORD_NS}" '
+        f'<w:document xmlns:w="{WORD_NS}" xmlns:r="{namespace}" '
         'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
-        '<w:body><a:hlinkClick action="ppaction://program"/></w:body>'
-        "</w:document>"
+        f"<w:body>{markup}</w:body></w:document>"
     ).encode()
-    _assert_code(
-        _docx({"word/document.xml": payload}),
-        TemplateValidationErrorCode.ACTIVE_CONTENT,
-        limits,
-        declaration,
-        font_policy,
-    )
+    template = _docx({"word/document.xml": payload})
+    if expected is None:
+        validate_template(template, declaration, limits, font_policy)
+    else:
+        _assert_code(template, expected, limits, declaration, font_policy)
 
 
 def test_forward_template_rejects_external_hyperlinks_from_uninspected_parts(

@@ -60,18 +60,26 @@ _HYPERLINK_REL_TYPES = frozenset(
 _ATTACHED_TEMPLATE_REL = f"{_OFFICE_REL_NS}/attachedTemplate"
 _REL_ID = f"{{{_OFFICE_REL_NS}}}id"
 _HYPERLINK_IDS = frozenset({_REL_ID, f"{{{_STRICT_OFFICE_REL_NS}}}id"})
+_DRAWING_NAMESPACES = (_DRAWING_NS, "http://purl.oclc.org/ooxml/drawingml/main")
 _DRAWING_HYPERLINK_ELEMENTS = frozenset(
     {
         f"{{{namespace}}}{name}"
-        for namespace in (_DRAWING_NS, "http://purl.oclc.org/ooxml/drawingml/main")
+        for namespace in _DRAWING_NAMESPACES
         for name in ("hlinkClick", "hlinkHover")
     }
 )
+_DRAWING_ACTION_ELEMENTS = _DRAWING_HYPERLINK_ELEMENTS | {
+    f"{{{namespace}}}hlinkMouseOver" for namespace in _DRAWING_NAMESPACES
+}
 _HYPERLINK_ELEMENTS = _DRAWING_HYPERLINK_ELEMENTS | {
     f"{{{_WORD_NS}}}hyperlink",
     "{http://purl.oclc.org/ooxml/wordprocessingml/main}hyperlink",
 }
-_HYPERLINK_ACTIONS = frozenset({"ppaction://hlinksldjump", "ppaction://hlinkshowjump"})
+_SLIDE_RELATIONSHIP_JUMP = "ppaction://hlinksldjump"
+_SLIDE_SHOW_JUMP = re.compile(
+    r"ppaction://hlinkshowjump(?:\?jump=(?:endshow|firstslide|lastslide|"
+    r"lastslideviewed|nextslide|previousslide|[0-9]+))?"
+)
 _MAILBOX = re.compile(
     r"[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*@"
     r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?:\.[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)+"
@@ -656,17 +664,24 @@ def _inspect_relationship_references(
             else set()
         )
         for node in root.iter():
+            action = (
+                node.get("action")
+                if relationships is not None and node.tag in _DRAWING_ACTION_ELEMENTS
+                else None
+            )
+            show_jump = action is not None and _SLIDE_SHOW_JUMP.fullmatch(action)
             if (
-                relationships is not None
-                and node.tag in _DRAWING_HYPERLINK_ELEMENTS
-                and (action := node.get("action")) is not None
-                and action not in _HYPERLINK_ACTIONS
+                action is not None
+                and not show_jump
+                and action != _SLIDE_RELATIONSHIP_JUMP
             ):
                 _error(
                     TemplateValidationErrorCode.ACTIVE_CONTENT,
                     "Template contains an unsupported hyperlink action.",
                 )
             for attribute, value in node.attrib.items():
+                if show_jump and attribute in _HYPERLINK_IDS and not value:
+                    continue
                 if value in links and (
                     attribute not in _HYPERLINK_IDS
                     or node.tag not in _HYPERLINK_ELEMENTS

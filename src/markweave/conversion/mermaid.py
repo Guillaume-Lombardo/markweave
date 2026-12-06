@@ -334,10 +334,19 @@ def _front_matter_end(
     opening = lines[first]
     indent = opening[: opening.index("---")]
     delimiter = indent + "---"
+    # An initial BOM can prefix just the source, or both delimiters. Prefer
+    # the original pair when present, as Mermaid does for an indented pair.
+    bare_delimiter = delimiter.removeprefix("\ufeff") if first == 0 else delimiter
+    fallback = None
     for position in range(first + 1, len(lines)):
-        if lines[position].rstrip(_MERMAID_WHITESPACE) == delimiter:
+        candidate = lines[position].rstrip(_MERMAID_WHITESPACE)
+        if candidate == delimiter:
             return position, indent
-    if opening.removesuffix("\n") == "---":
+        if fallback is None and candidate == bare_delimiter:
+            fallback = position
+    if fallback is not None:
+        return fallback, indent.removeprefix("\ufeff")
+    if opening.removesuffix("\n").removeprefix("\ufeff") == "---":
         raise validation_error(
             f"Mermaid diagram {index} has unclosed YAML front matter. Close it with --- at the opening delimiter's indentation.",
             category="mermaid_syntax",
@@ -352,7 +361,6 @@ def _front_matter_end(
 def _sanitize_diagram(  # noqa: PLR0912 - directive and front matter locations
     source: str, index: int, location: tuple[int, int], warnings: list[str]
 ) -> str:
-    source = source.removeprefix("\ufeff")
     lines = markdown_lines(source)
     first = _first_content_line(lines)
     has_front_matter = (
