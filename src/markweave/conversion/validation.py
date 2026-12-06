@@ -7,6 +7,7 @@ import unicodedata
 from bisect import bisect_right
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from functools import wraps
 from itertools import pairwise
 from pathlib import PurePosixPath
 from typing import Any
@@ -55,6 +56,7 @@ _MAX_URL_PORT = 65_535
 def _track_inline_source(
     rule: Callable[[StateInline, bool], bool], token_type: str
 ) -> Callable[[StateInline, bool], bool]:
+    @wraps(rule)
     def tracked(state: StateInline, silent: bool) -> bool:
         start = state.pos
         before = len(state.tokens)
