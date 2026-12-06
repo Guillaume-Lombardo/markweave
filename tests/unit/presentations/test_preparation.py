@@ -332,6 +332,45 @@ def test_presentation_plan_surfaces_an_omitted_badge() -> None:
     )
 
 
+def test_link_revealed_by_div_unwrapping_updates_outline_and_strict_validation() -> (
+    None
+):
+    source = "# [Guide][doc]\n\n::: {.page-break}\n[doc]: guide.md\n:::\n\n## End"
+    result = plan(source)
+    assert result.titles == ("Guide", "End")
+    assert any(
+        warning.startswith("file_link_removed at 1:3") for warning in result.warnings
+    )
+    assert "[Guide][doc]" not in result.document.markdown
+    with pytest.raises(ConversionError) as error:
+        plan_presentation(
+            ApprovedDocument(source, PurePosixPath("slides.md"), ()),
+            PresentationOptions(),
+            strict=True,
+        )
+    assert error.value.category == "file_link_removed"
+    assert error.value.location == (1, 3)
+
+
+def test_archive_keeps_image_revealed_by_div_unwrapping() -> None:
+    data = archive_bytes(
+        [
+            (
+                "README.md",
+                b"# Slide\n\n![Logo][pic]\n\n::: {.page-break}\n[pic]: logo.png\n:::",
+            ),
+            ("logo.png", png_bytes()),
+        ]
+    )
+    document = prepare_source(
+        data, archive=True, archive_limits=LIMITS, image_limits=IMAGE_LIMITS
+    )
+    prepared = plan_presentation(document, PresentationOptions())
+    assert [resource.path for resource in prepared.document.resources] == [
+        PurePosixPath("logo.png")
+    ]
+
+
 @pytest.mark.parametrize("label", ["---", "# Reference"])
 def test_removed_file_link_label_stays_inline(label: str) -> None:
     result = plan(f"[{label}](docs.md)")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Literal
@@ -21,8 +22,8 @@ from markweave.conversion.archive import (
     ArchiveLimits,
     prepare_archive,
 )
-from markweave.conversion.errors import diagnostic, validation_error
-from markweave.conversion.html_policy import _STRUCTURE_SPAN, HtmlPolicy
+from markweave.conversion.errors import ConversionError, diagnostic, validation_error
+from markweave.conversion.html_policy import _STRUCTURE_SPAN, HtmlPolicy, sanitize_html
 from markweave.conversion.image_references import (
     image_destinations,
     markdown_lines,
@@ -204,9 +205,7 @@ def prepare_source(  # noqa: PLR0913 - explicit presentation and input policy
             image_limits,
             raster_policy=raster_policy,
             forward=forward,
-            discover_images=lambda markdown: image_destinations(
-                _apply_marp(markdown, dialect)[0]
-            ),
+            discover_images=lambda markdown: _presentation_images(markdown, dialect),
         )
     if len(source) > archive_limits.max_archive_bytes:
         raise validation_error("Document source exceeds configured limits.")
@@ -234,22 +233,21 @@ def plan_presentation(
         strict=strict,
     )
     warnings.extend(approved.warnings)
-    lines = markdown_lines(approved.text)
-    source_lines = list(approved.source_lines)
-    div_edits, synthetic_quote_lines = _div_edits(lines, source_lines, warnings)
-    _apply_edits(lines, source_lines, div_edits)
-    tokens = _PARSER.parse("".join(lines))
-    if _remove_empty_quote_wrappers(lines, source_lines, tokens, synthetic_quote_lines):
-        tokens = _PARSER.parse("".join(lines))
-    normalized = "".join(lines)
-    prepared = replace(
-        document, markdown=normalized, source_lines=tuple(source_lines), warnings=()
+    normalized, source_lines, tokens = _normalize_divs(
+        approved.text, approved.source_lines, warnings
     )
-    validate_document(prepared, html_policy="reject")
-    outline_tokens = _visible_tokens(tokens, len(lines))
+    prepared = replace(
+        document, markdown=normalized, source_lines=source_lines, warnings=()
+    )
+    final = validate_document(prepared, html_policy="reject", strict=strict)
+    warnings.extend(final.warnings)
+    if final.text != normalized:
+        tokens = _PARSER.parse(final.text)
+    prepared = replace(prepared, markdown=final.text, source_lines=final.source_lines)
+    outline_tokens = _visible_tokens(tokens, len(final.source_lines))
     explicit = any(t.type == "hr" and t.level == 0 for t in outline_tokens)
     titles, crowded = _outline(
-        outline_tokens, normalized, options.slide_level, explicit
+        outline_tokens, final.text, options.slide_level, explicit
     )
     if crowded:
         warnings.append(
@@ -271,6 +269,31 @@ def plan_presentation(
         tuple(dict.fromkeys(warnings)),
         explicit,
     )
+
+
+def _normalize_divs(
+    markdown: str, original_lines: tuple[int, ...], warnings: list[str]
+) -> tuple[str, tuple[int, ...], list[Token]]:
+    lines = markdown_lines(markdown)
+    source_lines = list(original_lines)
+    div_edits, synthetic_quote_lines = _div_edits(lines, source_lines, warnings)
+    _apply_edits(lines, source_lines, div_edits)
+    tokens = _PARSER.parse("".join(lines))
+    if _remove_empty_quote_wrappers(lines, source_lines, tokens, synthetic_quote_lines):
+        tokens = _PARSER.parse("".join(lines))
+    return "".join(lines), tuple(source_lines), tokens
+
+
+def _presentation_images(
+    markdown: str, dialect: PresentationDialect
+) -> tuple[str, ...]:
+    text, _, warnings, _ = _apply_marp(markdown, dialect)
+    with suppress(ConversionError):
+        text, _ = sanitize_html(text)
+    normalized, _, _ = _normalize_divs(
+        text, tuple(range(1, len(markdown_lines(text)) + 1)), warnings
+    )
+    return (*image_destinations(text), *image_destinations(normalized))
 
 
 def _apply_marp(

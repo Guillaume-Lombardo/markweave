@@ -153,6 +153,7 @@ class NormalizedImage:
     content: bytes
     media_type: str = "image/png"
     warning: str | None = None
+    animation_warning: str | None = None
 
 
 def _check_decode_dimensions(width: int, height: int, limits: ImageLimits) -> None:
@@ -540,8 +541,9 @@ def _resize_raster(
     if getattr(image, "is_animated", False):
         if image.format not in {"GIF", "WEBP"}:
             _reject_image("Animated images are not supported.")
-        animation = (
-            f"Image {path.as_posix()!r} is animated. Only its first frame was kept."
+        animation = diagnostic(
+            "image_first_frame",
+            f"Image {path.as_posix()!r} is animated. Only its first frame was kept.",
         )
     image_format = image.format
     if image_format is None:
@@ -556,18 +558,19 @@ def _resize_raster(
         target == image.size
         and _fit_dimensions(*original_size, limits) == original_size
     ):
-        return NormalizedImage(_encode_raster(image, "PNG"), warning=animation)
+        return NormalizedImage(
+            _encode_raster(image, "PNG"), animation_warning=animation
+        )
     if target == image.size:
         # The source orientation exceeds its dimension budget. Apply that same
         # scale after EXIF orientation so the displayed image stays proportional.
         original_width, original_height = _fit_dimensions(*original_size, limits)
         target = (original_height, original_width)
-    resized = _resize_warning(path, (width, height), target)
-    warning = " ".join(message for message in (animation, resized) if message)
     return NormalizedImage(
         _encode_raster(image, image_format, target),
         _RASTER_MEDIA_TYPES[image_format],
-        warning,
+        _resize_warning(path, (width, height), target),
+        animation,
     )
 
 

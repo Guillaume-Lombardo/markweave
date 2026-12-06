@@ -139,6 +139,24 @@ def test_html_and_resource_rewrites_keep_original_diagnostic_locations() -> None
     assert raised.value.location == (3, 18)
 
 
+def test_metadata_file_link_warning_preserves_location_in_strict_mode() -> None:
+    source = "---\ntitle: '[Guide](docs.md)'\n---\n\nBody."
+    assert validate_markdown(source).warnings == (
+        "file_link_removed at 2:8: File link rendered as text.",
+    )
+    with pytest.raises(ConversionError) as error:
+        validate_markdown(source, strict=True)
+    assert error.value.category == "file_link_removed"
+    assert error.value.location == (2, 8)
+
+
+def test_html_metadata_rewrite_keeps_original_file_link_warning_location() -> None:
+    source = "---\ntitle: '<b>Title</b>'\n\n\nauthor: '[Jane](jane.md)'\n---\n\nBody."
+    assert validate_markdown(source).warnings == (
+        "file_link_removed at 5:9: File link rendered as text.",
+    )
+
+
 @pytest.mark.parametrize(
     ("target", "allowed"),
     (

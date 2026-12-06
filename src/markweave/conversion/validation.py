@@ -6,7 +6,7 @@ import re
 import unicodedata
 from bisect import bisect_right
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import wraps
 from itertools import pairwise
 from pathlib import PurePosixPath
@@ -34,7 +34,10 @@ from markweave.conversion.images import (
 )
 from markweave.conversion.link_policy import link_action
 from markweave.conversion.markdown_html import html_inline_linear
-from markweave.conversion.markdown_resources import rewrite_destinations
+from markweave.conversion.markdown_resources import (
+    ResourceWarning,
+    rewrite_destinations,
+)
 from markweave.conversion.source_format import MARKDOWN_SUFFIXES
 
 PANDOC_READER = (
@@ -442,19 +445,12 @@ def _validate_metadata(
 _HTML_LOCATION = re.compile(r" at (\d+):(\d+)")
 
 
-def _original_html_location(
-    message: str,
-    source_lines: tuple[int, ...],
-    positions: _SourcePositions | None = None,
-) -> str:
-    if not source_lines and positions is None:
+def _original_html_location(message: str, source_lines: tuple[int, ...]) -> str:
+    if not source_lines:
         return message
 
     def replace_location(match: re.Match[str]) -> str:
         row = int(match[1]) - 1
-        if positions is not None:
-            line, column = positions.locate(row, int(match[2]))
-            return f" at {line}:{column}" if column is not None else f" at {line}"
         line = source_lines[row] if row < len(source_lines) else row + 1
         return f" at {line}:{match[2]}"
 
@@ -489,6 +485,8 @@ def _prepare_source(
     warnings = tuple(
         _original_html_location(warning, source_lines) for warning in warnings
     )
+    if strict and warnings:
+        raise validation_error(warnings[0])
     positions = None
     if text != markdown:
         original = (
@@ -499,12 +497,15 @@ def _prepare_source(
     rewritten, resource_warnings = rewrite_destinations(
         text, source_edits=resource_edits
     )
-    warnings += tuple(
-        _original_html_location(warning, source_lines, positions)
-        for warning in resource_warnings
-    )
-    if strict and warnings:
-        raise validation_error(warnings[0])
+    for warning in resource_warnings:
+        original_warning = _locate_resource_warning(warning, positions, source_lines)
+        if strict:
+            raise validation_error(
+                original_warning.reason,
+                category=original_warning.category,
+                location=original_warning.location,
+            )
+        warnings += (original_warning.summary(),)
     if rewritten != text:
         original = (
             text.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "\ufffd")
@@ -518,6 +519,55 @@ def _prepare_source(
             for index in range(len(_references.markdown_lines(rewritten)))
         )
     return rewritten, warnings, source_lines, positions
+
+
+def _locate_resource_warning(
+    warning: ResourceWarning,
+    positions: _SourcePositions | None,
+    source_lines: tuple[int, ...],
+) -> ResourceWarning:
+    if warning.location is None:
+        return warning
+    row, column = warning.location
+    if positions is not None:
+        if warning.metadata:
+            location = _original_metadata_warning(warning.category, positions)
+            if location is not None:
+                return replace(warning, location=location)
+        return replace(warning, location=positions.locate(row - 1, column))
+    if source_lines:
+        return replace(warning, location=(source_lines[row - 1], column))
+    return warning
+
+
+def _original_metadata_warning(
+    category: str, positions: _SourcePositions
+) -> tuple[int, int] | None:
+    # HTML translation may serialize the whole mapping and remove blank lines.
+    for token in _MARKDOWN.parse(positions.original):
+        if token.type != "front_matter" or token.map is None:
+            continue
+        opening_line = token.map[0] + 1
+        candidates = sorted(
+            _metadata_scalars(token.content, opening_line),
+            key=lambda node: (
+                node.start_mark.index if node.start_mark is not None else -1
+            ),
+        )
+        for scalar in candidates:
+            value, _ = sanitize_html(scalar.value, metadata=True)
+            _, warnings = rewrite_destinations(value, metadata=True)
+            if any(warning.category == category for warning in warnings):
+                mark = scalar.start_mark
+                if mark is not None:
+                    row = opening_line + mark.line
+                    line = (
+                        positions.source_lines[row]
+                        if positions.source_lines
+                        else row + 1
+                    )
+                    return line, mark.column + 1
+    return None
 
 
 def validate_markdown(

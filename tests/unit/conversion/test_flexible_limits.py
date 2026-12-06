@@ -346,9 +346,10 @@ def test_hierarchical_jpeg_is_rejected_before_open(mocker) -> None:
     open_image.assert_not_called()
 
 
-def test_animated_gif_keeps_its_first_frame_under_resize_policy() -> None:
+@pytest.mark.parametrize("size", [(30, 10), (2500, 1000)])
+def test_animated_gif_keeps_its_first_frame_under_resize_policy(size) -> None:
     source = io.BytesIO()
-    frame = Image.new("RGB", (30, 10), "blue")
+    frame = Image.new("RGB", size, "blue")
     frame.save(
         source,
         format="GIF",
@@ -359,7 +360,15 @@ def test_animated_gif_keeps_its_first_frame_under_resize_policy() -> None:
     result = normalize_conversion_image(
         PurePosixPath("animation.gif"), source.getvalue(), IMAGE_LIMITS, "resize"
     )
-    assert result.warning is not None and "first frame" in result.warning
+    assert result.animation_warning == (
+        "[image_first_frame] Image 'animation.gif' is animated. Only its first frame was kept."
+    )
+    if size[0] > IMAGE_LIMITS.max_width_pixels:
+        assert result.warning is not None and result.warning.startswith(
+            "[image_resize]"
+        )
+    else:
+        assert result.warning is None
     with Image.open(io.BytesIO(result.content)) as embedded:
         assert embedded.convert("RGB").getpixel((0, 0)) == (0, 0, 255)
 

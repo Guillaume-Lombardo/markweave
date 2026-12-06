@@ -3,22 +3,23 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from urllib.parse import quote
 
 from markdown_it import MarkdownIt
 from markdown_it.renderer import RendererHTML
 from markdown_it.rules_inline import StateInline, autolink, image, link
 from markdown_it.token import Token
+from yaml.nodes import ScalarNode
 
 from markweave.conversion.errors import validation_error
 from markweave.conversion.html_policy import (
     _STRUCTURE_SPAN,
-    _Diagnostics,
     _front_matter,
     _line_offsets,
     _literal,
-    _location,
     _source_environment,
     _source_parser,
     _SourceMarkup,
@@ -39,6 +40,21 @@ _INLINE_CANDIDATE = re.compile(r"\[|<")
 _DestinationRule = Callable[[StateInline, bool], bool]
 
 
+@dataclass(frozen=True)
+class ResourceWarning:
+    category: str
+    reason: str
+    location: tuple[int, int | None] | None
+    metadata: bool
+
+    def summary(self) -> str:
+        location = ""
+        if self.location is not None:
+            line, column = self.location
+            location = f" at {line}" if column is None else f" at {line}:{column}"
+        return f"{self.category}{location}: {self.reason}"
+
+
 def _edit(state: StateInline, start: int, end: int, replacement: str) -> None:
     positions = state.env["inline_positions"]
     base = state.env["inline_offset"]
@@ -51,12 +67,14 @@ def _edit(state: StateInline, start: int, end: int, replacement: str) -> None:
 
 def _warn(state: StateInline, start: int, category: str, message: str) -> None:
     position = state.env["inline_positions"][state.env["inline_offset"] + start]
-    location = (
-        ""
-        if position is None
-        else _location(state.env["lines"], position, metadata=state.env["metadata"])
+    location = state.env["metadata_location"]
+    if location is None and position is not None and not state.env["metadata"]:
+        lines = state.env["lines"]
+        row = bisect_right(lines, position) - 1
+        location = (row + 1, position - lines[row] + 1)
+    state.env["warnings"].setdefault(
+        category, ResourceWarning(category, message, location, state.env["metadata"])
     )
-    state.env["diagnostics"].warn(category, message, location)
 
 
 def _destination(value: str, token: Token) -> str:
@@ -153,13 +171,24 @@ _SOURCE = _parser(metadata=False)
 _SCALAR = _parser(metadata=True)
 
 
+@dataclass
+class _ResourceRewriter:
+    rename_image: Callable[[str], str] | None
+    warnings: dict[str, ResourceWarning] = field(default_factory=dict)
+
+    def scalar(self, node: ScalarNode, first: int) -> str:
+        mark = node.start_mark
+        location = (first + 2 + mark.line, mark.column + 1) if mark else (first + 1, 1)
+        return _rewrite(node.value, self, metadata=True, metadata_location=location)
+
+
 def _rewrite(
     text: str,
-    diagnostics: _Diagnostics,
+    rewriter: _ResourceRewriter,
     *,
     metadata: bool,
-    rename_image: Callable[[str], str] | None,
     source_edits: list[tuple[int, int, str]] | None = None,
+    metadata_location: tuple[int, int] | None = None,
 ) -> str:
     if not _DESTINATION_CANDIDATE.search(text) and (
         metadata or not text.lstrip(" \t").startswith("---")
@@ -175,8 +204,9 @@ def _rewrite(
     env.update(
         inside_image=False,
         resource_edits=edits,
-        diagnostics=diagnostics,
-        rename_image=rename_image,
+        warnings=rewriter.warnings,
+        metadata_location=metadata_location,
+        rename_image=rewriter.rename_image,
     )
     tokens = (_SCALAR if metadata else _SOURCE).parse(text, env)
     for token in tokens:
@@ -185,9 +215,7 @@ def _rewrite(
             begin, end = lines[first + 1], lines[last - 1]
             replacement = _front_matter(
                 text[begin:end],
-                lambda value: _rewrite(
-                    value, diagnostics, metadata=True, rename_image=rename_image
-                ),
+                lambda node, first=first: rewriter.scalar(node, first),
                 opening_line=first + 1,
             )
             if replacement != text[begin:end]:
@@ -211,15 +239,14 @@ def rewrite_destinations(
     rename_image: Callable[[str], str] | None = None,
     metadata: bool = False,
     source_edits: list[tuple[int, int, str]] | None = None,
-) -> tuple[str, tuple[str, ...]]:
+) -> tuple[str, tuple[ResourceWarning, ...]]:
     """Apply D18 to Markdown after translating HTML images and anchors."""
 
-    diagnostics = _Diagnostics()
+    rewriter = _ResourceRewriter(rename_image)
     text = _rewrite(
         markdown,
-        diagnostics,
+        rewriter,
         metadata=metadata,
-        rename_image=rename_image,
         source_edits=source_edits,
     )
-    return text, tuple(diagnostics.warnings.values())
+    return text, tuple(rewriter.warnings.values())

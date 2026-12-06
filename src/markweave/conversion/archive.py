@@ -11,6 +11,7 @@ import unicodedata
 import zipfile
 import zlib
 from collections.abc import Callable, Iterator
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Literal
@@ -550,13 +551,7 @@ def _prepare_members(  # noqa: PLR0913 - explicit archive and image boundaries
     discover_images: Callable[[str], tuple[str, ...]],
 ) -> ApprovedDocument:
     referenced = (
-        {
-            resolve_local_image_path(destination, entrypoint)
-            for destination in discover_images(markdown)
-            if not is_remote_destination(destination)
-        }
-        if forward
-        else set()
+        _referenced_paths(discover_images(markdown), entrypoint) if forward else set()
     )
     resources: list[ApprovedResource] = []
     bibliographies: list[tuple[PurePosixPath, bytes]] = []
@@ -590,6 +585,8 @@ def _prepare_members(  # noqa: PLR0913 - explicit archive and image boundaries
             resources.append(
                 ApprovedResource(path, normalized.content, normalized.media_type)
             )
+            if normalized.animation_warning is not None:
+                warnings.append(normalized.animation_warning)
             if normalized.warning is not None:
                 warnings.append(normalized.warning)
         elif is_image:
@@ -610,6 +607,18 @@ def _prepare_members(  # noqa: PLR0913 - explicit archive and image boundaries
         tuple(warnings),
         bibliographies=tuple(bibliographies),
     )
+
+
+def _referenced_paths(
+    destinations: tuple[str, ...], entrypoint: PurePosixPath
+) -> set[PurePosixPath]:
+    referenced: set[PurePosixPath] = set()
+    for destination in destinations:
+        if not is_remote_destination(destination):
+            # The document validator rejects unapproved paths with source locations.
+            with suppress(ConversionError):
+                referenced.add(resolve_local_image_path(destination, entrypoint))
+    return referenced
 
 
 def _is_bibliography(suffix: str, data: bytes) -> bool:

@@ -685,7 +685,7 @@ def _format_pair(name: str) -> tuple[str, str]:
 
 
 def _front_matter(
-    fragment: str, rewrite_scalar: Callable[[str], str], *, opening_line: int
+    fragment: str, rewrite_scalar: Callable[[ScalarNode], str], *, opening_line: int
 ) -> str:
     root = yaml_mapping(fragment, opening_line)
     if root is None:
@@ -705,7 +705,7 @@ def _front_matter(
         elif isinstance(node, SequenceNode):
             pending.extend(reversed(node.value))
         elif isinstance(node, ScalarNode):
-            sanitized = rewrite_scalar(node.value)
+            sanitized = rewrite_scalar(node)
             changed |= sanitized != node.value
             node.value = sanitized
     if not changed:
@@ -797,7 +797,7 @@ def _rewrite(
             replacement = _front_matter(
                 text[begin:end],
                 lambda scalar: _rewrite(
-                    scalar, diagnostics, policy=policy, metadata=True
+                    scalar.value, diagnostics, policy=policy, metadata=True
                 ),
                 opening_line=first + 1,
             )

@@ -163,14 +163,13 @@ def test_cli_packages_markdown_and_local_images_into_a_real_docx(
 
 @pytest.mark.light_coverage
 @pytest.mark.parametrize(
-    ("markdown", "message", "location_prefix"),
+    ("markdown", "message"),
     [
         (
             "![m](assets/missing.png)",
             missing_image_message("assets/missing.png"),
-            "[markdown_image at 1:1] ",
         ),
-        ("![t](../outside.png)", ESCAPING_IMAGE_PATH, ""),
+        ("![t](../outside.png)", ESCAPING_IMAGE_PATH),
     ],
 )
 def test_client_precheck_and_service_validation_share_stable_errors(
@@ -179,7 +178,6 @@ def test_client_precheck_and_service_validation_share_stable_errors(
     capsys: pytest.CaptureFixture[str],
     markdown: str,
     message: str,
-    location_prefix: str,
 ) -> None:
     """The client refuses early; the service refuses the same package itself."""
     _url, application, settings = service
@@ -212,7 +210,7 @@ def test_client_precheck_and_service_validation_share_stable_errors(
     failed = _job(submitted["id"], capsys)
     assert failed["state"] == "failed"
     assert failed["error_code"] == "validation"
-    assert failed["error_message"] == location_prefix + message
+    assert failed["error_message"] == f"[markdown_image at 1:1] {message}"
 
 
 @pytest.mark.light_coverage

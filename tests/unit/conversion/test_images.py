@@ -422,7 +422,10 @@ def test_forward_conversion_keeps_first_animation_frame(kind, policy) -> None:
     )
     path = PurePosixPath(f"photo.{kind.lower()}")
     result = normalize_conversion_image(path, encoded.getvalue(), LIMITS, policy)
-    assert result.warning is not None and "first frame" in result.warning
+    assert (
+        result.animation_warning is not None
+        and "first frame" in result.animation_warning
+    )
     with Image.open(io.BytesIO(result.content)) as raster:
         assert getattr(raster, "n_frames", 1) == 1
         assert raster.getpixel((0, 0)) == (255, 0, 0)
