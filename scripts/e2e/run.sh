@@ -675,7 +675,7 @@ start_production_router() {
     --env ROUTER_HOST=127.0.0.1 --env ROUTER_PORT=3100 \
     --env "BACKEND_ORIGIN=$backend_origin" \
     --env "FRONTEND_ORIGIN=$frontend_origin" \
-    --env PUBLIC_HOSTS=localhost:3100 \
+    --env PUBLIC_HOSTS=localhost:3100,127.0.0.1:3100 \
     --env ROUTER_REQUEST_MAX_BYTES=4100000 \
     --env ROUTER_UPSTREAM_TIMEOUT_MS=30000 \
     "$frontend_image" node router.mjs >/dev/null

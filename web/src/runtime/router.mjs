@@ -88,12 +88,16 @@ function validatedOrigin(value, name) {
 
 function requestHeaders(incoming, frontend) {
   const headers = { ...incoming.headers };
+  // Node's normalized headers discard duplicate Authorization values by default.
+  // FastAPI must see every credential so it can reject an ambiguous request.
+  if (!frontend && incoming.headersDistinct.authorization)
+    headers.authorization = incoming.headersDistinct.authorization;
   for (const name of Object.keys(headers))
     if (
       hopByHop.has(name) ||
       name === "forwarded" ||
       name.startsWith("x-forwarded-") ||
-      (frontend && name === "cookie")
+      (frontend && (name === "cookie" || name === "authorization"))
     )
       delete headers[name];
   return headers;

@@ -18,6 +18,7 @@ import {
 import { createRoutingFixture } from "./fixtures/router.mjs";
 
 type Capture = {
+  authorization?: string[];
   cookie?: string;
   forwarded?: string;
   host?: string;
@@ -47,6 +48,7 @@ async function call(
       )(
         {
           headers: {
+            authorization: ["Basic test", "Bearer test"],
             cookie: "session=a; csrf=b",
             forwarded: "host=attacker.invalid",
             host,
@@ -86,6 +88,7 @@ test("real router preserves backend credentials and isolates frontend credential
   const upstream = (captures: Capture[], label: string) =>
     createServer((incoming, response) => {
       captures.push({
+        authorization: incoming.headersDistinct.authorization,
         cookie: incoming.headers.cookie,
         forwarded: incoming.headers.forwarded,
         host: incoming.headers.host,
@@ -152,6 +155,10 @@ test("real router preserves backend credentials and isolates frontend credential
     })),
   );
 
+  expect(
+    frontendCaptures.every((item) => item.authorization === undefined),
+  ).toBe(true);
+
   for (const path of [
     "/api/v1",
     "/api/v1/session",
@@ -164,6 +171,9 @@ test("real router preserves backend credentials and isolates frontend credential
       status: 200,
     });
   }
+  expect(backendCaptures.map((item) => item.authorization)).toEqual(
+    Array.from({ length: 4 }, () => ["Basic test", "Bearer test"]),
+  );
   expect(
     backendCaptures.every(
       (item) =>

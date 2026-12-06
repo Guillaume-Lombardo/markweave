@@ -343,7 +343,7 @@ class StandaloneRecoveryAdapter:
 def _verify_empty_logical_restore_target(
     connection: Connection, existing: set[str]
 ) -> None:
-    """Allow only the migration-seeded singleton lock row in a fresh target."""
+    """Allow only the migration-seeded default singleton rows in a fresh target."""
 
     migrated = set(Base.metadata.tables) | {
         "alembic_version",
@@ -360,7 +360,17 @@ def _verify_empty_logical_restore_target(
         )
         if gate_ids != (1,):
             raise RecoveryError("Distributed database target is not empty")
-    for table_name in existing - {"alembic_version", "composer_model_step_gate"}:
+    if "api_token_policy" in existing:
+        token_policy = connection.execute(
+            text("SELECT id, enabled FROM api_token_policy ORDER BY id")
+        ).all()
+        if token_policy != [(1, True)]:
+            raise RecoveryError("Distributed database target is not empty")
+    for table_name in existing - {
+        "alembic_version",
+        "composer_model_step_gate",
+        "api_token_policy",
+    }:
         count_statement = text(
             f'SELECT count(*) FROM "{table_name}"'  # noqa: S608 - inspected fixed schema names
         )
@@ -558,6 +568,20 @@ class PostgreSQLRecoveryAdapter:
                 if rows != [{"id": 1}]:
                     raise RecoveryError("PostgreSQL backup schema is incompatible")
                 continue  # Migration has already seeded the singleton lock row.
+            if table.name == "api_token_policy":
+                if (
+                    len(rows) != 1
+                    or rows[0].keys() != {"id", "enabled"}
+                    or rows[0]["id"] != 1
+                    or not isinstance(rows[0]["enabled"], bool)
+                ):
+                    raise RecoveryError("PostgreSQL backup schema is incompatible")
+                connection.execute(
+                    table.update()
+                    .where(table.c.id == 1)
+                    .values(enabled=rows[0]["enabled"])
+                )
+                continue
             if table.name == "conversion_jobs":
                 job_rows.extend(rows)
                 continue

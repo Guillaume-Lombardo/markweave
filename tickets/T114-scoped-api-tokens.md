@@ -51,6 +51,9 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   Not started.
 - 2026-12-06: Aligned acceptance and sequencing with amended D7 under T170.
 - 2026-12-06: Started implementation. Reverse conversion remains session-only under D15/D16.
+- 2026-12-06: Added token management, scoped Bearer authorization, storage and audit, web
+  settings, and CLI credentials. Verified the SQLite and PostgreSQL token contracts and
+  registered the browser, API, and installed CLI scenario in the two-profile final-image matrix.
 
 ## Synchronization
 

@@ -257,7 +257,8 @@ def _logout(context: CommandContext, writer: OutputWriter, command: _Request) ->
     if profile.session_state is None:
         store.delete(profile_name)
         writer.success(
-            "Local profile removed.", {"profile": profile_name, "status": "removed"}
+            "Local profile removed. Revoke API tokens on the service.",
+            {"profile": profile_name, "status": "removed"},
         )
         return
     response = _transport(profile, context).logout(profile)

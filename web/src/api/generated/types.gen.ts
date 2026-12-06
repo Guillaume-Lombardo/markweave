@@ -9304,6 +9304,10 @@ export type GetConversionOptionsApiV1ConversionOptionsGetErrors = {
      */
     401: ErrorResponse;
     /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
+    /**
      * Validation Error
      */
     422: HttpValidationError;
@@ -9361,6 +9365,10 @@ export type ListConversionsApiV1ConversionsGetErrors = {
      * Authentication failed or is required
      */
     401: ErrorResponse;
+    /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
     /**
      * The request is invalid
      */
@@ -9523,6 +9531,10 @@ export type GetConversionApiV1ConversionsJobIdGetErrors = {
      */
     401: ErrorResponse;
     /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
+    /**
      * The requested resource was not found
      */
     404: ErrorResponse;
@@ -9568,6 +9580,10 @@ export type DownloadConversionApiV1ConversionsJobIdResultGetErrors = {
      * Authentication failed or is required
      */
     401: ErrorResponse;
+    /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
     /**
      * The requested resource was not found
      */
@@ -9618,6 +9634,10 @@ export type DownloadConversionManifestApiV1ConversionsJobIdResultManifestGetErro
      * Authentication failed or is required
      */
     401: ErrorResponse;
+    /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
     /**
      * The requested resource was not found
      */
@@ -9827,6 +9847,10 @@ export type DownloadPresentationReferenceApiV1PresentationReferenceGetErrors = {
      * Authentication failed or is required
      */
     401: ErrorResponse;
+    /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
     /**
      * API token rate limit reached.
      */
@@ -10156,6 +10180,10 @@ export type GetTemplateAdministrationContextApiV1TemplateContextGetErrors = {
      */
     401: ErrorResponse;
     /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
+    /**
      * API token rate limit reached.
      */
     429: ErrorResponse;
@@ -10264,6 +10292,10 @@ export type ListTemplatesApiV1TemplatesGetErrors = {
      * Authentication failed or is required
      */
     401: ErrorResponse;
+    /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
     /**
      * The request is invalid
      */
@@ -10425,6 +10457,10 @@ export type GetTemplateApiV1TemplatesTemplateIdGetErrors = {
      * Authentication failed or is required
      */
     401: ErrorResponse;
+    /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
     /**
      * The requested resource was not found
      */
@@ -10607,6 +10643,10 @@ export type DownloadCurrentTemplateApiV1TemplatesTemplateIdContentGetErrors = {
      * Authentication failed or is required
      */
     401: ErrorResponse;
+    /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
     /**
      * The requested resource was not found
      */
@@ -10838,6 +10878,10 @@ export type ListTemplateVersionsApiV1TemplatesTemplateIdVersionsGetErrors = {
      */
     401: ErrorResponse;
     /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
+    /**
      * The requested resource was not found
      */
     404: ErrorResponse;
@@ -10889,6 +10933,10 @@ export type DownloadTemplateVersionApiV1TemplatesTemplateIdVersionsVersionIdCont
      * Authentication failed or is required
      */
     401: ErrorResponse;
+    /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
     /**
      * The requested resource was not found
      */

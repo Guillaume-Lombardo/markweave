@@ -243,24 +243,24 @@ class SqlApiTokens:
         if match is None:
             raise invalid_token()
         token_id, secret = match.groups()
+        with self._transaction(write=False) as database:
+            lookup = database.execute(
+                select(ApiTokenRow.owner_id, ApiTokenRow.secret_digest).where(
+                    ApiTokenRow.id == token_id
+                )
+            ).one_or_none()
+            digest = lookup.secret_digest if lookup is not None else DUMMY_DIGEST
+            if not secrets.compare_digest(_digest(secret), digest) or lookup is None:
+                raise invalid_token()
+            owner_id = str(lookup.owner_id)
         with self._transaction(write=not recheck) as database:
-            owner_id = database.scalar(
-                select(ApiTokenRow.owner_id).where(ApiTokenRow.id == token_id)
-            )
             owner_row = (
-                self._lock_owner(database, owner_id)
-                if owner_id and not recheck
-                else database.get(UserRow, owner_id)
-                if owner_id
-                else None
+                database.get(UserRow, owner_id)
+                if recheck
+                else self._lock_owner(database, owner_id)
             )
             row = database.get(ApiTokenRow, token_id)
-            digest = row.secret_digest if row is not None else DUMMY_DIGEST
-            if (
-                not secrets.compare_digest(_digest(secret), digest)
-                or row is None
-                or owner_row is None
-            ):
+            if row is None or owner_row is None or row.owner_id != owner_id:
                 raise invalid_token()
             owner = _user(owner_row)
             now = self._clock.now()

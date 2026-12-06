@@ -15,6 +15,7 @@ from markweave.api_token_format import API_TOKEN_RE
 from markweave.auth.models import Role
 from markweave.persistence.retention import SqlRetentionRepository
 from markweave.persistence.schema import ApiTokenAuditRow, ApiTokenRow, UserRow
+from markweave.templates.validation import ValidatedTemplate
 from tests.functional.test_auth_api import csrf, login, make_client, session_cookie
 
 if TYPE_CHECKING:
@@ -354,3 +355,74 @@ def test_policy_cap_expiry_rate_and_last_used(client, mocker):
     )
     with database_engine.connect() as connection:
         assert connection.scalar(select(ApiTokenAuditRow.id).limit(1)) is None
+
+
+@pytest.mark.parametrize("operation", ["create", "replace"])
+@pytest.mark.parametrize("stage", ["validation", "object-publication"])
+def test_template_upload_rejects_token_revoked_before_publication(
+    client, mocker, operation, stage
+):
+    admin = session(client)
+    components = client.app.state.components
+    template_bytes = b"validated-test-template"
+    data = {
+        "name": "Reference",
+        "description": "Fixture",
+        "expected_fonts": ["Calibri"],
+    }
+    files = {"content": ("reference.docx", template_bytes)}
+    validated = ValidatedTemplate(
+        hashlib.sha256(template_bytes).hexdigest(), (), (), (), ()
+    )
+    validator = mocker.patch.object(
+        components.templates, "_validate_content", return_value=validated
+    )
+    request_headers = {}
+    path = "/api/v1/templates"
+    method = "POST"
+    if operation == "replace":
+        existing = client.post(path, headers=admin, data=data, files=files)
+        assert existing.status_code == 201
+        template_id = existing.json()["id"]
+        path = f"/api/v1/templates/{template_id}/content"
+        request_headers["If-Match"] = existing.headers["ETag"]
+        method = "PUT"
+        data = {"expected_fonts": ["Calibri"]}
+
+    created, authorization = issue(client, admin, ("templates:write",))
+
+    def revoke():
+        response = client.delete(f"/api/v1/tokens/{created['id']}", headers=admin)
+        assert response.status_code == 204
+
+    def revoke_in_validator(*_args):
+        revoke()
+        return validated
+
+    original_put = components.object_store.put
+
+    def revoke_in_put(*args):
+        original_put(*args)
+        revoke()
+
+    if stage == "validation":
+        validator.side_effect = revoke_in_validator
+    else:
+        mocker.patch.object(components.object_store, "put", side_effect=revoke_in_put)
+
+    failure = client.request(
+        method,
+        path,
+        headers=authorization | request_headers,
+        data=data,
+        files=files,
+    )
+    assert failure.status_code == 401
+    assert failure.json()["error"]["code"] == "INVALID_API_TOKEN"
+    if operation == "create":
+        assert client.get("/api/v1/templates", headers=admin).json()["total"] == 0
+    else:
+        versions = client.get(
+            f"/api/v1/templates/{template_id}/versions", headers=admin
+        )
+        assert len(versions.json()) == 1

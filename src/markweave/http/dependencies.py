@@ -67,8 +67,12 @@ class HttpDependencies:
         return user
 
     def recheck_mutation_actor(self, request: Request, csrf_token: str | None) -> User:
-        if token_principal(request) is None:
+        principal = token_principal(request)
+        if principal is None:
             return self.mutation_actor(request, csrf_token)
+        return self.recheck_token_actor(request)
+
+    def recheck_token_actor(self, request: Request) -> User:
         store = self.components.api_tokens
         if store is None:
             raise invalid_token()

@@ -45,6 +45,18 @@ def document_openapi_contract(app: FastAPI, *, session_cookie_name: str) -> None
         operation["x-api-token-scopes"] = (
             [required.value] if required is not None else []
         )
+        if required is not None:
+            operation["responses"].setdefault(
+                "403",
+                {
+                    "description": "The caller lacks the required scope or permission.",
+                    "content": {
+                        "application/json": {
+                            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+                        }
+                    },
+                },
+            )
         operation["responses"].setdefault(
             "429",
             {
