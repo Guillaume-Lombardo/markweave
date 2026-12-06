@@ -35,6 +35,7 @@ OFFICE_REL = (
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
 )
 STYLE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"
+STRICT_REL_NS = "http://purl.oclc.org/ooxml/officeDocument/relationships"
 
 
 @pytest.fixture
@@ -665,8 +666,10 @@ def test_duplicate_style_name_and_missing_name_are_rejected() -> None:
         assert captured.value.code is TemplateValidationErrorCode.REQUIRED_STYLES
 
 
-def _relationship(target: str, kind: str, *, external: bool = True) -> bytes:
-    namespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+def _relationship(
+    target: str, kind: str, *, external: bool = True, strict: bool = False
+) -> bytes:
+    namespace = STRICT_REL_NS if strict else OFFICE_REL.rsplit("/", 1)[0]
     mode = ' TargetMode="External"' if external else ""
     return (
         f'<Relationships xmlns="{REL_NS}">'
@@ -710,24 +713,43 @@ def test_forward_template_approved_external_hyperlinks_only(  # noqa: PLR0913, P
         )
 
 
-@pytest.mark.parametrize("role", ["hyperlink", "drawing"])
+@pytest.mark.parametrize(
+    ("markup", "accepted"),
+    [
+        ('<w:hyperlink r:id="linked"/>', True),
+        ('<w:hyperlink sr:id="linked"/>', True),
+        ('<w:drawing r:id="linked"/>', False),
+        ('<w:drawing sr:id="linked"/>', False),
+        ('<v:imagedata o:relid="linked"/>', False),
+        ('<w:drawing resource="linked"/>', False),
+        ('<a:hlinkClick r:id="linked"/>', True),
+        ('<a:hlinkClick r:id="linked" action="ppaction://hlinksldjump"/>', True),
+        ('<a:hlinkHover sr:id="linked" action="ppaction://hlinkshowjump"/>', True),
+    ],
+)
 def test_hyperlink_relationship_cannot_be_used_as_another_resource(
-    limits, declaration, font_policy, role
+    limits, declaration, font_policy, markup, accepted
 ):
     namespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     payload = (
-        f'<w:document xmlns:w="{WORD_NS}" xmlns:r="{namespace}">'
-        f'<w:body><w:{role} r:id="linked"/></w:body></w:document>'
+        f'<w:document xmlns:w="{WORD_NS}" xmlns:r="{namespace}" '
+        f'xmlns:sr="{STRICT_REL_NS}" '
+        'xmlns:v="urn:schemas-microsoft-com:vml" '
+        'xmlns:o="urn:schemas-microsoft-com:office:office" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        f"<w:body>{markup}</w:body></w:document>"
     ).encode()
     template = _docx(
         {
             "word/document.xml": payload,
             "word/_rels/document.xml.rels": _relationship(
-                "https://example.test", "hyperlink"
+                "https://example.test",
+                "hyperlink",
+                strict=accepted and "sr:id=" in markup,
             ),
         }
     )
-    if role == "hyperlink":
+    if accepted:
         validate_template(template, declaration, limits, font_policy)
     else:
         _assert_code(
@@ -737,6 +759,24 @@ def test_hyperlink_relationship_cannot_be_used_as_another_resource(
             declaration,
             font_policy,
         )
+
+
+def test_forward_template_rejects_unapproved_drawing_hyperlink_action(
+    limits, declaration, font_policy
+):
+    payload = (
+        f'<w:document xmlns:w="{WORD_NS}" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        '<w:body><a:hlinkClick action="ppaction://program"/></w:body>'
+        "</w:document>"
+    ).encode()
+    _assert_code(
+        _docx({"word/document.xml": payload}),
+        TemplateValidationErrorCode.ACTIVE_CONTENT,
+        limits,
+        declaration,
+        font_policy,
+    )
 
 
 @pytest.mark.parametrize("external", [False, True])

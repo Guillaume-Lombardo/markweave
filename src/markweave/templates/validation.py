@@ -34,6 +34,7 @@ _ROOT_RELS = "_rels/.rels"
 _WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 _OFFICE_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_STRICT_OFFICE_REL_NS = "http://purl.oclc.org/ooxml/officeDocument/relationships"
 _TYPE_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
 _DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _OFFICE_DOCUMENT_REL = (
@@ -53,16 +54,24 @@ _PROHIBITED_REL_SUFFIXES = (
     "/control",
     "/vbaproject",
 )
-_HYPERLINK_REL = f"{_OFFICE_REL_NS}/hyperlink"
+_HYPERLINK_REL_TYPES = frozenset(
+    {f"{_OFFICE_REL_NS}/hyperlink", f"{_STRICT_OFFICE_REL_NS}/hyperlink"}
+)
 _ATTACHED_TEMPLATE_REL = f"{_OFFICE_REL_NS}/attachedTemplate"
 _REL_ID = f"{{{_OFFICE_REL_NS}}}id"
-_HYPERLINK_ELEMENTS = frozenset(
+_HYPERLINK_IDS = frozenset({_REL_ID, f"{{{_STRICT_OFFICE_REL_NS}}}id"})
+_DRAWING_HYPERLINK_ELEMENTS = frozenset(
     {
-        f"{{{_WORD_NS}}}hyperlink",
-        f"{{{_DRAWING_NS}}}hlinkClick",
-        f"{{{_DRAWING_NS}}}hlinkHover",
+        f"{{{namespace}}}{name}"
+        for namespace in (_DRAWING_NS, "http://purl.oclc.org/ooxml/drawingml/main")
+        for name in ("hlinkClick", "hlinkHover")
     }
 )
+_HYPERLINK_ELEMENTS = _DRAWING_HYPERLINK_ELEMENTS | {
+    f"{{{_WORD_NS}}}hyperlink",
+    "{http://purl.oclc.org/ooxml/wordprocessingml/main}hyperlink",
+}
+_HYPERLINK_ACTIONS = frozenset({"ppaction://hlinksldjump", "ppaction://hlinkshowjump"})
 _MAILBOX = re.compile(
     r"[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*@"
     r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?:\.[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)+"
@@ -604,7 +613,7 @@ def _allow_forward_relationship(
     if target_mode == "external":
         if (
             forward
-            and relationship_type == _HYPERLINK_REL
+            and relationship_type in _HYPERLINK_REL_TYPES
             and _safe_template_hyperlink(node.get("Target", ""))
         ):
             relationships.hyperlinks.setdefault(source, set()).add(identifier)
@@ -642,18 +651,29 @@ def _inspect_relationship_references(
             else set()
         )
         for node in root.iter():
+            if (
+                relationships is not None
+                and node.tag in _DRAWING_HYPERLINK_ELEMENTS
+                and (action := node.get("action")) is not None
+                and action not in _HYPERLINK_ACTIONS
+            ):
+                _error(
+                    TemplateValidationErrorCode.ACTIVE_CONTENT,
+                    "Template contains an unsupported hyperlink action.",
+                )
             for attribute, value in node.attrib.items():
-                if not attribute.startswith(f"{{{_OFFICE_REL_NS}}}"):
-                    continue
-                if value not in identifiers:
-                    _invalid_package()
                 if value in links and (
-                    attribute != _REL_ID or node.tag not in _HYPERLINK_ELEMENTS
+                    attribute not in _HYPERLINK_IDS
+                    or node.tag not in _HYPERLINK_ELEMENTS
                 ):
                     _error(
                         TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
                         "Template contains a non-hyperlink reference to an external relationship.",
                     )
+                if not attribute.startswith(f"{{{_OFFICE_REL_NS}}}"):
+                    continue
+                if value not in identifiers:
+                    _invalid_package()
                 if relationships is not None and value in removed:
                     if (
                         attribute != _REL_ID

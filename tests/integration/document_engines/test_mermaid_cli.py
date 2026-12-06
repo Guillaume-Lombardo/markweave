@@ -175,7 +175,7 @@ def test_real_invalid_mermaid_maps_to_stable_failure() -> None:
 def test_real_mermaid_strips_configuration_and_downscales_to_d17_limits():
     reference = "flowchart LR\nA --> B --> C --> D\n"
     configured = (
-        "%%{init: { 'theme': 'dark', 'securityLevel': 'loose' }}%%\n"
+        "\ufeff%%{init: { 'theme': 'dark', 'securityLevel': 'loose' }}%%\n"
         "---\nconfig:\n  theme: dark\n---\n" + reference
     )
     limits = replace(IMAGE_LIMITS, max_width_pixels=40)

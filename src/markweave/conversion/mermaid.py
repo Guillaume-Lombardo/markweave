@@ -61,6 +61,13 @@ _SECURE_KEYS = (
     "maxEdges",
     "theme",
     "fontFamily",
+    "altFontFamily",
+    "themeCSS",
+    "themeVariables",
+    "htmlLabels",
+    "look",
+    "layout",
+    "elk",
 )
 
 
@@ -321,9 +328,31 @@ def _first_content_line(lines: list[str]) -> int:
     )
 
 
+def _front_matter_end(
+    lines: list[str], first: int, index: int, location: tuple[int, int]
+) -> tuple[int | None, str]:
+    opening = lines[first]
+    indent = opening[: opening.index("---")]
+    delimiter = indent + "---"
+    for position in range(first + 1, len(lines)):
+        if lines[position].rstrip(_MERMAID_WHITESPACE) == delimiter:
+            return position, indent
+    if opening.removesuffix("\n") == "---":
+        raise validation_error(
+            f"Mermaid diagram {index} has unclosed YAML front matter. Close it with --- at the opening delimiter's indentation.",
+            category="mermaid_syntax",
+            location=(location[0] + first + 1, 1),
+        )
+    # Mermaid trims the source before rendering. Omit an isolated noncanonical
+    # delimiter so that trimming cannot turn it into a front matter opener.
+    lines[first] = "\n"
+    return None, indent
+
+
 def _sanitize_diagram(  # noqa: PLR0912 - directive and front matter locations
     source: str, index: int, location: tuple[int, int], warnings: list[str]
 ) -> str:
+    source = source.removeprefix("\ufeff")
     lines = markdown_lines(source)
     first = _first_content_line(lines)
     has_front_matter = (
@@ -335,23 +364,10 @@ def _sanitize_diagram(  # noqa: PLR0912 - directive and front matter locations
         first = _first_content_line(lines)
     title = None
     if first < len(lines) and lines[first].strip(_MERMAID_WHITESPACE) == "---":
-        opening = lines[first]
-        indent = opening[: opening.index("---")]
-        delimiter = indent + "---"
-        closing = next(
-            (
-                position
-                for position in range(first + 1, len(lines))
-                if lines[position].rstrip(_MERMAID_WHITESPACE) == delimiter
-            ),
-            None,
-        )
-        if closing is None:
-            raise validation_error(
-                f"Mermaid diagram {index} has unclosed YAML front matter. Close it with --- at the opening delimiter's indentation.",
-                category="mermaid_syntax",
-                location=(location[0] + first + 1, len(indent) + 1),
-            )
+        closing, indent = _front_matter_end(lines, first, index, location)
+    else:
+        closing, indent = None, ""
+    if closing is not None:
         body = lines[first + 1 : closing]
         # A delimiter can be indented independently of its YAML body. Only
         # remove a common prefix, preserving indentation inside block scalars.

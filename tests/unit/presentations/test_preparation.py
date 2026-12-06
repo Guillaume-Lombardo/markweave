@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from pathlib import PurePosixPath
+from time import monotonic
 
 import pytest
 
@@ -25,6 +26,15 @@ def test_plain_markdown_outline_preserves_content():
     assert result.titles == ("First", "Second")
     assert result.document.markdown == "## First\n\n- Hello\n\n## Second\n\nWorld\n"
     assert result.options.dialect is PresentationDialect.MARKDOWN
+
+
+def test_long_non_div_line_remains_prose_without_excessive_backtracking():
+    source = f"# Example\n\n:::a{' ' * 40_000}b\n"
+    started = monotonic()
+    result = plan(source)
+
+    assert monotonic() - started < 2
+    assert result.document.markdown == source
 
 
 def test_marp_notes_and_explicit_breaks_with_style_warning():

@@ -33,7 +33,7 @@ _METADATA = frozenset(
     {"title", "author", "date", "subtitle", "description", "keywords"}
 )
 _DIRECTIVE = re.compile(r"^_?([A-Za-z][\w-]*)\s*:")
-_FENCE = re.compile(r"(:{3,})[ \t]*(.*?)[ \t]*$")
+_FENCE = re.compile(r"(:{3,})(.*)")
 _BARE_CLASS = re.compile(r"[^\s]+")
 _SPACES = re.compile(r"[ \t]*")
 _ATTRIBUTE = re.compile(
@@ -51,13 +51,16 @@ def _div_marker(state: StateBlock, start: int, _end: int, silent: bool) -> bool:
         return False
     offset = state.bMarks[start] + state.tShift[start]
     match = _FENCE.fullmatch(state.src[offset : state.eMarks[start]])
-    if match is None or (classes := _div_classes(match[2])) is None:
+    if match is None:
+        return False
+    info = match[2].strip(" \t")
+    if (classes := _div_classes(info)) is None:
         return False
     if not silent:
         token = state.push("presentation_div", "", 0)
         token.map = [start, start + 1]
         token.markup = match[1]
-        token.info = match[2]
+        token.info = info
         token.meta["classes"] = classes
         token.meta["column"] = offset - state.src.rfind("\n", 0, offset)
         state.line = start + 1

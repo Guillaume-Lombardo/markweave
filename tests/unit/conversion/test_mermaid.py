@@ -242,6 +242,13 @@ def test_empty_mermaid_fence_warns_and_skips_renderer(mocker) -> None:
     [
         ('%%{init: {"securityLevel": "loose"}}%%\n', "", "mermaid_directive"),
         ("%% { initialize: { theme: 'dark' } } %%\n", "", "mermaid_directive"),
+        ("\u00a0---\n", "", None),
+        ("\ufeff", "", None),
+        (
+            "\ufeff---\ntitle: Diagram\nconfig:\n  htmlLabels: true\n---\n",
+            '---\ntitle: "Diagram"\n---\n',
+            "mermaid_metadata",
+        ),
         (
             "  ---\ntitle: |-\n  Diagram\n  ---\n",
             '---\ntitle: "Diagram"\n---\n',
@@ -591,6 +598,13 @@ def test_cli_uses_fixed_arguments_environment_and_private_workspace(
                 "maxEdges",
                 "theme",
                 "fontFamily",
+                "altFontFamily",
+                "themeCSS",
+                "themeVariables",
+                "htmlLabels",
+                "look",
+                "layout",
+                "elk",
             ],
             "theme": "default",
             "fontFamily": "Liberation Sans",
