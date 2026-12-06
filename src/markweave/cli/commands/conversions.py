@@ -137,6 +137,11 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     add_document_arguments(convert, _RequestOption)
     convert.add_argument(
+        "--strict",
+        action=_FlagOption,
+        help="Treat HTML policy warnings as validation errors.",
+    )
+    convert.add_argument(
         "--no-package",
         action=_FlagOption,
         help="Upload a Markdown source unchanged instead of packaging local images.",
@@ -292,6 +297,7 @@ def _convert(context: CommandContext, writer: OutputWriter, request: _Request) -
                         else {}
                     ),
                     **({"allow_large_archive": True} if confirmed else {}),
+                    **({"strict": True} if request.values.get("strict") else {}),
                 )
             except CliError as error:
                 if error.code != "network_error" or attempt == retries:

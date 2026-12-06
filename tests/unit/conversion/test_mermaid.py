@@ -76,6 +76,16 @@ def test_supported_fence_is_replaced_with_bounded_approved_png(mocker) -> None:
     renderer.render.assert_called_once_with("flowchart LR\nA-->B\n", 100_000)
 
 
+def test_render_does_not_silently_normalize_already_approved_html(mocker) -> None:
+    _patch_normalization(mocker)
+    renderer = mocker.Mock()
+    renderer.render.return_value = RAW_OUTPUT
+    markdown = ApprovedMarkdown("Line one<br>Line two\n\n```mermaid\nflowchart LR\n```")
+
+    with pytest.raises(ConversionError, match="raw HTML"):
+        render_mermaid(markdown, renderer, LIMITS, IMAGE_LIMITS)
+
+
 def test_multiple_nested_fences_keep_container_prefixes_and_order(mocker) -> None:
     _patch_normalization(mocker, _png(2, 4))
     renderer = mocker.Mock()

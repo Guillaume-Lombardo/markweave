@@ -46,6 +46,21 @@ def test_code_is_not_treated_as_marp_directives_or_slide_boundaries():
     assert result.titles == ("Example",)
 
 
+def test_comments_are_removed_before_presentation_div_validation():
+    result = plan("## Slide\n\n<!--\n::: ignored\n-->\n\nSlide body")
+    assert "ignored" not in result.document.markdown
+
+
+@pytest.mark.parametrize("opening", ["<div>", "<!-- comment --><div>"])
+def test_divs_revealed_by_html_translation_are_unwrapped(opening: str):
+    result = plan(f"## Slide\n\n{opening}::: unsupported\nSlide body\n:::\n</div>")
+    assert "::: unsupported" not in result.document.markdown
+    assert "Slide body" in result.document.markdown
+    assert any(
+        warning.startswith("[presentation_div at 3:") for warning in result.warnings
+    )
+
+
 @pytest.mark.parametrize(
     "source",
     [
@@ -107,7 +122,7 @@ def test_unsupported_divs_unwrap_and_page_breaks_keep_their_content():
 
 
 def test_validation_reason_points_to_original_location_after_div_edit():
-    with pytest.raises(ConversionError, match=r"\[markdown_html at 7:1\]"):
+    with pytest.raises(ConversionError, match=r"\[html_active_markup at 7:1\]"):
         plan(
             "# Slide\n\n::: {.page-break .other}\n:::\n\n# Next\n<script>private</script>\n"
         )

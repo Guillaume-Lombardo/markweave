@@ -463,6 +463,7 @@ class ConversionJobRow(Base):
     large_archive_confirmed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
+    strict: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     warnings: Mapped[str] = mapped_column(String, nullable=False, default="[]")
     error_code: Mapped[str | None] = mapped_column(String(128))
     error_message: Mapped[str | None] = mapped_column(String(1024))

@@ -257,6 +257,17 @@ def test_package_collects_only_referenced_images_deterministically(
     assert members["assets/a.png"] == PNG
 
 
+def test_packaging_keeps_source_and_attaches_only_eligible_html_images(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "logo.png").write_bytes(PNG)
+    (tmp_path / "example.png").write_bytes(PNG)
+    markdown = b'<p><img src="logo.png"></p>\n\n`<img src="example.png">`\n'
+    package = _package(tmp_path / "readme.md", markdown)
+    assert package is not None
+    assert _members(package.content) == {ENTRYPOINT: markdown, "logo.png": PNG}
+
+
 @pytest.mark.parametrize(
     "markdown",
     [b"# No images\n", b"![r](https://example.com/r.png)", b"\xff\xfe not utf-8"],

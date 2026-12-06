@@ -13,6 +13,7 @@ from __future__ import annotations
 import errno
 import io
 import os
+import re
 import stat
 import unicodedata
 import zipfile
@@ -45,6 +46,7 @@ _ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 _REGULAR_FILE_ATTRIBUTES = (stat.S_IFREG | 0o644) << 16
 _ZIP_SYSTEM_UNIX = 3
 _IMAGE_SYNTAX = "!["
+_HTML_IMAGE_SYNTAX = re.compile(r"<img(?=[\s/>])", re.IGNORECASE)
 _FRONT_MATTER = "---"
 _YAML_ESCAPE = "\\"
 _BASE_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
@@ -134,14 +136,15 @@ def package_markdown(
 def _may_reference_images(text: str) -> bool:
     """Conservatively detect image references without the shared parser.
 
-    Markdown image syntax is always the literal ``![``. Inside YAML front
-    matter, only double-quoted escapes (``\\x21``, ``\\u0021``, an escaped line
-    break, and so on) can decode into image syntax absent from the raw text, and
-    every such escape needs a backslash.
+    Look for Markdown images and HTML image tags before doing a full parse.
+    Inside YAML front matter, double-quoted escapes can decode into image
+    syntax absent from the raw text.
     """
 
-    return _IMAGE_SYNTAX in text or (
-        text.startswith(_FRONT_MATTER) and _YAML_ESCAPE in text
+    return (
+        _IMAGE_SYNTAX in text
+        or _HTML_IMAGE_SYNTAX.search(text) is not None
+        or (text.startswith(_FRONT_MATTER) and _YAML_ESCAPE in text)
     )
 
 

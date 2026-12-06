@@ -262,6 +262,9 @@ def build_router(
         toc_depth: Annotated[int | None, Form(ge=1, le=MAX_TOC_DEPTH)] = None,
         number_sections: Annotated[bool | None, Form()] = None,
         allow_large_archive: Annotated[bool, Form()] = False,
+        strict: Annotated[
+            bool, Form(description="Treat HTML policy warnings as validation errors.")
+        ] = False,
         csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
     ) -> ConversionResponse:
         correlation_id = getattr(request.state, CORRELATION_STATE_KEY)
@@ -294,6 +297,7 @@ def build_router(
                     source_filename=source_filename,
                     source_kind=source_kind,
                     size_override=size_override,
+                    strict=strict,
                     document_options=(
                         DocumentOptions(toc, toc_depth, number_sections)
                         if not output.is_presentation

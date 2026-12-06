@@ -108,7 +108,7 @@ def test_endpoint_rejects_malformed_or_unapproved_url(
 
 def test_system_dns_collects_only_ip_addresses(mocker: MockerFixture) -> None:
     mocker.patch(
-        "markweave.composer.egress.socket.getaddrinfo",
+        "markweave.egress.transport.socket.getaddrinfo",
         return_value=[
             (socket.AF_INET, 0, 0, "", ("203.0.113.2", 443)),
             (socket.AF_INET6, 0, 0, "", ("2001:db8::1", 443, 0, 0)),

@@ -10,6 +10,7 @@ from dataclasses import asdict
 from typing import Literal
 
 from markweave.conversion.archive import ArchiveLimits
+from markweave.conversion.html_policy import HtmlPolicy
 from markweave.conversion.images import ImageLimits
 from markweave.conversion.mermaid import (
     MermaidLimits,
@@ -42,6 +43,7 @@ class PresentationProcessor:
         archive_limits: ArchiveLimits,
         image_limits: ImageLimits,
         raster_policy: Literal["resize", "reject"] | None = None,
+        html_policy: HtmlPolicy = "sanitize",
     ) -> None:
         self._config = pandoc_config
         self._environment = environment
@@ -50,6 +52,7 @@ class PresentationProcessor:
         self._archive_limits = archive_limits
         self._image_limits = image_limits
         self._raster_policy = raster_policy
+        self._html_policy = html_policy
 
     def process(  # noqa: PLR0913 - worker lifecycle callbacks
         self,
@@ -71,7 +74,10 @@ class PresentationProcessor:
             image_limits=self._image_limits,
         )
         plan = plan_presentation(
-            document, job.presentation_options or PresentationOptions()
+            document,
+            job.presentation_options or PresentationOptions(),
+            html_policy=self._html_policy,
+            strict=job.strict,
         )
         converter = MermaidPreprocessingConverter(
             PandocPptxConverter(
@@ -85,7 +91,9 @@ class PresentationProcessor:
             raster_policy=self._raster_policy or "resize",
         )
         warnings = list(plan.warnings)
-        content = DocxConversionService(converter).convert_document(
+        content = DocxConversionService(
+            converter, html_policy="reject"
+        ).convert_document(
             plan.document,
             reference,
             cancellation_requested=cancelled,

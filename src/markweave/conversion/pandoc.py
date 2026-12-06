@@ -5,30 +5,47 @@ from __future__ import annotations
 import io
 import math
 import os
+import re
+import selectors
 import signal
 import stat
 import subprocess
 import tempfile
 import time
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import closing
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
+from typing import BinaryIO
+
+import ijson
 
 from markweave.conversion.archive import ApprovedDocument
 from markweave.conversion.engine_launcher import (
     ENGINE_UNAVAILABLE_EXIT_STATUS,
     isolated_engine_command,
 )
-from markweave.conversion.errors import ConversionError, ConversionErrorCode
+from markweave.conversion.errors import (
+    ConversionError,
+    ConversionErrorCode,
+    validation_error,
+)
+from markweave.conversion.html_policy import RAW_HTML
 from markweave.conversion.validation import (
     PANDOC_READER,
     ApprovedMarkdown,
     validate_document,
+    validate_pandoc_ast,
 )
 
 _CROSS_REFERENCE_FILTER = Path(__file__).resolve().with_name("cross_references.lua")
 _PAGE_BREAK_FILTER = Path(__file__).resolve().with_name("page_breaks.lua")
+_HTML_FORMATTING_FILTER = Path(__file__).resolve().with_name("html_formatting.lua")
+PANDOC_AST_VALIDATION_CAP = 64 * 1024 * 1024
+_AST_MAX_DEPTH = 256
+_AST_CHUNK_BYTES = 64 * 1024
+_JSON_STRUCTURE = re.compile(rb'["\\\[\]{}]')
 
 _REQUIRED_DOCX_PARTS = frozenset(
     {"[Content_Types].xml", "_rels/.rels", "word/document.xml"}
@@ -44,6 +61,7 @@ class PandocConfig:
     termination_grace_seconds: float
     workspace_root: Path | None = None
     cancellation_poll_seconds: float = 0.1
+    ast_max_bytes: int = PANDOC_AST_VALIDATION_CAP
 
     def __post_init__(self) -> None:
         if not self.executable or "\0" in self.executable:
@@ -61,6 +79,44 @@ class PandocConfig:
                 raise ValueError("Pandoc deadlines must be finite and positive")
         if self.workspace_root is not None and not self.workspace_root.is_dir():
             raise ValueError("Pandoc workspace root must be an existing directory")
+        if self.ast_max_bytes <= 0:
+            raise ValueError("Pandoc AST limit must be positive")
+
+
+@dataclass(slots=True)
+class _AstBounds:
+    """Track JSON structure across pipe reads without constructing the AST."""
+
+    limit: int
+    size: int = 0
+    depth: int = 0
+    quoted: bool = False
+    escaped_offset: int = -1
+
+    def consume(self, chunk: bytes) -> None:
+        if self.size + len(chunk) > self.limit:
+            raise validation_error(
+                "Markdown input exceeds configured conversion limits."
+            )
+        for match in _JSON_STRUCTURE.finditer(chunk):
+            position = self.size + match.start()
+            symbol = match[0]
+            if self.quoted:
+                if position == self.escaped_offset:
+                    continue
+                if symbol == b"\\":
+                    self.escaped_offset = position + 1
+                elif symbol == b'"':
+                    self.quoted = False
+            elif symbol == b'"':
+                self.quoted = True
+            else:
+                self.depth += 1 if symbol in {b"[", b"{"} else -1
+                if not 0 <= self.depth <= _AST_MAX_DEPTH:
+                    raise validation_error(
+                        "Markdown input exceeds configured conversion limits."
+                    )
+        self.size += len(chunk)
 
 
 def _is_safe_docx(
@@ -138,6 +194,7 @@ class PandocDocxConverter:
                 markdown.image_limits,
             ),
             allow_empty=True,
+            html_policy="reject",
         )
         try:
             temporary = tempfile.TemporaryDirectory(
@@ -171,6 +228,11 @@ class PandocDocxConverter:
             raise self._workspace_failure() from None
         return result
 
+    def _finalize_output(
+        self, content: bytes, _check_progress: Callable[[], None]
+    ) -> bytes:
+        return content
+
     def _convert_in_workspace(
         self,
         workspace: Path,
@@ -200,27 +262,41 @@ class PandocDocxConverter:
                 reference_path.write_bytes(reference_docx)
         except OSError:
             raise self._workspace_failure() from None
-        structure_arguments = [f"--lua-filter={_CROSS_REFERENCE_FILTER}"]
+        engine_deadline = time.monotonic() + self._config.timeout_seconds
+        if deadline_monotonic is not None:
+            engine_deadline = min(engine_deadline, deadline_monotonic)
+        ast_path = workspace / "document.json"
+        self._validate_reader_output(
+            markdown,
+            markdown_path,
+            ast_path,
+            deadline_monotonic=engine_deadline,
+            cancellation_requested=cancellation_requested,
+        )
+        structure_arguments = [
+            f"--lua-filter={_HTML_FORMATTING_FILTER}",
+            f"--lua-filter={_CROSS_REFERENCE_FILTER}",
+        ]
         if self.output_format == "docx":
             structure_arguments.append(f"--lua-filter={_PAGE_BREAK_FILTER}")
             if markdown.document_options is not None:
                 structure_arguments.extend(markdown.document_options.pandoc_arguments())
         arguments = [
             self._config.executable,
-            f"--from={PANDOC_READER}",
+            "--from=json",
             f"--to={self.output_format}",
             f"--resource-path={markdown_path.parent}",
             f"--output={output_path}",
             *self.extra_arguments,
             *structure_arguments,
-            str(markdown_path),
+            str(ast_path),
         ]
         if reference_docx is not None:
             arguments.insert(3, f"--reference-doc={reference_path}")
         process = self._start(arguments, workspace)
         self._wait(
             process,
-            deadline_monotonic=deadline_monotonic,
+            deadline_monotonic=engine_deadline,
             cancellation_requested=cancellation_requested,
         )
         try:
@@ -236,7 +312,109 @@ class PandocDocxConverter:
                 else ConversionErrorCode.INVALID_PPTX,
                 f"Pandoc produced an invalid {self.output_format.upper()} document.",
             )
-        return result
+
+        def check_progress() -> None:
+            self._check_engine_progress(engine_deadline, cancellation_requested)
+
+        return self._finalize_output(result, check_progress)
+
+    def _validate_reader_output(
+        self,
+        markdown: ApprovedMarkdown,
+        markdown_path: Path,
+        ast_path: Path,
+        *,
+        deadline_monotonic: float,
+        cancellation_requested: Callable[[], bool] | None,
+    ) -> None:
+        try:
+            with ast_path.open("xb") as target:
+                reader = self._start(
+                    [
+                        self._config.executable,
+                        f"--from={PANDOC_READER}",
+                        "--to=json",
+                        "--sandbox",
+                        str(markdown_path),
+                    ],
+                    ast_path.parent,
+                    stdout=subprocess.PIPE,
+                )
+                with closing(
+                    self._capture_ast(
+                        reader,
+                        target,
+                        deadline_monotonic=deadline_monotonic,
+                        cancellation_requested=cancellation_requested,
+                    )
+                ) as chunks:
+                    validate_pandoc_ast(
+                        ijson.basic_parse(ijson.from_iter(chunks)), markdown
+                    )
+        except ijson.JSONError, ValueError, RecursionError, StopIteration:
+            raise validation_error(RAW_HTML) from None
+        except OSError:
+            raise self._workspace_failure() from None
+
+    def _capture_ast(
+        self,
+        reader: subprocess.Popen[bytes],
+        target: BinaryIO,
+        *,
+        deadline_monotonic: float,
+        cancellation_requested: Callable[[], bool] | None,
+    ) -> Generator[bytes]:
+        stdout = reader.stdout
+        try:
+            if stdout is None:
+                raise self._workspace_failure()
+            bounds = _AstBounds(self._config.ast_max_bytes)
+            with selectors.DefaultSelector() as selector:
+                selector.register(stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = self._check_engine_progress(
+                        deadline_monotonic, cancellation_requested
+                    )
+                    if not selector.select(
+                        min(remaining, self._config.cancellation_poll_seconds)
+                    ):
+                        continue
+                    chunk = os.read(stdout.fileno(), _AST_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    bounds.consume(chunk)
+                    target.write(chunk)
+                    yield chunk
+            self._wait(
+                reader,
+                deadline_monotonic=deadline_monotonic,
+                cancellation_requested=cancellation_requested,
+            )
+        except BaseException:
+            if reader.poll() is None:
+                self._terminate_group(reader)
+            raise
+        finally:
+            if stdout is not None:
+                stdout.close()
+
+    @staticmethod
+    def _check_engine_progress(
+        deadline_monotonic: float,
+        cancellation_requested: Callable[[], bool] | None,
+    ) -> float:
+        if cancellation_requested is not None and cancellation_requested():
+            raise ConversionError(
+                ConversionErrorCode.PANDOC_FAILURE,
+                "Pandoc conversion was interrupted.",
+            )
+        remaining = deadline_monotonic - time.monotonic()
+        if remaining <= 0:
+            raise ConversionError(
+                ConversionErrorCode.PANDOC_TIMEOUT,
+                "Pandoc conversion timed out.",
+            )
+        return remaining
 
     @staticmethod
     def _workspace_failure() -> ConversionError:
@@ -245,14 +423,16 @@ class PandocDocxConverter:
             "The conversion workspace failed.",
         )
 
-    def _start(self, arguments: list[str], workspace: Path) -> subprocess.Popen[bytes]:
+    def _start(
+        self, arguments: list[str], workspace: Path, *, stdout: int = subprocess.DEVNULL
+    ) -> subprocess.Popen[bytes]:
         try:
             return subprocess.Popen(  # noqa: S603 - fixed arguments and no shell
                 isolated_engine_command(arguments),
                 cwd=workspace,
                 env=self._environment(workspace),
                 stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
+                stdout=stdout,
                 stderr=subprocess.DEVNULL,
                 shell=False,
                 start_new_session=True,

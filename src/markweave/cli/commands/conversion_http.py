@@ -9,6 +9,7 @@ import stat
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from hashlib import sha256
 from http.client import IncompleteRead
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -44,6 +45,7 @@ class ConversionHttpResponse:
     payload: dict[str, Any] | None = field(default=None, repr=False)
     headers: dict[str, str] = field(default_factory=dict, repr=False)
     bytes_written: int | None = None
+    sha256: str | None = None
 
     @property
     def correlation_id(self) -> str | None:
@@ -94,6 +96,7 @@ class ConversionHttpClient:
         slide_level: int | None = None,
         allow_large_archive: bool = False,
         document_options: DocumentOptions | None = None,
+        strict: bool = False,
     ) -> ConversionHttpResponse:
         """Submit one multipart conversion without revealing the local filename."""
         body, content_type = _multipart_body(
@@ -106,6 +109,7 @@ class ConversionHttpClient:
             slide_level=slide_level,
             allow_large_archive=allow_large_archive,
             document_options=document_options,
+            strict=strict,
         )
         headers = {"Content-Type": content_type}
         if idempotency_key is not None:
@@ -220,18 +224,28 @@ class ConversionHttpClient:
         finally:
             response.close()
 
-    def download(
+    def download(  # noqa: PLR0913 - explicit stream and destination controls
         self,
         path: str,
         destination: Path,
         *,
         overwrite: bool,
         validate_headers: Callable[[dict[str, str]], None] | None = None,
+        parent_fd: int | None = None,
+        max_bytes: int | None = None,
     ) -> ConversionHttpResponse:
         """Stream a successful response into one atomic owner-only destination."""
-        directory_descriptor = _open_destination(destination, overwrite=overwrite)
+        directory_descriptor = (
+            _open_destination(destination, overwrite=overwrite)
+            if parent_fd is None
+            else os.dup(parent_fd)
+        )
         response = None
         try:
+            if parent_fd is not None:
+                _validate_destination_name(
+                    directory_descriptor, destination.name, overwrite=overwrite
+                )
             response = self._open("GET", path)
             headers = _headers(response)
             if response.status != _OK:
@@ -241,19 +255,39 @@ class ConversionHttpClient:
                 )
             if validate_headers is not None:
                 validate_headers(headers)
+            digest = sha256()
             try:
+                content_length = headers.get("content-length")
+                if (
+                    max_bytes is not None
+                    and content_length is not None
+                    and int(content_length) > max_bytes
+                ):
+                    raise _download_too_large(max_bytes)
                 written = _atomic_stream(
                     response,
                     destination,
                     overwrite=overwrite,
                     directory_descriptor=directory_descriptor,
+                    on_chunk=digest.update,
+                    content_length=content_length,
+                    max_bytes=max_bytes,
                 )
-            except (TimeoutError, URLError, OSError) as error:
+            except (
+                IncompleteRead,
+                TimeoutError,
+                URLError,
+                OSError,
+                ValueError,
+            ) as error:
                 raise CliError(
                     "download_failed", "The download could not be completed."
                 ) from error
             return ConversionHttpResponse(
-                response.status, headers=headers, bytes_written=written
+                response.status,
+                headers=headers,
+                bytes_written=written,
+                sha256=digest.hexdigest(),
             )
         finally:
             _close_download_resources(
@@ -311,6 +345,7 @@ def _multipart_body(  # noqa: PLR0913 - explicit multipart API contract
     slide_level: int | None = None,
     allow_large_archive: bool = False,
     document_options: DocumentOptions | None = None,
+    strict: bool = False,
 ) -> tuple[bytes, str]:
     boundary = f"markweave-{uuid4().hex}"
     while boundary.encode("ascii") in source:
@@ -318,6 +353,8 @@ def _multipart_body(  # noqa: PLR0913 - explicit multipart API contract
     fields = [("output", output)]
     if allow_large_archive:
         fields.append(("allow_large_archive", "true"))
+    if strict:
+        fields.append(("strict", "true"))
     if presentation_dialect is not None:
         fields.append(("presentation_dialect", presentation_dialect))
     if slide_level is not None:
@@ -479,12 +516,21 @@ def _validate_destination_name(
         )
 
 
-def _atomic_stream(
+def _download_too_large(max_bytes: int) -> CliError:
+    return CliError(
+        "download_too_large", f"The result exceeds the {max_bytes}-byte download limit."
+    )
+
+
+def _atomic_stream(  # noqa: PLR0913 - stream and publication options
     response: BinaryIO,
     destination: Path,
     *,
     overwrite: bool,
     directory_descriptor: int | None = None,
+    on_chunk: Callable[[bytes], None] | None = None,
+    content_length: str | None = None,
+    max_bytes: int | None = None,
 ) -> int:
     owned_directory_descriptor = directory_descriptor is None
     if directory_descriptor is None:
@@ -502,8 +548,14 @@ def _atomic_stream(
         with os.fdopen(descriptor, "wb") as output:
             descriptor = -1
             while chunk := response.read(_DOWNLOAD_CHUNK_BYTES):
-                output.write(chunk)
                 written += len(chunk)
+                if max_bytes is not None and written > max_bytes:
+                    raise _download_too_large(max_bytes)
+                output.write(chunk)
+                if on_chunk is not None:
+                    on_chunk(chunk)
+            if content_length is not None and written != int(content_length):
+                raise OSError("The response did not match its declared size.")
             output.flush()
             os.fsync(output.fileno())
         if overwrite:

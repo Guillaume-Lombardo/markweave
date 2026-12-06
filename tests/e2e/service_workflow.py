@@ -50,6 +50,12 @@ from tests.golden.document_structure import (  # noqa: E402 - executable path bo
     assert_populated_pdf_toc,
     assert_structure_docx,
 )
+from tests.golden.html_policy import (  # noqa: E402 - executable path bootstrap
+    assert_html_docx,
+    assert_html_pdf,
+    assert_html_pptx,
+    html_source_package,
+)
 
 TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled", "expired"})
 EXPIRATION_SCHEMA = "t21-service-expiration-v1"
@@ -555,26 +561,29 @@ def reject_template_candidate(
 
 def submit_conversion(  # noqa: PLR0913 - explicit conversion submission contract
     client: ServiceClient,
-    template: dict[str, Any],
+    template: dict[str, Any] | None,
     output: str,
     source: bytes,
     *,
     idempotency_key: str | None = None,
     filename: str = "source.md",
     document_options: tuple[tuple[str, str], ...] = (),
+    strict: bool = False,
 ) -> tuple[dict[str, Any], str]:
-    body, content_type = multipart(
-        [
-            ("template_id", required_string(template, "id", "template")),
-            (
-                "template_version_id",
-                required_string(template, "current_version_id", "template"),
-            ),
-            ("output", output),
-            *document_options,
-        ],
-        [("source", filename, source)],
-    )
+    fields = [("output", output), *document_options]
+    if template is not None:
+        fields.extend(
+            [
+                ("template_id", required_string(template, "id", "template")),
+                (
+                    "template_version_id",
+                    required_string(template, "current_version_id", "template"),
+                ),
+            ]
+        )
+    if strict:
+        fields.append(("strict", "true"))
+    body, content_type = multipart(fields, [("source", filename, source)])
     headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
     result = client.request(
         "POST",
@@ -878,6 +887,52 @@ def exercise_cross_references(owner: ServiceClient) -> None:
                 assert_cross_reference_pdf(archive.read("document.pdf"))
         else:
             assert_cross_reference_openxml(result.body, "pptx")
+
+
+def exercise_html_policy(client: ServiceClient, template: dict[str, Any]) -> None:
+    plain = (
+        b'# README\n\n<p align="center">Welcome</p>\n\n/opt/stacks/<stack>/settings.'
+    )
+    package = html_source_package(REPOSITORY_ROOT)
+    for output, reference, source, filename in (
+        ("docx", template, plain, "readme.md"),
+        ("both", template, package, "readme.zip"),
+        ("pptx", None, package, "readme.zip"),
+    ):
+        _, location = submit_conversion(
+            client, reference, output, source, filename=filename
+        )
+        job = wait_for_job(client, location)
+        warnings = job.get("warnings", [])
+        if job.get("state") != "succeeded" or not {
+            "html_unwrapped",
+            "html_literal",
+        } <= {warning.split()[0] for warning in warnings}:
+            raise WorkflowFailure(
+                f"HTML policy: {output} conversion or warnings missing"
+            )
+        result = client.request("GET", f"{location}/result")
+        expect(result, 200, f"download HTML policy {output}")
+        if output == "both":
+            with zipfile.ZipFile(io.BytesIO(result.body)) as archive:
+                assert_html_docx(archive.read("document.docx"))
+                assert_html_pdf(archive.read("document.pdf"))
+        elif output == "pptx":
+            assert_html_pptx(result.body)
+        else:
+            validate_docx(result.body, "standalone HTML policy")
+    for markdown, strict in ((plain, True), (b"<script>sample</script>", False)):
+        _, location = submit_conversion(
+            client, template, "docx", markdown, strict=strict
+        )
+        job = wait_for_job(client, location)
+        if job.get("state") != "failed" or job.get("error_code") != "validation":
+            raise WorkflowFailure("HTML policy: expected validation failure")
+        expect(
+            client.request("GET", f"{location}/result"),
+            409,
+            "HTML policy result denial",
+        )
 
 
 def validate_docx(content: bytes, operation: str) -> None:
@@ -1432,6 +1487,7 @@ def exercise(arguments: argparse.Namespace) -> None:  # noqa: PLR0912, PLR0915
     exercise_pdf_limit_failure(alice, template)
     exercise_document_structure(alice, arguments.template, run_id=run_id)
     exercise_cross_references(alice)
+    exercise_html_policy(alice, template)
 
     replay_key = f"t21-{run_id}-replay"
     replay_first, replay_location = submit_conversion(

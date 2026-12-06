@@ -35,11 +35,36 @@ Pandoc raw-code
 attributes such as `{=html}` and `{=tex}` are also rejected when attached to inline code or used as
 a fence info string. The same characters remain valid as literal code content.
 
-HTTP(S) hyperlinks become inert external relationships in the DOCX; the service does not resolve
-or fetch their destinations. Remote images and every other remotely loaded document resource remain
-forbidden. The adapter does not claim operating-system network isolation; deployment network policy
-supplies that boundary. Pandoc's `--sandbox` option is not enabled because it also prevents the
-approved local resource behavior.
+HTTP(S) hyperlinks become inert external relationships in the DOCX. The service never fetches
+their destinations. Remote images and other remote resources are forbidden. Pandoc's sandboxed
+reader produces a JSON AST. The service bounds its size and nesting as it is written and checks
+JSON events for raw nodes and unapproved destinations.
+The writer receives that checked AST and can access approved local images. Both subprocesses use
+the document engine's Linux network isolation.
+
+## HTML in Markdown
+
+The default `MARKWEAVE_CONVERSION_HTML_POLICY=sanitize` accepts a limited HTML subset.
+
+- Complete comments are removed. PowerPoint processes Marp notes and directives first.
+- Attribute-free `br`, `b`, `strong`, `i`, `em`, `u`, `ins`, `s`, `del`, `strike`,
+  `sub`, `sup`, `kbd`, `code`, `mark`, and `hr` use bundled Pandoc formatting. Breaks work
+  inside pipe tables. PowerPoint renders an HTML rule as a visible separator on the same slide
+  and uses editable text highlighting for marked text.
+- `img` supports `src`, `alt`, `width`, `height`, and `title`. `a` supports `href`,
+  `title`, `id`, and `name`. These use the regular Markdown image, link, and anchor behavior.
+  Supply local files alongside the Markdown in the browser or CLI, or include them in a ZIP.
+- Presentational containers keep their content and drop their attributes with a warning.
+  Details are expanded with a bold summary. Markdown code blocks within details preserve their
+  literal content, including a summary indented as code after a blank line. Unknown tags,
+  malformed tag-like text, and unclosed comments are displayed literally with a warning.
+  Markdown code spans and autolinks are preserved.
+
+Active elements such as `script`, event handlers, prohibited URI schemes, and raw Pandoc
+attributes fail validation. Set the policy to `reject` to reject raw HTML. Select **Fail on HTML
+warnings** in the browser, submit `strict=true` to the conversion API, or use `markweave convert
+--strict` to fail a job when the HTML policy would otherwise return a warning. Warnings use
+content-free categories and include a line and column when available.
 
 ## Table of contents, section numbering, and page breaks
 

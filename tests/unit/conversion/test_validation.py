@@ -66,7 +66,7 @@ def test_reader_expression_is_the_approved_fixed_dialect() -> None:
 )
 def test_raw_html_is_rejected_before_converter_call(mocker, raw_html: str) -> None:
     converter = mocker.Mock()
-    service = DocxConversionService(converter)
+    service = DocxConversionService(converter, html_policy="reject")
     with pytest.raises(ConversionError) as captured:
         service.convert(raw_html, b"reference")
     assert captured.value.code is ConversionErrorCode.VALIDATION
@@ -232,14 +232,12 @@ literal
 <section>still literal code</section>
 """,
         "Documentation example: https://example.test/resource",
-        '---\ntitle: "x <foo y"\n---\n# Safe',
     ],
     ids=[
         "safe-links-in-metadata-and-footnotes",
         "html-and-urls-as-code-examples",
         "nonclosing-fence-keeps-content-literal",
         "plain-url-text-is-not-a-resource",
-        "incomplete-tag-text-in-metadata-is-not-html",
     ],
 )
 def test_safe_or_literal_markdown_is_accepted_unchanged(markdown: str) -> None:
@@ -484,7 +482,6 @@ def test_invalid_yaml_diagnostic_contains_location_and_repair_but_no_input():
 @pytest.mark.parametrize(
     ("source", "location"),
     [
-        ("First paragraph line\nHere <b>HTML</b>\n", (2, 6)),
         ("`[sample](file:///invalid)`\nHere [bad [label]](file:///invalid)\n", (2, 6)),
         ("First paragraph line\nHere ![alt](https://example.test/a.png)\n", (2, 6)),
         (
@@ -497,3 +494,29 @@ def test_inline_diagnostic_locates_the_construct_when_known(source, location):
     with pytest.raises(ConversionError) as error:
         validate_markdown(source)
     assert error.value.location == location
+
+
+@pytest.mark.unit
+def test_retained_image_keeps_original_line_after_multiline_html_comment():
+    source = (
+        "# Intro\n\n<!-- first\nsecond -->\n\n![image](https://example.test/a.png)\n"
+    )
+    with pytest.raises(ConversionError) as error:
+        validate_markdown(source)
+    assert error.value.location == (6, 1)
+
+
+@pytest.mark.unit
+def test_rejected_html_diagnostic_includes_the_source_position():
+    source = "First paragraph line\nHere <b>HTML</b>\n"
+    with pytest.raises(ConversionError, match=r"html_rejected at 2:6"):
+        validate_markdown(source, html_policy="reject")
+
+
+@pytest.mark.unit
+def test_invalid_yaml_containing_html_keeps_its_yaml_diagnostic():
+    source = "---\ntitle: [<b>sample</b>\n---\n# Intro\n"
+    with pytest.raises(ConversionError, match=r"\[yaml_front_matter at ") as error:
+        validate_markdown(source)
+    assert "Check indentation, quotes" in str(error.value)
+    assert "sample" not in str(error.value)

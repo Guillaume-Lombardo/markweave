@@ -21,6 +21,7 @@ from markweave.conversion.archive import (
     prepare_archive,
 )
 from markweave.conversion.errors import diagnostic, validation_error
+from markweave.conversion.html_policy import HtmlPolicy
 from markweave.conversion.image_references import markdown_lines, yaml_mapping
 from markweave.conversion.images import ImageLimits
 from markweave.conversion.validation import validate_document
@@ -122,6 +123,7 @@ class PresentationPlan:
     titles: tuple[str, ...]
     warnings: tuple[str, ...]
     explicit_breaks: bool
+    html_warnings: tuple[str, ...] = ()
 
 
 def prepare_source(
@@ -146,7 +148,11 @@ def prepare_source(
 
 
 def plan_presentation(
-    document: ApprovedDocument, options: PresentationOptions
+    document: ApprovedDocument,
+    options: PresentationOptions,
+    *,
+    html_policy: HtmlPolicy = "sanitize",
+    strict: bool = False,
 ) -> PresentationPlan:
     """Normalize only known syntax, preserving code and warning about ignored styling."""
     lines = markdown_lines(document.markdown)
@@ -164,7 +170,7 @@ def plan_presentation(
         if dialect is not PresentationDialect.MARP or not (
             comment.startswith("<!--") and comment.endswith("-->")
         ):
-            continue  # Existing raw-HTML validation rejects everything else.
+            continue
         body = comment[4:-3].strip()
         directive = _DIRECTIVE.match(body)
         if directive and directive.group(1) != "notes":
@@ -182,6 +188,14 @@ def plan_presentation(
         edits.append((token.map[0], token.map[1], replacement))
     source_lines = list(range(1, len(lines) + 1))
     _apply_edits(lines, source_lines, edits)
+    approved = validate_document(
+        replace(document, markdown="".join(lines), source_lines=tuple(source_lines)),
+        html_policy=html_policy,
+        strict=strict,
+    )
+    warnings.extend(approved.warnings)
+    lines = markdown_lines(approved.text)
+    source_lines = list(approved.source_lines)
     div_edits, synthetic_quote_lines = _div_edits(lines, source_lines, warnings)
     _apply_edits(lines, source_lines, div_edits)
     tokens = _PARSER.parse("".join(lines))
@@ -189,7 +203,7 @@ def plan_presentation(
         tokens = _PARSER.parse("".join(lines))
     normalized = "".join(lines)
     prepared = replace(document, markdown=normalized, source_lines=tuple(source_lines))
-    validate_document(prepared)
+    validate_document(prepared, html_policy="reject")
     outline_tokens = _visible_tokens(tokens, len(lines))
     explicit = any(t.type == "hr" and t.level == 0 for t in outline_tokens)
     titles, crowded = _outline(
@@ -214,6 +228,7 @@ def plan_presentation(
         titles,
         tuple(dict.fromkeys(warnings)),
         explicit,
+        approved.warnings,
     )
 
 

@@ -31,6 +31,7 @@ from markweave.conversion.engine_versions import (
     engine_display_name,
 )
 from markweave.conversion.errors import validation_error
+from markweave.conversion.html_policy import sanitize_html
 from markweave.conversion.libreoffice import PdfTraceabilityContext
 from markweave.conversion.local_settings import LocalConversionSettings
 from markweave.conversion.mermaid import contains_mermaid
@@ -84,6 +85,7 @@ class LocalConversionRequest:
     require_pinned: bool = False
     allow_large_archive: bool = False
     document_options: DocumentOptions | None = None
+    strict: bool = False
 
     def __post_init__(self) -> None:
         if not self.outputs or not self.outputs <= set(LocalOutput):
@@ -179,32 +181,30 @@ class LocalConverter:
             libreoffice_version=_version(engines, "libreoffice"),
             environment=self._environment,
         )
-        markdown, document = self._prepare_source(request, pipeline)
+        markdown, document, input_warnings = self._prepare_source(request, pipeline)
         if contains_mermaid(markdown):
             engines += self._observe(
                 ("mermaid-cli", "chromium"),
                 deadline_monotonic=deadline_monotonic,
                 cancelled=cancelled,
             )
-        warnings = tuple(
-            _pin_warning(engine) for engine in engines if not engine.pinned
-        )
+        warnings = [_pin_warning(engine) for engine in engines if not engine.pinned]
         if request.require_pinned and warnings:
             raise LocalConversionError("engine_version_unpinned", warnings[0])
-        if document is not None:
-            warnings += document.warnings
+        warnings.extend(input_warnings)
         if validated_template is not None:
-            warnings += validated_template.warnings
+            warnings.extend(validated_template.warnings)
         self._checkpoint(deadline_monotonic, cancelled)
         conversion_warnings: list[str] = []
         if document is None:
             docx = pipeline.docx.convert(
-                markdown,
+                request.source.decode("utf-8"),
                 reference,
                 **options,
                 deadline_monotonic=deadline_monotonic,
                 cancellation_requested=cancelled,
                 warnings=conversion_warnings,
+                strict=request.strict,
             )
         else:
             docx = pipeline.docx.convert_document(
@@ -214,6 +214,7 @@ class LocalConverter:
                 deadline_monotonic=deadline_monotonic,
                 cancellation_requested=cancelled,
                 warnings=conversion_warnings,
+                strict=request.strict,
             )
         self._checkpoint(deadline_monotonic, cancelled)
         outputs: dict[LocalOutput, bytes] = {}
@@ -281,7 +282,7 @@ class LocalConverter:
 
     def _prepare_source(
         self, request: LocalConversionRequest, pipeline: DocumentEngines
-    ) -> tuple[str, ApprovedDocument | None]:
+    ) -> tuple[str, ApprovedDocument | None, tuple[str, ...]]:
         source = request.source
         if not source:
             raise LocalConversionError(
@@ -305,15 +306,26 @@ class LocalConverter:
                 pipeline.image_limits,
                 raster_policy=self._settings.conversion_image_oversize_policy,
             )
-            return document.markdown, document
+            # Detect Mermaid in the same source the renderer will receive, without
+            # decoding archive resources again before the conversion service runs.
+            markdown, _ = sanitize_html(
+                document.markdown, policy=self._settings.conversion_html_policy
+            )
+            return markdown, document, document.warnings
         if is_zip:
             raise validation_error("Markdown input is invalid.")
         try:
             markdown = source.decode("utf-8")
         except UnicodeDecodeError:
             raise validation_error("Markdown input is not valid UTF-8.") from None
-        validate_markdown(markdown)
-        return markdown, None
+        approved = validate_markdown(
+            markdown,
+            html_policy=self._settings.conversion_html_policy,
+            strict=request.strict,
+        )
+        # The converter reprocesses the original text so warning and Mermaid
+        # locations refer to the source file, including lines removed by HTML conversion.
+        return approved.text, None, ()
 
     def _font_manifest_sha256(self) -> str:
         path = self._settings.conversion_font_manifest_path

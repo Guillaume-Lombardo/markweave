@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from contextlib import suppress
 from pathlib import PurePosixPath
 from urllib.parse import unquote, urlsplit
 
@@ -116,7 +117,7 @@ def image_destinations(markdown: str) -> tuple[str, ...]:
     remote policy decision.
     """
 
-    tokens = tuple(walk(MARKDOWN.parse(markdown)))
+    tokens = _image_tokens(markdown, MARKDOWN)
     destinations = [_image_source(token) for token in tokens if token.type == "image"]
     for token in tokens:
         if token.type != "front_matter" or token.map is None:
@@ -124,10 +125,23 @@ def image_destinations(markdown: str) -> tuple[str, ...]:
         for scalar in metadata_scalars(token.content, token.map[0] + 1):
             destinations.extend(
                 _image_source(token)
-                for token in walk(METADATA_MARKDOWN.parse(scalar.value))
+                for token in _image_tokens(scalar.value, METADATA_MARKDOWN)
                 if token.type == "image"
             )
     return tuple(destinations)
+
+
+def _image_tokens(markdown: str, parser: MarkdownIt) -> tuple[Token, ...]:
+    # Keep the original Markdown bytes for the archive. Only use the translation
+    # to discover destinations that the service reads after HTML normalization.
+    if "<" in markdown:
+        from markweave.conversion.errors import ConversionError  # noqa: PLC0415
+        from markweave.conversion.html_policy import sanitize_html  # noqa: PLC0415
+
+        # The worker applies its configured policy and reports validation errors.
+        with suppress(ConversionError):
+            markdown, _ = sanitize_html(markdown, metadata=parser is METADATA_MARKDOWN)
+    return tuple(walk(parser.parse(markdown)))
 
 
 def decoded_destination_variants(resource: str) -> tuple[str, ...]:

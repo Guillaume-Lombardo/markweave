@@ -317,7 +317,329 @@
     },
     {
       "markdown": "<img src=\"html.png\">",
+      "destinations": [
+        "html.png"
+      ]
+    },
+    {
+      "markdown": "<p align=\"center\"><img src=\"assets/logo.png\" width=320></p>",
+      "destinations": [
+        "assets/logo.png"
+      ]
+    },
+    {
+      "markdown": "<div>\n<img src=\"assets/a&amp;b.png\" alt=\"Logo\">\n</div>",
+      "destinations": [
+        "assets/a&b.png"
+      ]
+    },
+    {
+      "markdown": "---\nlogo: '<img src=\"cover.png\">'\n---\n\n# Title",
+      "destinations": [
+        "cover.png"
+      ]
+    },
+    {
+      "markdown": "A <img src=\"visible.png\"> and `<img src=\"example.png\">`.",
+      "destinations": [
+        "visible.png"
+      ]
+    },
+    {
+      "markdown": "<!-- <img src=\"hidden.png\"> -->\n\n<img src=\"visible.png\">",
+      "destinations": [
+        "visible.png"
+      ]
+    },
+    {
+      "markdown": "<img src=\"ignored.png\" class=\"not-approved\">",
       "destinations": []
+    },
+    {
+      "markdown": "<img src=\"ignored.png\" width=\"wide\">",
+      "destinations": []
+    },
+    {
+      "markdown": "<img src=\"first.png\" src=\"another.png\">",
+      "destinations": []
+    },
+    {
+      "markdown": "<code><img src=\"literal.png\"></code>",
+      "destinations": []
+    },
+    {
+      "markdown": "`one`<span></span>``two`` ![Flow](flow.png) ```tail```\ncontinued",
+      "destinations": [
+        "flow.png"
+      ]
+    },
+    {
+      "markdown": "`one`<span\nclass=\"hint\"></span>``two`` ![Flow](flow.png) ```tail```\ncontinued",
+      "destinations": [
+        "flow.png"
+      ]
+    },
+    {
+      "markdown": "Limit <<!-- editor note -->threshold and ![chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "Label <<!-- editor note -->123@example.test> and ![chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "Label <<!-- editor note -->123<!-- contact -->@example.test> and ![chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "Label <123<!-- contact -->@example.test> and ![chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "| Details | Preview |\n| --- | --- |\n| <span>Size \\| Status</span> | <img src=\"diagram.png\" alt=\"Width \\| Height\"> |",
+      "destinations": [
+        "diagram.png"
+      ]
+    },
+    {
+      "markdown": "| Formula | Chart |\n| --- | --- |\n| $x<<!-- note -->2$ | <img src=\"chart.png\"> |",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "| Formula | Chart |\n| --- | --- |\n| $x<<!-- note -->y$ | <img src=\"chart.png\"> |",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "> <!-- note -->    ![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": ">   <!-- note -->  ![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "- <!-- note -->\t![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "<!-- note -->    ![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "  <!-- note -->  ![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "  <span\n title=\"note\">  ![Chart](chart.png)</span>",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "-   <!-- note -->  ![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "-   <span\n title=\"note\">  ![Chart](chart.png)</span>",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "<div>\n<!--\n<img src=\"hidden.png\">\n-->\n<img src=\"visible.png\">\n</div>",
+      "destinations": [
+        "visible.png"
+      ]
+    },
+    {
+      "markdown": "<div>\n![Logo](logo.png)\n</div>",
+      "destinations": [
+        "logo.png"
+      ]
+    },
+    {
+      "markdown": "<div>\n![Logo][logo]\n</div>\n\n[logo]: assets/logo.png",
+      "destinations": [
+        "assets/logo.png"
+      ]
+    },
+    {
+      "markdown": "<div>[logo]: assets/logo.png\n</div>\n\n![Logo][logo]",
+      "destinations": [
+        "assets/logo.png"
+      ]
+    },
+    {
+      "markdown": "Code example <code> and <img src=\"visible.png\">",
+      "destinations": [
+        "visible.png"
+      ]
+    },
+    {
+      "markdown": "<code>example\n\n<img src=\"visible.png\">\n\n</code>",
+      "destinations": [
+        "visible.png"
+      ]
+    },
+    {
+      "markdown": "| One | Two |\n| --- | --- |\n| <kbd>one | <img src=\"visible.png\"></kbd> |",
+      "destinations": [
+        "visible.png"
+      ]
+    },
+    {
+      "markdown": "<img src=\"assets/a&ampb&#46png\" width=\"&#50\">",
+      "destinations": [
+        "assets/a&b.png"
+      ]
+    },
+    {
+      "markdown": "<img src=\"assets/a&#127;b.png\">",
+      "destinations": [
+        "assets/ab.png"
+      ]
+    },
+    {
+      "markdown": "<code>sample ^[<img src=\"visible.png\"></code>]",
+      "destinations": [
+        "visible.png"
+      ]
+    },
+    {
+      "markdown": "<kbd>sample [<img src=\"visible.png\"></kbd>](#anchor)",
+      "destinations": [
+        "visible.png"
+      ]
+    },
+    {
+      "markdown": "<details>\n    <summary>![Logo](summary.png)</summary>\n</details>",
+      "destinations": [
+        "summary.png"
+      ]
+    },
+    {
+      "markdown": "> <details>\n>     <summary>![Logo](summary.png)</summary>\n> </details>",
+      "destinations": [
+        "summary.png"
+      ]
+    },
+    {
+      "markdown": "- <details>\n\t  <summary>![Logo](summary.png)</summary>\n  </details>",
+      "destinations": [
+        "summary.png"
+      ]
+    },
+    {
+      "markdown": "> > 1. <details>\n> >   \t <summary>![Logo](summary.png)</summary>\n> >    </details>",
+      "destinations": [
+        "summary.png"
+      ]
+    },
+    {
+      "markdown": "-    <details>\n\t\t <summary>![Logo](summary.png)</summary>\n     </details>",
+      "destinations": [
+        "summary.png"
+      ]
+    },
+    {
+      "markdown": "-    <details>\n       <summary>![Logo](summary.png)</summary>\n     </details>",
+      "destinations": [
+        "summary.png"
+      ]
+    },
+    {
+      "markdown": "-    <details>\n       <!-- note --> <summary>![Logo](summary.png)</summary>\n     </details>",
+      "destinations": [
+        "summary.png"
+      ]
+    },
+    {
+      "markdown": "-    <details>\n       <!-- note\n       continued -->\n       <summary>![Logo](summary.png)</summary>\n     </details>",
+      "destinations": [
+        "summary.png"
+      ]
+    },
+    {
+      "markdown": "-    <details>\n       <div>\n\t\t <summary>![Logo](summary.png)</summary>\n       </div>\n     </details>",
+      "destinations": [
+        "summary.png"
+      ]
+    },
+    {
+      "markdown": "-    <details>\n       <!-- note\n\n       continued -->\n         <summary>![Logo](summary.png)</summary>\n     </details>",
+      "destinations": [
+        "summary.png"
+      ]
+    },
+    {
+      "markdown": "> -    <details>\n>        <!-- note\n>\n>        continued -->\n>          <summary>![Logo](summary.png)</summary>\n>      </details>",
+      "destinations": [
+        "summary.png"
+      ]
+    },
+    {
+      "markdown": "> - Item\n>   <!-- note\n>\n>   continued --> <summary>![Logo](summary.png)</summary>\n>\n>       sample()",
+      "destinations": [
+        "summary.png"
+      ]
+    },
+    {
+      "markdown": "> - Item\n>   <!-- note\n>\n>   continued --> ![Logo](summary.png)\n>\n>       sample()",
+      "destinations": [
+        "summary.png"
+      ]
+    },
+    {
+      "markdown": "> - <!-- note\n>\n>   continued --> <summary>![Logo](summary.png)</summary>\n>\n>       sample()",
+      "destinations": [
+        "summary.png"
+      ]
+    },
+    {
+      "markdown": "> - Item\n>   <!-- note\n>\n>   - continued --> <summary>![Logo](summary.png)</summary>\n>\n>       sample()",
+      "destinations": [
+        "summary.png"
+      ]
+    },
+    {
+      "markdown": "<details>\n\n    <summary>![Literal](hidden.png)</summary>\n</details>",
+      "destinations": []
+    },
+    {
+      "markdown": "<code>example <img src=\"visible.png\" title=\"Example </code> end\">",
+      "destinations": [
+        "visible.png"
+      ]
+    },
+    {
+      "markdown": "Text ^[<img src=\"footnote.png\">]",
+      "destinations": [
+        "footnote.png"
+      ]
     },
     {
       "markdown": "<https://example.com/a.png>",
@@ -421,6 +743,12 @@
       "destinations": [
         "unicode.png",
         "escaped.png"
+      ]
+    },
+    {
+      "markdown": "---\nlogo: \"First\\r<img src='summary.png'>\\rThird\"\n---\n",
+      "destinations": [
+        "summary.png"
       ]
     },
     {

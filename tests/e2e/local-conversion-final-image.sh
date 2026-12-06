@@ -60,7 +60,7 @@ flowchart LR
 ```
 MARKDOWN
 printf '```mermaid\n```\n' >"$work/input/empty-diagram.md"
-printf '<b>raw</b>\n' >"$work/input/invalid.md"
+printf '<script>sample</script>\n' >"$work/input/invalid.md"
 printf '# Diagram\n\n```mermaid\nflowchart LR\nPrivate input -->\n```\n' >"$work/input/invalid-diagram.md"
 base64 --decode "$repository/examples/quickstart-template.docx.base64" \
   >"$work/input/template.docx"

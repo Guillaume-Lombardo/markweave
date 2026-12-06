@@ -65,7 +65,10 @@ def build_router(
                 image_limits=image_limits,
             )
             plan = await run_in_threadpool(
-                plan_presentation, document, PresentationOptions(dialect, slide_level)
+                plan_presentation,
+                document,
+                PresentationOptions(dialect, slide_level),
+                html_policy=settings.conversion_html_policy,
             )
         except ConversionError as error:
             raise ConversionValidationHTTPError(str(error)) from None

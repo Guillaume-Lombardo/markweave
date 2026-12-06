@@ -379,11 +379,7 @@ def test_source_bounds_are_enforced(
         (b"# not a zip", SourceKind.ARCHIVE, "Document archive is invalid."),
         (b"PK\x03\x04rest", SourceKind.MARKDOWN, "Markdown input is invalid."),
         (b"\xff\xfe", SourceKind.MARKDOWN, "Markdown input is not valid UTF-8."),
-        (
-            b"<b>raw</b>\n",
-            SourceKind.MARKDOWN,
-            "[markdown_html at 1:1] Markdown input contains raw HTML.",
-        ),
+        (b"<script>sample</script>\n", SourceKind.MARKDOWN, None),
         (b"![x](http://example.com/a.png)\n", SourceKind.MARKDOWN, None),
     ],
 )

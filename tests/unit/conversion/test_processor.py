@@ -187,6 +187,7 @@ def test_processor_uses_frozen_source_template_and_traceability(
         deadline_monotonic=42.0,
         cancellation_requested=mocker.ANY,
         warnings=[],
+        strict=False,
     )
     context = pdf.convert.call_args.args[1]
     assert context.template_id == str(job.template_id)
@@ -320,6 +321,7 @@ def test_processor_archive_and_combined_output_are_deterministic(mocker) -> None
         deadline_monotonic=None,
         cancellation_requested=mocker.ANY,
         warnings=[],
+        strict=False,
     )
     assert docx.convert_document.call_args.args[0].markdown == "# Archive"
 
@@ -344,6 +346,7 @@ def test_processor_accepts_ordinary_markdown_starting_with_pk(mocker) -> None:
         deadline_monotonic=None,
         cancellation_requested=mocker.ANY,
         warnings=[],
+        strict=False,
     )
 
 

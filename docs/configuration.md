@@ -108,6 +108,7 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_CONVERSION_IMAGE_MAX_HEIGHT_PIXELS` | Required positive integer | Both |
 | `MARKWEAVE_CONVERSION_IMAGE_MAX_PIXELS` | Required positive integer | Forward output area. Also the strict area limit for SVG |
 | `MARKWEAVE_CONVERSION_IMAGE_OVERSIZE_POLICY` | `resize` (default) or `reject` | Forward conversion only. The hard raster decoding ceiling applies in either mode |
+| `MARKWEAVE_CONVERSION_HTML_POLICY` | `sanitize` (default) or `reject` | Apply the [HTML policy](pandoc-docx.md#html-in-markdown) to forward conversions |
 | `MARKWEAVE_CONVERSION_IMAGE_DECODE_MAX_PIXELS` | Positive integer, defaults to 32,000,000 | Hard forward raster limit checked before decoding. Pillow's own ceiling also applies |
 | `MARKWEAVE_CONVERSION_IMAGE_MAX_SVG_ELEMENTS` | Required positive integer | Both |
 | `MARKWEAVE_CONVERSION_IMAGE_MAX_SVG_DEPTH` | Required integer from 1 to 64 | Both |
@@ -233,7 +234,9 @@ administrator's durable policy can turn Composer off but cannot expand that ceil
 | `MARKWEAVE_COMPOSER_DRAFT_RETENTION_SECONDS` | Positive integer | Required when Composer is enabled; whole owner draft, source, and linked revision-history cleanup window |
 
 The destination and network lists are separate controls: a DNS name alone never grants access to
-an arbitrary resolved address. Keep the key file in an operator secret mount and include the same
+an arbitrary resolved address. Composer calls go through the shared pinned transport described in
+[Architecture](architecture.md#security-model), which resolves and pins the address on every call
+and refuses redirects. Keep the key file in an operator secret mount and include the same
 key identity in the backup and restore procedure; database and object backups alone cannot recover
 encrypted credentials. Rotate or revoke a connection's credential through Composer's authorized
 configuration flow. Never put model keys, private keys, document content, or private citations in
