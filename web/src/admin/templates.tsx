@@ -804,7 +804,7 @@ export function TemplatesWorkspace({
                 </li>
               ))}
             </ItemList>
-            <div className="flex flex-wrap gap-3">
+            <div className="dialog-actions">
               {managed.template.status === "active" ? (
                 <Button
                   disabled={pending}
