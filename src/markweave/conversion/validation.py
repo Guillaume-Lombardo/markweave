@@ -484,8 +484,16 @@ def _prepare_source(
     try:
         text, warnings = sanitize_html(markdown, policy=policy, source_edits=edits)
     except ConversionError as error:
+        if not source_lines:
+            raise
+        if error.location is None:
+            raise validation_error(
+                _original_html_location(str(error), source_lines)
+            ) from None
+        line, column = error.location
+        original_line = source_lines[line - 1] if line <= len(source_lines) else line
         raise validation_error(
-            _original_html_location(str(error), source_lines)
+            error.reason, category=error.category, location=(original_line, column)
         ) from None
     warnings = tuple(
         _original_html_location(warning, source_lines) for warning in warnings

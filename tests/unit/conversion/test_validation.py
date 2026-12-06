@@ -520,6 +520,8 @@ def test_invalid_yaml_containing_html_keeps_its_yaml_diagnostic():
         validate_markdown(source)
     assert "Check indentation, quotes" in str(error.value)
     assert "sample" not in str(error.value)
+    assert error.value.category == "yaml_front_matter"
+    assert error.value.location == (3, 1)
 
 
 @pytest.mark.unit
