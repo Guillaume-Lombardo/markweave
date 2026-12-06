@@ -83,17 +83,19 @@ class PresentationProcessor:
             self._mermaid_limits,
             self._image_limits,
         )
+        warnings = list(document.warnings)
         content = DocxConversionService(converter).convert_document(
             plan.document,
             reference,
             cancellation_requested=cancelled,
             deadline_monotonic=deadline_monotonic,
+            warnings=warnings,
         )
         progress(JobStep.PPTX, 90)
         if job.output is JobOutput.PPTX_BUNDLE:
             content = portable_package(job, source, content, asdict(plan.options))
         progress(JobStep.PUBLISHING, 95)
-        return JobProcessResult(content, warnings=document.warnings)
+        return JobProcessResult(content, warnings=tuple(warnings))
 
 
 def portable_package(

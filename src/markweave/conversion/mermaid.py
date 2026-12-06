@@ -55,6 +55,7 @@ class DocumentConverter(Protocol):
         *,
         deadline_monotonic: float | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
+        warnings: list[str] | None = None,
     ) -> bytes: ...
 
 
@@ -68,6 +69,7 @@ class MermaidRenderer(Protocol):
         *,
         deadline_monotonic: float | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
+        warnings: list[str] | None = None,
     ) -> bytes: ...
 
 
@@ -386,6 +388,7 @@ class MermaidPreprocessingConverter:
         *,
         deadline_monotonic: float | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
+        warnings: list[str] | None = None,
     ) -> bytes:
         rendered = render_mermaid(
             markdown,
@@ -395,13 +398,18 @@ class MermaidPreprocessingConverter:
             deadline_monotonic=deadline_monotonic,
             cancellation_requested=cancellation_requested,
         )
-        if deadline_monotonic is None and cancellation_requested is None:
+        if (
+            deadline_monotonic is None
+            and cancellation_requested is None
+            and warnings is None
+        ):
             return self._converter.convert(rendered, reference_docx)
         return self._converter.convert(
             rendered,
             reference_docx,
             deadline_monotonic=deadline_monotonic,
             cancellation_requested=cancellation_requested,
+            warnings=warnings,
         )
 
 

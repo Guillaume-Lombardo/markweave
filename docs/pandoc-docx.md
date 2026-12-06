@@ -81,6 +81,39 @@ PDF output renders the DOCX equations through LibreOffice Math. Without the Libr
 LibreOffice silently drops the equations from the PDF while the DOCX keeps them. The final image
 installs the module, and its smoke test fails when equations are missing from the PDF.
 
+## Cross-references
+
+Give a standalone figure, pipe table, or display equation a label to number it.
+Use the same label after `@` to cite it anywhere in the document, including before its
+definition. Figure, table, and equation numbers each start at 1 and follow document order.
+
+```markdown
+See @fig:sample, (@tbl:results), and @eq:energy.
+
+![Sample image](sample.png){#fig:sample}
+
+| Measurement | Value |
+|-------------|------:|
+| Sample      |    42 |
+
+: Measured values {#tbl:results}
+
+$$
+E = mc^2
+$$ {#eq:energy}
+```
+
+A figure image must be alone in its paragraph. Include the local image in the source ZIP.
+Put the table caption, starting with `: ` or `Table: `, in the paragraph immediately after
+the table. Put the equation label on the same line as the closing `$$`. Label suffixes start
+with an ASCII letter or digit and may also contain hyphens and underscores. Labels are
+case-sensitive. Use each label once. If repeated, references use the first target.
+
+DOCX, PDF, and editable PowerPoint show the same caption and reference numbers. References
+are rendered as text, such as **Figure 1**, and equation numbers appear below the equation.
+An unresolved reference keeps its original text and adds one conversion warning. Use a code
+span or code block to show literal reference syntax.
+
 ## Process boundary
 
 Each conversion uses a new temporary workspace containing only the Markdown input, approved

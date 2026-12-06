@@ -58,6 +58,7 @@ def test_adapter_uses_fixed_arguments_isolated_workspace_and_allowlisted_environ
         workspace = options["cwd"]
         assert isinstance(workspace, Path)
         (workspace / "output.docx").write_bytes(reference)
+        (workspace / "unresolved-cross-references").write_text("private-label")
         assert arguments == isolated_engine_command(
             [
                 "pandoc",
@@ -66,6 +67,7 @@ def test_adapter_uses_fixed_arguments_isolated_workspace_and_allowlisted_environ
                 f"--reference-doc={workspace / 'reference.docx'}",
                 f"--resource-path={workspace / 'package'}",
                 f"--output={workspace / 'output.docx'}",
+                f"--lua-filter={Path('src/markweave/conversion/cross_references.lua').resolve()}",
                 f"--lua-filter={Path('src/markweave/conversion/page_breaks.lua').resolve()}",
                 "--toc",
                 "--toc-depth=2",
@@ -99,10 +101,13 @@ def test_adapter_uses_fixed_arguments_isolated_workspace_and_allowlisted_environ
     popen = mocker.patch(
         "markweave.conversion.pandoc.subprocess.Popen", side_effect=start
     )
+    warnings: list[str] = []
     result = converter(tmp_path).convert(
         ApprovedMarkdown("# Safe", document_options=DocumentOptions(True, 2, True)),
         reference,
+        warnings=warnings,
     )
+    assert warnings == ["Some cross-references could not be resolved."]
     assert result == reference
     assert popen.call_count == 1
     assert list(tmp_path.iterdir()) == []

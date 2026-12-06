@@ -31,6 +31,7 @@ class DocxConverter(Protocol):
         *,
         deadline_monotonic: float | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
+        warnings: list[str] | None = None,
     ) -> bytes: ...
 
 
@@ -45,7 +46,7 @@ class DocxConversionService:
         self._converter = converter
         self._archive_budget = archive_budget
 
-    def convert(
+    def convert(  # noqa: PLR0913 - explicit conversion options
         self,
         markdown: str,
         reference_docx: bytes | None,
@@ -53,20 +54,26 @@ class DocxConversionService:
         document_options: DocumentOptions | None = None,
         deadline_monotonic: float | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
+        warnings: list[str] | None = None,
     ) -> bytes:
         approved = replace(
             validate_markdown(markdown), document_options=document_options
         )
-        if deadline_monotonic is None and cancellation_requested is None:
+        if (
+            deadline_monotonic is None
+            and cancellation_requested is None
+            and warnings is None
+        ):
             return self._converter.convert(approved, reference_docx)
         return self._converter.convert(
             approved,
             reference_docx,
             deadline_monotonic=deadline_monotonic,
             cancellation_requested=cancellation_requested,
+            warnings=warnings,
         )
 
-    def convert_document(
+    def convert_document(  # noqa: PLR0913 - explicit conversion options
         self,
         document: ApprovedDocument,
         reference_docx: bytes | None,
@@ -74,19 +81,25 @@ class DocxConversionService:
         document_options: DocumentOptions | None = None,
         deadline_monotonic: float | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
+        warnings: list[str] | None = None,
     ) -> bytes:
         """Convert an already bounded package after binding every local image."""
 
         approved = replace(
             validate_document(document), document_options=document_options
         )
-        if deadline_monotonic is None and cancellation_requested is None:
+        if (
+            deadline_monotonic is None
+            and cancellation_requested is None
+            and warnings is None
+        ):
             return self._converter.convert(approved, reference_docx)
         return self._converter.convert(
             approved,
             reference_docx,
             deadline_monotonic=deadline_monotonic,
             cancellation_requested=cancellation_requested,
+            warnings=warnings,
         )
 
     def convert_archive(  # noqa: PLR0913 - explicit archive and runtime policy
@@ -98,6 +111,7 @@ class DocxConversionService:
         *,
         deadline_monotonic: float | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
+        warnings: list[str] | None = None,
     ) -> bytes:
         """Prepare and convert one untrusted Markdown resource archive."""
 
@@ -109,4 +123,5 @@ class DocxConversionService:
             reference_docx,
             deadline_monotonic=deadline_monotonic,
             cancellation_requested=cancellation_requested,
+            warnings=warnings,
         )

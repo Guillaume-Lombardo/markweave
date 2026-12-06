@@ -39,6 +39,12 @@ from scripts.container.api_workflow_smoke import (  # noqa: E402 - executable pa
     candidate_reference,
     multipart,
 )
+from tests.golden.cross_references import (  # noqa: E402 - executable path bootstrap
+    UNRESOLVED_WARNING,
+    assert_cross_reference_openxml,
+    assert_cross_reference_pdf,
+    cross_reference_archive,
+)
 from tests.golden.document_structure import (  # noqa: E402 - executable path bootstrap
     DOCUMENT_STRUCTURE,
     assert_populated_pdf_toc,
@@ -841,6 +847,39 @@ def exercise_document_structure(
             assert_structure_docx(result.body, toc=False, numbered=False)
 
 
+def exercise_cross_references(owner: ServiceClient) -> None:
+    source = cross_reference_archive()
+    for output in ("both", "pptx"):
+        body, content_type = multipart(
+            [("output", output)],
+            [("source", "references.zip", source)],
+        )
+        response = owner.request(
+            "POST",
+            "/api/v1/conversions",
+            body=body,
+            content_type=content_type,
+            mutate=True,
+        )
+        expect(response, 202, f"submit cross-references for {output}")
+        location = response.headers["location"]
+        terminal = wait_for_job(owner, location)
+        if terminal.get("state") != "succeeded" or terminal.get("warnings") != [
+            UNRESOLVED_WARNING
+        ]:
+            raise WorkflowFailure(
+                f"cross-reference result or warning differs for {output}"
+            )
+        result = owner.request("GET", f"{location}/result")
+        expect(result, 200, f"download cross-references for {output}")
+        if output == "both":
+            with zipfile.ZipFile(io.BytesIO(result.body)) as archive:
+                assert_cross_reference_openxml(archive.read("document.docx"), "docx")
+                assert_cross_reference_pdf(archive.read("document.pdf"))
+        else:
+            assert_cross_reference_openxml(result.body, "pptx")
+
+
 def validate_docx(content: bytes, operation: str) -> None:
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
@@ -1392,6 +1431,7 @@ def exercise(arguments: argparse.Namespace) -> None:  # noqa: PLR0912, PLR0915
     exercise_cancellation(alice, template)
     exercise_pdf_limit_failure(alice, template)
     exercise_document_structure(alice, arguments.template, run_id=run_id)
+    exercise_cross_references(alice)
 
     replay_key = f"t21-{run_id}-replay"
     replay_first, replay_location = submit_conversion(
