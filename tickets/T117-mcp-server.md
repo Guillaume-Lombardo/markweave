@@ -38,7 +38,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 ## Blocking points
 
 - D10 in specification section 3.7 approves local stdio. Remote HTTP MCP requires a separate
-  decision. Reverse-conversion tools require the D15/D16 owner decision.
+  decision. D21 excludes reverse-conversion tools.
 - T117 and T115 can run in parallel after T114.
 
 ## Progress

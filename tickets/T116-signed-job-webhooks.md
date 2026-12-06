@@ -30,13 +30,14 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 
 - T96 - Approve the 2026-10 scope changes in the product specification
 - T114 - Add scoped revocable API tokens
+- T173 - Extract Composer egress transport and secret cipher into a shared module
 - T170 - Record the December 2026 security-practicality council decisions in the specification
 
 ## Blocking points
 
-- D9 in specification section 3.7 defines forward-conversion events. Reverse-conversion events
-  and behavior-preserving Composer transport and cipher extraction require an owner decision
-  under D15/D16. If approved, perform the extraction after T115 and T117 and before T116.
+- D9 in specification section 3.7 defines forward-conversion events only; D21 excludes
+  reverse-conversion events. The dispatcher reuses the shared egress transport and cipher
+  extracted by T173, which must be delivered first.
 - Endpoint registration for automation relies on T114 tokens.
 
 ## Progress
