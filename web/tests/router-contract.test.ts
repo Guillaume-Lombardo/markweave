@@ -47,14 +47,22 @@ async function call(
         destination.protocol === "https:" ? secureRequest : request
       )(
         {
-          headers: {
-            authorization: ["Basic test", "Bearer test"],
-            cookie: "session=a; csrf=b",
-            forwarded: "host=attacker.invalid",
+          headers: [
+            "authorization",
+            "Basic test",
+            "authorization",
+            "Bearer test",
+            "cookie",
+            "session=a; csrf=b",
+            "forwarded",
+            "host=attacker.invalid",
+            "host",
             host,
-            origin: "https://converter.example",
-            "x-forwarded-host": "attacker.invalid",
-          },
+            "origin",
+            "https://converter.example",
+            "x-forwarded-host",
+            "attacker.invalid",
+          ],
           host: destination.hostname,
           method,
           path,
