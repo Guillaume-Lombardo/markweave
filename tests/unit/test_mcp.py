@@ -1,0 +1,336 @@
+"""Tool registration, local file boundaries, and conversion behavior."""
+
+from __future__ import annotations
+
+import builtins
+import io
+import os
+from hashlib import sha256
+from uuid import uuid4
+
+import anyio
+import pytest
+from mcp.server.fastmcp.exceptions import ToolError
+
+from markweave.cli.commands.conversion_http import (
+    ConversionHttpClient,
+    ConversionHttpResponse,
+)
+from markweave.cli.errors import CliError
+from markweave.cli.main import main
+from markweave.cli.profiles import ProfileStore
+from markweave.cli.types import ConnectionProfile
+from markweave.mcp.files import ToolFiles
+from markweave.mcp.server import ConversionTools, build_server, serve
+
+pytestmark = pytest.mark.unit
+CONVERSION_TOOLS = {
+    "get_conversion_options",
+    "convert_markdown",
+    "get_job_status",
+    "download_job_result",
+    "cancel_job",
+}
+_TEST_API_TOKEN = f"mwk_{uuid4().hex}_{'x' * 43}"
+_URL = "http://127.0.0.1:8080"
+
+
+@pytest.fixture
+def workspace(tmp_path, monkeypatch):
+    folder = tmp_path / "workspace"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    return folder
+
+
+@pytest.fixture
+def client():
+    return ConversionHttpClient(
+        ConnectionProfile("default", _URL, None, None, api_token=_TEST_API_TOKEN),
+        timeout=1,
+    )
+
+
+@pytest.mark.parametrize(
+    ("scopes", "expected"),
+    [
+        ({"admin", "webhooks", "templates:write"}, set()),
+        ({"templates:read"}, {"list_templates"}),
+        ({"conversions"}, CONVERSION_TOOLS),
+        ({"conversions", "templates:read"}, CONVERSION_TOOLS | {"list_templates"}),
+    ],
+)
+def test_tool_registration_uses_only_effective_scopes(
+    client, workspace, scopes, expected
+):
+    with ToolFiles(()) as files:
+        server = build_server(client, files, scopes)
+        assert {tool.name for tool in anyio.run(server.list_tools)} == expected
+
+
+@pytest.mark.parametrize(
+    "filename", ["../outside.md", "/outside.md", "sub/../report.md", "", "a\0b"]
+)
+def test_confined_paths_reject_escapes(workspace, filename):
+    with ToolFiles(()) as files, pytest.raises(CliError):
+        files.read(filename, 8)
+
+
+def test_allowed_directory_replaces_cwd_and_accepts_absolute_paths(workspace, tmp_path):
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    source = allowed / "source.md"
+    source.write_bytes(b"markdown")
+    (workspace / "source.md").write_bytes(b"private")
+    with ToolFiles((allowed,)) as files:
+        assert files.read(str(source), 8) == b"markdown"
+        with pytest.raises(CliError, match="upload limit"):
+            files.read(str(source), 7)
+        with pytest.raises(CliError, match="allowed directory"):
+            files.read("source.md", 8)
+
+
+def test_refuse_symlink_components_and_special_or_hardlinked_inputs(
+    workspace, tmp_path
+):
+    outside = tmp_path / "outside.md"
+    outside.write_bytes(b"outside")
+    (workspace / "link.md").symlink_to(outside)
+    (workspace / "dirlink").symlink_to(tmp_path, target_is_directory=True)
+    (workspace / "sub").mkdir()
+    os.mkfifo(workspace / "pipe.md")
+    (workspace / "hard.md").hardlink_to(outside)
+    with ToolFiles(()) as files:
+        for path in ("link.md", "dirlink/outside.md", "hard.md", "pipe.md", "sub"):
+            with pytest.raises(CliError, match="safely"):
+                files.read(path, 8)
+    with (
+        pytest.raises(CliError, match="allowed directory"),
+        ToolFiles((workspace / "dirlink",)),
+    ):
+        pytest.fail("A symlink cannot be an allowed directory")
+
+
+class _Result(io.BytesIO):
+    status = 200
+
+    def __init__(self, value: bytes, length: int):
+        super().__init__(value)
+        self.headers = {"Content-Length": str(length)}
+
+
+def test_download_is_atomic_confined_and_returns_size_and_digest(
+    client, workspace, mocker
+):
+    open_http = mocker.patch.object(
+        client, "_open", side_effect=lambda *a, **k: _Result(b"docx", 4)
+    )
+    job = uuid4()
+
+    async def exercise():
+        with ToolFiles(()) as files:
+            tools = ConversionTools(client, files)
+            output = workspace / "out.docx"
+            expected = {
+                "path": str(output),
+                "size": 4,
+                "sha256": sha256(b"docx").hexdigest(),
+            }
+            assert await tools.download_job_result(job, "out.docx") == expected
+            assert output.read_bytes() == b"docx"
+            assert output.stat().st_mode & 0o777 == 0o600
+            with pytest.raises(ToolError, match="download_exists"):
+                await tools.download_job_result(job, "out.docx")
+            assert open_http.call_count == 1
+            (workspace / "link.docx").symlink_to(output)
+            with pytest.raises(ToolError, match="unsafe"):
+                await tools.download_job_result(job, "link.docx", overwrite=True)
+            with pytest.raises(ToolError, match="allowed directory"):
+                await tools.download_job_result(job, "/outside.docx", overwrite=True)
+            open_http.side_effect = lambda *a, **k: _Result(b"partial", 8)
+            with pytest.raises(ToolError, match="download_failed"):
+                await tools.download_job_result(job, "out.docx", overwrite=True)
+            assert output.read_bytes() == b"docx"
+            assert not list(workspace.glob(".markweave-download-*"))
+            output.write_bytes(b"old")
+            open_http.side_effect = lambda *a, **k: _Result(b"docx", 4)
+            assert (
+                await tools.download_job_result(job, "out.docx", overwrite=True)
+                == expected
+            )
+            assert output.read_bytes() == b"docx"
+
+    anyio.run(exercise)
+
+
+def _job(state, **extra):
+    return {
+        "id": str(uuid4()),
+        "correlation_id": str(uuid4()),
+        "state": state,
+        "progress": 0,
+        **extra,
+    }
+
+
+def _options(soft=4, hard=8):
+    return ConversionHttpResponse(
+        200,
+        {
+            "conversion_upload_max_bytes": soft,
+            "conversion_upload_hard_max_bytes": hard,
+            "resolved_template": None,
+            "template_version_id": None,
+            "selection_source": "pandoc_default",
+        },
+    )
+
+
+def test_convert_checks_limits_and_forwards_confirmed_file_and_unique_key(
+    client, workspace, mocker
+):
+    options = mocker.patch.object(client, "request", return_value=_options())
+    job = _job("queued")
+    submit = mocker.patch.object(
+        client, "submit", return_value=ConversionHttpResponse(202, job)
+    )
+    (workspace / "input.zip").write_bytes(b"zip")
+
+    async def exercise():
+        with ToolFiles(()) as files:
+            tools = ConversionTools(client, files)
+            with pytest.raises(ToolError, match="exactly one"):
+                await tools.convert_markdown()
+            with pytest.raises(ToolError, match="together"):
+                await tools.convert_markdown(markdown="hi", template_id=uuid4())
+            with pytest.raises(ToolError, match="8-byte"):
+                await tools.convert_markdown(markdown="é" * 5)
+            submit.assert_not_called()
+            assert await tools.convert_markdown(markdown="12345", wait=False) == job
+            assert (
+                await tools.convert_markdown(
+                    input_path="input.zip",
+                    output="pptx",
+                    wait=False,
+                    allow_large_archive=True,
+                )
+                == job
+            )
+
+    anyio.run(exercise)
+    first, second = submit.call_args_list
+    assert first.kwargs["idempotency_key"] != second.kwargs["idempotency_key"]
+    assert first.args == (b"12345",)
+    assert second.args == (b"zip",)
+    assert second.kwargs["source_kind"] == "zip"
+    assert second.kwargs["allow_large_archive"] is True
+    assert options.call_args.args[1].endswith("template_kind=pptx")
+
+
+def test_wait_returns_warnings_or_last_known_job_on_timeout(client, workspace, mocker):
+    job = _job("queued")
+    finished = {
+        **job,
+        "state": "succeeded",
+        "warnings": ["Image resized.", "HTML escaped."],
+    }
+    response = ConversionHttpResponse(202, job, {"retry-after": "1"})
+    mocker.patch.object(client, "request", return_value=_options())
+    mocker.patch.object(client, "submit", return_value=response)
+    read = mocker.patch.object(
+        client, "get_job", return_value=ConversionHttpResponse(200, finished)
+    )
+
+    async def exercise():
+        with ToolFiles(()) as files:
+            tools = ConversionTools(client, files)
+            assert await tools.convert_markdown(
+                markdown="ok", timeout_seconds=0.01
+            ) == {
+                **job,
+                "wait_timed_out": True,
+            }
+            read.assert_not_called()
+            assert await tools.convert_markdown(markdown="ok") == finished
+            assert await tools.get_job_status(uuid4()) == finished
+
+    anyio.run(exercise)
+
+
+def test_job_and_template_api_errors_remain_actionable_and_redacted(
+    client, workspace, mocker
+):
+    mocker.patch.object(
+        client, "request", return_value=ConversionHttpResponse(200, {"items": []})
+    )
+    mocker.patch.object(
+        client,
+        "cancel_job",
+        return_value=ConversionHttpResponse(
+            404,
+            {"error": {"code": "JOB_NOT_FOUND", "message": _TEST_API_TOKEN}},
+        ),
+    )
+
+    async def exercise():
+        with ToolFiles(()) as files:
+            tools = ConversionTools(client, files)
+            assert await tools.list_templates(offset=2, limit=1) == {"items": []}
+            with pytest.raises(ToolError, match=r"job_not_found: \[redacted\]"):
+                await tools.cancel_job(uuid4())
+
+    anyio.run(exercise)
+    client.request.assert_called_once_with("GET", "/api/v1/templates?offset=2&limit=1")
+
+
+@pytest.mark.parametrize(
+    "identity",
+    [
+        {"authentication": "session", "scopes": []},
+        {"authentication": "token"},
+        {"authentication": "token", "scopes": [1]},
+    ],
+)
+def test_startup_rejects_non_token_or_malformed_identity(identity, workspace, mocker):
+    mocker.patch.object(
+        ConversionHttpClient,
+        "request",
+        return_value=ConversionHttpResponse(200, identity),
+    )
+    with pytest.raises(CliError, match="token identity"):
+        serve(
+            ConnectionProfile("default", _URL, None, None, api_token=_TEST_API_TOKEN),
+            (),
+            None,
+        )
+
+
+def test_cli_has_no_cookie_fallback(monkeypatch, tmp_path, capsys, mocker):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.delenv("MARKWEAVE_API_TOKEN", raising=False)
+    mocker.patch.object(
+        ProfileStore,
+        "load",
+        return_value=ConnectionProfile("default", _URL, "session", "csrf"),
+    )
+    serve_mock = mocker.patch("markweave.mcp.server.serve")
+    assert main(("mcp",)) == 1
+    serve_mock.assert_not_called()
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "requires an API token" in output.err
+
+
+def test_base_install_reports_missing_extra(mocker, capsys):
+    original = builtins.__import__
+
+    def skip_optional_import(name, *args, **kwargs):
+        if name == "markweave.mcp.server":
+            raise ModuleNotFoundError(name="mcp")
+        return original(name, *args, **kwargs)
+
+    mocker.patch.object(builtins, "__import__", side_effect=skip_optional_import)
+    assert main(("mcp",)) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "Install markweave[mcp]" in output.err

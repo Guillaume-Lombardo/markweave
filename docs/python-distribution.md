@@ -31,6 +31,7 @@ install server, database, object-store, document-processing, or web dependencies
 | `markweave[standalone]` | `server` plus the standard-library SQLite and filesystem profile. |
 | `markweave[distributed]` | `server` plus PostgreSQL and S3-compatible storage dependencies. |
 | `markweave[all]` | Union used by the final Markweave container. |
+| `markweave[mcp]` | Local stdio server for the scoped conversion API. See the [MCP guide](mcp.md). |
 
 For example:
 
@@ -60,7 +61,7 @@ dependencies must be reported by that selected feature with installation guidanc
 Release automation builds one sdist and wheel from the reviewed commit. It verifies artifact
 contents and integrity, installs the wheel in clean Python 3.14 environments for the base package
 and every supported extra, checks the public import and console command, and verifies that the
-final-image installation selects the `all` union. See [the release process](releasing.md) for the
+final-image installation selects the `all` and `mcp` extras. See [the release process](releasing.md) for the
 publication and evidence requirements.
 
 The experimental reverse-conversion attempt is intentionally outside that union. Its disposable

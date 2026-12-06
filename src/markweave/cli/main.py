@@ -7,7 +7,7 @@ import math
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Never, cast
+from typing import Any, Never, cast
 
 from markweave.api_token_format import API_TOKEN_RE
 from markweave.cli.commands import (
@@ -16,6 +16,7 @@ from markweave.cli.commands import (
     composer,
     conversions,
     local_conversion,
+    mcp,
     recovery,
     runtime,
     templates,
@@ -25,7 +26,7 @@ from markweave.cli.output import OutputWriter
 from markweave.cli.types import CommandContext, ExitCode, OutputFormat
 from markweave.version import VERSION
 
-CommandHandler = Callable[[CommandContext, OutputWriter, str], None]
+CommandHandler = Callable[[CommandContext, OutputWriter, Any], None]
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -75,6 +76,7 @@ def build_parser() -> argparse.ArgumentParser:
     composer.register(subparsers)
     runtime.register(subparsers)
     recovery.register(subparsers)
+    mcp.register(subparsers)
     return parser
 
 
@@ -95,7 +97,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     )
     handler: CommandHandler = namespace.command_handler
     try:
-        handler(context, writer, namespace.command_name)
+        handler(context, writer, getattr(namespace, "command_name", namespace))
     except CliError as error:
         writer.error(error)
         return error.exit_code

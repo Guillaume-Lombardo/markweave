@@ -2,7 +2,7 @@
 ticket: T117
 linear_id: G1L-646
 linear_url: https://linear.app/g1lom/issue/G1L-646/t117-add-an-mcp-server-for-ai-agents
-status: Backlog
+status: In Progress
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -25,7 +25,8 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   list in D10. Support inline and file input, D10's bounded wait, and result downloads to file
   with path, size, and digest.
 - Enforce D10 file I/O confinement and overwrite rules. Use server-advertised limits, expose
-  D17 confirmation, and use an idempotency key per call.
+  D17 confirmation, return D17 and D3 warnings reported by the service, and use an idempotency
+  key per call.
 - Document common MCP clients and test against a real server in both profiles, including
   scope filtering, file boundaries, and final-image E2E.
 
@@ -37,15 +38,16 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 
 ## Blocking points
 
-- D10 in specification section 3.7 approves local stdio. Remote HTTP MCP requires a separate
-  decision. D21 excludes reverse-conversion tools.
+- D10 approves local stdio. Remote HTTP MCP requires a separate decision.
+- D21 excludes reverse-conversion tools.
 - T117 and T115 can run in parallel after T114.
 
 ## Progress
 
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
-  Not started.
-- 2026-12-06: Aligned acceptance and sequencing with amended D10 under T170.
+- 2026-12-06: Aligned acceptance and sequencing with amended D10 under T170 and D21.
+- 2026-12-06: Implemented the optional stdio command, added live HTTP tests in both profiles
+  and a final-image workflow, and documented client configuration.
 
 ## Synchronization
 

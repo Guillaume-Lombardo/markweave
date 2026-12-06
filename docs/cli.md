@@ -17,6 +17,7 @@ users {list,create,activate,deactivate,reset-password,require-password-change}
 audit | health {live,ready,metrics}
 serve | worker | doctor | migrate
 backup | restore
+mcp
 ```
 
 Final containers use this same registry directly: `serve` is the default image command and
@@ -130,6 +131,8 @@ Remote command families use only the documented HTTP API. Authentication uses
 non-echoing password prompts and owner-only XDG profile persistence; passwords are
 never command arguments. Runtime and recovery commands are the only families
 allowed to access runtime or storage services directly.
+
+Use the [MCP guide](mcp.md) to connect a local MCP client to the conversion API.
 
 ## Local conversion
 

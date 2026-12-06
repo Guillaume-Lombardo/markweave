@@ -2022,6 +2022,9 @@ e2e_phase_service() {
   uv run python -m tests.e2e.conversion_cli_workflow \
     --container "$application_name" --profile "$profile"
 
+  uv run python -m tests.e2e.mcp_workflow \
+    --container "$application_name" --base-url "$base_url"
+
   uv run python -m tests.e2e.administration_cli_workflow \
     --container "$application_name"
 
