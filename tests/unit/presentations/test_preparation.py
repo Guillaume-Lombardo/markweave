@@ -206,3 +206,13 @@ def test_page_break_does_not_detach_a_following_paragraph_from_a_quoted_list_ite
         "> - \n>   First paragraph\n>   \n>   Second paragraph\n"
         in result.document.markdown
     )
+
+
+def test_trailing_nested_break_does_not_leave_an_empty_quoted_slide():
+    result = plan(
+        "# One\n\n> :::: {.page-break}\n> Retained\n"
+        "> ::: {.page-break}\n> :::\n> ::::\n"
+    )
+    assert result.titles == ("One", "Untitled slide")
+    assert "> Retained" in result.document.markdown
+    assert not result.document.markdown.rstrip().endswith(">")

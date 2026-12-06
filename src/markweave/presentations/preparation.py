@@ -182,11 +182,15 @@ def plan_presentation(
         edits.append((token.map[0], token.map[1], replacement))
     source_lines = list(range(1, len(lines) + 1))
     _apply_edits(lines, source_lines, edits)
-    _apply_edits(lines, source_lines, _div_edits(lines, source_lines, warnings))
+    div_edits, synthetic_quote_lines = _div_edits(lines, source_lines, warnings)
+    _apply_edits(lines, source_lines, div_edits)
+    tokens = _PARSER.parse("".join(lines))
+    if _remove_empty_quote_wrappers(lines, source_lines, tokens, synthetic_quote_lines):
+        tokens = _PARSER.parse("".join(lines))
     normalized = "".join(lines)
     prepared = replace(document, markdown=normalized, source_lines=tuple(source_lines))
     validate_document(prepared)
-    outline_tokens = _visible_tokens(normalized)
+    outline_tokens = _visible_tokens(tokens, len(lines))
     explicit = any(t.type == "hr" and t.level == 0 for t in outline_tokens)
     titles, crowded = _outline(
         outline_tokens, normalized, options.slide_level, explicit
@@ -370,8 +374,9 @@ def _is_page_break(token: Token) -> bool:
 
 def _div_edits(
     lines: list[str], source_lines: list[int], warnings: list[str]
-) -> list[tuple[int, int, str]]:
+) -> tuple[list[tuple[int, int, str]], set[int]]:
     edits: list[tuple[int, int, str]] = []
+    synthetic_quote_lines: set[int] = set()
     tokens = _PARSER.parse("".join(lines))
     item_ends = {
         token.map[0]: token.map[1]
@@ -424,20 +429,31 @@ def _div_edits(
         if div.closer is not None:
             index = _marker_line(div.closer)
             column = div.closer.meta["column"]
-            # Keep a quoted blank line after retained content so the
-            # following paragraph remains in the same quote or list item.
-            if (
-                page_break
-                and _first_retained_line(
-                    lines, _marker_line(token) + 1, index, removed_markers
-                )
-                is None
-            ):
-                replacement = ""
-            else:
-                replacement = lines[index][: column - 1] + "\n"
-            edits.append((index, index + 1, replacement))
-    return edits
+            prefix = lines[index][: column - 1]
+            if ">" in prefix:
+                synthetic_quote_lines.add(source_lines[index])
+            edits.append((index, index + 1, prefix + "\n"))
+    return edits, synthetic_quote_lines
+
+
+def _remove_empty_quote_wrappers(
+    lines: list[str], source_lines: list[int], tokens: list[Token], synthetic: set[int]
+) -> bool:
+    """Remove inserted quote markers only if their assembled block has no content."""
+    changed = False
+    if not synthetic:
+        return changed
+    for token in tokens:
+        if token.type != "blockquote_open" or token.level != 0 or token.map is None:
+            continue
+        indices = range(*token.map)
+        if any(lines[index].strip(" \t\r\n>") for index in indices):
+            continue
+        for index in indices:
+            if source_lines[index] in synthetic:
+                lines[index] = "\n"
+                changed = True
+    return changed
 
 
 def _rule_boundaries(  # noqa: PLR0912 - mirror the retained PowerPoint block boundaries
@@ -520,12 +536,11 @@ def _outline(
     return titles, crowded
 
 
-def _visible_tokens(text: str) -> list[Token]:
+def _visible_tokens(tokens: list[Token], line_count: int) -> list[Token]:
     """Do not mistake headings, rules or div syntax inside notes/code for slides."""
-    tokens = _PARSER.parse(text)
     embedded = {
         index
-        for div in _divs(tokens, len(markdown_lines(text)))
+        for div in _divs(tokens, line_count)
         if div.opener.info and _ALLOWED_DIV.fullmatch(div.opener.info)
         for index in range(_marker_line(div.opener) + 1, div.end)
     }
