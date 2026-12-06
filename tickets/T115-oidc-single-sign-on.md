@@ -2,7 +2,7 @@
 ticket: T115
 linear_id: G1L-640
 linear_url: https://linear.app/g1lom/issue/G1L-640/t115-add-oidc-single-sign-on-with-group-to-role-mapping
-status: Backlog
+status: In Progress
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -50,6 +50,11 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
   Not started.
 - 2026-12-06: Aligned acceptance and sequencing with amended D8 under T170.
+- 2026-12-06: Started implementation on the T115 feature branch.
+- 2026-12-06: Added OIDC sign-in, explicit account linking, group reconciliation, and API token inactivity suspension. Added integration and final-image scenarios for both profiles.
+- 2026-12-06: Added durable refusal before provisioning and a bounded UserInfo retry after concurrent callbacks. Added database concurrency coverage for both profiles.
+- 2026-12-06: Revoked existing credentials on admission loss, required an explicit admission policy, and enforced the local administrator restriction on existing credentials.
+- 2026-12-06: Kept new SSO attempts available at the pending-flow limit by evicting the oldest outstanding flows. Verified eviction in both storage profiles.
 
 ## Synchronization
 

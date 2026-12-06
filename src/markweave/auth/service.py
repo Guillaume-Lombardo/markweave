@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from math import ceil
 from pathlib import Path
+from typing import Literal
 from uuid import UUID, uuid4
 
 from markweave.auth.errors import (
@@ -82,7 +83,7 @@ class AuthorizationService:
 class AuthenticationService:
     """Local account and server-side session orchestration."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - explicit runtime policy inputs
         self,
         *,
         users: UserRepository,
@@ -90,6 +91,8 @@ class AuthenticationService:
         security: SecurityRuntime,
         policy: SessionPolicy,
         idle_policies: IdleSessionPolicyRepository | None = None,
+        local_login: Literal["all", "admins"] = "all",
+        audit_local_admin_login: bool = False,
     ) -> None:
         self.users = users
         self.sessions = sessions
@@ -105,6 +108,8 @@ class AuthenticationService:
             idle_policies = MemoryIdleSessionPolicyRepository()
         self.idle_policies = idle_policies
         self.absolute_lifetime = timedelta(seconds=policy.absolute_seconds)
+        self.local_login = local_login
+        self.audit_local_admin_login = audit_local_admin_login
 
     def bootstrap_admin(self, username: str, password: str) -> User:
         normalized = normalize_username(username)
@@ -140,20 +145,36 @@ class AuthenticationService:
             self.logout(previous_session_token)
         normalized = normalize_username(username)
         user = self.users.get_by_normalized_username(normalized) if normalized else None
-        candidate_hash = (
-            user.password_hash
-            if user is not None and user.active
-            else self.hasher.dummy_hash
+        eligible = (
+            user is not None
+            and user.active
+            and user.last_sso_at is None
+            and (self.local_login == "all" or user.role is Role.ADMIN)
         )
+        password_hash = user.password_hash if eligible and user is not None else None
+        candidate_hash = password_hash or self.hasher.dummy_hash
         valid, replacement = self.hasher.verify_and_rehash(candidate_hash, password)
-        if user is None or not user.active or not valid:
+        if user is None or not password_hash or not valid:
             raise INVALID_CREDENTIALS.new()
-        committed_user = self.users.commit_verified_login(
-            user.id, user.auth_version, replacement
-        )
+        if user.role is Role.ADMIN and (
+            self.local_login == "admins" or self.audit_local_admin_login
+        ):
+            committed_user = self.users.commit_verified_login(
+                user.id,
+                user.auth_version,
+                replacement,
+                audit=self._audit(user, AuthenticationAuditOperation.BREAK_GLASS_LOGIN),
+            )
+        else:
+            committed_user = self.users.commit_verified_login(
+                user.id, user.auth_version, replacement
+            )
         if committed_user is None:
             raise INVALID_CREDENTIALS.new()
+        return self.issue_session(committed_user)
 
+    def issue_session(self, committed_user: User) -> LoginResult:
+        """Create the same server-side session for any verified account."""
         session_token = self.tokens.generate()
         csrf_token = self.tokens.generate()
         now = self.clock.now()
@@ -191,6 +212,8 @@ class AuthenticationService:
         )
         if now >= session.idle_expires_at or now >= current_idle_expiry:
             self.sessions.revoke(session.token_digest)
+            raise AUTHENTICATION_REQUIRED.new()
+        if self.local_login == "admins" and not user.allowed_in_admins_only_mode():
             raise AUTHENTICATION_REQUIRED.new()
         if user.password_change_required and not allow_password_change:
             raise PASSWORD_CHANGE_REQUIRED.new()

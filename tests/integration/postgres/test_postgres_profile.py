@@ -2,17 +2,21 @@
 
 import os
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Event
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, inspect, text
+from sqlalchemy import delete, event, inspect, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 
 from markweave.app import create_app
 from markweave.auth.models import Role, Session, User
+from markweave.auth.oidc_models import OidcFlow, OidcIdentity, OidcLoginError
+from markweave.auth.security import SystemClock, digest_token
 from markweave.config import Settings
 from markweave.persistence.errors import PersistenceError
 from markweave.persistence.migrations import (
@@ -20,7 +24,8 @@ from markweave.persistence.migrations import (
     downgrade_database,
     upgrade_database,
 )
-from markweave.persistence.schema import SessionRow, UserRow
+from markweave.persistence.oidc import OIDC_FLOW_LOCK, SqlOidcRepository
+from markweave.persistence.schema import OidcFlowRow, SessionRow, UserRow
 from markweave.persistence.sql import (
     DatabaseReadinessProbe,
     SqlSessionRepository,
@@ -32,6 +37,10 @@ from markweave.templates.models import TemplateSearch
 from tests.idle_session_policy_contracts import (
     exercise_idle_session_policy_audit_retention_contract,
     exercise_idle_session_policy_repository_contract,
+)
+from tests.oidc_repository_contracts import (
+    exercise_oidc_downgrade_on_userinfo_conflict,
+    exercise_oidc_refusal_before_provisioning,
 )
 from tests.session_policy_service_contracts import (
     exercise_assembled_idle_session_policy_contract,
@@ -365,3 +374,127 @@ def test_distributed_profile_wires_postgresql_and_s3_readiness() -> None:
         exercise_assembled_idle_session_policy_contract(app)
     finally:
         app.state.components.close()
+
+
+@pytest.mark.integration
+@pytest.mark.requires_postgres
+def test_oidc_identity_and_flow_are_atomic_across_postgres_connections() -> None:
+    engine = create_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"])
+    try:
+        upgrade_database(engine)
+        repository = SqlOidcRepository(engine, SystemClock())
+        state = uuid4().hex
+        now = datetime.now(UTC)
+        flow = OidcFlow("nonce", "verifier", now + timedelta(minutes=5), None)
+        repository.begin(state, "browser", flow, now)
+        identity = OidcIdentity(
+            "https://idp.example.test", uuid4().hex, Role.ADMIN, int(now.timestamp())
+        )
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            consumes = [
+                workers.submit(repository.consume, state, "browser") for _ in range(2)
+            ]
+            assert (
+                sum(
+                    isinstance(future.exception(timeout=10), OidcLoginError)
+                    for future in consumes
+                )
+                == 1
+            )
+            accounts = list(
+                workers.map(lambda _: repository.reconcile(identity, None), range(2))
+            )
+        assert accounts[0].id == accounts[1].id
+        assert accounts[0].role is Role.ADMIN
+        downgraded = repository.reconcile(
+            OidcIdentity(
+                identity.issuer, identity.subject, Role.USER, identity.issued_at + 1
+            ),
+            None,
+        )
+        assert downgraded.id == accounts[0].id
+        assert downgraded.role is Role.USER
+        assert downgraded.auth_version == accounts[0].auth_version + 1
+        with engine.begin() as connection:
+            connection.execute(delete(UserRow).where(UserRow.id == str(downgraded.id)))
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.requires_postgres
+def test_oidc_flow_capacity_is_shared_across_postgres_connections(mocker) -> None:
+    mocker.patch("markweave.persistence.oidc.OIDC_FLOW_CAPACITY", 1)
+    engine = create_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"])
+    peer_engine = create_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"])
+    repository = SqlOidcRepository(engine, SystemClock())
+    peer = SqlOidcRepository(peer_engine, SystemClock())
+    inserted = Event()
+    allow_commit = Event()
+    first_state, second_state = uuid4().hex, uuid4().hex
+    now = datetime.now(UTC)
+    older = OidcFlow("old", "verifier", now + timedelta(minutes=4), None)
+    newer = OidcFlow("new", "verifier", now + timedelta(minutes=5), None)
+
+    @event.listens_for(engine, "after_cursor_execute")
+    def pause_insert(_connection, _cursor, statement, *_arguments) -> None:
+        if statement.startswith("INSERT INTO oidc_flows"):
+            inserted.set()
+            assert allow_commit.wait(timeout=15)
+
+    try:
+        upgrade_database(engine)
+        with ThreadPoolExecutor(max_workers=2) as workers, engine.connect() as observer:
+            first = workers.submit(repository.begin, first_state, "browser", older, now)
+            try:
+                assert inserted.wait(timeout=10)
+                second = workers.submit(peer.begin, second_state, "browser", newer, now)
+                waiting_for_capacity_lock = text(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'"
+                    " AND classid = 0 AND objid = :lock_id AND NOT granted)"
+                )
+                deadline = time.monotonic() + 10
+                while not observer.scalar(
+                    waiting_for_capacity_lock, {"lock_id": OIDC_FLOW_LOCK}
+                ):
+                    assert not second.done()
+                    assert time.monotonic() < deadline
+                    time.sleep(0.02)
+            finally:
+                allow_commit.set()
+            first.result(timeout=10)
+            second.result(timeout=10)
+        with pytest.raises(OidcLoginError):
+            repository.consume(first_state, "browser")
+        assert repository.consume(second_state, "browser") == newer
+    finally:
+        with engine.begin() as connection:
+            connection.execute(
+                delete(OidcFlowRow).where(
+                    OidcFlowRow.state_digest.in_(
+                        (digest_token(first_state), digest_token(second_state))
+                    )
+                )
+            )
+        peer_engine.dispose()
+        engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.requires_postgres
+@pytest.mark.parametrize(
+    "exercise",
+    [
+        exercise_oidc_refusal_before_provisioning,
+        exercise_oidc_downgrade_on_userinfo_conflict,
+    ],
+)
+def test_postgres_orders_oidc_decisions(
+    exercise: Callable[[SqlOidcRepository], None],
+) -> None:
+    engine = create_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"])
+    try:
+        upgrade_database(engine)
+        exercise(SqlOidcRepository(engine, SystemClock()))
+    finally:
+        engine.dispose()

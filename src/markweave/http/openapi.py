@@ -2,6 +2,7 @@
 
 from fastapi import FastAPI
 
+from markweave.auth.oidc_provider import CALLBACK_PATH
 from markweave.observability import CORRELATION_HEADER
 
 from .api_token_auth import TOKEN_OPERATIONS
@@ -11,6 +12,9 @@ TOKEN_SECURITY_SCHEME = "ApiToken"  # noqa: S105 - OpenAPI scheme name
 PUBLIC_OPERATIONS = frozenset(
     {
         ("/api/v1/login", "post"),
+        ("/api/v1/auth/oidc", "get"),
+        ("/api/v1/auth/oidc/login", "get"),
+        (CALLBACK_PATH, "get"),
         ("/health/live", "get"),
         ("/health/ready", "get"),
         ("/metrics", "get"),

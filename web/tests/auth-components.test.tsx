@@ -5,7 +5,7 @@ import { LoginPage, PasswordRenewalPage } from "../components/auth";
 import { AuthProvider, Protected } from "../src/auth/context";
 import { redirectProtected } from "../src/auth/navigation";
 import { AuthController } from "../src/auth/controller";
-import { ApiError, type ApiTransport } from "../src/api/transport";
+import { ApiError, ApiTransport } from "../src/api/transport";
 
 const replace = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
@@ -28,6 +28,30 @@ function setup(json: ReturnType<typeof vi.fn>, child: ReactNode) {
 }
 
 beforeEach(() => replace.mockReset());
+
+test("the login page shows the configured SSO link and a generic callback error", async () => {
+  const request = vi.spyOn(ApiTransport.prototype, "json");
+  request.mockResolvedValue({ enabled: true, can_link: false });
+  window.history.replaceState(null, "", "/login?sso=failed");
+  try {
+    setup(
+      vi
+        .fn()
+        .mockRejectedValue(new ApiError(401, "AUTHENTICATION_REQUIRED", "")),
+      <LoginPage />,
+    );
+    expect(
+      await screen.findByRole("link", { name: "Sign in with SSO" }),
+    ).toHaveAttribute("href", "/api/v1/auth/oidc/login");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Single sign-on failed.",
+    );
+    expect(window.location.search).toBe("");
+  } finally {
+    request.mockRestore();
+    window.history.replaceState(null, "", "/");
+  }
+});
 
 test("login is accessible, non-reflective, and routes an authenticated user", async () => {
   const json = vi

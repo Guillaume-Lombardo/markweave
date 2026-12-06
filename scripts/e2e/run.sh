@@ -37,7 +37,7 @@ readonly e2e_shard="${MARKWEAVE_E2E_SHARD:-all}"
 # re-seeds, through `e2e_seed_*` functions, the state that a phase of another
 # shard would otherwise have produced. Unset or `all` runs every shard in order
 # on one deployment; CI and releases run each shard as a separate job.
-readonly -a e2e_shard_1_phases=(reverse-api service browser-session)
+readonly -a e2e_shard_1_phases=(reverse-api service browser-session browser-oidc)
 readonly -a e2e_shard_2_phases=(reverse-lifecycle browser-workspaces browser-runtime)
 case "$e2e_shard" in
   all) selected_phases=("${e2e_shard_1_phases[@]}" "${e2e_shard_2_phases[@]}") ;;
@@ -143,6 +143,9 @@ readonly reverse_attempt_image="${published_reverse_attempt_image:-${local_rever
 readonly clamav_name="$prefix-clamav"
 readonly clamav_probe_name="$prefix-clamav-probe"
 readonly composer_provider_name="$prefix-composer-provider"
+readonly keycloak_name="$prefix-keycloak"
+readonly oidc_claims_name="$prefix-oidc-claims"
+readonly keycloak_image=quay.io/keycloak/keycloak:26.6.1@sha256:6b64906150cbf6b95f4033eb378eb3e71a9026173cafec6002e6e9208d0ac2d9
 readonly postgres_name="$prefix-postgres"
 readonly rustfs_name="$prefix-rustfs"
 readonly postgres_image=docker.io/library/postgres:18-alpine@sha256:63bdc97d67b5133bf0e5ebd500bec6d046fa851dc81340d838f0347e616107e8
@@ -393,7 +396,7 @@ trap cleanup EXIT
 refuse_existing_resources() {
   local name
   for name in "$application_name" "$clamav_name" "$clamav_probe_name" \
-    "$composer_provider_name" \
+    "$composer_provider_name" "$keycloak_name" "$oidc_claims_name" \
     "$postgres_name" "$rustfs_name" \
     "$expiry_application_name" "$insecure_application_name" "$worker_one_name" \
     "$worker_two_name" "$frontend_name" "$router_name" "$browser_runner_name"; do
@@ -2276,6 +2279,83 @@ e2e_phase_reverse_lifecycle() {
   run_reverse_member_fault transient
   run_reverse_member_fault persistent
   run_reverse_admission_window
+}
+
+use_oidc_runtime() {
+  local issuer_url="$1"
+  local local_login="$2"
+  shift 2
+  podman rm --force --ignore "$router_name" >/dev/null
+  podman rm --force --ignore "$application_name" >/dev/null
+  created=("$router_name" "${created[@]}")
+  start_frontend_if_stopped
+  start_application \
+    --env MARKWEAVE_INSECURE_EVALUATION_MODE=true \
+    --env MARKWEAVE_PUBLIC_ORIGIN=http://localhost:3100 \
+    --env "MARKWEAVE_LOCAL_LOGIN=$local_login" \
+    --env "MARKWEAVE_OIDC_ISSUER=$issuer_url" \
+    --env MARKWEAVE_OIDC_CLIENT_ID=markweave \
+    --env MARKWEAVE_OIDC_CLIENT_SECRET=oidc-e2e-client-secret \
+    --env 'MARKWEAVE_OIDC_ADMIN_GROUPS=["markweave-admins"]' "$@"
+  wait_for_url "$(application_base_url)/health/ready" "$application_name" '"status":"ready"'
+  start_production_router "$application_name"
+  application_runtime=oidc
+}
+
+wait_for_oidc_discovery() {
+  # The test providers share the backend network namespace and are not published.
+  # shellcheck disable=SC2016
+  timeout 120 bash -c '
+    until podman exec "$1" python -c "import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=2).close()" "$2/.well-known/openid-configuration" 2>/dev/null; do
+      sleep 1
+    done
+  ' bash "$application_name" "$1"
+}
+
+reject_oidc_query_in_logs() {
+  if podman logs "$application_name" 2>&1 | grep -Eq '/api/v1/auth/oidc/callback\?'; then
+    echo "An OIDC callback query appeared in application logs." >&2
+    return 1
+  fi
+}
+
+e2e_phase_browser_oidc() {
+  local keycloak_issuer=http://localhost:8180/realms/markweave-e2e
+  local claims_issuer=http://localhost:8181
+  bash scripts/ci/pull-immutable-image.sh "$keycloak_image" "${keycloak_image##*@}"
+  use_oidc_runtime "$keycloak_issuer" all \
+    --env 'MARKWEAVE_OIDC_ALLOWED_GROUPS=["markweave-employees"]'
+  created=("$keycloak_name" "${created[@]}")
+  e2e_podman run --detach --pull=never --name "$keycloak_name" \
+    --network "container:$application_name" \
+    --memory=768m --cpus=2 --pids-limit=256 \
+    --cap-drop=all --security-opt=no-new-privileges \
+    --env KC_BOOTSTRAP_ADMIN_USERNAME=test-operator \
+    --env KC_BOOTSTRAP_ADMIN_PASSWORD=oidc-e2e-operator-password \
+    --volume "$browser_runtime_directory/fixtures/oidc-realm.json:/opt/keycloak/data/import/markweave-e2e-realm.json:ro,z" \
+    "$keycloak_image" start-dev --import-realm --http-port=8180 --hostname=http://localhost:8180 >/dev/null
+  wait_for_oidc_discovery "$keycloak_issuer"
+  run_browser_test "$application_name" /e2e/browser-next-oidc.test.mjs \
+    --env MARKWEAVE_E2E_PROFILE="$profile"
+  reject_oidc_query_in_logs
+  podman rm --force "$keycloak_name" >/dev/null
+
+  use_oidc_runtime "$claims_issuer" admins \
+    --env MARKWEAVE_OIDC_ALLOW_OPEN_ADMISSION=true
+  e2e_podman exec "$application_name" /opt/md-converter/venv/bin/python \
+    /e2e/seed_oidc_inactive_token.py "$claims_issuer" /browser-session/oidc-token
+  created=("$oidc_claims_name" "${created[@]}")
+  e2e_podman run --detach --name "$oidc_claims_name" \
+    --network "container:$application_name" --user "$runtime_uid:0" \
+    --read-only --memory=128m --pids-limit=32 \
+    --cap-drop=all --security-opt=no-new-privileges \
+    --volume "$browser_runtime_directory/oidc_claims_provider.py:/oidc-claims.py:ro,z" \
+    --entrypoint /opt/md-converter/venv/bin/python "$image" /oidc-claims.py >/dev/null
+  wait_for_oidc_discovery "$claims_issuer"
+  run_browser_test "$application_name" /e2e/browser-next-oidc-claims.test.mjs \
+    --env MARKWEAVE_E2E_PROFILE="$profile"
+  reject_oidc_query_in_logs
+  podman rm --force "$oidc_claims_name" >/dev/null
 }
 
 # Conversion, reversion, presentation, local-image, and workspace journeys, then
