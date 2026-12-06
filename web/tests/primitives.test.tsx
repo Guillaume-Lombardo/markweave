@@ -235,7 +235,7 @@ test("global error exposes a safe retry without reflecting error details", () =>
   expect(container).not.toHaveTextContent("private detail");
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(reset).toHaveBeenCalledOnce();
-  expect(container.querySelector("main[style]")).toBeNull();
+  expect(container.querySelector("[style]")).toBeNull();
 });
 
 test("shared controls retain variants, names and file selection", () => {

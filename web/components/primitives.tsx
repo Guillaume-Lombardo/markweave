@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import Image from "next/image";
 import {
   forwardRef,
   type ComponentPropsWithoutRef,
@@ -38,17 +37,31 @@ export function Button({
   );
 }
 
+function MarkweaveIcon({
+  size,
+  loading,
+}: {
+  size: "small" | "large";
+  loading: "eager" | "lazy";
+}) {
+  return (
+    // A native image keeps the static SVG free of Next Image's inline style.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      alt=""
+      decoding="async"
+      height={size === "small" ? 26 : 44}
+      loading={loading}
+      src="/markweave-icon.svg"
+      width={size === "small" ? 24 : 40}
+    />
+  );
+}
+
 export function Wordmark({ version = false }: { version?: boolean }) {
   return (
     <span className="flex shrink-0 items-center gap-2">
-      <Image
-        src="/markweave-icon.svg"
-        alt=""
-        width={24}
-        height={26}
-        loading="eager"
-        unoptimized
-      />
+      <MarkweaveIcon loading="eager" size="small" />
       <span className="text-[15px] font-semibold whitespace-nowrap">
         Markweave
         {version && (
@@ -374,13 +387,7 @@ export function StatePage({
   const Container = embedded ? "section" : "main";
   return (
     <Container className="state-page">
-      <Image
-        src="/markweave-icon.svg"
-        alt=""
-        width={40}
-        height={44}
-        unoptimized
-      />
+      <MarkweaveIcon loading="lazy" size="large" />
       <h1>{title}</h1>
       {children}
     </Container>

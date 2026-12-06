@@ -194,7 +194,8 @@ shadow-lg), full-width 40–44px primary "Sign in", "or" hairline divider, full-
   Round 2 contains 192 captures across four viewport and color-scheme combinations. The independent
   implementation review is complete. Round 2 design scores and distributed CI remain pending.
   The local Python test run was interrupted after 923 tests passed.
-
+- 2026-12-06: Fixed an inline style emitted by the shared SVG mark in production HTML.
+  The production build and nonce-policy tests pass with the original CSP and logo dimensions.
 
 ## Synchronization
 
