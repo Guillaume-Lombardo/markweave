@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import signal
 import sys
@@ -14,8 +15,23 @@ import uvicorn
 from fastapi import FastAPI
 
 from markweave.app import build_components, create_app
+from markweave.auth.oidc_provider import CALLBACK_PATH
 from markweave.config import ConfigurationError, Settings, StorageProfile
 from markweave.conversion.processor import build_production_processor
+
+UVICORN_ACCESS_LOG_FIELDS = 5
+
+
+class OidcAccessLogFilter(logging.Filter):
+    """Keep authorization codes and state out of Uvicorn access records."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) == UVICORN_ACCESS_LOG_FIELDS:
+            peer, method, target, version, status_code = args
+            if isinstance(target, str) and target.partition("?")[0] == CALLBACK_PATH:
+                record.args = (peer, method, CALLBACK_PATH, version, status_code)
+        return True
 
 
 def build_embedded_app(settings: Settings | None = None) -> FastAPI:
@@ -96,13 +112,19 @@ def run_http_service(settings: Settings | None = None) -> StorageProfile:
         if resolved.storage_profile is StorageProfile.STANDALONE
         else create_app(resolved)
     )
-    uvicorn.run(
-        app,
-        host=resolved.host,
-        port=resolved.port,
-        proxy_headers=False,
-        server_header=False,
-    )
+    access_log = logging.getLogger("uvicorn.access")
+    sanitizer = OidcAccessLogFilter()
+    access_log.addFilter(sanitizer)
+    try:
+        uvicorn.run(
+            app,
+            host=resolved.host,
+            port=resolved.port,
+            proxy_headers=False,
+            server_header=False,
+        )
+    finally:
+        access_log.removeFilter(sanitizer)
     return resolved.storage_profile
 
 

@@ -109,21 +109,29 @@ test("backend outage renders a bounded safe UI without mutation replay", async (
       );
   });
   try {
-    await page.goto("/login", { waitUntil: "networkidle" });
+    const [oidcAvailability] = await Promise.all([
+      page.waitForResponse((response) =>
+        response.url().endsWith("/api/v1/auth/oidc"),
+      ),
+      page.goto("/login", { waitUntil: "networkidle" }),
+    ]);
+    assert.equal(oidcAvailability.status(), 502);
     await page.getByRole("heading", { name: "Sign in" }).waitFor();
     await page
       .getByRole("alert")
       .filter({ hasText: "Markweave is unavailable. Try again shortly." })
       .waitFor();
+    assert.equal(await page.getByRole("link", { name: "Sign in with SSO" }).count(), 0);
+    assert.deepEqual(apiRequests.toSorted(), [
+      "GET /api/v1/auth/oidc",
+      "GET /api/v1/session",
+    ]);
     const secondSession = page.waitForResponse((response) =>
       response.url().endsWith("/api/v1/session"),
     );
     await page.getByRole("button", { name: "Try again" }).click();
     assert.equal((await secondSession).status(), 502);
-    assert.deepEqual(apiRequests, [
-      "GET /api/v1/session",
-      "GET /api/v1/session",
-    ]);
+    assert.deepEqual(apiRequests.slice(2), ["GET /api/v1/session"]);
   } finally {
     await context.close();
     await browser.close();

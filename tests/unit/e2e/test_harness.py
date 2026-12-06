@@ -476,7 +476,7 @@ def test_browser_driver_has_its_own_bounded_cgroup_and_current_backend_network()
     assert '"$test_file" == /e2e/browser-next-composer-resilience.test.mjs' in browser
     assert browser.count("/run/composer-e2e-client.key:ro,z") == 1
     assert 'run_browser_test "$expiry_application_name"' in runner
-    assert runner.count('run_browser_test "$application_name"') == 36
+    assert runner.count('run_browser_test "$application_name"') == 38
     assert runner.count('run_browser_test "$expiry_application_name"') == 2
     assert runner.count("node --test") == 1
     assert "node --test /e2e/browser-" not in runner
@@ -878,7 +878,7 @@ def test_next_browser_matrix_uses_the_paired_production_router_image() -> None:
     assert "AbortSignal.timeout(1000)" in runner
     assert "--env PUBLIC_HOSTS=localhost:3100,127.0.0.1:3100" in runner
     assert "--env ROUTER_UPSTREAM_TIMEOUT_MS=30000" in runner
-    assert runner.count('start_production_router "$application_name"') == 11
+    assert runner.count('start_production_router "$application_name"') == 12
     assert runner.count('restart_backend_and_router "$application_name"') == 1
     assert runner.count('kill_backend_and_reconnect_router "$application_name"') == 1
     assert runner.count('start_production_router "$expiry_application_name"') == 1
@@ -1152,12 +1152,20 @@ def test_router_is_removed_before_every_backend_network_parent() -> None:
     assert cleanup.index('podman rm --force "$router_name"') < cleanup.index(
         'for resource in "${created[@]}"'
     )
-    for helper in ("use_api_runtime", "use_browser_runtime", "use_held_runtime"):
+    runtime_helpers = (
+        "use_api_runtime",
+        "use_browser_runtime",
+        "use_held_runtime",
+        "use_oidc_runtime",
+    )
+    for helper in runtime_helpers:
         assert (
             'podman rm --force --ignore "$router_name" >/dev/null\n'
             '  podman rm --force --ignore "$application_name" >/dev/null'
         ) in _function(runner, helper)
-    assert runner.count('podman rm --force --ignore "$application_name"') == 3
+    assert runner.count('podman rm --force --ignore "$application_name"') == len(
+        runtime_helpers
+    )
     assert (
         'podman rm --force "$router_name" >/dev/null\n'
         'podman rm --force "$expiry_application_name" "$clamav_name" >/dev/null'

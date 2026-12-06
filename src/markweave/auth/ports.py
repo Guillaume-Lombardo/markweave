@@ -47,6 +47,8 @@ class UserRepository(Protocol):
         user_id: UUID,
         expected_auth_version: int,
         replacement_hash: str | None,
+        *,
+        audit: AuthenticationAuditContext | None = None,
     ) -> User | None:
         """Atomically validate account state/version and optionally replace its hash."""
         ...

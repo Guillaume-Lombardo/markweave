@@ -51,6 +51,8 @@ server = [
     "sqlalchemy>=2.0,<3",
     "tinycss2>=1.5,<2",
     "uvicorn>=0.35,<1",
+    "pyjwt>=2.15.1,<3",
+    "httpx>=0.28,<1",
 ]
 standalone = ["markweave[server]"]
 distributed = [
