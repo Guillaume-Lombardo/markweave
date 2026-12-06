@@ -430,7 +430,7 @@ def _div_edits(
             index = _marker_line(div.closer)
             column = div.closer.meta["column"]
             prefix = lines[index][: column - 1]
-            if ">" in prefix:
+            if page_break and ">" in prefix:
                 synthetic_quote_lines.add(source_lines[index])
             edits.append((index, index + 1, prefix + "\n"))
     return edits, synthetic_quote_lines
@@ -452,6 +452,14 @@ def _remove_empty_quote_wrappers(
                 index for index in indices if source_lines[index] in synthetic
             )
 
+    literal_lines = {
+        index
+        for token in tokens
+        if token.type in {"code_block", "fence", "inline", "html_block"} and token.map
+        for index in range(*token.map)
+        if source_lines[index] in synthetic
+    }
+    retained.difference_update(literal_lines)
     changed = False
     for index, line in enumerate(source_lines):
         if line in synthetic and index not in retained:

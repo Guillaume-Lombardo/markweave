@@ -222,3 +222,16 @@ def test_empty_slide_break_in_indented_quote_does_not_emit_a_code_block():
     result = plan("# One\n\n- List\n  - > ::: {.page-break}\n    > :::\n")
     assert result.titles == ("One",)
     assert result.document.markdown.rstrip().endswith("---")
+
+
+def test_quote_continuation_does_not_render_as_literal_code_after_a_break():
+    result = plan("# One\n\n> - List\n>   - > ::: {.page-break}\n>     > :::\n> Text\n")
+    assert result.titles == ("One", "Untitled slide")
+    assert result.document.markdown.rstrip().endswith("> Text")
+    assert ">     >" not in result.document.markdown
+
+
+def test_unwrapping_other_divs_does_not_loosen_the_enclosing_list():
+    result = plan("# One\n\n- Before\n  > ::: {.box}\n  > :::\n- After\n")
+    assert "  > \n  > \n- After" in result.document.markdown
+    assert result.titles == ("One",)
