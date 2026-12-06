@@ -43,6 +43,7 @@ class AuthenticationAuditOperation(StrEnum):
     OIDC_LINK = "oidc_link"
     OIDC_CREATE = "oidc_create"
     OIDC_ROLE_CHANGE = "oidc_role_change"
+    OIDC_ADMISSION_REVOKED = "oidc_admission_revoked"
 
 
 class IdleSessionPolicyOperation(StrEnum):
@@ -69,6 +70,9 @@ class User:
     auth_version: int = 0
     password_change_required: bool = False
     last_sso_at: datetime | None = None
+
+    def allowed_in_admins_only_mode(self) -> bool:
+        return self.role is Role.ADMIN or self.last_sso_at is not None
 
 
 @dataclass(frozen=True, slots=True)

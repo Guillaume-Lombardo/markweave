@@ -5,11 +5,12 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from markweave.auth.models import (
+    SYSTEM_ACTOR_ID,
     AuthenticationAuditContext,
     AuthenticationAuditOperation,
     Role,
@@ -36,6 +37,7 @@ from markweave.persistence.sql import (
     _utc,
     serialize_sqlite_write,
 )
+from markweave.persistence.token_audit import revoke_user_api_tokens
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -43,6 +45,10 @@ if TYPE_CHECKING:
     from sqlalchemy import Engine
 
     from markweave.auth.ports import Clock
+
+
+OIDC_FLOW_CAPACITY = 1024
+OIDC_FLOW_LOCK = 720_115
 
 
 class SqlOidcRepository:
@@ -63,7 +69,17 @@ class SqlOidcRepository:
 
     def begin(self, state: str, browser: str, flow: OidcFlow, now: datetime) -> None:
         with self._transaction() as database:
+            if self.engine.dialect.name == "postgresql":
+                database.execute(
+                    text("SELECT pg_advisory_xact_lock(:lock_id)"),
+                    {"lock_id": OIDC_FLOW_LOCK},
+                )
             database.execute(delete(OidcFlowRow).where(OidcFlowRow.expires_at <= now))
+            count = database.execute(
+                select(func.count()).select_from(OidcFlowRow)
+            ).scalar_one()
+            if count >= OIDC_FLOW_CAPACITY:
+                raise OidcLoginError
             database.add(
                 OidcFlowRow(
                     state_digest=digest_token(state),
@@ -201,6 +217,7 @@ class SqlOidcRepository:
                     or (row is not None and row.role == Role.ADMIN.value)
                 )
             ):
+                was_admitted = subject.last_admitted
                 self._record_decision(
                     subject,
                     identity.issued_at,
@@ -208,7 +225,10 @@ class SqlOidcRepository:
                     admitted=subject.last_admitted and identity.admitted,
                 )
                 if row is not None:
-                    self._apply_role(database, row, Role.USER, now)
+                    if not identity.admitted and was_admitted:
+                        self._revoke_admission(database, row, now)
+                    else:
+                        self._apply_role(database, row, Role.USER, now)
             if conflict:
                 return OidcUserInfoConflict(
                     claim_version=subject.claim_version,
@@ -249,6 +269,23 @@ class SqlOidcRepository:
             row.auth_version += 1
             operation = AuthenticationAuditOperation.OIDC_ROLE_CHANGE
         return self._finish(database, row, operation, now)
+
+    def _revoke_admission(self, database: Session, row: UserRow, now: datetime) -> None:
+        if row.role == Role.USER.value:
+            row.auth_version += 1
+        self._apply_role(database, row, Role.USER, now)
+        revoke_user_api_tokens(database, row.id, str(SYSTEM_ACTOR_ID), now, admin=True)
+        database.add(
+            SqlUserRepository._audit_row(
+                _user(row),
+                AuthenticationAuditContext(
+                    uuid4(),
+                    SYSTEM_ACTOR_ID,
+                    AuthenticationAuditOperation.OIDC_ADMISSION_REVOKED,
+                    now,
+                ),
+            )
+        )
 
     @staticmethod
     def _locked_user(database: Session, user_id: str) -> UserRow:

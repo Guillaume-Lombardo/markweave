@@ -152,6 +152,7 @@ class Settings(ConversionLimitSettings):
     oidc_admin_groups: frozenset[str] = frozenset()
     oidc_allowed_groups: frozenset[str] = frozenset()
     oidc_allowed_email_domains: frozenset[str] = frozenset()
+    oidc_allow_open_admission: bool = False
     oidc_token_inactivity_days: int = Field(default=90, ge=0, le=36_500)
     public_origin: AnyHttpUrl | None = None
     insecure_evaluation_mode: bool = False
@@ -472,19 +473,27 @@ class Settings(ConversionLimitSettings):
             )
         known_shared_issuers = {
             "accounts.google.com",
+            "appleid.apple.com",
+            "gitlab.com",
+            "login.microsoft.com",
             "login.microsoftonline.com",
             "login.microsoftonline.us",
             "login.partner.microsoftonline.cn",
             "login.windows.net",
+            "sts.windows.net",
         }
-        if (
-            (parsed.hostname or "").rstrip(".") in known_shared_issuers
-            and not self.oidc_allowed_groups
-            and not self.oidc_allowed_email_domains
-        ):
-            raise ValueError(
-                "This OIDC issuer requires allowed groups or email domains"
-            )
+        if not (self.oidc_allowed_groups or self.oidc_allowed_email_domains):
+            admission_settings = "Set MARKWEAVE_OIDC_ALLOWED_GROUPS or MARKWEAVE_OIDC_ALLOWED_EMAIL_DOMAINS."
+            if (parsed.hostname or "").rstrip(".") in known_shared_issuers:
+                raise ValueError(
+                    f"Shared OIDC issuers require restricted admission. {admission_settings}"
+                )
+            if not self.oidc_allow_open_admission:
+                raise ValueError(
+                    f"OIDC admission requires an explicit policy. {admission_settings} "
+                    "For a private issuer, explicitly allow open admission with "
+                    "MARKWEAVE_OIDC_ALLOW_OPEN_ADMISSION=true."
+                )
         if any(
             not value or value != value.strip()
             for value in (

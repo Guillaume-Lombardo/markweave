@@ -226,14 +226,18 @@ issuer returned by discovery, including the tenant or realm when applicable. Mou
 client secret using the same secret handling as other deployment credentials. The API needs HTTPS
 access to discovery, the token endpoint, the key set, and userinfo when used. When using a separate
 ingress or proxy, exclude the callback query from access logs.
+OIDC requests connect directly, ignoring proxy environment variables. TLS uses the system trust
+store and honors `SSL_CERT_FILE`. Markweave limits pending SSO flows to 1,024 per database and
+purges expired flows before accepting a new one.
 
 Set `MARKWEAVE_OIDC_GROUP_CLAIM` to the provider's array claim and add any required provider scope
 to `MARKWEAVE_OIDC_SCOPES`. Markweave reads groups from the signed ID token, then from userinfo when
 the claim is absent. A match in `MARKWEAVE_OIDC_ADMIN_GROUPS` grants administrator access. The
-default role is user. If either admission list is set, the identity must match an allowed group or
-a verified email domain. Configure admission for shared providers such as Google or Microsoft
-Entra before starting the service. Group matching is exact. Domain matching is case-insensitive
-and does not include subdomains automatically.
+default role is user. Configure an allowed group or verified email domain before starting the
+service. For a private issuer whose users are all eligible, explicitly set
+`MARKWEAVE_OIDC_ALLOW_OPEN_ADMISSION=true`. Shared issuers such as Google, Microsoft Entra,
+GitLab.com and Sign in with Apple require a restriction even with that setting enabled. Group
+matching is exact. Domain matching is case-insensitive and does not include subdomains automatically.
 
 Users select **Sign in with SSO** on the sign-in page. The first successful login creates a
 Markweave account with a generated username. The identity key is the provider's issuer and
@@ -245,7 +249,9 @@ fails. Successful linking replaces local password sign-in for that account.
 SSO retains admission decisions even when the subject has no Markweave account. When callbacks
 overlap during a UserInfo read, Markweave applies any observed downgrade and reloads UserInfo once.
 A further conflict denies sign-in. Role changes invalidate previous sessions, and API tokens use the current role
-on every call. Deactivation in Markweave takes precedence over the provider's claims. Sign-out
+on every call. When a verified sign-in loses admission, Markweave invalidates its sessions and
+revokes its API tokens. If admission is restored, the user can sign in and create new API tokens.
+Deactivation in Markweave takes precedence over the provider's claims. Sign-out
 ends the Markweave session. The provider may still have its own active browser session.
 Markweave persists no provider tokens.
 
@@ -254,7 +260,9 @@ Markweave persists no provider tokens.
 The configured initial administrator remains an independent password account. Keep its credentials
 in a restricted vault and test access after enabling SSO. With `MARKWEAVE_LOCAL_LOGIN=all`, users
 with local-only accounts continue to sign in by password. Switch to `admins` after any desired
-account linking, to allow password sign-in only for local administrators. Successful local
+account linking, to allow password sign-in only for local administrators. In that mode, any
+existing session or API token from a local-only non-administrator account is ineligible until
+`all` is restored. Successful local
 administrator login is recorded as `break_glass_login` when SSO is configured or
 `MARKWEAVE_LOCAL_LOGIN=admins` is active. During a provider outage, use the initial administrator
 on the standard sign-in page.

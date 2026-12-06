@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import ssl
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
@@ -161,6 +162,7 @@ class OidcProvider:
             timeout=5.0,
             follow_redirects=False,
             trust_env=False,
+            verify=ssl.create_default_context(),
             headers={"Accept": "application/json", "Accept-Encoding": "identity"},
         )
 

@@ -2234,7 +2234,8 @@ e2e_phase_reverse_lifecycle() {
 
 use_oidc_runtime() {
   local issuer_url="$1"
-  local local_login="${2:-all}"
+  local local_login="$2"
+  shift 2
   podman rm --force --ignore "$router_name" >/dev/null
   podman rm --force --ignore "$application_name" >/dev/null
   created=("$router_name" "${created[@]}")
@@ -2246,7 +2247,7 @@ use_oidc_runtime() {
     --env "MARKWEAVE_OIDC_ISSUER=$issuer_url" \
     --env MARKWEAVE_OIDC_CLIENT_ID=markweave \
     --env MARKWEAVE_OIDC_CLIENT_SECRET=oidc-e2e-client-secret \
-    --env 'MARKWEAVE_OIDC_ADMIN_GROUPS=["markweave-admins"]'
+    --env 'MARKWEAVE_OIDC_ADMIN_GROUPS=["markweave-admins"]' "$@"
   wait_for_url "$(application_base_url)/health/ready" "$application_name" '"status":"ready"'
   start_production_router "$application_name"
   application_runtime=oidc
@@ -2273,7 +2274,8 @@ e2e_phase_browser_oidc() {
   local keycloak_issuer=http://localhost:8180/realms/markweave-e2e
   local claims_issuer=http://localhost:8181
   bash scripts/ci/pull-immutable-image.sh "$keycloak_image" "${keycloak_image##*@}"
-  use_oidc_runtime "$keycloak_issuer"
+  use_oidc_runtime "$keycloak_issuer" all \
+    --env 'MARKWEAVE_OIDC_ALLOWED_GROUPS=["markweave-employees"]'
   created=("$keycloak_name" "${created[@]}")
   e2e_podman run --detach --pull=never --name "$keycloak_name" \
     --network "container:$application_name" \
@@ -2289,7 +2291,8 @@ e2e_phase_browser_oidc() {
   reject_oidc_query_in_logs
   podman rm --force "$keycloak_name" >/dev/null
 
-  use_oidc_runtime "$claims_issuer" admins
+  use_oidc_runtime "$claims_issuer" admins \
+    --env MARKWEAVE_OIDC_ALLOW_OPEN_ADMISSION=true
   e2e_podman exec "$application_name" /opt/md-converter/venv/bin/python \
     /e2e/seed_oidc_inactive_token.py "$claims_issuer" /browser-session/oidc-token
   created=("$oidc_claims_name" "${created[@]}")

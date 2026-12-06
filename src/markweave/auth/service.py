@@ -213,6 +213,8 @@ class AuthenticationService:
         if now >= session.idle_expires_at or now >= current_idle_expiry:
             self.sessions.revoke(session.token_digest)
             raise AUTHENTICATION_REQUIRED.new()
+        if self.local_login == "admins" and not user.allowed_in_admins_only_mode():
+            raise AUTHENTICATION_REQUIRED.new()
         if user.password_change_required and not allow_password_change:
             raise PASSWORD_CHANGE_REQUIRED.new()
         session.last_seen_at = now

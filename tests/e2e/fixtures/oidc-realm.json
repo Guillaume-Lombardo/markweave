@@ -29,7 +29,10 @@
       ]
     }
   ],
-  "groups": [{"id": "92000000-0000-4000-8000-000000000001", "name": "markweave-admins"}],
+  "groups": [
+    {"id": "92000000-0000-4000-8000-000000000001", "name": "markweave-admins"},
+    {"id": "92000000-0000-4000-8000-000000000003", "name": "markweave-employees"}
+  ],
   "users": [
     {
       "id": "92000000-0000-4000-8000-000000000002",
@@ -39,7 +42,7 @@
       "lastName": "Employee",
       "email": "employee@example.test",
       "emailVerified": true,
-      "groups": ["/markweave-admins"],
+      "groups": ["/markweave-admins", "/markweave-employees"],
       "credentials": [{"type": "password", "value": "oidc-e2e-employee-password", "temporary": false}]
     }
   ]

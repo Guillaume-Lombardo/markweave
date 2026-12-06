@@ -2,6 +2,7 @@
 
 import re
 import secrets
+from contextlib import suppress
 from datetime import timedelta
 from typing import Annotated
 
@@ -72,7 +73,6 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:  # noqa: PLR0915
         browser = secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(32)
         verifier = secrets.token_urlsafe(32)
-        target = provider.authorization_url(state=state, nonce=nonce, verifier=verifier)
         now = auth.clock.now()
         repository.begin(
             state,
@@ -80,6 +80,14 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:  # noqa: PLR0915
             OidcFlow(nonce, verifier, now + timedelta(seconds=FLOW_SECONDS), link),
             now,
         )
+        try:
+            target = provider.authorization_url(
+                state=state, nonce=nonce, verifier=verifier
+            )
+        except OidcLoginError:
+            with suppress(OidcLoginError):
+                repository.consume(state, browser)
+            raise
         return target, browser
 
     def set_flow_cookie(response: Response, browser: str) -> None:

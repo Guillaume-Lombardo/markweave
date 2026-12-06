@@ -22,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from markweave.app import create_app
-from markweave.auth.models import Role, User
+from markweave.auth.models import SYSTEM_ACTOR_ID, Role, User
 from markweave.auth.oidc_models import (
     OidcFlow,
     OidcIdentity,
@@ -37,6 +37,7 @@ from markweave.http.routers.oidc import BASE_PATH, FLOW_COOKIE
 from markweave.persistence.migrations import upgrade_database, upgrade_database_to
 from markweave.persistence.oidc import SqlOidcRepository
 from markweave.persistence.schema import (
+    ApiTokenAuditRow,
     AuthenticationAuditRow,
     ExternalIdentityRow,
     UserRow,
@@ -84,6 +85,7 @@ def settings(path: Path, **overrides: Any) -> Settings:
             oidc_client_id="markweave",
             oidc_client_secret="fixture-secret",  # noqa: S106 - test credential
             oidc_admin_groups=["admins"],
+            oidc_allow_open_admission=True,
             **overrides,
         )
     )
@@ -404,6 +406,10 @@ def test_only_one_replica_consumes_state_and_provisions_identity(
         "http://insecure.example.test",
         "https://accounts.google.com",
         "https://login.microsoftonline.com/common/v2.0",
+        "https://login.microsoft.com",
+        "https://sts.windows.net/tenant",
+        "https://appleid.apple.com",
+        "https://gitlab.com",
         "https://admin@idp.example.test",
         "https://idp.example.test#fragment",
         "https://idp.example.test?query=1",
@@ -414,6 +420,15 @@ def test_issuer_configuration_fails_closed(tmp_path: Path, invalid: str) -> None
     config = settings(tmp_path)
     with pytest.raises(ValidationError):
         Settings.model_validate({**config.model_dump(), "oidc_issuer": invalid})
+
+
+def test_private_issuer_requires_explicit_admission(tmp_path: Path) -> None:
+    config = settings(tmp_path).model_dump()
+    config["oidc_allow_open_admission"] = False
+    with pytest.raises(ValidationError, match="MARKWEAVE_OIDC_ALLOW_OPEN_ADMISSION"):
+        Settings.model_validate(config)
+    config["oidc_allowed_groups"] = ["employees"]
+    assert Settings.model_validate(config).oidc_allowed_groups == {"employees"}
 
 
 def test_access_logs_omit_callback_credentials() -> None:
@@ -565,10 +580,14 @@ def test_stale_admin_callbacks_cannot_restore_privileges(
             assert client.get("/api/v1/session").json()["role"] == "user"
 
 
-def test_rejected_new_claims_remove_admin_privilege(
-    tmp_path: Path, idp: FixtureIdp
+@pytest.mark.parametrize("admin", [False, True])
+def test_rejected_new_claims_revoke_sessions_and_tokens(
+    tmp_path: Path, idp: FixtureIdp, admin: bool
 ) -> None:
-    config = settings(tmp_path, oidc_allowed_groups=["admins"])
+    config = settings(tmp_path, oidc_allowed_groups=["employees"])
+    now = int(datetime.now(UTC).timestamp())
+    groups = ["employees", "admins"] if admin else ["employees"]
+    idp.claims.update(groups=groups, iat=now - 2)
     app = create_app(config)
     with (
         TestClient(app, base_url=APP) as first,
@@ -576,18 +595,98 @@ def test_rejected_new_claims_remove_admin_privilege(
     ):
         assert callback(first, start(first, idp)).headers["location"] == "/convert"
         previous = first.get("/api/v1/session").json()
-        idp.claims["groups"] = []
+        token = issue_conversions_token(first)
+        assert second.get("/api/v1/whoami", headers=token).status_code == 200
+        idp.claims.update(groups=[], iat=now - 1)
         assert (
             callback(second, start(second, idp)).headers["location"]
             == "/login?sso=failed"
         )
         assert first.get("/api/v1/session").status_code == 401
+        assert second.get("/api/v1/whoami", headers=token).status_code == 401
         stored = app.state.components.authentication.users.get_by_normalized_username(
             previous["username"]
         )
         assert stored is not None
         assert stored.role is Role.USER
         assert stored.auth_version == 1
+        idp.claims.update(groups=groups, iat=now)
+        assert callback(first, start(first, idp)).headers["location"] == "/convert"
+        assert second.get("/api/v1/whoami", headers=token).status_code == 401
+        engine = create_database_engine(standalone_database_url(tmp_path))
+        try:
+            with Session(engine) as db:
+                event = db.scalar(
+                    select(AuthenticationAuditRow).where(
+                        AuthenticationAuditRow.operation == "oidc_admission_revoked"
+                    )
+                )
+                assert event is not None
+                assert event.actor_id == str(SYSTEM_ACTOR_ID)
+                audit = db.scalar(
+                    select(ApiTokenAuditRow).where(
+                        ApiTokenAuditRow.operation == "api_token_revoke_all"
+                    )
+                )
+                assert audit is not None
+                assert audit.actor_id == str(SYSTEM_ACTOR_ID)
+        finally:
+            engine.dispose()
+
+
+def issue_conversions_token(client: TestClient) -> dict[str, str]:
+    issued = client.post(
+        "/api/v1/tokens",
+        headers={"X-CSRF-Token": client.cookies["__Host-md_converter_csrf"]},
+        json={"name": "CLI", "scopes": ["conversions"]},
+    )
+    assert issued.status_code == 201
+    return {"Authorization": f"Bearer {issued.json()['token']}"}
+
+
+def test_admins_only_suspends_existing_local_credentials(tmp_path: Path) -> None:
+    config = settings(tmp_path)
+    with TestClient(create_app(config), base_url=APP) as client:
+        admin_csrf = {"X-CSRF-Token": login(client).json()["csrf_token"]}
+        assert (
+            client.post(
+                "/api/v1/admin/users",
+                headers=admin_csrf,
+                json={"username": "alice", "password": PASSWORD},
+            ).status_code
+            == 201
+        )
+        assert login(client, "alice").status_code == 200
+        token = issue_conversions_token(client)
+        cookies = client.cookies
+    admins_only = Settings.model_validate(
+        {**config.model_dump(), "local_login": "admins"}
+    )
+    with TestClient(create_app(admins_only), base_url=APP, cookies=cookies) as client:
+        assert client.get("/api/v1/session").status_code == 401
+        assert client.get("/api/v1/whoami", headers=token).status_code == 401
+    with TestClient(create_app(config), base_url=APP, cookies=cookies) as client:
+        assert client.get("/api/v1/session").status_code == 200
+        assert client.get("/api/v1/whoami", headers=token).status_code == 200
+
+
+def test_flow_capacity_is_checked_before_discovery(
+    tmp_path: Path, idp: FixtureIdp, mocker: MockerFixture
+) -> None:
+    mocker.patch("markweave.persistence.oidc.OIDC_FLOW_CAPACITY", 1)
+    app = create_app(settings(tmp_path))
+    with TestClient(app, base_url=APP) as client:
+        provider, _ = app.state.components.oidc
+        discover = mocker.spy(provider, "authorization_url")
+        state = start(client, idp)
+        assert (
+            client.get(BASE_PATH + "/login", follow_redirects=False).headers["location"]
+            == "/login?sso=failed"
+        )
+        assert discover.call_count == 1
+        assert callback(client, state).headers["location"] == "/convert"
+        start(client, idp)
+        assert discover.call_count == 2
 
 
 @pytest.mark.parametrize("end_session", ["logout", "expiry"])

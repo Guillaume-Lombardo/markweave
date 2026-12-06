@@ -127,12 +127,11 @@ class SqlApiTokens:
     def maximum_lifetime_days(self) -> int:
         return self._settings.api_token_max_lifetime_days
 
-    @staticmethod
-    def _assert_current_actor(database: Session, actor: User) -> None:
-        owner = SqlApiTokens._lock_owner(database, str(actor.id))
+    def _assert_current_actor(self, database: Session, actor: User) -> None:
+        owner = self._lock_owner(database, str(actor.id))
         if (
             owner is None
-            or not token_owner_eligible(_user(owner))
+            or not self._owner_eligible(_user(owner))
             or owner.auth_version != actor.auth_version
             or owner.role != actor.role.value
         ):
@@ -295,12 +294,17 @@ class SqlApiTokens:
         if (
             row.revoked_at is not None
             or _utc(row.expires_at) <= now
-            or not token_owner_eligible(owner)
+            or not self._owner_eligible(owner)
             or self._oidc_owner_is_inactive(owner, now)
             or not self._enabled(database)
         ):
             raise invalid_token(identity)
         return Principal.from_token(owner, _token(row))
+
+    def _owner_eligible(self, owner: User) -> bool:
+        return token_owner_eligible(owner) and (
+            self._settings.local_login == "all" or owner.allowed_in_admins_only_mode()
+        )
 
     def _oidc_owner_is_inactive(self, owner: User, now: datetime) -> bool:
         days = self._settings.oidc_token_inactivity_days
