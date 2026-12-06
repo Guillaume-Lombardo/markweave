@@ -319,8 +319,10 @@ def payload_seconds() -> dict[str, float]:
         )
     except subprocess.TimeoutExpired as error:
         output = error.stdout or b""
-        lines = (output.decode() if isinstance(output, bytes) else output).split()
-        pytest.fail(f"payload parsing did not finish; last case: {lines[-1:]}")
+        text = output.decode() if isinstance(output, bytes) else output
+        # A line holding only a case name started without finishing.
+        started = [line for line in text.splitlines() if len(line.split()) == 1]
+        pytest.fail(f"payload parsing did not finish; last started: {started[-1:]}")
     assert result.returncode == 0, result.stderr
     measured = (line.split() for line in result.stdout.splitlines())
     return {fields[0]: float(fields[1]) for fields in measured if len(fields) == 2}
