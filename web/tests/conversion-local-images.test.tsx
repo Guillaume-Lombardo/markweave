@@ -233,9 +233,7 @@ test.each([false, true])(
     expect(input.getAttribute("accept")).toContain(".png");
     const folder = screen.getByLabelText(/Markdown folder/);
     expect(folder).toHaveAttribute("webkitdirectory");
-    expect(
-      screen.getByText(/a Markdown file together with its images/),
-    ).toBeVisible();
+    expect(screen.getByText(/Drop a \.md, \.zip or folder/)).toBeVisible();
 
     fireEvent.change(input, {
       target: {
@@ -245,7 +243,7 @@ test.each([false, true])(
     expect(
       await screen.findByText("Packaged doc.md with 1 local image as doc.zip."),
     ).toBeVisible();
-    expect(screen.getByText(/Selected doc\.zip/)).toBeVisible();
+    expect(screen.getByText(/^doc\.zip$/)).toBeVisible();
 
     const nested = new File([png], "a.png");
     Object.defineProperty(nested, "webkitRelativePath", {
@@ -259,7 +257,7 @@ test.each([false, true])(
     expect(await screen.findByText(MISSING_IMAGE)).toBeVisible();
     fireEvent.change(folder, { target: { files: null } });
 
-    const dropZone = input.closest("label")!;
+    const dropZone = input.closest("[data-source-dropzone]")!;
     const dropped = new File(["![a](img/a.png)"], "dropped.md");
     fireEvent.drop(dropZone, {
       dataTransfer: {
@@ -314,7 +312,7 @@ test("a failed folder traversal falls back to the dropped file list", async () =
   renderWorkspace(transport());
   const input = await screen.findByLabelText(/Source file/);
   const file = new File(["# only"], "only.md");
-  fireEvent.drop(input.closest("label")!, {
+  fireEvent.drop(input.closest("[data-source-dropzone]")!, {
     dataTransfer: {
       files: [file],
       items: [
@@ -334,5 +332,5 @@ test("a failed folder traversal falls back to the dropped file list", async () =
       ],
     },
   });
-  expect(await screen.findByText(/Selected only\.md/)).toBeVisible();
+  expect(await screen.findByText(/^only\.md$/)).toBeVisible();
 });

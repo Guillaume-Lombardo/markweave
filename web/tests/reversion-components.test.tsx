@@ -180,7 +180,14 @@ test.each(["Convert", "Revert"] as const)(
     fireEvent.change(await screen.findByLabelText(first!.label), {
       target: { files: [first!.source] },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Start conversion" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name:
+          first!.endpoint === "/api/v1/conversions"
+            ? "Convert"
+            : "Start conversion",
+      }),
+    );
     expect(multipartWithMetadata).toHaveBeenCalledOnce();
 
     view.rerender(
@@ -203,7 +210,14 @@ test.each(["Convert", "Revert"] as const)(
     expect(second!.controller.snapshot().active).toBeUndefined();
 
     fireEvent.change(input, { target: { files: [second!.source] } });
-    fireEvent.click(screen.getByRole("button", { name: "Start conversion" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name:
+          second!.endpoint === "/api/v1/conversions"
+            ? "Convert"
+            : "Start conversion",
+      }),
+    );
     expect(multipartWithMetadata).toHaveBeenCalledTimes(2);
     for (const [index, stream] of streams.entries()) {
       const call = vi.mocked(api.multipartWithMetadata).mock.calls[index]!;

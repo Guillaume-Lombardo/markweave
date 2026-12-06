@@ -68,14 +68,10 @@ test("administrator sees authoritative effective values and all metadata", async
   expect(await screen.findByDisplayValue("27")).toBeVisible();
   expect(screen.getByDisplayValue("13")).toBeVisible();
   expect(screen.getByText("7")).toBeVisible();
-  expect(screen.getByText("6000 seconds")).toBeVisible();
-  expect(screen.getByText("2 minute(s)")).toBeVisible();
-  expect(
-    screen.getByText(/Default 29; approved range 5–101.*at most 100 minutes/),
-  ).toBeVisible();
-  expect(
-    screen.getByText(/Default 11; approved range 5–25.*at most 25 minutes/),
-  ).toBeVisible();
+  expect(screen.getByText("100 min")).toBeVisible();
+  expect(screen.getByText("2 min")).toBeVisible();
+  expect(screen.getByText(/5–100 min \(default 29\)/)).toBeVisible();
+  expect(screen.getByText(/5–25 min \(default 11\)/)).toBeVisible();
   expect(screen.getByText(/including you/)).toBeVisible();
 });
 

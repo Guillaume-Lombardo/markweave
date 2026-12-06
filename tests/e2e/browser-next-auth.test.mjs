@@ -1,3 +1,4 @@
+import { openAccountMenu } from "./browser-helpers.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
@@ -90,8 +91,9 @@ test("Next authentication shell uses FastAPI authority for three identities", as
     const bobPage = await bobContext.newPage();
 
     await login(adminPage, "e2e-admin", "e2e-admin-password");
+    await openAccountMenu(adminPage);
     const adminLink = adminPage.getByRole("link", {
-      name: "Admin",
+      name: "Administration",
       exact: true,
     });
     assert.equal(await adminLink.getAttribute("href"), "/admin");
@@ -165,6 +167,7 @@ test("Next authentication shell uses FastAPI authority for three identities", as
       ).status,
       200,
     );
+    await openAccountMenu(alicePage);
     await Promise.all([
       alicePage.waitForURL("**/login"),
       alicePage.getByRole("button", { name: "Sign out" }).click(),

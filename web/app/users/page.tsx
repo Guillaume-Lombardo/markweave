@@ -1,7 +1,9 @@
 "use client";
 
+import { useCallback } from "react";
 import { AppShell } from "../../components/primitives";
 import { SessionPolicyWorkspace } from "../../src/admin/session-policy";
+import { TokenPolicy } from "../../src/admin/token-policy";
 import { UsersWorkspace } from "../../src/admin/users";
 import { Protected, useAuth } from "../../src/auth/context";
 
@@ -15,6 +17,7 @@ export default function UsersPage() {
 
 function AuthenticatedUsers() {
   const { controller, state } = useAuth();
+  const expire = useCallback(() => controller.expire(), [controller]);
   if (state.phase !== "authenticated") return null;
   return (
     <AppShell
@@ -23,19 +26,16 @@ function AuthenticatedUsers() {
       pending={state.pending}
       user={state.user}
     >
-      <UsersWorkspace expire={() => controller.expire()} user={state.user} />
+      <UsersWorkspace expire={expire} user={state.user} />
       {state.user.role === "admin" && (
-        <details className="rounded-control border border-muted p-4">
-          <summary className="cursor-pointer font-semibold">
-            Session policy
-          </summary>
-          <div className="mt-4">
-            <SessionPolicyWorkspace
-              expire={() => controller.expire()}
-              user={state.user}
-            />
-          </div>
-        </details>
+        <>
+          <SessionPolicyWorkspace
+            expire={expire}
+            headingLevel="h2"
+            user={state.user}
+          />
+          <TokenPolicy expire={expire} />
+        </>
       )}
     </AppShell>
   );

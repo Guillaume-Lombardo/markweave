@@ -55,25 +55,15 @@ test.each(["admin", "user"])(
     expect(screen.queryByText(/minutes of inactivity/)).toBeNull();
     expect(screen.queryByRole("link", { name: "Session policy" })).toBeNull();
     if (role === "admin") {
-      expect(screen.getByRole("link", { name: "Admin" })).toHaveAttribute(
-        "aria-current",
-        "page",
-      );
-      expect(screen.getByRole("link", { name: "Admin" })).toHaveAttribute(
-        "href",
-        "/admin",
-      );
+      expect(
+        screen.getByRole("link", { name: "Administration" }),
+      ).toHaveAttribute("aria-current", "page");
+      expect(
+        screen.getByRole("link", { name: "Administration" }),
+      ).toHaveAttribute("href", "/admin");
       expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
-      const summary = screen.getByText("Session policy");
-      expect(summary.tagName).toBe("SUMMARY");
-      const details = summary.closest("details")!;
-      expect(details).not.toHaveAttribute("open");
-      expect(screen.getByText("Policy workspace")).not.toBeVisible();
-      details.open = true;
       expect(screen.getByText("Policy workspace")).toBeVisible();
-      details.open = false;
-      expect(screen.getByText("Policy workspace")).not.toBeVisible();
-      details.open = true;
+      expect(screen.getByText("API token policy")).toBeVisible();
       fireEvent.click(
         screen.getByRole("button", { name: "Expire policy session (admin)" }),
       );

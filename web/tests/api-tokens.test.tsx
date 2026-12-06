@@ -45,7 +45,6 @@ describe("API token settings", () => {
         });
       },
     );
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const user = userEvent.setup();
     const transport = new ApiTransport(
       fetcher,
@@ -59,6 +58,7 @@ describe("API token settings", () => {
       />,
     );
 
+    await user.click(await screen.findByRole("button", { name: "New token" }));
     const name = await screen.findByRole("textbox", { name: "Token name" });
     expect(screen.queryByRole("checkbox", { name: "admin" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Template editing" }));
@@ -87,10 +87,21 @@ describe("API token settings", () => {
       expires_in_days: 30,
     });
     const row = await screen.findByRole("listitem");
-    await user.click(within(row).getByRole("button", { name: "Revoke" }));
+    await user.click(
+      within(row).getByRole("button", { name: `Revoke ${token.name}` }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Revoke token?" });
+    expect(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    ).toHaveFocus();
+    expect(
+      fetcher.mock.calls.some(([, options]) => options?.method === "DELETE"),
+    ).toBe(false);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Revoke token" }),
+    );
     expect(await within(row).findByText(/^Revoked/)).toBeVisible();
     expect(screen.queryByLabelText("New token, shown once")).toBeNull();
-    confirm.mockRestore();
   });
 
   it("expires the browser session after a 401", async () => {

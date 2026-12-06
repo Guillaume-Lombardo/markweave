@@ -93,17 +93,24 @@ test("no application route duplicates the FastAPI API", async () => {
 test("shell links target only delivered application routes", async () => {
   const shell = await readFile("components/primitives.tsx", "utf8");
   const destinations = [
-    ...shell.matchAll(/<(?:NavigationLink|a)\b[^>]*\bhref="(\/[^\"]+)"/g),
-  ].map((match) => match[1]);
-  assert.deepEqual(destinations, [
-    "/convert",
+    ...[
+      ...shell.matchAll(/<(?:NavigationLink|a|Link)\b[^>]*\bhref="(\/[^"]+)"/g),
+    ].map((match) => match[1]),
+    ...[...shell.matchAll(/\["[^"]+", "(\/[^"]+)", "[^"]+"\]/g)].map(
+      (match) => match[1],
+    ),
+  ];
+  assert.deepEqual([...new Set(destinations)].sort(), [
+    "/admin",
     "/composer",
-    "/convert",
+    "/composer/authors",
     "/composer/connections",
+    "/composer/fill-templates",
+    "/composer/library",
+    "/convert",
     "/presentations",
     "/revert",
     "/templates",
-    "/admin",
     "/tokens",
   ]);
   for (const destination of destinations)

@@ -178,3 +178,9 @@ export function assertDownloadedResult(output, sourceStem, headers, content) {
   if (output === "pdf") assert.equal(content.subarray(0, 5).toString(), "%PDF-");
   else assert.deepEqual([...content.subarray(0, 4)], [0x50, 0x4b, 0x03, 0x04]);
 }
+
+export async function openAccountMenu(page) {
+  const navigation = page.getByRole("navigation", { name: "Primary" });
+  const button = navigation.locator('button[aria-expanded]:visible');
+  if ((await button.getAttribute("aria-expanded")) === "false") await button.click();
+}

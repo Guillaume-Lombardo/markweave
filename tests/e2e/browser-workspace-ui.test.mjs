@@ -112,7 +112,7 @@ test(
       chromiumSandbox: true,
     });
     try {
-      for (const width of [1280, 480]) {
+      for (const width of [1280, 390]) {
         for (const [route, job, name, filename] of [
           ["/convert", forward, forward.source_filename, "picked.md"],
           [
@@ -131,7 +131,8 @@ test(
           });
           const context = await browser.newContext({
             baseURL,
-            viewport: { width, height: 1000 },
+            viewport: { width, height: width === 390 ? 844 : 900 },
+            colorScheme: width === 390 ? "dark" : "light",
           });
           const page = await context.newPage();
           await page.route("**/api/v1/**", async (request) => {
@@ -188,6 +189,8 @@ test(
             iconResponse.headers()["content-type"],
             /image\/svg\+xml/,
           );
+          const navigation = page.getByRole("navigation", { name: "Primary" });
+          assert.equal((await navigation.boundingBox()).height, 56);
           const input = page.locator('input[name="source"]');
           await input.waitFor({ state: "attached" });
           await input.setInputFiles({
@@ -195,10 +198,17 @@ test(
             mimeType: "application/octet-stream",
             buffer: Buffer.from("Synthetic content"),
           });
-          await page
-            .getByText(`Selected ${filename} (17 bytes).`, { exact: true })
-            .waitFor();
-          if (route === "/revert") {
+          const reverseRoute = route === "/revert";
+          const sourceName = (name, bytes) =>
+            reverseRoute ? `Selected ${name} (${bytes} bytes).` : name;
+          const downloadName = reverseRoute
+            ? "Download result"
+            : /^Download \.(docx|pdf|zip|pptx)$/;
+          const message = page.getByText(sourceName(filename, 17), {
+            exact: true,
+          });
+          await message.waitFor();
+          if (reverseRoute) {
             assert.equal(
               await page
                 .getByRole("group", { name: "PowerPoint extraction" })
@@ -206,22 +216,24 @@ test(
               0,
             );
           }
-          await page.getByText("Change file", { exact: true }).waitFor();
-          const message = page.getByText(`Selected ${filename} (17 bytes).`, {
-            exact: true,
-          });
-          const action = page.getByText("Change file", { exact: true });
+          const action = page.getByText(
+            reverseRoute ? "Change file" : "Change",
+            { exact: true },
+          );
           const messageBounds = await message.boundingBox();
           const actionBounds = await action.boundingBox();
           assert.ok(messageBounds.y + messageBounds.height <= actionBounds.y);
-          assert.ok(
-            (await message.evaluate((node) =>
-              Number.parseFloat(getComputedStyle(node).fontSize),
-            )) >
-              (await action.evaluate((node) =>
-                Number.parseFloat(getComputedStyle(node).fontSize),
-              )),
-          );
+          if (!reverseRoute) {
+            const submit = page.getByRole("button", {
+              name: route === "/presentations" ? "Create slides" : "Convert",
+              exact: true,
+            });
+            assert.ok(
+              await submit.evaluate(
+                (node) => node.getBoundingClientRect().bottom <= innerHeight,
+              ),
+            );
+          }
 
           assert.equal(
             await input.evaluate((node) => getComputedStyle(node).width),
@@ -232,23 +244,25 @@ test(
             dt.items.add(new File(["Dropped"], filename));
             return dt;
           }, `dropped-${filename}`);
-          await input
-            .locator("..")
-            .dispatchEvent("drop", { dataTransfer: drop });
+          const zone = reverseRoute
+            ? input.locator("..")
+            : page.locator("[data-source-dropzone]");
+          await zone.dispatchEvent("drop", { dataTransfer: drop });
           await page
-            .getByText(`Selected dropped-${filename} (7 bytes).`, {
-              exact: true,
-            })
+            .getByText(sourceName(`dropped-${filename}`, 7), { exact: true })
             .waitFor();
           await drop.dispose();
           if (route === "/presentations") {
-            const details = page.locator("details");
+            const summary = page
+              .locator("summary")
+              .filter({ hasText: /^Advanced/ });
+            const details = summary.locator("..");
             assert.equal(await details.evaluate((node) => node.open), false);
-            await page.getByText("Slide structure", { exact: true }).click();
+            await summary.click();
             await page
               .getByLabel("Markdown format")
               .waitFor({ state: "visible" });
-            await page.getByText("Slide structure", { exact: true }).click();
+            await summary.click();
             assert.equal(await details.evaluate((node) => node.open), false);
           }
           const initialSearch = new Promise((resolve) => {
@@ -267,36 +281,36 @@ test(
             await progress.waitFor();
             assert.equal(await progress.getAttribute("value"), "100");
             assert.equal(
-              await page
-                .getByRole("button", { name: "Download result" })
-                .count(),
+              await page.getByRole("button", { name: downloadName }).count(),
               0,
             );
-            const before = await page.locator("#recent-heading").boundingBox();
             ready = true;
             await page.getByTitle(job.id, { exact: true }).click();
-            await page
-              .getByRole("button", { name: "Download result" })
-              .waitFor();
-            const after = await page.locator("#recent-heading").boundingBox();
-            assert.equal(
-              after.y,
-              before.y,
-              "Completion must not move the history column",
-            );
+            await page.getByRole("button", { name: downloadName }).waitFor();
           }
           const download = page.getByRole("button", {
-            name: "Download result",
+            name: downloadName,
             exact: true,
           });
           await download.waitFor();
           const start = page.getByRole("button", {
-            name: "Start conversion",
+            name: reverseRoute
+              ? "Start conversion"
+              : route === "/presentations"
+                ? "Create slides"
+                : "Convert",
             exact: true,
           });
-          assert.ok(
-            (await download.getAttribute("class")).includes("primary-button"),
-          );
+          if (reverseRoute)
+            assert.match(
+              await download.getAttribute("class"),
+              /primary-button/,
+            );
+          else
+            assert.equal(
+              await download.getAttribute("data-variant"),
+              "primary",
+            );
           assert.equal(await page.getByRole("progressbar").count(), 0);
           assert.equal(
             await download.evaluate(
@@ -312,6 +326,10 @@ test(
             });
             await initialSearch;
             await searching.waitFor({ state: "detached" });
+            await page
+              .locator("summary")
+              .filter({ hasText: /^Pandoc default$/ })
+              .click();
             const idle = await page.locator("#recent-heading").boundingBox();
             await page
               .getByRole("searchbox", { name: "Search active templates" })
@@ -319,11 +337,12 @@ test(
             await searching.waitFor();
             const busy = await page.locator("#recent-heading").boundingBox();
             releaseSearch();
-            assert.equal(
-              busy.y,
-              idle.y,
-              "A template search must not move the history column",
-            );
+            if (width >= 1024)
+              assert.equal(
+                busy.y,
+                idle.y,
+                "Desktop search keeps the history rail in place",
+              );
           }
           await context.close();
         }

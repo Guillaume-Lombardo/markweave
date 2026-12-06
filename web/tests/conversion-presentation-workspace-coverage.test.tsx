@@ -55,13 +55,9 @@ test("presentation workspace keeps its PowerPoint output and slide choices separ
       name: "Create a PowerPoint presentation",
     }),
   ).toBeVisible();
-  expect(
-    screen.getByRole("radio", { name: "PowerPoint (PPTX)" }),
-  ).toBeChecked();
+  expect(screen.getByRole("radio", { name: "PPTX" })).toBeChecked();
   expect(screen.queryByRole("radio", { name: "DOCX" })).not.toBeInTheDocument();
-  fireEvent.click(
-    screen.getByRole("radio", { name: "PowerPoint and original source (ZIP)" }),
-  );
+  fireEvent.click(screen.getByRole("radio", { name: "PPTX + source ZIP" }));
   expect(conversion.snapshot().output).toBe("pptx-bundle");
   fireEvent.change(screen.getByLabelText("Markdown format"), {
     target: { value: "marp" },

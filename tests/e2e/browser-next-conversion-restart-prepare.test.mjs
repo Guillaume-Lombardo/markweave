@@ -41,7 +41,7 @@ test(
         page.getByRole("button", { name: "Sign in", exact: true }).click(),
       ]);
       await page
-        .getByRole("heading", { name: "New conversion", exact: true })
+        .getByRole("heading", { name: "Source", exact: true })
         .waitFor();
       await page
         .getByRole("button", { name: "Use Pandoc default", exact: true })
@@ -58,9 +58,7 @@ test(
           response.request().method() === "POST" &&
           response.status() === 202,
       );
-      await page
-        .getByRole("button", { name: "Start conversion", exact: true })
-        .click();
+      await page.getByRole("button", { name: "Convert", exact: true }).click();
       const job = await (await accepted).json();
       assert.match(job.id, /^[0-9a-f-]{36}$/);
       await page

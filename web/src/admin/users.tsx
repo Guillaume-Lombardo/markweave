@@ -11,9 +11,13 @@ import {
 import type { UserResponse } from "../api/generated/types.gen";
 import type { EffectiveUser } from "../auth/controller";
 import {
+  AccessDenied,
   Alert,
+  Badge,
+  Button,
   Dialog,
   ItemList,
+  ListRow,
   LoadingStatus,
   TextField,
 } from "../../components/primitives";
@@ -43,6 +47,7 @@ export function UsersWorkspace({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  const [creating, setCreating] = useState(false);
   const [resetTarget, setResetTarget] = useState<UserResponse>();
 
   const load = useCallback(
@@ -146,36 +151,42 @@ export function UsersWorkspace({
           signal,
         ),
       "Account created.",
-      () => formElement.reset(),
+      () => {
+        formElement.reset();
+        setCreating(false);
+      },
     );
   }
 
-  if (user.role !== "admin")
-    return (
-      <section aria-labelledby="users-title">
-        <Heading className="text-3xl font-semibold" id="users-title">
-          Users
-        </Heading>
-        <Alert tone="danger">Administrator access is required.</Alert>
-      </section>
-    );
+  if (user.role !== "admin") return <AccessDenied />;
 
   return (
-    <section className="space-y-6" aria-labelledby="users-title">
-      <div>
-        <Heading className="text-3xl font-semibold" id="users-title">
-          Users
-        </Heading>
-        <p>
-          Manage local accounts. FastAPI authorizes and audits every change.
-        </p>
+    <section className="space-y-5" aria-labelledby="users-title">
+      <div className="flex items-center justify-between gap-3">
+        <Heading id="users-title">Users</Heading>
+        <Button
+          disabled={pending}
+          onClick={() => {
+            setError(undefined);
+            setCreating(true);
+          }}
+          variant="primary"
+        >
+          New user
+        </Button>
       </div>
-      {error && <Alert tone="danger">{error}</Alert>}
-      {notice && <Alert>{notice}</Alert>}
-      <section className="space-y-4" aria-labelledby="create-user-title">
-        <h2 className="text-xl font-semibold" id="create-user-title">
-          Create an account
-        </h2>
+      {error && !creating && !resetTarget && (
+        <Alert tone="danger">{error}</Alert>
+      )}
+      {notice && <Alert tone="success">{notice}</Alert>}
+      <Dialog
+        onClose={() => {
+          if (!pending) setCreating(false);
+        }}
+        open={creating}
+        title="New user"
+      >
+        {error && creating && <Alert tone="danger">{error}</Alert>}
         <form className="grid gap-4" onSubmit={(event) => void create(event)}>
           <TextField
             autoComplete="off"
@@ -196,11 +207,16 @@ export function UsersWorkspace({
             <input disabled={pending} name="renewal" type="checkbox" /> Require
             password change at next sign-in
           </label>
-          <button disabled={pending} type="submit">
-            {pending ? "Saving…" : "Create account"}
-          </button>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button disabled={pending} onClick={() => setCreating(false)}>
+              Cancel
+            </Button>
+            <Button disabled={pending} type="submit" variant="primary">
+              {pending ? "Saving…" : "Create account"}
+            </Button>
+          </div>
         </form>
-      </section>
+      </Dialog>
       <section className="space-y-4" aria-labelledby="account-list-title">
         <h2 className="text-xl font-semibold" id="account-list-title">
           Local accounts
@@ -217,76 +233,86 @@ export function UsersWorkspace({
           ) : (
             <ItemList label="Local accounts">
               {visible.map((account) => (
-                <li className="space-y-2 py-4" key={account.id}>
-                  <h3 className="font-semibold">{account.username}</h3>
-                  <p>
-                    {account.role === "admin" ? "Administrator" : "User"} ·{" "}
-                    {account.active ? "Active" : "Inactive"} · Password renewal{" "}
-                    {account.password_change_required
-                      ? "required"
-                      : "not required"}
-                  </p>
-                  <div className="flex flex-wrap gap-3">
-                    {account.role !== "admin" && (
-                      <button
+                <ListRow
+                  key={account.id}
+                  title={<h3 className="font-semibold">{account.username}</h3>}
+                  meta={`${account.role === "admin" ? "Administrator" : "User"} · Password renewal ${account.password_change_required ? "required" : "not required"}`}
+                  tag={!account.active && <Badge>Inactive</Badge>}
+                  actions={
+                    <>
+                      {account.role !== "admin" && (
+                        <Button
+                          aria-label={`${account.active ? "Deactivate" : "Reactivate"} ${account.username}`}
+                          size="sm"
+                          variant={
+                            account.active ? "danger-outline" : "secondary"
+                          }
+                          disabled={pending}
+                          onClick={() =>
+                            void mutation(
+                              (signal) =>
+                                api.setActive(
+                                  account.id,
+                                  !account.active,
+                                  signal,
+                                ),
+                              account.active
+                                ? "Account deactivated and sessions revoked."
+                                : "Account reactivated.",
+                            )
+                          }
+                          type="button"
+                        >
+                          {account.active ? "Deactivate" : "Reactivate"}
+                        </Button>
+                      )}
+                      <Button
+                        aria-label={`Reset password for ${account.username}`}
+                        size="sm"
+                        disabled={pending}
+                        onClick={() => {
+                          setError(undefined);
+                          setResetTarget(account);
+                        }}
+                        type="button"
+                      >
+                        Reset password
+                      </Button>
+                      <Button
+                        aria-label={`${account.password_change_required ? "Cancel password renewal" : "Require password renewal"} for ${account.username}`}
+                        size="sm"
                         disabled={pending}
                         onClick={() =>
                           void mutation(
                             (signal) =>
-                              api.setActive(
+                              api.setPasswordChangeRequired(
                                 account.id,
-                                !account.active,
+                                !account.password_change_required,
                                 signal,
                               ),
-                            account.active
-                              ? "Account deactivated and sessions revoked."
-                              : "Account reactivated.",
+                            account.password_change_required
+                              ? "Password renewal cancelled and sessions revoked."
+                              : "Password renewal required and sessions revoked.",
                           )
                         }
                         type="button"
                       >
-                        {account.active ? "Deactivate" : "Reactivate"}{" "}
-                        {account.username}
-                      </button>
-                    )}
-                    <button
-                      disabled={pending}
-                      onClick={() => setResetTarget(account)}
-                      type="button"
-                    >
-                      Reset password for {account.username}
-                    </button>
-                    <button
-                      disabled={pending}
-                      onClick={() =>
-                        void mutation(
-                          (signal) =>
-                            api.setPasswordChangeRequired(
-                              account.id,
-                              !account.password_change_required,
-                              signal,
-                            ),
-                          account.password_change_required
-                            ? "Password renewal cancelled and sessions revoked."
-                            : "Password renewal required and sessions revoked.",
-                        )
-                      }
-                      type="button"
-                    >
-                      {account.password_change_required
-                        ? "Cancel password renewal"
-                        : "Require password renewal"}{" "}
-                      for {account.username}
-                    </button>
-                  </div>
-                </li>
+                        {account.password_change_required
+                          ? "Cancel renewal"
+                          : "Require renewal"}
+                      </Button>
+                    </>
+                  }
+                />
               ))}
             </ItemList>
           )}
         </LoadingStatus>
       </section>
       <Dialog
-        onClose={() => setResetTarget(undefined)}
+        onClose={() => {
+          if (!pending) setResetTarget(undefined);
+        }}
         open={resetTarget !== undefined}
         title={
           resetTarget
@@ -294,7 +320,9 @@ export function UsersWorkspace({
             : "Reset password"
         }
       >
+        {error && resetTarget && <Alert tone="danger">{error}</Alert>}
         <form
+          key={resetTarget?.id ?? "closed"}
           className="grid gap-4"
           onSubmit={(event) => {
             event.preventDefault();
@@ -323,17 +351,17 @@ export function UsersWorkspace({
             <input name="renewal" type="checkbox" /> Require password change at
             next sign-in
           </label>
-          <div className="flex gap-3">
-            <button disabled={pending} type="submit">
-              Reset password
-            </button>
-            <button
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              data-initial-focus
               disabled={pending}
               onClick={() => setResetTarget(undefined)}
-              type="button"
             >
               Cancel
-            </button>
+            </Button>
+            <Button disabled={pending} type="submit" variant="danger">
+              Reset password
+            </Button>
           </div>
         </form>
       </Dialog>

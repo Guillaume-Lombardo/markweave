@@ -1,3 +1,4 @@
+import { Button } from "../../components/primitives";
 import type { PresentationDialect } from "../api/generated/types.gen";
 import type { ConversionController, ConversionState } from "./controller";
 
@@ -9,15 +10,7 @@ export function PresentationControls({
   state: ConversionState;
 }) {
   return (
-    <details className="space-y-3">
-      <summary className="cursor-pointer font-semibold">
-        Slide structure
-      </summary>
-      <p>
-        Use headings or horizontal rules (---) to separate slides. Marp styling
-        is adapted to editable PowerPoint layouts. Review the outline and
-        compatibility warnings before generating.
-      </p>
+    <div className="space-y-3">
       <label className="grid gap-2">
         Markdown format
         <select
@@ -52,29 +45,32 @@ export function PresentationControls({
           ))}
         </select>
       </label>
-      <button
+      <Button
         type="button"
         disabled={state.planning}
         onClick={() => void controller.preview()}
       >
         {state.planning ? "Preparing outline…" : "Preview slide outline"}
-      </button>
+      </Button>
       {state.planConfirmation && (
         <div role="status">
           <p>{state.planConfirmation}</p>
-          <button type="button" onClick={() => void controller.preview(true)}>
+          <Button type="button" onClick={() => void controller.preview(true)}>
             Confirm large upload for preview
-          </button>
+          </Button>
         </div>
       )}
       {state.plan && (
         <div aria-live="polite" className="space-y-2">
-          <h4 className="font-semibold">Slide outline</h4>
-          <ol className="list-inside list-decimal">
+          <h3 className="font-semibold">Slide outline</h3>
+          <ol className="list-inside list-decimal divide-y divide-line rounded-card border border-line [&>li]:p-2">
             {state.plan.titles.map((title, index) => (
               <li key={index}>{title}</li>
             ))}
           </ol>
+          <p className="text-sm text-muted">
+            Check slide overflow before presenting.
+          </p>
           <ul aria-label="Presentation warnings">
             {state.plan.warnings.map((warning) => (
               <li key={warning}>{warning}</li>
@@ -82,21 +78,6 @@ export function PresentationControls({
           </ul>
         </div>
       )}
-      <p>
-        No template is required: Pandoc provides its native PowerPoint design.
-        To customize it,{" "}
-        <a
-          className="text-accent underline"
-          href="/api/v1/presentation-reference"
-        >
-          download the default PowerPoint template
-        </a>{" "}
-        and upload your edited copy in templates.
-      </p>
-      <p>
-        The source ZIP preserves the original input, including images in an
-        uploaded ZIP. It does not incorporate edits made later in PowerPoint.
-      </p>
-    </details>
+    </div>
   );
 }

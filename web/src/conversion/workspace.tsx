@@ -12,13 +12,17 @@ import {
 } from "react";
 import { DocumentOptionFields } from "./document-options";
 import { PresentationControls } from "./presentation-controls";
-import { Alert, AppShell, Progress } from "../../components/primitives";
-import { useAuth } from "../auth/context";
 import {
-  ConversionController,
-  isCancellable,
-  statusPresentation,
-} from "./controller";
+  Alert,
+  AppShell,
+  Button,
+  FilePick,
+  ItemList,
+} from "../../components/primitives";
+import { formatBytes, formatRecent } from "../format";
+import { JobCard, StatusPill, jobFilename } from "./job-card";
+import { useAuth } from "../auth/context";
+import { ConversionController, isJobPending } from "./controller";
 import { droppedFiles, selectedFiles } from "./packaging";
 import {
   ownerStorageEpoch,
@@ -104,7 +108,8 @@ export function ConversionWorkspace({
   const queryVersion = useRef(0);
   const initialInputVersion = useRef(0);
   const initialQueryVersion = useRef(0);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const jobPanel = useRef<HTMLElement>(null);
+  const templatePicker = useRef<HTMLDetailsElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -235,6 +240,52 @@ export function ConversionWorkspace({
     return () => clearTimeout(timer);
   }, [controller, query, state.phase]);
 
+  const hasInactiveJobs = state.recent.some(
+    (job) => job.id !== activeJobId && isJobPending(job),
+  );
+  useEffect(() => {
+    if (!hasInactiveJobs) return;
+    const request = new AbortController();
+    const refresh = async () => {
+      await controller.refreshInactiveJobs(request.signal);
+      if (!request.signal.aborted) timer = window.setTimeout(refresh, 3000);
+    };
+    let timer = window.setTimeout(refresh, 3000);
+    return () => {
+      request.abort();
+      window.clearTimeout(timer);
+    };
+  }, [controller, hasInactiveJobs]);
+
+  async function submit(confirm = false) {
+    const before = controller.snapshot().active?.id;
+    await controller.submit(confirm);
+    const accepted = controller.snapshot().active;
+    if (
+      accepted &&
+      accepted.id !== before &&
+      window.matchMedia("(max-width: 1023px)").matches
+    ) {
+      jobPanel.current?.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  async function download(id?: string) {
+    const result = await controller.download(id);
+    if (result) saveDownload(result);
+  }
+
+  const changed =
+    (presentation
+      ? Number(dialect !== "auto") + Number(slideLevel !== 2)
+      : Object.values(documentOptions ?? {}).filter((value) => value != null)
+          .length) + Number(state.strict ?? false);
+
+  const pickFiles = (event: ChangeEvent<HTMLInputElement>) => {
+    void controller.selectFiles(selectedFiles(event.target.files ?? []));
+    event.target.value = "";
+  };
+
   if (authState.phase !== "authenticated") return null;
   return (
     <AppShell
@@ -252,7 +303,7 @@ export function ConversionWorkspace({
         <Alert tone="danger">
           Saved browser inputs could not be loaded. Your current selection is
           still available. Try loading them again before opening Composer.
-          <button
+          <Button
             disabled={reading}
             onClick={() => {
               setReading(true);
@@ -261,7 +312,7 @@ export function ConversionWorkspace({
             type="button"
           >
             {reading ? "Loading saved inputs…" : "Try loading saved inputs"}
-          </button>
+          </Button>
         </Alert>
       )}
       {storageError && state.source && (
@@ -279,48 +330,41 @@ export function ConversionWorkspace({
           <Alert tone="danger">
             Conversion options could not be loaded. Try again shortly.
           </Alert>
-          <button type="button" onClick={() => void controller.load()}>
+          <Button type="button" onClick={() => void controller.load()}>
             Try again
-          </button>
+          </Button>
         </section>
       )}
       {state.phase === "ready" && (
-        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,0.7fr)]">
-          <section
-            aria-labelledby="new-conversion-heading"
-            className="space-y-5"
+        <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <form
+            aria-busy={state.submitting}
+            className="min-w-0 space-y-4"
+            onSubmit={(event: FormEvent) => {
+              event.preventDefault();
+              void submit();
+            }}
           >
-            <h2 className="text-xl font-semibold" id="new-conversion-heading">
-              New conversion
-            </h2>
-            <p>
-              Upload one Markdown file, a ZIP package containing Markdown and
-              its local assets, or a Markdown file together with its images or
-              its folder. Your browser packages the Markdown file and the local
-              images it references into a ZIP before upload; the service still
-              validates every file.
-            </p>
             {state.error && <Alert tone="danger">{state.error}</Alert>}
-            <form
-              aria-busy={state.submitting}
-              className="space-y-5"
-              onSubmit={(event: FormEvent) => {
-                event.preventDefault();
-                void controller.submit();
-              }}
-            >
-              <label
-                className="grid gap-2 rounded-control border border-muted p-4 font-medium focus-within:outline-2 focus-within:outline-accent"
+            <section className="grid gap-2" aria-labelledby="source-heading">
+              <h2 id="source-heading">Source</h2>
+              <div
+                className={`grid gap-2 rounded-card border-[1.5px] border-dashed p-4 ${dragging ? "border-accent bg-accent-wash" : "border-line-strong bg-surface"} ${source ? "" : "min-h-36 content-center"}`}
+                data-source-dropzone
                 onDragEnter={(event) => {
                   event.preventDefault();
                   setDragging(true);
                 }}
                 onDragLeave={(event) => {
-                  event.preventDefault();
-                  setDragging(false);
+                  if (
+                    !event.currentTarget.contains(
+                      event.relatedTarget as Node | null,
+                    )
+                  )
+                    setDragging(false);
                 }}
                 onDragOver={(event) => event.preventDefault()}
-                onDrop={(event: DragEvent<HTMLLabelElement>) => {
+                onDrop={(event: DragEvent<HTMLDivElement>) => {
                   event.preventDefault();
                   setDragging(false);
                   void droppedFiles(event.dataTransfer).then(
@@ -332,305 +376,345 @@ export function ConversionWorkspace({
                   );
                 }}
               >
-                Source file
-                <input
-                  accept={SOURCE_ACCEPT}
-                  multiple
-                  name="source"
-                  aria-required="true"
-                  onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                    void controller.selectFiles(
-                      selectedFiles(event.target.files ?? []),
-                    )
-                  }
-                  ref={fileInput}
-                  className="sr-only"
-                  type="file"
-                />
-                <span className="py-4 text-center text-lg font-semibold wrap-anywhere">
-                  {dragging
-                    ? "Drop the files now."
-                    : state.packaging
-                      ? "Packaging the selected files…"
-                      : state.source
-                        ? `Selected ${state.source.name} (${state.source.size} bytes).`
-                        : `Choose or drop one .md or .zip file, or a Markdown file with its images or folder (maximum ${state.maximumBytes} bytes).`}
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="w-fit cursor-pointer rounded-control border border-muted px-2 py-1 text-xs font-normal text-muted"
-                >
-                  {state.source ? "Change file" : "Choose file"}
-                </span>
-              </label>
-              <label className="grid gap-2 font-medium">
-                <span>
-                  Markdown folder{" "}
-                  <span className="text-sm font-normal text-muted">
-                    The folder must contain one Markdown file, or a root
-                    document.md, and the images it references.
-                  </span>
-                </span>
-                <input
-                  name="source-folder"
-                  onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                    void controller.selectFiles(
-                      selectedFiles(event.target.files ?? []),
-                    )
-                  }
-                  ref={folderInput}
-                  type="file"
-                />
-              </label>
-              {presentation && (
-                <PresentationControls controller={controller} state={state} />
-              )}
-              <fieldset className="space-y-2">
-                <legend className="font-semibold">Output</legend>
+                <div aria-live="polite">
+                  {state.packaging ? (
+                    <p>Packaging the selected files…</p>
+                  ) : source ? (
+                    <>
+                      <p className="font-mono text-sm wrap-anywhere">
+                        {source.name}
+                      </p>
+                      <p className="text-[13px]/[18px] text-muted">
+                        {formatBytes(source.size)}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-semibold">
+                        Drop a .md, .zip or folder
+                      </p>
+                      {state.maximumBytes !== undefined && (
+                        <p className="text-[13px]/[18px] text-muted">
+                          Up to {formatBytes(state.maximumBytes)}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <FilePick
+                    accept={SOURCE_ACCEPT}
+                    aria-label="Source file"
+                    aria-required="true"
+                    choose={source ? "Change" : "Choose files"}
+                    multiple
+                    name="source"
+                    onChange={pickFiles}
+                  />
+                  <FilePick
+                    aria-label="Markdown folder"
+                    choose="Choose folder"
+                    multiple
+                    name="source-folder"
+                    onChange={pickFiles}
+                    ref={folderInput}
+                  />
+                </div>
+              </div>
+            </section>
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-semibold">Output</legend>
+              <div className="segmented flex-wrap">
                 {(presentation
-                  ? (["pptx", "pptx-bundle"] as const)
-                  : (["docx", "pdf", "both"] as const)
-                ).map((output) => (
-                  <label className="mr-5 inline-flex gap-2" key={output}>
+                  ? ([
+                      ["pptx", "PPTX"],
+                      ["pptx-bundle", "PPTX + source ZIP"],
+                    ] as const)
+                  : ([
+                      ["docx", "DOCX"],
+                      ["pdf", "PDF"],
+                      ["both", "DOCX + PDF"],
+                    ] as const)
+                ).map(([format, label]) => (
+                  <label className="cursor-pointer" key={format}>
                     <input
-                      checked={state.output === output}
+                      checked={output === format}
+                      className="sr-only"
                       name="output"
-                      onChange={() => controller.setOutput(output)}
+                      onChange={() => controller.setOutput(format)}
                       type="radio"
-                      value={output}
+                      value={format}
                     />
-                    {output === "pptx"
-                      ? "PowerPoint (PPTX)"
-                      : output === "pptx-bundle"
-                        ? "PowerPoint and original source (ZIP)"
-                        : output === "docx"
-                          ? "DOCX"
-                          : output === "pdf"
-                            ? "PDF"
-                            : "DOCX and PDF (ZIP)"}
+                    {label}
                   </label>
                 ))}
-              </fieldset>
-              <section aria-labelledby="template-heading" className="space-y-3">
-                <h3 className="font-semibold" id="template-heading">
-                  Document styling
-                </h3>
-                <p aria-live="polite">
-                  <span className="block text-sm text-muted">
-                    {state.selection?.source === "preferred"
-                      ? "Preferred template"
-                      : state.selection?.source === "system_fallback"
-                        ? "System fallback template"
-                        : state.selection
-                          ? "Selected template"
-                          : "Document styling"}
-                  </span>
-                  <strong>{state.selection?.name ?? "Pandoc default"}</strong>
-                  {state.selection?.description && (
-                    <span className="block">{state.selection.description}</span>
-                  )}
+              </div>
+              {output === "pptx-bundle" && (
+                <p className="text-[13px]/[18px] text-muted">
+                  The ZIP includes the original Markdown and its assets.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => controller.choosePandocDefault()}
-                >
-                  Use Pandoc default
-                </button>
-                <label className="grid gap-2 font-medium">
-                  Search active templates
-                  <input
-                    autoComplete="off"
-                    className="rounded-control border border-muted px-3 py-2"
-                    onChange={(event) => {
-                      queryVersion.current += 1;
-                      setQuery(event.target.value);
-                    }}
-                    type="search"
-                    value={query}
-                  />
-                </label>
-                {/* Reserve the indicator line so a search never moves the stacked history column. */}
-                <div
-                  aria-live="polite"
-                  aria-busy={state.searching}
-                  className="min-h-6"
-                >
-                  {state.searching ? "Searching templates…" : null}
-                </div>
-                {state.templateSearchError && (
-                  <Alert tone="danger">{state.templateSearchError}</Alert>
-                )}
-                {!state.searching && state.templates.length === 0 && query && (
-                  <p>No active templates match your search.</p>
-                )}
-                <ul aria-label="Template search results" className="space-y-2">
-                  {state.templates.map((template) => (
-                    <li key={template.id}>
-                      <button
-                        className="w-full rounded-control border border-muted p-3 text-left"
-                        disabled={!template.current_version_id}
-                        onClick={() => controller.chooseTemplate(template)}
-                        type="button"
-                      >
-                        <strong className="block">{template.name}</strong>
-                        <span>{template.description || "No description"}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-              {!presentation && (
-                <DocumentOptionFields
-                  disabled={state.submitting}
-                  inheritLabel="Use template default"
-                  onChange={(options) => controller.setDocumentOptions(options)}
-                  options={documentOptions}
-                />
               )}
-              <label className="flex items-center gap-2">
-                <input
-                  checked={state.strict ?? false}
-                  disabled={state.submitting}
-                  onChange={(event) =>
-                    controller.setStrict(event.target.checked)
-                  }
-                  type="checkbox"
-                />
-                Fail on HTML warnings
-              </label>
-              {state.archiveConfirmation && (
-                <p role="status">{state.archiveConfirmation}</p>
-              )}
-              <button
-                className="primary-button"
-                disabled={
-                  state.submitting ||
-                  state.packaging ||
-                  !!state.archiveConfirmation
-                }
-                type="submit"
+            </fieldset>
+            <section aria-labelledby="template-heading" className="grid gap-2">
+              <h2 className="text-sm font-semibold" id="template-heading">
+                Template
+              </h2>
+              <details
+                className="rounded-control border border-line-strong bg-surface"
+                ref={templatePicker}
               >
-                {state.submitting
-                  ? "Submitting conversion…"
-                  : "Start conversion"}
-              </button>
-              {state.archiveConfirmation && (
-                <button
-                  className="primary-button"
-                  onClick={() => void controller.submit(true)}
-                  type="button"
+                <summary className="min-h-10 px-3 py-2 text-sm/5 font-medium">
+                  {selection?.name ?? "Pandoc default"}
+                </summary>
+                <div
+                  className="grid gap-2 border-t border-line p-3"
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape" && templatePicker.current) {
+                      templatePicker.current.open = false;
+                      templatePicker.current.querySelector("summary")?.focus();
+                    }
+                  }}
                 >
+                  <label className="grid gap-1 text-sm font-medium">
+                    Search active templates
+                    <input
+                      autoComplete="off"
+                      onChange={(event) => {
+                        queryVersion.current += 1;
+                        setQuery(event.target.value);
+                      }}
+                      type="search"
+                      value={query}
+                    />
+                  </label>
+                  {state.templateSearchError && (
+                    <Alert tone="danger">{state.templateSearchError}</Alert>
+                  )}
+                  <div
+                    aria-live="polite"
+                    aria-busy={state.searching}
+                    className="text-sm text-muted"
+                  >
+                    {state.searching
+                      ? "Searching templates…"
+                      : !state.templates.length && query
+                        ? "No active templates match your search."
+                        : null}
+                  </div>
+                  <ul
+                    aria-label="Template search results"
+                    className="max-h-44 overflow-y-auto"
+                  >
+                    {selection && (
+                      <li>
+                        <Button
+                          className="w-full justify-start"
+                          onClick={() => {
+                            controller.choosePandocDefault();
+                            templatePicker.current
+                              ?.querySelector("summary")
+                              ?.focus();
+                            if (templatePicker.current)
+                              templatePicker.current.open = false;
+                          }}
+                          size="sm"
+                          variant="ghost"
+                        >
+                          Use Pandoc default
+                        </Button>
+                      </li>
+                    )}
+                    {state.templates.map((template) => (
+                      <li key={template.id}>
+                        <Button
+                          className="w-full justify-start text-left"
+                          disabled={!template.current_version_id}
+                          onClick={() => {
+                            controller.chooseTemplate(template);
+                            templatePicker.current
+                              ?.querySelector("summary")
+                              ?.focus();
+                            if (templatePicker.current)
+                              templatePicker.current.open = false;
+                          }}
+                          size="sm"
+                          variant="ghost"
+                        >
+                          <span className="grid gap-0.5">
+                            <span>{template.name}</span>
+                            {template.description && (
+                              <span className="text-xs font-normal text-muted">
+                                {template.description}
+                              </span>
+                            )}
+                          </span>
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </details>
+              <span className="sr-only" aria-live="polite">
+                {selection?.source === "preferred"
+                  ? "Preferred template"
+                  : selection?.source === "system_fallback"
+                    ? "System fallback template"
+                    : selection
+                      ? "Selected template"
+                      : ""}
+              </span>
+            </section>
+            <details className="rounded-control border border-line bg-surface">
+              <summary className="min-h-10 px-3 py-2 text-sm font-medium">
+                Advanced{" "}
+                {changed > 0 && (
+                  <span className="ml-1 text-muted">({changed} changed)</span>
+                )}
+              </summary>
+              <div className="space-y-4 border-t border-line p-3">
+                {presentation ? (
+                  <PresentationControls controller={controller} state={state} />
+                ) : (
+                  <DocumentOptionFields
+                    disabled={state.submitting}
+                    inheritLabel="Use template default"
+                    onChange={(options) =>
+                      controller.setDocumentOptions(options)
+                    }
+                    options={documentOptions}
+                  />
+                )}
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    checked={state.strict ?? false}
+                    disabled={state.submitting}
+                    onChange={(event) =>
+                      controller.setStrict(event.target.checked)
+                    }
+                    type="checkbox"
+                  />
+                  Fail on HTML warnings
+                </label>
+              </div>
+            </details>
+            {state.archiveConfirmation && (
+              <Alert tone="warning">{state.archiveConfirmation}</Alert>
+            )}
+            <div
+              className={`flex flex-wrap items-center gap-2 ${source ? "sticky bottom-0 z-10 -mx-4 border-t border-line bg-canvas px-4 py-2 lg:static lg:mx-0 lg:border-0 lg:p-0" : ""}`}
+            >
+              {state.archiveConfirmation ? (
+                <Button onClick={() => void submit(true)} variant="primary">
                   Confirm and start conversion
-                </button>
+                </Button>
+              ) : (
+                <Button
+                  disabled={state.submitting || state.packaging}
+                  type="submit"
+                  variant="primary"
+                >
+                  {state.submitting
+                    ? "Submitting conversion…"
+                    : presentation
+                      ? "Create slides"
+                      : "Convert"}
+                </Button>
               )}
-              {state.source && (
-                <button
+              {source && (
+                <Button
                   disabled={state.composerPending || storageError || !restored}
                   onClick={() =>
                     void openComposer(() => controller.createComposerDraft())
                   }
-                  type="button"
+                  size="sm"
+                  variant="ghost"
                 >
                   {state.composerPending
                     ? "Creating Composer draft…"
                     : "Open selected source in Composer"}
-                </button>
+                </Button>
               )}
-              {state.notice && <p aria-live="polite">{state.notice}</p>}
-            </form>
-          </section>
-          <aside className="space-y-6">
-            <section aria-labelledby="status-heading" className="space-y-3">
-              <h2 className="text-xl font-semibold" id="status-heading">
-                Conversion status
-              </h2>
-              <div aria-live="polite" className="min-h-12">
-                {state.active
-                  ? statusPresentation(state.active)
-                  : "Submit a conversion or choose a recent one."}
-              </div>
-              {!!state.active?.warnings?.length && (
-                <ul aria-label="Conversion warnings" className="list-disc pl-5">
-                  {state.active.warnings.map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
-                </ul>
-              )}
-              <div className="min-h-24 space-y-3">
-                {state.active && state.active.state !== "succeeded" && (
-                  <Progress
-                    label="Conversion progress"
-                    value={state.active.progress}
-                  />
-                )}
-                {state.active && isCancellable(state.active) && (
-                  <button
-                    disabled={state.cancelling}
-                    onClick={() => void controller.cancel()}
-                    type="button"
+            </div>
+            {state.notice && <p aria-live="polite">{state.notice}</p>}
+          </form>
+          <aside
+            aria-label="Conversion status and history"
+            className="min-w-0 space-y-4"
+            ref={jobPanel}
+          >
+            <JobCard
+              cancelling={state.cancelling}
+              composerAction={
+                active &&
+                ["docx", "pdf", "pptx"].includes(active.output) && (
+                  <Button
+                    disabled={
+                      state.composerPending ||
+                      ((storageError || !restored) && Boolean(source))
+                    }
+                    onClick={() =>
+                      void openComposer(() => controller.handoffActiveResult())
+                    }
+                    variant="ghost"
                   >
-                    {state.cancelling
-                      ? "Requesting cancellation…"
-                      : "Cancel conversion"}
-                  </button>
-                )}
-                {state.active?.state === "succeeded" && (
-                  <>
-                    <button
-                      className="primary-button w-full"
-                      type="button"
-                      onClick={() =>
-                        void controller.download().then((download) => {
-                          if (!download) return;
-                          saveDownload(download);
-                        })
-                      }
+                    {state.composerPending
+                      ? "Creating Composer draft…"
+                      : "Open result in Composer"}
+                  </Button>
+                )
+              }
+              job={active}
+              onCancel={() => void controller.cancel()}
+              onDownload={() => void download()}
+            />
+            <section aria-labelledby="recent-heading" className="space-y-2">
+              <h2 id="recent-heading">Recent</h2>
+              {state.recent.length ? (
+                <ItemList label="Recent conversions">
+                  {state.recent.slice(0, 8).map((job) => (
+                    <li
+                      className={`flex min-h-10 gap-1 px-2 ${job.id === activeJobId ? "bg-accent-wash" : ""}`}
+                      key={job.id}
                     >
-                      Download result
-                    </button>
-                    {["docx", "pdf", "pptx"].includes(state.active.output) && (
-                      <button
-                        disabled={
-                          state.composerPending ||
-                          ((storageError || !restored) && Boolean(state.source))
-                        }
-                        onClick={() =>
-                          void openComposer(() =>
-                            controller.handoffActiveResult(),
-                          )
-                        }
-                        type="button"
-                      >
-                        {state.composerPending
-                          ? "Creating Composer draft…"
-                          : "Open result in Composer"}
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            </section>
-            <section aria-labelledby="recent-heading">
-              <h2 className="text-xl font-semibold" id="recent-heading">
-                Recent conversions
-              </h2>
-              {state.recent.length === 0 ? (
-                <p>No recent conversions.</p>
-              ) : (
-                <ul aria-label="Recent conversions" className="space-y-2">
-                  {state.recent.map((job) => (
-                    <li key={job.id}>
-                      <button
-                        type="button"
-                        title={job.id}
+                      <Button
+                        aria-label={`${jobFilename(job)} · ${job.state}`}
+                        aria-pressed={job.id === activeJobId}
+                        className="min-w-0 flex-1 gap-1.5 px-0 text-left"
                         onClick={() => void controller.openJob(job.id)}
+                        size="sm"
+                        title={job.id}
+                        variant="ghost"
                       >
-                        {job.source_filename || "Untitled document"} ·{" "}
-                        {job.state}
-                      </button>
+                        <span
+                          className="min-w-0 flex-1 truncate font-mono text-xs"
+                          title={jobFilename(job)}
+                        >
+                          {jobFilename(job)}
+                        </span>
+                        <StatusPill state={job.state} />
+                        <time
+                          className="text-xs whitespace-nowrap text-muted"
+                          dateTime={job.created_at}
+                        >
+                          {formatRecent(job.created_at)}
+                        </time>
+                      </Button>
+                      {job.state === "succeeded" && (
+                        <Button
+                          aria-label={`Download ${jobFilename(job)}`}
+                          className="self-center"
+                          onClick={() => void download(job.id)}
+                          size="sm"
+                          variant="ghost"
+                        >
+                          <span aria-hidden="true">↓</span>
+                        </Button>
+                      )}
                     </li>
                   ))}
-                </ul>
+                </ItemList>
+              ) : (
+                <p className="text-muted">No recent conversions.</p>
               )}
             </section>
           </aside>

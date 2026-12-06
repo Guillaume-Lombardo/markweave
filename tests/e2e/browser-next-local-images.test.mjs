@@ -44,7 +44,7 @@ async function signIn(context) {
     page.waitForURL("**/convert"),
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
-  await page.getByRole("heading", { name: "New conversion" }).waitFor();
+  await page.getByRole("heading", { name: "Source" }).waitFor();
   return page;
 }
 
@@ -54,7 +54,7 @@ async function convertAndDownload(page, expectedName, mediaPrefix) {
       response.url().endsWith("/api/v1/conversions") &&
       response.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "Start conversion" }).click();
+  await page.getByRole("button", { name: "Convert" }).click();
   const response = await accepted;
   assert.equal(response.status(), 202);
   const job = await response.json();
@@ -63,7 +63,9 @@ async function convertAndDownload(page, expectedName, mediaPrefix) {
     .getByText("Your conversion is ready to download.")
     .waitFor({ timeout: 180_000 });
   const downloadEvent = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download result" }).click();
+  await page
+    .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
+    .click();
   const download = await downloadEvent;
   assert.equal(download.suggestedFilename(), expectedName);
   assertArchiveMedia(await download.path(), mediaPrefix);
@@ -82,7 +84,7 @@ async function expectRefusedBeforeUpload(page, files, message, start = false) {
   await page.getByLabel(/Source file/).setInputFiles(files);
   if (start) {
     await page.getByText(/^Packaged /).waitFor();
-    await page.getByRole("button", { name: "Start conversion" }).click();
+    await page.getByRole("button", { name: "Convert" }).click();
   }
   await page.getByRole("alert").filter({ hasText: message }).waitFor();
   page.off("request", count);

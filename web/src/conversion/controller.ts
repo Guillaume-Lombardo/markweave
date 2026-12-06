@@ -1,3 +1,4 @@
+import { formatBytes } from "../format";
 import type {
   PresentationDialect,
   PresentationPlanResponse,
@@ -165,6 +166,33 @@ export class ConversionController {
       { signal },
     );
     return page.items;
+  }
+
+  async refreshInactiveJobs(signal: AbortSignal): Promise<void> {
+    const activeId = this.state.active?.id;
+    const pending = new Map(
+      this.state.recent
+        .filter((job) => job.id !== activeId && isJobPending(job))
+        .map((job) => [job.id, job]),
+    );
+    if (!pending.size || signal.aborted) return;
+    try {
+      const latest = new Map(
+        (await this.loadRecent(signal)).map((job) => [job.id, job]),
+      );
+      if (signal.aborted) return;
+      this.publish({
+        ...this.state,
+        recent: this.state.recent.flatMap((job) => {
+          if (pending.get(job.id) !== job || job.id === this.state.active?.id)
+            return [job];
+          const update = latest.get(job.id);
+          return update ? [update] : [];
+        }),
+      });
+    } catch (error) {
+      if (!signal.aborted) this.authoritativeExpiry(error);
+    }
   }
 
   async selectFiles(entries: SelectedFile[]): Promise<void> {
@@ -549,7 +577,7 @@ export class ConversionController {
     if (!this.archiveConfirmed && maximumBytes && source!.size > maximumBytes) {
       this.publish({
         ...this.state,
-        archiveConfirmation: `Upload is ${source!.size} bytes. The standard limit is ${maximumBytes} bytes and the hard limit is ${hardMaximumBytes} bytes.`,
+        archiveConfirmation: `Upload is ${formatBytes(source!.size)}. The standard limit is ${formatBytes(maximumBytes)} and the hard limit is ${formatBytes(hardMaximumBytes!)}.`,
         error: undefined,
         notice: undefined,
       });
@@ -689,8 +717,12 @@ export class ConversionController {
     }
   }
 
-  async download(): Promise<{ blob: Blob; filename: string } | undefined> {
-    const active = this.state.active;
+  async download(
+    id?: string,
+  ): Promise<{ blob: Blob; filename: string } | undefined> {
+    const active = id
+      ? this.state.recent.find((job) => job.id === id)
+      : this.state.active;
     if (!active || active.state !== "succeeded") return undefined;
     try {
       const response = await this.api.download(
@@ -931,6 +963,10 @@ function selectionFromOptions(
 
 function isTerminal(job: ConversionResponse): boolean {
   return TERMINAL_STATES.has(job.state);
+}
+
+export function isJobPending(job: ConversionResponse): boolean {
+  return job.state === "queued" || job.state === "running";
 }
 
 export function isCancellable(job: ConversionResponse): boolean {

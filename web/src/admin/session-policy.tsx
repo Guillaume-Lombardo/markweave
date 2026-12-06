@@ -10,7 +10,13 @@ import {
 import type { IdleSessionPolicyResponse } from "../api/generated/types.gen";
 import { ApiError } from "../api/transport";
 import type { EffectiveUser } from "../auth/controller";
-import { Alert, LoadingStatus, TextField } from "../../components/primitives";
+import {
+  Alert,
+  Button,
+  LoadingStatus,
+  TextField,
+} from "../../components/primitives";
+import { formatDuration } from "../format";
 import { AdministrationApi } from "./api";
 import { useStableVoidCallback } from "./hooks";
 import {
@@ -30,7 +36,7 @@ export function SessionPolicyWorkspace({
 }: {
   api?: AdministrationApi;
   expire: () => void;
-  headingLevel?: "h1" | "h3";
+  headingLevel?: "h1" | "h2" | "h3";
   user: EffectiveUser;
 }) {
   const Heading = headingLevel;
@@ -176,13 +182,11 @@ export function SessionPolicyWorkspace({
     );
 
   return (
-    <section className="space-y-6" aria-labelledby="session-policy-title">
-      <div>
-        <Heading className="text-3xl font-semibold" id="session-policy-title">
-          Session policy
-        </Heading>
-        <p>Set the system-wide inactivity duration for each role.</p>
-      </div>
+    <section
+      className="ui-card space-y-4 p-4 sm:p-6"
+      aria-labelledby="session-policy-title"
+    >
+      <Heading id="session-policy-title">Session policy</Heading>
       {error && <Alert tone="danger">{error}</Alert>}
       {notice && <Alert>{notice}</Alert>}
       <Alert>
@@ -194,16 +198,12 @@ export function SessionPolicyWorkspace({
           <form className="space-y-6" onSubmit={(event) => void save(event)}>
             <dl className="grid gap-2">
               <div>
-                <dt className="font-medium">Current revision</dt>
-                <dd>{policy.revision}</dd>
-              </div>
-              <div>
                 <dt className="font-medium">Absolute session lifetime</dt>
-                <dd>{policy.absolute_lifetime_seconds} seconds</dd>
+                <dd>{formatDuration(policy.absolute_lifetime_seconds)}</dd>
               </div>
               <div>
                 <dt className="font-medium">Allowed increment</dt>
-                <dd>{policy.idle_minutes_granularity} minute(s)</dd>
+                <dd>{formatDuration(policy.idle_minutes_granularity * 60)}</dd>
               </div>
             </dl>
             <fieldset className="space-y-4">
@@ -218,16 +218,13 @@ export function SessionPolicyWorkspace({
                   value={userMinutes}
                 />
                 <p className="text-sm text-muted">
-                  Default {policy.user_idle_minutes_bounds.default_minutes};
-                  approved range{" "}
                   {policy.user_idle_minutes_bounds.minimum_minutes}–
-                  {policy.user_idle_minutes_bounds.maximum_minutes} minutes. The
-                  absolute lifetime currently limits this role to at most{" "}
                   {effectiveIdleMaximum(
                     policy.user_idle_minutes_bounds,
                     policy.absolute_lifetime_seconds,
                   )}{" "}
-                  minutes.
+                  min (default {policy.user_idle_minutes_bounds.default_minutes}
+                  )
                 </p>
               </div>
               <div>
@@ -240,27 +237,27 @@ export function SessionPolicyWorkspace({
                   value={adminMinutes}
                 />
                 <p className="text-sm text-muted">
-                  Default {policy.admin_idle_minutes_bounds.default_minutes};
-                  approved range{" "}
                   {policy.admin_idle_minutes_bounds.minimum_minutes}–
-                  {policy.admin_idle_minutes_bounds.maximum_minutes} minutes.
-                  The absolute lifetime currently limits this role to at most{" "}
                   {effectiveIdleMaximum(
                     policy.admin_idle_minutes_bounds,
                     policy.absolute_lifetime_seconds,
                   )}{" "}
-                  minutes.
+                  min (default{" "}
+                  {policy.admin_idle_minutes_bounds.default_minutes})
                 </p>
               </div>
             </fieldset>
-            <button disabled={pending} type="submit">
+            <Button disabled={pending} type="submit" variant="primary">
               {pending ? "Saving…" : "Save session policy"}
-            </button>
+            </Button>
+            <p className="text-sm text-muted">
+              Current revision <span>{policy.revision}</span>
+            </p>
           </form>
         ) : (
-          <button onClick={() => void load()} type="button">
+          <Button onClick={() => void load()} type="button">
             Reload policy
-          </button>
+          </Button>
         )}
       </LoadingStatus>
     </section>

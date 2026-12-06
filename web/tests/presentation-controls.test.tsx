@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { ConversionController } from "../src/conversion/controller";
 import { PresentationControls } from "../src/conversion/presentation-controls";
 
-test("presentation controls expose slide settings, warnings and optional reference download", () => {
+test("presentation controls expose slide settings, outline and warnings", () => {
   const controller = new ConversionController(
     undefined,
     undefined,
@@ -19,11 +19,6 @@ test("presentation controls expose slide settings, warnings and optional referen
       state={controller.snapshot()}
     />,
   );
-  const disclosure = screen.getByText("Slide structure").closest("details")!;
-  expect(disclosure).not.toHaveAttribute("open");
-  expect(screen.getByLabelText("Markdown format")).not.toBeVisible();
-  fireEvent.click(screen.getByText("Slide structure"));
-  expect(disclosure).toHaveAttribute("open");
   fireEvent.change(screen.getByLabelText("Markdown format"), {
     target: { value: "marp" },
   });
@@ -36,11 +31,6 @@ test("presentation controls expose slide settings, warnings and optional referen
     screen.getByRole("button", { name: "Preview slide outline" }),
   );
   expect(preview).toHaveBeenCalledOnce();
-  expect(
-    screen.getByRole("link", {
-      name: "download the default PowerPoint template",
-    }),
-  ).toHaveAttribute("href", "/api/v1/presentation-reference");
   rerender(
     <PresentationControls
       controller={controller}

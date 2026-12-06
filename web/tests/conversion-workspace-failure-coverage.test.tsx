@@ -215,7 +215,7 @@ test("template fallback and unavailable search results are explained before sele
   renderWorkspace({ json });
   expect(await screen.findByText("System fallback template")).toBeVisible();
   expect(
-    screen.getByText("System styles", { selector: "strong" }),
+    screen.getByText("System styles", { selector: "summary" }),
   ).toBeVisible();
 
   fireEvent.change(
@@ -228,12 +228,11 @@ test("template fallback and unavailable search results are explained before sele
     name: /Awaiting revision/,
   });
   expect(unavailableButton).toBeDisabled();
-  expect(unavailableButton).toHaveTextContent("No description");
   fireEvent.click(screen.getByRole("button", { name: /System styles/ }));
   expect(screen.getByText("Selected template")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Use Pandoc default" }));
   expect(
-    screen.getByText("Pandoc default", { selector: "strong" }),
+    screen.getByText("Pandoc default", { selector: "summary" }),
   ).toBeVisible();
 });
 
@@ -261,7 +260,7 @@ test("a failed final source save blocks Composer upload while retaining the sour
     await screen.findByText(/could not be saved in this browser/),
   ).toBeVisible();
   expect(open).toBeDisabled();
-  expect(screen.getByText("Selected retained.md (10 bytes).")).toBeVisible();
+  expect(screen.getByText("retained.md")).toBeVisible();
   expect(multipartWithMetadata).not.toHaveBeenCalled();
   expect(navigations).toEqual([]);
   expect(push).not.toHaveBeenCalled();

@@ -1,34 +1,383 @@
 @import "tailwindcss";
 
-@theme {
-  --color-canvas: #f7f8f5;
-  --color-surface: #ffffff;
-  --color-ink: #17201a;
-  --color-muted: #526058;
-  --color-accent: #176b45;
-  --color-accent-strong: #0e4c30;
-  --color-danger: #a12828;
-  --color-focus: #075985;
-  --radius-control: 0.375rem;
+:root {
+  color-scheme: light;
+  --canvas: #f6f5f1;
+  --surface: #ffffff;
+  --subtle: #efede7;
+  --line: #e2e0d8;
+  --line-strong: #c9c6bb;
+  --ink: #1b2125;
+  --muted: #59636a;
+  --accent: #1d548c;
+  --accent-hover: #174476;
+  --accent-text: #ffffff;
+  --accent-wash: #eaf1f8;
+  --success: #20634e;
+  --success-wash: #eaf3ee;
+  --warning: #8a5a00;
+  --warning-wash: #fbf3e2;
+  --danger: #a12b36;
+  --danger-wash: #faeeee;
+  --danger-text: #ffffff;
+  --shadow-card: 0 1px 2px rgb(27 33 37 / 0.06);
+  --shadow-overlay: 0 12px 32px rgb(27 33 37 / 0.14);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --canvas: #111416;
+    --surface: #181c1f;
+    --subtle: #20252a;
+    --line: #2a3036;
+    --line-strong: #3a424a;
+    --ink: #e8e6e1;
+    --muted: #9aa3aa;
+    --accent: #6ea6dd;
+    --accent-hover: #8dbae6;
+    --accent-text: #0e1620;
+    --accent-wash: #172636;
+    --success: #6cc39e;
+    --success-wash: #13261e;
+    --warning: #e0b050;
+    --warning-wash: #2a2210;
+    --danger: #f0868c;
+    --danger-wash: #2c1719;
+    --danger-text: #0e1620;
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.2);
+    --shadow-overlay: 0 12px 32px rgb(0 0 0 / 0.45);
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-hover);
+  --color-accent-wash: var(--accent-wash);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --font-sans: var(--plex-sans, system-ui), system-ui, sans-serif;
+  --font-mono: var(--plex-mono, ui-monospace), ui-monospace, monospace;
+  --font-serif: var(--source-serif, Georgia), Georgia, serif;
+  --radius-control: 6px;
+  --radius-card: 10px;
+  --radius-dialog: 12px;
 }
 
 @layer base {
   body {
-    @apply min-h-screen bg-canvas text-ink antialiased;
+    @apply min-h-screen bg-canvas text-[15px]/[22px] text-ink tabular-nums antialiased;
   }
+
+  h1 {
+    @apply font-serif font-semibold;
+    font-size: 24px !important;
+    line-height: 30px !important;
+  }
+
+  @media (min-width: 640px) {
+    h1 {
+      font-size: 28px !important;
+      line-height: 34px !important;
+    }
+  }
+
+  h2 {
+    @apply text-[18px]/[24px] font-semibold;
+  }
+
   :focus-visible {
-    @apply outline-3 outline-offset-2 outline-focus;
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  input,
+  select,
+  progress {
+    accent-color: var(--accent);
+  }
+
+  input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]),
+  select,
+  textarea {
+    min-width: 0;
+    min-height: 40px;
+    padding: 8px 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: var(--surface);
+    font-size: 16px;
+  }
+
+  @media (min-width: 640px) {
+    input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="file"],
+      [type="hidden"]
+    ),
+    select,
+    textarea {
+      font-size: 14px;
+    }
+  }
+
+  input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="file"],
+      [type="hidden"]
+    ):focus,
+  select:focus,
+  textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-wash);
+  }
+
+  button,
+  summary {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: default;
+  }
+
+  button:not([class]),
+  input::file-selector-button {
+    min-height: 32px;
+    padding: 4px 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: var(--surface);
+    font-size: 14px;
+    font-weight: 500;
+  }
+
+  button:not([class]):hover:not(:disabled),
+  input::file-selector-button:hover {
+    background: var(--subtle);
+  }
+
+  button:disabled {
+    opacity: 0.6;
+  }
+
+  code,
+  samp,
+  kbd {
+    font-family: var(--font-mono);
   }
 }
 
 @layer components {
   .auth-card {
-    @apply mx-auto mt-16 grid max-w-md gap-6 rounded-control bg-surface p-8 shadow-lg;
+    @apply grid gap-5 rounded-dialog border border-line bg-surface p-6 sm:p-8;
   }
+
+  .state-page {
+    @apply mx-auto mt-24 grid max-w-[432px] justify-items-start gap-4 px-4;
+  }
+
+  .ui-button,
   .primary-button {
-    @apply rounded-control bg-accent px-4 py-2 font-semibold text-white hover:bg-accent-strong disabled:opacity-60;
+    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-control border border-transparent px-3 text-center text-sm/5 font-medium;
+    transition:
+      color 120ms,
+      background-color 120ms,
+      border-color 120ms;
   }
+
+  .ui-button[data-size="sm"] {
+    @apply min-h-8 px-2.5;
+  }
+
+  .ui-button[data-variant="primary"],
+  .primary-button {
+    background: var(--accent);
+    color: var(--accent-text);
+  }
+
+  .ui-button[data-variant="primary"]:hover:not(:disabled),
+  .primary-button:hover:not(:disabled) {
+    background: var(--accent-hover);
+  }
+
+  .ui-button[data-variant="secondary"] {
+    border-color: var(--line-strong);
+    background: var(--surface);
+    color: var(--ink);
+  }
+
+  .ui-button[data-variant="ghost"]:hover:not(:disabled),
+  .ui-button[data-variant="secondary"]:hover:not(:disabled) {
+    background: var(--subtle);
+  }
+
+  .ui-button[data-variant="danger"] {
+    background: var(--danger);
+    color: var(--danger-text);
+  }
+
+  .ui-button[data-variant="danger-outline"] {
+    border-color: var(--danger);
+    color: var(--danger);
+  }
+
+  .ui-button[data-variant="danger-outline"]:hover:not(:disabled) {
+    background: var(--danger-wash);
+  }
+
+  .ui-card {
+    @apply rounded-card border border-line bg-surface;
+    box-shadow: var(--shadow-card);
+  }
+
+  .ui-dialog {
+    @apply m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[30rem] overflow-auto rounded-dialog border border-line bg-surface p-6 text-ink;
+    box-shadow: var(--shadow-overlay);
+  }
+
+  .ui-dialog[open] {
+    animation: enter-overlay 180ms ease-out;
+  }
+
+  .ui-dialog::backdrop {
+    background: rgb(14 22 32 / 0.5);
+  }
+
+  .ui-alert {
+    @apply rounded-control border border-line px-3 py-2;
+    background: var(--accent-wash);
+  }
+
+  .ui-badge {
+    @apply inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full bg-subtle px-2 py-0.5 text-xs/4 font-medium whitespace-nowrap text-muted;
+  }
+
+  :is(.ui-alert, .ui-badge)[data-tone="danger"] {
+    background: var(--danger-wash);
+    color: var(--danger);
+  }
+
+  :is(.ui-alert, .ui-badge)[data-tone="success"] {
+    background: var(--success-wash);
+    color: var(--success);
+  }
+
+  :is(.ui-alert, .ui-badge)[data-tone="warning"] {
+    background: var(--warning-wash);
+    color: var(--warning);
+  }
+
+  .ui-progress {
+    @apply relative block h-1 w-full overflow-hidden rounded-full bg-line;
+  }
+
+  .ui-progress > span {
+    @apply block h-full rounded-full bg-accent;
+    transition: width 300ms;
+  }
+
+  .ui-progress[data-indeterminate] {
+    background-image: repeating-linear-gradient(
+      110deg,
+      var(--line) 0 8px,
+      var(--accent) 8px 16px
+    );
+    background-size: 32px 100%;
+    animation: progress-stripe 750ms linear infinite;
+  }
+
   .experimental-stamp {
-    @apply inline-block -rotate-2 rounded-control border-2 border-current px-1.5 py-0.5 text-[0.65rem] font-bold tracking-wider uppercase;
+    @apply inline-block rounded-control border border-current px-1 py-px text-[10px]/[14px] font-medium tracking-wide text-muted uppercase;
+  }
+
+  .nav-tab {
+    @apply inline-flex min-h-9 items-center gap-1.5 border-b-2 border-transparent px-2 text-muted hover:text-ink;
+  }
+
+  .nav-tab[aria-current="page"] {
+    @apply border-accent font-semibold text-ink;
+  }
+
+  .nav-panel {
+    box-shadow: var(--shadow-overlay);
+    animation: enter-overlay 180ms ease-out;
+  }
+}
+
+@keyframes enter-overlay {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes progress-stripe {
+  to {
+    background-position: 32px 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+  }
+}
+
+@layer components {
+  .segmented {
+    @apply inline-flex w-fit max-w-full items-center gap-0.5 rounded-control bg-subtle p-0.5 text-sm/5 font-medium text-muted;
+  }
+
+  .segmented > :is(a, span, label) {
+    @apply rounded-control px-2 py-1 whitespace-nowrap;
+  }
+
+  .segmented > :is(a:hover, label:hover) {
+    @apply text-ink;
+  }
+
+  .segmented > :is([aria-current="page"], label:has(:checked)) {
+    @apply bg-surface text-ink;
+    box-shadow: var(--shadow-card);
+  }
+
+  .segmented > label:has(:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  progress.ui-progress::-webkit-progress-bar {
+    background: transparent;
+  }
+
+  progress.ui-progress::-webkit-progress-value {
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width 300ms;
+  }
+
+  progress.ui-progress::-moz-progress-bar {
+    border-radius: 999px;
+    background: var(--accent);
   }
 }

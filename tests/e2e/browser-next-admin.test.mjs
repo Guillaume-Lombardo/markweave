@@ -1,3 +1,4 @@
+import { openAccountMenu } from "./browser-helpers.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -81,10 +82,12 @@ async function assertCompactHeader(page) {
   await page.setViewportSize({ width: 1280, height: 800 });
   const desktop = await page.evaluate(() => {
     const navigation = document.querySelector('nav[aria-label="Primary"]');
-    const centers = Array.from(navigation.children, (child) => {
-      const rect = child.getBoundingClientRect();
-      return rect.top + rect.height / 2;
-    });
+    const centers = Array.from(navigation.children)
+      .filter((child) => child.getBoundingClientRect().height > 0)
+      .map((child) => {
+        const rect = child.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      });
     return {
       rowDifference: Math.max(...centers) - Math.min(...centers),
       overflow: document.documentElement.scrollWidth > window.innerWidth,
@@ -93,24 +96,32 @@ async function assertCompactHeader(page) {
   assert.ok(desktop.rowDifference <= 2, "desktop header stays on one row");
   assert.equal(desktop.overflow, false, "desktop header does not overflow");
   assert.equal(
-    await page.getByText("(Administrator)", { exact: true }).isVisible(),
-    true,
+    await page.getByText("(Administrator)", { exact: true }).count(),
+    0,
   );
+  await openAccountMenu(page);
   assert.equal(
     await page.getByRole("button", { name: "Sign out" }).isVisible(),
     true,
   );
+  await page.keyboard.press("Escape");
 
   await page.setViewportSize({ width: 390, height: 800 });
   const narrow = await page.evaluate(() => ({
     overflow: document.documentElement.scrollWidth > window.innerWidth,
-    signOutRight: document
+    menuRight: document
       .querySelector('nav[aria-label="Primary"] button')
       .getBoundingClientRect().right,
     width: window.innerWidth,
   }));
   assert.equal(narrow.overflow, false, "narrow header does not overflow");
-  assert.ok(narrow.signOutRight <= narrow.width, "sign out remains in view");
+  assert.ok(narrow.menuRight <= narrow.width, "menu remains in view");
+  await openAccountMenu(page);
+  assert.equal(
+    await page.getByRole("button", { name: "Sign out" }).isVisible(),
+    true,
+  );
+  await page.keyboard.press("Escape");
   if (originalSize) await page.setViewportSize(originalSize);
 }
 
@@ -238,25 +249,18 @@ test(
       assert.equal(originalPolicy.body.admin_idle_minutes, checkpointAdmin);
       assert.equal(originalPolicy.body.revision, checkpointRevision);
 
-      await adminPage.getByRole("link", { name: "Admin", exact: true }).click();
+      await openAccountMenu(adminPage);
+      await adminPage
+        .getByRole("link", { name: "Administration", exact: true })
+        .click();
       await adminPage.waitForURL("**/admin");
       await assertCompactHeader(adminPage);
-      const usersToggle = adminPage.getByText("Users and sessions", {
-        exact: true,
+      const usersLink = adminPage.getByRole("link", {
+        name: /^Users and sessions/,
       });
-      await usersToggle.focus();
-      await adminPage.keyboard.press("Space");
-      const policySection = adminPage
-        .locator("summary", { hasText: "Session policy" })
-        .locator("..");
-      assert.equal(await policySection.getAttribute("open"), null);
-      const policyToggle = policySection.locator("summary");
-      await policyToggle.focus();
+      await usersLink.focus();
       await adminPage.keyboard.press("Enter");
-      assert.equal(await policySection.getAttribute("open"), "");
-      await adminPage.keyboard.press("Enter");
-      assert.equal(await policySection.getAttribute("open"), null);
-      await policyToggle.click();
+      await adminPage.waitForURL("**/users");
       assert.equal(
         await adminPage.getByText(/minutes of inactivity/).count(),
         0,
@@ -285,9 +289,14 @@ test(
       await adminPage
         .getByText(`${checkpointRevision}`, { exact: true })
         .waitFor();
-      await adminPage
-        .getByText(`${originalPolicy.body.absolute_lifetime_seconds} seconds`)
-        .waitFor();
+      const seconds = originalPolicy.body.absolute_lifetime_seconds;
+      const lifetime =
+        seconds % 3600 === 0
+          ? `${seconds / 3600} h`
+          : seconds % 60 === 0
+            ? `${seconds / 60} min`
+            : `${seconds} s`;
+      await adminPage.getByText(lifetime, { exact: true }).waitFor();
 
       let policyPuts = 0;
       const countPolicyPuts = (request) => {
@@ -426,11 +435,11 @@ test(
       assert.equal(restoredPolicy.status, 200);
       adminPage.off("request", countPolicyPuts);
 
-      await policyToggle.click();
       await adminPage
         .getByRole("heading", { name: "Local accounts", exact: true })
         .waitFor();
 
+      await adminPage.getByRole("button", { name: "New user" }).click();
       await adminPage
         .getByRole("textbox", { name: "Username", exact: true })
         .fill(alice.username);
@@ -471,6 +480,7 @@ test(
       );
       adminPage.off("request", countCreation);
 
+      await adminPage.getByRole("button", { name: "New user" }).click();
       await adminPage
         .getByRole("textbox", { name: "Username", exact: true })
         .fill(bob.username);
@@ -547,9 +557,10 @@ test(
       );
       alicePage.off("request", countForbiddenPolicyGets);
       await alicePage
-        .getByRole("link", { name: "templates", exact: true })
+        .getByRole("link", { name: "Templates", exact: true })
         .click();
       await alicePage.waitForURL("**/templates");
+      await alicePage.getByRole("button", { name: "New template" }).click();
       await alicePage
         .getByRole("textbox", { name: "Name", exact: true })
         .fill(templateName);
@@ -605,7 +616,7 @@ test(
       );
 
       await bobPage
-        .getByRole("link", { name: "templates", exact: true })
+        .getByRole("link", { name: "Templates", exact: true })
         .click();
       await bobPage.waitForURL("**/templates");
       const bobView = templateCard(bobPage, templateName);
@@ -745,6 +756,9 @@ test(
         .getByText(`Version ${oldest.number} restored as a new version.`)
         .waitFor();
       await templateCard(alicePage, renamedTemplate)
+        .getByLabel(`More actions for ${renamedTemplate}`)
+        .click();
+      await templateCard(alicePage, renamedTemplate)
         .getByRole("button", { name: /Make preferred|Preferred/ })
         .click();
       await alicePage.getByText("Preferred template updated.").waitFor();
@@ -766,6 +780,7 @@ test(
       assert.ok(initialContext.body.system_fallback_template_id);
       const candidate = templateCard(adminPage, renamedTemplate);
       await candidate.waitFor();
+      await candidate.getByLabel(`More actions for ${renamedTemplate}`).click();
       await candidate
         .getByRole("button", { name: "Set system fallback", exact: true })
         .click();
@@ -784,7 +799,7 @@ test(
           response.request().method() === "POST",
       );
       await confirmation
-        .getByRole("button", { name: "Confirm", exact: true })
+        .getByRole("button", { name: "Archive template", exact: true })
         .click();
       assert.equal((await archiveResponse).status(), 200);
       await adminPage.getByText("Template archived.").waitFor();
@@ -814,7 +829,7 @@ test(
           response.request().method() === "DELETE",
       );
       await confirmation
-        .getByRole("button", { name: "Confirm", exact: true })
+        .getByRole("button", { name: "Delete permanently", exact: true })
         .click();
       assert.equal((await guardedDelete).status(), 412);
       await adminPage
@@ -853,7 +868,7 @@ test(
           response.request().method() === "DELETE",
       );
       await confirmation
-        .getByRole("button", { name: "Confirm", exact: true })
+        .getByRole("button", { name: "Delete permanently", exact: true })
         .click();
       assert.equal((await deleteResponse).status(), 204);
       assert.equal(deleteRequests, 2);
@@ -935,6 +950,7 @@ test(
           response.url().endsWith("/api/v1/logout") &&
           response.status() === 401,
       );
+      await openAccountMenu(bobPage);
       await bobPage
         .getByRole("button", { name: "Sign out", exact: true })
         .click();

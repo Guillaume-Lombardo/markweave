@@ -1,10 +1,15 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import {
   Alert,
+  Badge,
+  Button,
+  Card,
   AppShell,
   DataTable,
   Dialog,
+  FilePick,
   ItemList,
+  ListRow,
   LoadingStatus,
   Progress,
   TextField,
@@ -30,104 +35,112 @@ test("application shell exposes navigation and skip target", () => {
     "aria-current",
     "page",
   );
-  expect(screen.queryByRole("link", { name: "templates" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Templates" })).toBeNull();
   expect(screen.queryByRole("link", { name: /2md/ })).toBeNull();
   expect(screen.getByText("2md")).toHaveAttribute("aria-disabled", "true");
-  expect(screen.getByText("templates")).toHaveAttribute(
+  expect(screen.getByText("Templates")).toHaveAttribute(
     "aria-disabled",
     "true",
   );
   expect(screen.getByRole("main")).toHaveAttribute("id", "main");
 });
 
-test("administrator shell keeps identity and sign-out in the compact primary row", () => {
+const admin = {
+  active: true,
+  effective_idle_minutes: 15,
+  id: "00000000-0000-4000-8000-000000000001",
+  password_change_required: false,
+  role: "admin" as const,
+  username: "Admin",
+};
+
+test.each([
+  ["Convert", "2docx"],
+  ["Presentations", "2pptx"],
+  ["Revert", "2md, Experimental"],
+  ["Templates", "Templates"],
+  ["Admin", "Administration"],
+  ["Users", "Administration"],
+  ["API tokens", "Account / API tokens"],
+  ["Composer", "Drafts"],
+  ["Composer connections", "My connections"],
+] as const)("%s identifies the current page and workspace", (current, name) => {
   render(
-    <AppShell
-      current="Templates"
-      onLogout={vi.fn()}
-      pending
-      user={{
-        active: true,
-        effective_idle_minutes: 15,
-        id: "00000000-0000-4000-8000-000000000001",
-        password_change_required: false,
-        role: "admin",
-        username: "Admin",
-      }}
-    >
+    <AppShell current={current} user={admin}>
       Work
     </AppShell>,
   );
-  expect(screen.getByRole("link", { name: "templates" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name })).toHaveAttribute(
     "aria-current",
     "page",
   );
   expect(
-    screen.getByRole("link", { name: "2md, Experimental" }),
-  ).toHaveAttribute("href", "/revert");
-  expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
-  expect(screen.getByRole("link", { name: "Admin" })).toHaveAttribute(
-    "href",
-    "/admin",
+    screen.getByRole("link", {
+      name: current.startsWith("Composer") ? "Composer" : "Convert",
+    }),
+  ).toHaveAttribute("aria-current", "page");
+  const groups = screen.getAllByRole("group");
+  for (const group of groups) {
+    expect(
+      group.querySelectorAll('[aria-current="page"]').length,
+    ).toBeLessThanOrEqual(1);
+  }
+  expect(screen.queryByRole("link", { name: "My connections" }) !== null).toBe(
+    current.startsWith("Composer"),
   );
-  expect(screen.getByRole("link", { name: "My connections" })).toHaveAttribute(
-    "href",
-    "/composer/connections",
-  );
-  expect(screen.queryByRole("link", { name: "Session policy" })).toBeNull();
-  expect(screen.getByLabelText("Admin (Administrator)")).toBeVisible();
-  expect(screen.getByText("(Administrator)")).toBeVisible();
-  const navigation = screen.getByRole("navigation", { name: "Primary" });
-  expect(navigation).toHaveClass("xl:flex-nowrap");
-  expect(navigation).toHaveClass("flex-wrap");
-  expect(navigation).toHaveClass("max-w-7xl");
-  const workspace = screen.getByRole("group", { name: "Workspace" });
-  expect(workspace).toHaveClass("whitespace-nowrap");
-  expect(screen.getByRole("link", { name: "Convert" })).toHaveClass(
-    "aria-[current=page]:decoration-2",
-  );
-  expect(screen.getByRole("link", { name: "Convert" })).not.toHaveAttribute(
-    "aria-current",
-  );
-  expect(screen.queryByText(/minutes of inactivity/)).toBeNull();
-  expect(screen.getByRole("button", { name: "Sign out" })).toBeDisabled();
 });
 
-test("workspace links preserve current state and renewal restrictions", () => {
-  const user = {
-    active: true,
-    effective_idle_minutes: 15,
-    id: "00000000-0000-4000-8000-000000000001",
-    password_change_required: false,
-    role: "user" as const,
-    username: "Alice",
-  };
-  const { rerender } = render(
-    <AppShell current="Composer" user={user}>
+test("mobile and account menus expose actions and close with Escape", () => {
+  const signOut = vi.fn();
+  render(
+    <AppShell current="Revert" nativeNavigation onLogout={signOut} user={admin}>
       Work
     </AppShell>,
   );
-  expect(screen.getByRole("link", { name: "Composer" })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
-  expect(screen.getByRole("link", { name: "Composer" })).toHaveClass(
-    "aria-[current=page]:underline",
-  );
-  expect(screen.getByRole("link", { name: "Convert" })).not.toHaveAttribute(
-    "aria-current",
-  );
-  rerender(
+  const menu = screen.getByRole("button", { name: "Menu" });
+  fireEvent.click(menu);
+  expect(menu).toHaveAttribute("aria-expanded", "true");
+  expect(
+    screen.getByRole("link", { name: "2md, Experimental" }),
+  ).toHaveAttribute("href", "/revert");
+  fireEvent.keyDown(screen.getByRole("link", { name: "2md, Experimental" }), {
+    key: "Escape",
+  });
+  expect(menu).toHaveAttribute("aria-expanded", "false");
+  expect(menu).toHaveFocus();
+  const account = screen.getByRole("button", { name: "Admin" });
+  fireEvent.click(account);
+  expect(account).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(signOut).toHaveBeenCalledOnce();
+  fireEvent.keyDown(screen.getByRole("link", { name: "Administration" }), {
+    key: "Escape",
+  });
+  expect(account).toHaveAttribute("aria-expanded", "false");
+  expect(account).toHaveFocus();
+});
+
+test("renewal and standard accounts retain navigation restrictions", () => {
+  const { rerender } = render(
     <AppShell
       current="Password"
-      user={{ ...user, password_change_required: true }}
+      user={{ ...admin, password_change_required: true }}
     >
       Work
     </AppShell>,
   );
   expect(screen.queryByRole("link", { name: "Composer" })).toBeNull();
   expect(screen.getByText("Composer")).toHaveAttribute("aria-disabled", "true");
-  expect(screen.queryByRole("link", { name: "Admin" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Administration" })).toBeNull();
+  rerender(
+    <AppShell current="Convert" user={{ ...admin, role: "user" }}>
+      Work
+    </AppShell>,
+  );
+  expect(screen.queryByRole("link", { name: "Administration" })).toBeNull();
+  expect(
+    screen.getByRole("link", { name: "Account / API tokens" }),
+  ).toHaveAttribute("href", "/tokens");
 });
 
 test("form and status primitives retain accessible names", () => {
@@ -222,5 +235,38 @@ test("global error exposes a safe retry without reflecting error details", () =>
   expect(container).not.toHaveTextContent("private detail");
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(reset).toHaveBeenCalledOnce();
-  expect(container.querySelector("[style]")).toBeNull();
+  expect(container.querySelector("main[style]")).toBeNull();
+});
+
+test("shared controls retain variants, names and file selection", () => {
+  const choose = vi.fn();
+  render(
+    <Card>
+      <Button size="sm" variant="danger-outline">
+        Remove
+      </Button>
+      <FilePick aria-label="Reference" choose="Choose file" onChange={choose} />
+      <ItemList label="References">
+        <ListRow
+          title="Reference"
+          meta="Shared"
+          tag={<Badge tone="warning">Archived</Badge>}
+          actions={<Button>Download</Button>}
+        />
+      </ItemList>
+      <ListRow title="No optional content" />
+    </Card>,
+  );
+  expect(screen.getByRole("button", { name: "Remove" })).toHaveAttribute(
+    "data-variant",
+    "danger-outline",
+  );
+  const input = screen.getByLabelText("Reference");
+  expect(input).toHaveAccessibleName("Reference");
+  fireEvent.change(input, {
+    target: { files: [new File(["x"], "source.md")] },
+  });
+  expect(choose).toHaveBeenCalledOnce();
+  expect(screen.getByText("Choose file")).toHaveAttribute("for", input.id);
+  expect(screen.getByText("Archived")).toHaveAttribute("data-tone", "warning");
 });

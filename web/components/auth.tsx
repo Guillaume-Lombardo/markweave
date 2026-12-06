@@ -1,10 +1,19 @@
 "use client";
 
-import { type FormEvent, useEffect, useRef } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { Alert, AppShell, TextField } from "./primitives";
+import { Alert, Button, TextField, Wordmark } from "./primitives";
 import { useAuth } from "../src/auth/context";
 import { useOidcAvailability } from "../src/auth/oidc";
+
+function AuthCard({ children }: { children: ReactNode }) {
+  return (
+    <main className="mx-auto mt-16 grid max-w-[432px] gap-4 px-4 sm:mt-24">
+      <Wordmark />
+      <section className="auth-card">{children}</section>
+    </main>
+  );
+}
 
 export function LoginPage() {
   const { controller, state } = useAuth();
@@ -26,28 +35,28 @@ export function LoginPage() {
   };
   if (state.phase === "loading")
     return (
-      <main className="auth-card">
+      <AuthCard>
         <p aria-live="polite">Checking your session…</p>
-      </main>
+      </AuthCard>
     );
   if (state.phase === "unavailable")
     return (
-      <main className="auth-card">
+      <AuthCard>
         <h1>Sign in</h1>
         <Alert tone="danger">{controller.unavailableMessage()}</Alert>
-        <button type="button" onClick={() => void controller.load()}>
+        <Button type="button" onClick={() => void controller.load()}>
           Try again
-        </button>
-      </main>
+        </Button>
+      </AuthCard>
     );
   if (state.phase !== "anonymous")
     return (
-      <main className="auth-card">
+      <AuthCard>
         <p aria-live="polite">Opening Markweave…</p>
-      </main>
+      </AuthCard>
     );
   return (
-    <main className="auth-card">
+    <AuthCard>
       <h1 className="text-3xl font-semibold">Sign in</h1>
       {state.notice && <Alert tone="danger">{state.notice}</Alert>}
       {oidc.failed && <Alert tone="danger">Single sign-on failed.</Alert>}
@@ -66,24 +75,31 @@ export function LoginPage() {
           required
           type="password"
         />
-        <button
+        <Button
           aria-live="polite"
-          className="primary-button"
+          className="w-full"
+          variant="primary"
           disabled={state.pending}
           type="submit"
         >
           {state.pending ? "Signing in…" : "Sign in"}
-        </button>
+        </Button>
       </form>
       {oidc.enabled && (
-        <a
-          className="rounded-control border border-accent px-4 py-2 font-semibold text-accent hover:bg-canvas"
-          href="/api/v1/auth/oidc/login"
-        >
-          Sign in with SSO
-        </a>
+        <>
+          <p className="flex items-center gap-3 text-sm text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
+            or
+          </p>
+          <a
+            className="ui-button w-full"
+            data-variant="secondary"
+            href="/api/v1/auth/oidc/login"
+          >
+            Continue with SSO
+          </a>
+        </>
       )}
-    </main>
+    </AuthCard>
   );
 }
 
@@ -96,9 +112,9 @@ export function PasswordRenewalPage() {
   }, [router, state.phase]);
   if (state.phase !== "restricted")
     return (
-      <main className="auth-card">
+      <AuthCard>
         <p aria-live="polite">Checking your session…</p>
-      </main>
+      </AuthCard>
     );
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -109,17 +125,9 @@ export function PasswordRenewalPage() {
     );
   };
   return (
-    <AppShell
-      current="Password"
-      user={state.user}
-      onLogout={() => void controller.logout()}
-      pending={state.pending}
-    >
-      <h1 className="text-3xl font-semibold">Change your password</h1>
-      <p>
-        Your current password was accepted. Choose a new password before
-        continuing.
-      </p>
+    <AuthCard>
+      <h1>Change your password</h1>
+      <p className="text-muted">Set a new password to continue.</p>
       {state.error && <Alert tone="danger">{state.error}</Alert>}
       <form className="max-w-xl space-y-5" onSubmit={submit}>
         <TextField
@@ -136,14 +144,22 @@ export function PasswordRenewalPage() {
           required
           type="password"
         />
-        <button
-          className="primary-button"
+        <Button
+          className="w-full"
+          variant="primary"
           disabled={state.pending}
           type="submit"
         >
           {state.pending ? "Changing password…" : "Change password"}
-        </button>
+        </Button>
       </form>
-    </AppShell>
+      <Button
+        disabled={state.pending}
+        onClick={() => void controller.logout()}
+        variant="ghost"
+      >
+        Sign out
+      </Button>
+    </AuthCard>
   );
 }

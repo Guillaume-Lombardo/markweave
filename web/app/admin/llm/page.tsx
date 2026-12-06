@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { AppShell } from "../../../components/primitives";
+import { AccessDenied, AppShell } from "../../../components/primitives";
 import { AdminComposerPolicyWorkspace } from "../../../src/admin/composer-policy";
 import { Protected, useAuth } from "../../../src/auth/context";
 import { ComposerConnectionsWorkspace } from "../../../src/composer/connections";
@@ -50,7 +50,7 @@ function AuthenticatedLlm() {
           )}
         </div>
       ) : (
-        <p>You are not allowed to view administration settings.</p>
+        <AccessDenied />
       )}
     </AppShell>
   );

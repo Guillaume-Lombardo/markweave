@@ -292,6 +292,7 @@ test("PowerPoint creation rejects a Word file and submits only the selected form
     />,
   );
   await screen.findByText("Owner template");
+  fireEvent.click(screen.getByRole("button", { name: "New template" }));
   fireEvent.change(screen.getByLabelText("Template format"), {
     target: { value: "pptx" },
   });

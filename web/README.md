@@ -31,7 +31,7 @@ job status, or errors to the other. Navigating between them never submits a file
 only to its own API endpoint, and late responses from a departed workspace cannot update the
 current one.
 
-The `templates` tab continues to open `/templates`; its permissions are unchanged.
+The **Templates** tab continues to open `/templates`; its permissions are unchanged.
 
 Use the reviewed Node.js 24.19.0, Corepack 0.36.0, and pnpm 11.25.0 workspace
 toolchain from the repository root:
@@ -53,3 +53,10 @@ rootless smoke test is `bash web/scripts/run-rootless-smoke.sh` from the reposit
 the digest-pinned UBI image and checks an arbitrary UID, read-only root, empty capabilities, bounded
 resources, page serving, and both private probes. T64 owns the completed production cutover and
 rollback contract; later frontend-only development must not alter production routing.
+
+## Interface fonts
+
+The Latin WOFF2 assets in `app/fonts/` come from the Fontsource packages
+`@fontsource/ibm-plex-sans@5.2.6`, `@fontsource/ibm-plex-mono@5.2.7`, and
+`@fontsource/source-serif-4@5.2.9`. Their SIL Open Font Licenses are included beside them.
+The production build serves the fonts locally through `next/font/local`.

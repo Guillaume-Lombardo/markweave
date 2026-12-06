@@ -235,7 +235,7 @@ test(
         mimeType: "text/markdown",
         name: "forward-only.md",
       });
-      await page.getByText(/Selected forward-only.md/).waitFor();
+      await page.getByText(/^forward-only\.md$/).waitFor();
       const reverseSubmissions = [];
       const forwardSubmissions = [];
       page.on("request", (request) => {
@@ -268,7 +268,7 @@ test(
 
       const input = page.getByLabel(/Source document/);
       assert.equal(await input.evaluate((element) => element.files.length), 0);
-      assert.equal(await page.getByText(/Selected forward-only.md/).count(), 0);
+      assert.equal(await page.getByText(/^forward-only\.md$/).count(), 0);
       assert.deepEqual(
         (
           await page.getByRole("main").getByRole("alert").allTextContents()
@@ -355,7 +355,7 @@ test(
       }
       await page.getByRole("link", { name: "2docx", exact: true }).click();
       await page
-        .getByRole("heading", { name: "New conversion", exact: true })
+        .getByRole("heading", { name: "Source", exact: true })
         .waitFor();
       assert.equal(
         await page

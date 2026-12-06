@@ -25,7 +25,7 @@ test("server expiry during conversion submission moves the workspace to fixed re
       page.waitForURL("**/convert"),
       page.getByRole("button", { name: "Sign in" }).click(),
     ]);
-    await page.getByRole("heading", { name: "New conversion" }).waitFor();
+    await page.getByRole("heading", { name: "Source" }).waitFor();
     await page.getByLabel(/Source file/).setInputFiles({
       name: "expired-session.md",
       mimeType: "text/markdown",
@@ -59,7 +59,7 @@ test("server expiry during conversion submission moves the workspace to fixed re
     );
     await Promise.all([
       page.waitForURL("**/login"),
-      page.getByRole("button", { name: "Start conversion" }).click(),
+      page.getByRole("button", { name: "Convert" }).click(),
     ]);
     assert.equal((await rejected).status(), 401);
     await page.getByText("Your session ended. Please sign in again.").waitFor();

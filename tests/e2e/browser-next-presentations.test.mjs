@@ -42,19 +42,17 @@ test(
       await page.getByRole("link", { name: "2pptx", exact: true }).click();
       await presentationHistory;
       await page.waitForURL("**/presentations");
-      const suffix = await page
-        .getByText("eave", { exact: true })
-        .boundingBox();
-      const version = await page
-        .getByLabel(/^Version \d+\.\d+\.\d+$/, { exact: true })
-        .boundingBox();
-      assert.ok(suffix && version);
-      assert.ok(
-        Math.abs(
-          suffix.x + suffix.width / 2 - (version.x + version.width / 2),
-        ) < 1,
+      const version = page.getByLabel(/^Version \d+\.\d+\.\d+$/, {
+        exact: true,
+      });
+      assert.equal(await version.evaluate((node) => node.tagName), "SUB");
+      assert.match(await version.locator("..").innerText(), /^Markweave/);
+      assert.equal(
+        await page
+          .getByRole("link", { name: "2pptx" })
+          .getAttribute("aria-current"),
+        "page",
       );
-      assert.ok(version.y <= suffix.y + suffix.height);
 
       await page
         .getByRole("heading", { name: "Create a PowerPoint presentation" })
@@ -67,7 +65,10 @@ test(
           "---\nmarp: true\n---\n# First\n\n::: {.unsupported}\nEditable content\n:::\n\n<!-- Presenter note -->\n\n::: {.page-break}\n:::\n\n# Second\n\n- Editable bullet\n",
         ),
       });
-      await page.getByText("Slide structure", { exact: true }).click();
+      await page
+        .locator("summary")
+        .filter({ hasText: /^Advanced/ })
+        .click();
       await page.getByRole("button", { name: "Preview slide outline" }).click();
       await page.getByRole("heading", { name: "Slide outline" }).waitFor();
       assert.equal(await page.getByText("First", { exact: true }).count(), 1);
@@ -80,7 +81,7 @@ test(
           response.url().endsWith("/api/v1/conversions") &&
           response.request().method() === "POST",
       );
-      await page.getByRole("button", { name: "Start conversion" }).click();
+      await page.getByRole("button", { name: "Create slides" }).click();
       const accepted = await submitted;
       assert.equal(accepted.status(), 202);
       const job = await accepted.json();
@@ -94,7 +95,9 @@ test(
         .getByText(/presentation_div at 6:1/)
         .waitFor();
       const downloadEvent = page.waitForEvent("download");
-      await page.getByRole("button", { name: "Download result" }).click();
+      await page
+        .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
+        .click();
       const download = await downloadEvent;
       assert.equal(download.suggestedFilename(), "slides.pptx");
       execFileSync("python", [
@@ -106,7 +109,8 @@ test(
         "/api/v1/presentation-reference",
       );
       assert.equal(reference.status(), 200);
-      await page.getByRole("link", { name: "templates", exact: true }).click();
+      await page.getByRole("link", { name: "Templates", exact: true }).click();
+      await page.getByRole("button", { name: "New template" }).click();
       await page
         .getByRole("combobox", { name: /^Template format/ })
         .selectOption("pptx");
@@ -128,6 +132,10 @@ test(
         .getByText("Template created.", { exact: true })
         .waitFor({ timeout: 60000 });
       await page.getByRole("link", { name: "2pptx", exact: true }).click();
+      await page
+        .locator("summary")
+        .filter({ hasText: /^Pandoc default$/ })
+        .click();
       await page.getByLabel("Search active templates").fill(name);
       await page.getByRole("button", { name: new RegExp(name) }).click();
       await page.getByLabel("Source file").setInputFiles({
@@ -140,7 +148,7 @@ test(
           response.url().endsWith("/api/v1/conversions") &&
           response.request().method() === "POST",
       );
-      await page.getByRole("button", { name: "Start conversion" }).click();
+      await page.getByRole("button", { name: "Create slides" }).click();
       const selected = await (await selectedResponse).json();
       assert.ok(selected.template_id);
       assert.ok(selected.template_version_id);

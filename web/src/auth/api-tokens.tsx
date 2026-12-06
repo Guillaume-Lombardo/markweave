@@ -2,7 +2,16 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { undefined_ } from "valibot";
-import { Alert, ItemList, TextField } from "../../components/primitives";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Dialog,
+  ItemList,
+  ListRow,
+  TextField,
+} from "../../components/primitives";
 import type {
   ApiTokenListResponse,
   CreatedApiTokenResponse,
@@ -10,10 +19,10 @@ import type {
 } from "../api/generated/types.gen";
 import {
   vApiTokenListResponse,
-  vApiTokenPolicyResponse,
   vCreatedApiTokenResponse,
   vTokenScope,
 } from "../api/generated/valibot.gen";
+import { formatDate } from "../format";
 import { ApiError, ApiTransport } from "../api/transport";
 
 const api = new ApiTransport();
@@ -33,6 +42,11 @@ export function ApiTokensWorkspace({
   expire: () => void;
   transport?: ApiTransport;
 }) {
+  const [creating, setCreating] = useState(false);
+  const [revocation, setRevocation] = useState<{
+    id?: string;
+    name?: string;
+  }>();
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
   const [catalog, setCatalog] = useState<ApiTokenListResponse>();
@@ -99,6 +113,7 @@ export function ApiTokensWorkspace({
           }),
         },
       );
+      setCreating(false);
       setCopied(false);
       setCreated(result);
       setOffset(0);
@@ -106,29 +121,16 @@ export function ApiTokensWorkspace({
     });
   }
 
-  function revoke(id?: string) {
-    if (!window.confirm(id ? "Revoke this token?" : "Revoke all your tokens?"))
-      return;
+  function revoke() {
+    if (!revocation) return;
+    const { id } = revocation;
     void mutate(async () => {
       await transport.cancel(
         id ? `/api/v1/tokens/${id}` : "/api/v1/tokens",
         undefined_(),
       );
+      setRevocation(undefined);
       if (!id || id === created?.id) setCreated(undefined);
-    });
-  }
-
-  function togglePolicy(enabled: boolean) {
-    void mutate(async () => {
-      await transport.json(
-        "/api/v1/admin/api-token-policy",
-        vApiTokenPolicyResponse,
-        {
-          method: "PUT",
-          csrf: true,
-          body: JSON.stringify({ enabled }),
-        },
-      );
     });
   }
 
@@ -143,64 +145,166 @@ export function ApiTokensWorkspace({
   }
 
   return (
-    <section className="space-y-5" aria-labelledby="token-title">
-      <h1 id="token-title" className="text-3xl font-semibold">
-        API tokens
-      </h1>
-      {problem && <Alert tone="danger">{problem}</Alert>}
-      {admin && catalog && (
-        <button
-          className="rounded-control border border-muted px-3 py-1 disabled:opacity-60"
-          type="button"
-          disabled={pending}
-          onClick={() => togglePolicy(!catalog.enabled)}
-        >
-          {catalog.enabled ? "Disable API tokens" : "Enable API tokens"}
-        </button>
+    <section className="space-y-4" aria-labelledby="token-title">
+      <div className="flex items-center justify-between gap-3">
+        <h2 id="token-title">API tokens</h2>
+        {catalog?.enabled && (
+          <Button
+            onClick={() => {
+              setProblem(undefined);
+              setCreating(true);
+            }}
+            variant="primary"
+          >
+            New token
+          </Button>
+        )}
+      </div>
+      {problem && !creating && !revocation && (
+        <Alert tone="danger">{problem}</Alert>
       )}
       {catalog?.enabled === false && <Alert>API tokens are disabled.</Alert>}
-      {catalog?.enabled && (
-        <form className="max-w-xl space-y-3" onSubmit={create}>
-          <div className="flex flex-wrap gap-3">
-            <TextField
-              name="name"
-              label="Token name"
-              required
-              maxLength={100}
-            />
-            <TextField
-              key={maxDays}
-              name="days"
-              label="Expires in days"
-              type="number"
-              min={1}
-              max={maxDays}
-              defaultValue={Math.min(maxDays, 90)}
-              required
-            />
+      {created && (
+        <Card className="grid gap-3 p-4">
+          <TextField
+            className="font-mono"
+            label="New token, shown once"
+            readOnly
+            autoComplete="off"
+            spellCheck={false}
+            value={created.token}
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => void copy()} variant="primary">
+              {copied ? "Copied" : "Copy token"}
+            </Button>
+            <Button onClick={() => setCreated(undefined)}>Dismiss</Button>
           </div>
+        </Card>
+      )}
+      {catalog && (
+        <>
+          {catalog.tokens.length ? (
+            <ItemList label="Your API tokens">
+              {catalog.tokens.map((token) => (
+                <ListRow
+                  key={token.id}
+                  title={token.name}
+                  meta={
+                    <>
+                      {token.revoked_at ? "Revoked" : "Expires"}{" "}
+                      <time dateTime={token.revoked_at ?? token.expires_at}>
+                        {formatDate(token.revoked_at ?? token.expires_at)}
+                      </time>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {token.scopes.map((scope) => (
+                          <Badge key={scope}>
+                            <span className="font-mono">{scope}</span>
+                          </Badge>
+                        ))}
+                      </div>
+                    </>
+                  }
+                  actions={
+                    !token.revoked_at && (
+                      <Button
+                        disabled={pending}
+                        aria-label={`Revoke ${token.name}`}
+                        onClick={() => {
+                          setProblem(undefined);
+                          setRevocation({ id: token.id, name: token.name });
+                        }}
+                        size="sm"
+                        variant="danger-outline"
+                      >
+                        Revoke
+                      </Button>
+                    )
+                  }
+                />
+              ))}
+            </ItemList>
+          ) : (
+            <p className="text-muted">No API tokens.</p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {catalog.tokens.some((token) => !token.revoked_at) && (
+              <Button
+                disabled={pending}
+                onClick={() => {
+                  setProblem(undefined);
+                  setRevocation({});
+                }}
+                size="sm"
+                variant="danger-outline"
+              >
+                Revoke all
+              </Button>
+            )}
+            {(offset > 0 || catalog.tokens.length === pageSize) && (
+              <>
+                <Button
+                  disabled={offset === 0}
+                  onClick={() => setOffset(offset - pageSize)}
+                  size="sm"
+                >
+                  Previous
+                </Button>
+                <Button
+                  disabled={catalog.tokens.length < pageSize}
+                  onClick={() => setOffset(offset + pageSize)}
+                  size="sm"
+                >
+                  Next
+                </Button>
+              </>
+            )}
+          </div>
+        </>
+      )}
+      <Dialog
+        onClose={() => {
+          if (!pending) setCreating(false);
+        }}
+        open={creating}
+        title="New token"
+      >
+        <form className="space-y-4" onSubmit={create}>
+          {problem && creating && <Alert tone="danger">{problem}</Alert>}
+          <TextField name="name" label="Token name" required maxLength={100} />
+          <TextField
+            key={maxDays}
+            name="days"
+            label="Expires in days"
+            type="number"
+            min={1}
+            max={maxDays}
+            defaultValue={Math.min(maxDays, 90)}
+            required
+          />
           <fieldset className="space-y-2">
-            <legend>Scopes</legend>
+            <legend className="text-sm font-semibold">Scopes</legend>
             <div className="flex flex-wrap gap-2">
               {presets
                 .filter((preset) => admin || !preset.scopes.includes("admin"))
                 .map((preset) => (
-                  <button
+                  <Button
                     key={preset.label}
-                    className="rounded-control border border-muted px-3 py-1 disabled:opacity-60"
-                    type="button"
-
+                    size="sm"
                     onClick={() => setScopes(preset.scopes)}
                   >
                     {preset.label}
-                  </button>
+                  </Button>
                 ))}
             </div>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap gap-2">
               {vTokenScope.options
                 .filter((scope) => admin || scope !== "admin")
                 .map((scope) => (
-                  <label key={scope} className="flex items-center gap-2">
+                  <label
+                    key={scope}
+                    className="flex cursor-pointer items-center gap-1.5 rounded-full bg-subtle px-2 py-1 font-mono text-xs"
+                  >
                     <input
                       type="checkbox"
                       checked={scopes.includes(scope)}
@@ -217,107 +321,46 @@ export function ApiTokensWorkspace({
                 ))}
             </div>
           </fieldset>
-          <button
-            className="primary-button"
-            type="submit"
-            disabled={pending || scopes.length === 0}
-          >
-            Create token
-          </button>
-        </form>
-      )}
-      {created && (
-        <section className="max-w-xl space-y-2 rounded-control border border-muted p-3">
-          <TextField
-            label="New token, shown once"
-            readOnly
-            autoComplete="off"
-            spellCheck={false}
-            value={created.token}
-          />
-          <div className="flex gap-2">
-            <button
-              className="primary-button"
-              type="button"
-              onClick={() => void copy()}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button disabled={pending} onClick={() => setCreating(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={pending || scopes.length === 0}
+              type="submit"
+              variant="primary"
             >
-              {copied ? "Copied" : "Copy"}
-            </button>
-            <button
-              className="rounded-control border border-muted px-3 py-1 disabled:opacity-60"
-              type="button"
-              onClick={() => setCreated(undefined)}
-            >
-              Dismiss
-            </button>
+              Create token
+            </Button>
           </div>
-        </section>
-      )}
-      {catalog && (
-        <>
-          <ItemList label="Your API tokens">
-            {catalog.tokens.map((token) => (
-              <li
-                key={token.id}
-                className="flex flex-wrap items-center justify-between gap-2 p-3"
-              >
-                <div>
-                  <strong>{token.name}</strong>
-                  <p>{token.scopes.join(", ")}</p>
-                  <p>
-                    {token.revoked_at ? "Revoked" : "Expires"}{" "}
-                    <time dateTime={token.revoked_at ?? token.expires_at}>
-                      {new Date(
-                        token.revoked_at ?? token.expires_at,
-                      ).toLocaleDateString()}
-                    </time>
-                  </p>
-                </div>
-                {!token.revoked_at && (
-                  <button
-                    className="rounded-control border border-muted px-3 py-1 disabled:opacity-60"
-                    type="button"
-                    disabled={pending}
-                    onClick={() => revoke(token.id)}
-                  >
-                    Revoke
-                  </button>
-                )}
-              </li>
-            ))}
-          </ItemList>
-          {catalog.tokens.some((token) => !token.revoked_at) && (
-            <button
-              className="rounded-control border border-muted px-3 py-1 disabled:opacity-60"
-              type="button"
-              disabled={pending}
-              onClick={() => revoke()}
-            >
-              Revoke all
-            </button>
-          )}
-          {(offset > 0 || catalog.tokens.length === pageSize) && (
-            <div className="flex gap-2">
-              <button
-                className="rounded-control border border-muted px-3 py-1 disabled:opacity-60"
-                type="button"
-                disabled={offset === 0}
-                onClick={() => setOffset(offset - pageSize)}
-              >
-                Previous
-              </button>
-              <button
-                className="rounded-control border border-muted px-3 py-1 disabled:opacity-60"
-                type="button"
-                disabled={catalog.tokens.length < pageSize}
-                onClick={() => setOffset(offset + pageSize)}
-              >
-                Next
-              </button>
-            </div>
-          )}
-        </>
-      )}
+        </form>
+      </Dialog>
+      <Dialog
+        onClose={() => {
+          if (!pending) setRevocation(undefined);
+        }}
+        open={revocation !== undefined}
+        title={revocation?.id ? "Revoke token?" : "Revoke all tokens?"}
+      >
+        {problem && revocation && <Alert tone="danger">{problem}</Alert>}
+        <p>
+          {revocation?.name
+            ? `Requests using ${revocation.name} will lose access immediately.`
+            : "Requests using your tokens will lose access immediately."}
+        </p>
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <Button
+            data-initial-focus
+            disabled={pending}
+            onClick={() => setRevocation(undefined)}
+          >
+            Cancel
+          </Button>
+          <Button disabled={pending} onClick={revoke} variant="danger">
+            {revocation?.id ? "Revoke token" : "Revoke all tokens"}
+          </Button>
+        </div>
+      </Dialog>
     </section>
   );
 }

@@ -135,7 +135,7 @@ test("template library loads all entries and filters locally without markup inte
   });
   expect(screen.queryByText("Fallback body")).toBeNull();
   expect(screen.getAllByText("Preferred body")).toHaveLength(2);
-  fireEvent.click(screen.getByRole("checkbox", { name: "My templates" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /My templates/ }));
   expect(screen.getByText("No templates match these filters.")).toBeVisible();
   fireEvent.change(screen.getByRole("textbox", { name: /search name/i }), {
     target: { value: "<img src=x>" },
@@ -144,7 +144,7 @@ test("template library loads all entries and filters locally without markup inte
   fireEvent.change(screen.getByRole("textbox", { name: /search name/i }), {
     target: { value: "" },
   });
-  fireEvent.click(screen.getByRole("checkbox", { name: "My templates" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /My templates/ }));
   fireEvent.change(screen.getByRole("combobox", { name: "Status" }), {
     target: { value: "archived" },
   });
@@ -246,6 +246,7 @@ test("template creation validates files, prevents duplicates, and reloads after 
     />,
   );
   await screen.findByText("Fallback body");
+  fireEvent.click(screen.getByRole("button", { name: "New template" }));
   fireEvent.submit(
     screen.getByRole("button", { name: "Create template" }).closest("form")!,
   );
@@ -287,6 +288,8 @@ test("template creation validates files, prevents duplicates, and reloads after 
   act(() => finishReload([fallback, preferred, archived]));
   expect(await screen.findByText("Template created.")).toBeVisible();
   expect(api.allTemplates).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("dialog", { name: "New template" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "New template" }));
   expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("");
   expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue("");
   expect(screen.getByRole("button", { name: "Create template" })).toBeEnabled();
@@ -303,6 +306,7 @@ test("template creation enforces the authoritative upload bound", async () => {
     />,
   );
   await screen.findByText("Fallback body");
+  fireEvent.click(screen.getByRole("button", { name: "New template" }));
   const oversized = new File([new Uint8Array(1025)], "large.docx", {
     type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   });
@@ -310,9 +314,7 @@ test("template creation enforces the authoritative upload bound", async () => {
   fireEvent.submit(
     screen.getByRole("button", { name: "Create template" }).closest("form")!,
   );
-  expect(
-    screen.getByText(/exceeds the configured 1024 byte limit/),
-  ).toBeVisible();
+  expect(screen.getByText(/exceeds the configured 1 KB limit/)).toBeVisible();
   expect(api.create).not.toHaveBeenCalled();
 });
 
@@ -338,7 +340,7 @@ test("template management uses server ETag, edits and explicitly clears replacem
     target: { value: "Renamed" },
   });
   const settings = within(
-    screen.getByRole("region", { name: "Manage Preferred template" }),
+    screen.getByRole("dialog", { name: "Manage Preferred template" }),
   );
   fireEvent.change(
     settings.getByRole("combobox", { name: "Table of contents" }),
@@ -472,7 +474,7 @@ test("stale template metadata resets every field to the authoritative snapshot a
   expect(
     screen.getByRole("textbox", { name: /Replacement expected fonts/ }),
   ).toHaveValue("Aptos, Carlito");
-  expect(screen.getByText(/Version 9 · 120 bytes/)).toBeVisible();
+  expect(screen.getByText(/Version 9 · 120 B/)).toBeVisible();
   expect(api.updateMetadata).toHaveBeenCalledOnce();
 
   await act(async () => Promise.resolve());
@@ -630,9 +632,16 @@ test("template preference, fallback, restore, confirmation, stale writes, and se
     screen.getByRole("dialog", { name: "Archive template?" }),
   ).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    screen.queryByRole("dialog", { name: "Archive template?" }),
+  ).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Archive template" }));
-  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog", { name: "Archive template?" })).getByRole(
+      "button",
+      { name: "Archive template" },
+    ),
+  );
   expect(await screen.findByText("Template archived.")).toBeVisible();
   expect(api.archive).toHaveBeenCalledWith(
     preferred.id,
@@ -652,7 +661,11 @@ test("template preference, fallback, restore, confirmation, stale writes, and se
   expect(
     screen.getByRole("dialog", { name: "Delete template permanently?" }),
   ).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: "Delete template permanently?" }),
+    ).getByRole("button", { name: "Delete permanently" }),
+  );
   expect(await screen.findByText("Template deleted.")).toBeVisible();
   expect(api.delete).toHaveBeenCalled();
 });
@@ -709,17 +722,29 @@ test("guarded template deletion refreshes after 412 and requires an explicit ret
   fireEvent.click(
     screen.getByRole("button", { name: "Delete template permanently" }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: "Delete template permanently?" }),
+    ).getByRole("button", { name: "Delete permanently" }),
+  );
 
   expect(await screen.findByText(/changed on the server/)).toBeVisible();
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "Delete template permanently?" }),
+    ).toBeNull(),
+  );
   expect(deleteTemplate).toHaveBeenCalledOnce();
   expect(api.template).toHaveBeenCalledTimes(2);
 
   fireEvent.click(
     screen.getByRole("button", { name: "Delete template permanently" }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: "Delete template permanently?" }),
+    ).getByRole("button", { name: "Delete permanently" }),
+  );
   expect(await screen.findByText("Template deleted.")).toBeVisible();
   expect(deleteTemplate).toHaveBeenCalledTimes(2);
 });
@@ -865,9 +890,8 @@ test("ordinary users receive no account data or controls", async () => {
       user={alice}
     />,
   );
-  expect(screen.getByRole("alert")).toHaveTextContent(
-    "Administrator access is required.",
-  );
+  expect(screen.getByRole("heading", { name: "Access denied" })).toBeVisible();
+  expect(screen.getByText("Administrator access is required.")).toBeVisible();
   expect(api.users).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: /Create account/ })).toBeNull();
 });
@@ -894,6 +918,7 @@ test("administrator account workflows filter, guard duplicates, and reload", asy
     />,
   );
   expect(await screen.findByRole("heading", { name: "Alice" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "New user" }));
   fireEvent.change(
     screen.getByRole("textbox", { name: "Search by username" }),
     { target: { value: "Ali" } },
@@ -936,6 +961,8 @@ test("administrator account workflows filter, guard duplicates, and reload", asy
   ).toBeDisabled();
   act(() => finishReload([admin, alice]));
   expect(await screen.findByText("Account created.")).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "New user" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "New user" }));
   expect(screen.getByRole("textbox", { name: "Username" })).toHaveValue("");
   expect(screen.getByLabelText("Temporary password")).toHaveValue("");
   expect(
@@ -960,6 +987,7 @@ test("failed account creation preserves fields for correction", async () => {
     />,
   );
   await screen.findByRole("heading", { name: "Alice" });
+  fireEvent.click(screen.getByRole("button", { name: "New user" }));
   const username = screen.getByRole("textbox", { name: "Username" });
   const password = screen.getByLabelText("Temporary password");
   fireEvent.change(username, { target: { value: "Existing" } });
