@@ -101,7 +101,7 @@ test("browser helpers drive page actions, session requests, and trace disposal",
       globalThis.document = { cookie: "other=1; __Host-md_converter_csrf=token%20value" };
       globalThis.fetch = async (_path, options) => ({
         status: options.method === "POST" ? 201 : 200,
-        json: async () => ({ ok: true, csrf: options.headers["X-CSRF-Token"] }),
+        json: async () => ({ ok: true, csrf: options.headers["X-CSRF-Token"], payload: options.body }),
       });
       return callback(argument);
     },
@@ -109,8 +109,10 @@ test("browser helpers drive page actions, session requests, and trace disposal",
   await login(page, "https://converter.example", "alice", "password");
   await waitForText(page, "main", "Ready", 500);
   assert.deepEqual(
-    await sessionRequest(page, "/api/v1/items", { method: "POST", mutate: true, json: true }),
-    { status: 201, body: { ok: true, csrf: "token value" } },
+    await sessionRequest(page, "/api/v1/items", {
+      method: "POST", mutate: true, json: true, body: '{"name":"example"}',
+    }),
+    { status: 201, body: { ok: true, csrf: "token value", payload: '{"name":"example"}' } },
   );
   page.evaluate = async (callback, argument) => {
     globalThis.document = { cookie: "unrelated=1" };

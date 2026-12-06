@@ -121,6 +121,9 @@ def test_inprocess_sql_repository_control_flow() -> None:
     upgrade_database(engine)
     assert set(inspect(engine).get_table_names()) == {
         "alembic_version",
+        "api_token_audit",
+        "api_token_policy",
+        "api_tokens",
         "author_knowledge",
         "author_knowledge_audit",
         "author_knowledge_grants",

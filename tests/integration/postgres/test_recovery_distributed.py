@@ -30,6 +30,7 @@ from markweave.jobs.worker import ConversionWorker, WorkerPolicy, WorkerRuntime
 from markweave.persistence.jobs import SqlJobRepository
 from markweave.persistence.migrations import upgrade_database
 from markweave.persistence.schema import (
+    ApiTokenPolicyRow,
     ConversionJobRow,
     IdleSessionPolicyAuditRow,
     UserRow,
@@ -290,6 +291,13 @@ def test_distributed_backup_and_isolated_restore_bind_both_provider_identities(
     key, content, actor_id, audit_id, created_at = _prepare_source(
         client, source_bucket
     )
+    source_database = os.environ["MARKWEAVE_TEST_POSTGRES_URL"]
+    source_engine = create_database_engine(source_database)
+    try:
+        with source_engine.begin() as connection:
+            connection.execute(update(ApiTokenPolicyRow).values(enabled=False))
+    finally:
+        source_engine.dispose()
     service = RecoveryService()
     manifest = service.backup(
         BackupRequest(
@@ -327,6 +335,7 @@ def test_distributed_backup_and_isolated_restore_bind_both_provider_identities(
         try:
             with engine.connect() as connection:
                 assert connection.scalar(select(UserRow.username)) == "Recovery User"
+                assert connection.scalar(select(ApiTokenPolicyRow.enabled)) is False
                 assert SqlIdleSessionPolicyRepository(engine).get() == (
                     IdleSessionPolicy(300, 5, 1)
                 )

@@ -38,6 +38,7 @@ from markweave.persistence.schema import (
     SessionRow,
     UserRow,
 )
+from markweave.persistence.token_audit import revoke_user_api_tokens
 
 
 def create_database_engine(
@@ -315,6 +316,9 @@ class SqlUserRepository:
                         database.execute(
                             delete(SessionRow).where(SessionRow.user_id == row.id)
                         )
+                        revoke_user_api_tokens(
+                            database, row.id, str(SYSTEM_ACTOR_ID), now, admin=True
+                        )
                         operation = AuthenticationAuditOperation.PROVISION_UPDATE
                     user = _user(row)
                     database.add(
@@ -385,6 +389,17 @@ class SqlUserRepository:
                 )
                 if result is not None and audit is not None:
                     database.add(self._audit_row(_user(result), audit))
+                    if audit.operation in {
+                        AuthenticationAuditOperation.DEACTIVATE,
+                        AuthenticationAuditOperation.RESET_PASSWORD,
+                    }:
+                        revoke_user_api_tokens(
+                            database,
+                            result.id,
+                            str(audit.actor_id),
+                            audit.created_at,
+                            admin=True,
+                        )
                 return _user(result) if result is not None else None
         except SQLAlchemyError:
             raise PersistenceError from None

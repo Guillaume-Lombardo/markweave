@@ -205,6 +205,9 @@ def test_audit_reader_maps_optional_version_and_sanitizes_failure(
             version_id=str(version_id),
             administrator_intervention=True,
             sizes=None,
+            request_id=None,
+            route=None,
+            status=None,
             created_at=now,
         ),
         SimpleNamespace(
@@ -218,6 +221,9 @@ def test_audit_reader_maps_optional_version_and_sanitizes_failure(
             version_id=None,
             administrator_intervention=False,
             sizes=None,
+            request_id=None,
+            route=None,
+            status=None,
             created_at=now.replace(tzinfo=None),
         ),
     )

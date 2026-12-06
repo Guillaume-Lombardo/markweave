@@ -675,7 +675,7 @@ start_production_router() {
     --env ROUTER_HOST=127.0.0.1 --env ROUTER_PORT=3100 \
     --env "BACKEND_ORIGIN=$backend_origin" \
     --env "FRONTEND_ORIGIN=$frontend_origin" \
-    --env PUBLIC_HOSTS=localhost:3100 \
+    --env PUBLIC_HOSTS=localhost:3100,127.0.0.1:3100 \
     --env ROUTER_REQUEST_MAX_BYTES=4100000 \
     --env ROUTER_UPSTREAM_TIMEOUT_MS=30000 \
     "$frontend_image" node router.mjs >/dev/null
@@ -2124,6 +2124,8 @@ e2e_phase_browser_session() {
   run_browser_test "$application_name" /e2e/browser-next-auth.test.mjs \
     --env MARKWEAVE_E2E_PROFILE="$profile" \
     --env MARKWEAVE_E2E_ARTIFACT_DIR=/browser-artifacts
+  run_browser_test "$application_name" /e2e/browser-next-api-tokens.test.mjs \
+    --env MARKWEAVE_E2E_PROFILE="$profile"
   run_browser_test "$application_name" /e2e/browser-next-composer-connections.test.mjs \
     --env MARKWEAVE_E2E_BASE_URL=http://localhost:3100 \
     --env MARKWEAVE_E2E_PROFILE="$profile"

@@ -276,8 +276,8 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:
         )
 
         def submit() -> tuple[ConversionJob, bool]:
-            # The session may have been revoked while the body was read or scanned.
-            actor = dependencies.mutation_actor(request, csrf_token)
+            # The credential may have been revoked while the body was read or scanned.
+            actor = dependencies.recheck_mutation_actor(request, csrf_token)
             return components.jobs.submit(
                 JobRequest(
                     owner_id=actor.id,

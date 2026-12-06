@@ -32,6 +32,7 @@ from markweave.jobs.models import JobState
 from markweave.observability import AuditRecord, QueueSnapshot
 from markweave.persistence.errors import PersistenceError
 from markweave.persistence.schema import (
+    ApiTokenAuditRow,
     AuthenticationAuditRow,
     ComposerConnectionAuditRow,
     ComposerContentAuditRow,
@@ -436,6 +437,23 @@ class SqlAuditReader:
                         literal(None, type_=String).label("sizes"),
                     ),
                     select(
+                        ApiTokenAuditRow.id,
+                        ApiTokenAuditRow.actor_id,
+                        ApiTokenAuditRow.owner_id,
+                        ApiTokenAuditRow.operation,
+                        ApiTokenAuditRow.target_id,
+                        literal("api_token"),
+                        literal(None, type_=String),
+                        literal(None, type_=String),
+                        ApiTokenAuditRow.administrator_intervention,
+                        ApiTokenAuditRow.created_at,
+                        literal(None, type_=Integer),
+                        literal(None, type_=Integer),
+                        literal(None, type_=Integer),
+                        literal(None, type_=Integer),
+                        literal(None, type_=String),
+                    ),
+                    select(
                         ConversionSizeAuditRow.id,
                         ConversionSizeAuditRow.actor_id,
                         ConversionSizeAuditRow.actor_id,
@@ -454,7 +472,17 @@ class SqlAuditReader:
                     ),
                 ).subquery()
                 rows = database.execute(
-                    select(combined)
+                    select(
+                        combined,
+                        ApiTokenAuditRow.request_id,
+                        ApiTokenAuditRow.route,
+                        ApiTokenAuditRow.status,
+                    )
+                    .outerjoin(
+                        ApiTokenAuditRow,
+                        (combined.c.id == ApiTokenAuditRow.id)
+                        & (combined.c.target_type == "api_token"),
+                    )
                     .order_by(
                         combined.c.created_at.desc(),
                         combined.c.id.desc(),
@@ -471,6 +499,9 @@ class SqlAuditReader:
                         operation=row.operation,
                         target_id=UUID(row.target_id),
                         target_type=row.target_type,
+                        request_id=UUID(row.request_id) if row.request_id else None,
+                        route=row.route,
+                        status=row.status,
                         target_version=row.target_version,
                         version_id=UUID(row.version_id) if row.version_id else None,
                         administrator_intervention=row.administrator_intervention,

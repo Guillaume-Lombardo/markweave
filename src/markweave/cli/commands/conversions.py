@@ -24,6 +24,7 @@ from markweave.cli.commands.document_options import (
     add_document_arguments,
     selected_options,
 )
+from markweave.cli.credentials import resolve_credentials
 from markweave.cli.errors import CliError
 from markweave.cli.markdown_package import (
     PackageError,
@@ -517,7 +518,7 @@ def _client(
     context: CommandContext, request: _Request, *, timeout: float | None = None
 ) -> ConversionHttpClient:
     profile_name = validate_profile_name(_string(request, "profile"))
-    profile = ProfileStore().load(profile_name)
+    profile = resolve_credentials(ProfileStore().load(profile_name), context.token_file)
     return ConversionHttpClient(
         profile,
         timeout=context.timeout_seconds if timeout is None else timeout,

@@ -19,9 +19,11 @@ same function, and require byte equality with the artifact for both storage prof
 
 The document declares the existing opaque session cookie as the global security requirement.
 Login, liveness, readiness, and metrics explicitly opt out with an empty operation-level security
-requirement; every other documented operation inherits authenticated-session security. The cookie
-name in the durable artifact is the canonical configuration default, while a runtime configured
-with another supported cookie name truthfully exposes that effective name in its own schema.
+requirement. D7 operations explicitly allow either the session cookie or the API token Bearer
+scheme. Their required scopes appear in the `x-api-token-scopes` operation extension. A request
+with both credentials returns `401`. The cookie name in the durable artifact is the canonical
+configuration default. A runtime with a different supported cookie name publishes its effective
+name in its own schema.
 
 ## Compatibility review
 

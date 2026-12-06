@@ -29,7 +29,8 @@ export function AppShell({
     | "Revert"
     | "Admin"
     | "Templates"
-    | "Users";
+    | "Users"
+    | "API tokens";
   nativeNavigation?: boolean;
   onLogout?: () => void;
   pending?: boolean;
@@ -174,6 +175,15 @@ export function AppShell({
               href="/admin"
             >
               Admin
+            </NavigationLink>
+          )}
+          {user && !user.password_change_required && (
+            <NavigationLink
+              aria-current={current === "API tokens" ? "page" : undefined}
+              className="whitespace-nowrap text-accent underline-offset-4 hover:underline"
+              href="/tokens"
+            >
+              API tokens
             </NavigationLink>
           )}
           {user && (

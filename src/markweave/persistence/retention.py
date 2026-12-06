@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session as DatabaseSession
 
 from markweave.persistence.errors import PersistenceError
 from markweave.persistence.schema import (
+    ApiTokenAuditRow,
     AuthenticationAuditRow,
     ConversionJobRow,
     ConversionSizeAuditRow,
@@ -169,6 +170,11 @@ class SqlRetentionRepository:
                         literal("idle_session_policy").label("record_type"),
                     ).where(IdleSessionPolicyAuditRow.created_at < cutoff_at),
                     select(
+                        ApiTokenAuditRow.id,
+                        ApiTokenAuditRow.created_at,
+                        literal("api_token"),
+                    ).where(ApiTokenAuditRow.created_at < cutoff_at),
+                    select(
                         ConversionSizeAuditRow.id,
                         ConversionSizeAuditRow.created_at,
                         literal("conversion_size"),
@@ -217,6 +223,14 @@ class SqlRetentionRepository:
                         (AuthenticationAuditRow, authentication_ids),
                         (IdleSessionPolicyAuditRow, policy_ids),
                         (ConversionSizeAuditRow, size_override_ids),
+                        (
+                            ApiTokenAuditRow,
+                            [
+                                candidate.id
+                                for candidate in candidates
+                                if candidate.record_type == "api_token"
+                            ],
+                        ),
                     ):
                         if identifiers:
                             result = database.execute(

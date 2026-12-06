@@ -38,6 +38,8 @@ _METRIC_METHODS = frozenset(
 _LOG_METHODS = _METRIC_METHODS | {"OTHER"}
 _LOG_EVENTS = frozenset(
     {
+        "api_token_read",
+        "api_token_refused",
         "composer_connection_unavailable",
         "http_request_completed",
         "job_expiration_completed",
@@ -430,6 +432,9 @@ class AuditRecord:
     new_user_idle_minutes: int | None = None
     new_admin_idle_minutes: int | None = None
     sizes: tuple[dict[str, str | int], ...] = ()
+    request_id: UUID | None = None
+    route: str | None = None
+    status: int | None = None
 
 
 class AuditReader(Protocol):
