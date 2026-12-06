@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from html import unescape
@@ -12,10 +12,13 @@ from urllib.parse import quote
 
 import yaml
 from markdown_it import MarkdownIt
+from markdown_it.common.html_re import HTML_TAG_RE
 from markdown_it.rules_block import StateBlock, paragraph
 from markdown_it.rules_core import StateCore
 from markdown_it.rules_inline import StateInline, html_inline, image, link
+from markdown_it.rules_inline.autolink import AUTOLINK_RE, EMAIL_RE
 from markdown_it.utils import EnvType
+from mdit_py_plugins.dollarmath.index import math_inline_dollar
 from mdit_py_plugins.footnote import footnote_plugin
 from mdit_py_plugins.footnote.index import footnote_inline
 from mdit_py_plugins.front_matter import front_matter_plugin
@@ -117,7 +120,15 @@ _FORMATS = {
 }
 _ANCHOR = re.compile(r"[\w.:-]+")
 _DIMENSION = re.compile(r"[0-9]+(?:\.[0-9]+)?(?:px|%|cm|mm|in|pt|pc|em)?")
-_HTML_START = re.compile(r"<(?=[A-Za-z/!?])")
+_TAG_LIKE_LEAD = r"[A-Za-z/!?]"
+_HTML_START = re.compile(rf"<(?={_TAG_LIKE_LEAD})")
+_AFTER_ANGLE = re.compile(_TAG_LIKE_LEAD)
+_ANGLE_DESTINATION = re.compile(r"[^<>\s]+(?=>)")
+_ANGLE_CONTENT = re.compile(r"[^<>\s]*$")
+_INDENT_MARGIN = re.compile(r"[ \t]+")
+_MATH_END_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*")
+_MATH_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*(?=[$+*^_=,.)}\]\\-])")
+_INLINE_MATH = math_inline_dollar(allow_space=False, allow_double=True)
 _ESCAPED_PIPE = re.compile(r"\\(?=\|)")
 _ENTITY_PUNCTUATION = re.compile(r"[!-/:-@\[-`{-~]")
 _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
@@ -148,11 +159,14 @@ class _Markup:
 @dataclass(slots=True)
 class _SourceMarkup:
     lines: list[int]
+    metadata: bool
     markup: list[_Markup] = field(default_factory=list)
     brackets: list[tuple[int, int]] = field(default_factory=list)
     multiline_scopes: dict[int, int] = field(default_factory=dict)
     line_prefixes: dict[int, int] = field(default_factory=dict)
+    line_indents: dict[int, int] = field(default_factory=dict)
     quote_prefixes: dict[int, tuple[int, list[int]]] = field(default_factory=dict)
+    math_ranges: list[tuple[int, int]] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,6 +243,67 @@ def _broken_angle_destination(state: StateInline) -> bool:
     return state.src[max(0, cursor - 2) : cursor] in {"](", "]:"}
 
 
+def _track_math(state: StateInline, silent: bool) -> bool:
+    # Keep tokenizing the body so HTML and comments still go through D3.
+    # The math rule supplies context for bare comparison operators.
+    scope = state.env["inline_scope"]
+    begin = state.pos
+    if silent or state.src[begin] != "$" or begin < state.env["math_end"].get(scope, 0):
+        return False
+    inline = state.src
+    cache = state.env["math_sources"]
+    if inline not in cache:
+        cache[inline] = _mask_comment_dollars(inline)
+    state.src, comment_ends = cache[inline]
+    try:
+        if not _INLINE_MATH(state, True):
+            return False
+    finally:
+        state.src = inline
+    end = state.pos
+    state.pos = begin
+    if end > state.posMax or state.src[end : end + 1].isdigit():
+        return False
+    positions = state.env["inline_positions"]
+    base = state.env["inline_offset"]
+    start, finish = positions[base + begin], positions[base + end - 1]
+    if start is not None and finish is not None:
+        state.env["math_ranges"].append((start, finish + 1))
+        state.env["math_end"][scope] = end
+        closing = end - len("$$" if inline.startswith("$$", begin) else "$")
+        state.env["math_operand_end"][scope] = _last_math_content(
+            inline, closing, comment_ends
+        )
+    return False
+
+
+def _mask_comment_dollars(inline: str) -> tuple[str, dict[int, int]]:
+    """Keep comment delimiters from closing the native dollar-math probe."""
+    cursor = 0
+    pieces = []
+    comment_ends = {}
+    while (start := inline.find("<!--", cursor)) >= 0:
+        end = inline.find("-->", start + 4)
+        if end < 0:
+            break
+        end += 3
+        pieces.extend((inline[cursor:start], inline[start:end].replace("$", "x")))
+        comment_ends[end] = start
+        cursor = end
+    return "".join((*pieces, inline[cursor:])), comment_ends
+
+
+def _last_math_content(inline: str, end: int, comment_ends: dict[int, int]) -> int:
+    while end:
+        if end in comment_ends:
+            end = comment_ends[end]
+        elif inline[end - 1].isspace():
+            end -= 1
+        else:
+            break
+    return end
+
+
 def _source_markup(state: StateInline, silent: bool) -> bool:
     """Capture HTML at the point where CommonMark dispatches to its HTML rule."""
     if silent:
@@ -244,14 +319,21 @@ def _source_markup(state: StateInline, silent: bool) -> bool:
     else:
         text = state.env["source"]
         scope = state.env["inline_scope"]
-        line = bisect_right(state.env["lines"], start) - 1
-        location = (
-            ""
-            if state.env["metadata"]
-            else f" at {line + 1}:{start - state.env['lines'][line] + 1}"
-        )
+        math_end = state.env["math_end"].get(scope, 0)
+        if state.pos < math_end:
+            operand = _MATH_END_OPERAND.match(state.src, state.pos)
+            if operand and operand.end() == state.env["math_operand_end"].get(scope):
+                return False
+        location = _location(state.env["lines"], start, metadata=state.env["metadata"])
         markup = _read_markup(text, start, scope, location, state.env)
-        if markup.end == start + 1 and _broken_angle_destination(state):
+        if markup.end == start + 1 and (
+            _broken_angle_destination(state)
+            or (
+                state.pos < math_end
+                and _MATH_OPERAND.match(state.src, state.pos)
+                and not HTML_TAG_RE.match(text, start)
+            )
+        ):
             return False
         if state.env["policy"] == "reject":
             raise validation_error(f"{RAW_HTML} [html_rejected{location}]")
@@ -285,6 +367,7 @@ def _read_markup(
 
 
 def _mapped_paragraph(state: StateBlock, first: int, last: int, silent: bool) -> bool:
+    item = state.tokens[-1] if state.tokens else None
     if not paragraph(state, first, last, silent):
         return False
     token = state.tokens[-2]
@@ -293,11 +376,21 @@ def _mapped_paragraph(state: StateBlock, first: int, last: int, silent: bool) ->
     tabs = {}
     for line in range(first, state.line):
         begin, end = state.bMarks[line], state.eMarks[line]
-        if "\t" not in state.src[begin:end]:
-            continue
         # Ask the native paragraph extractor while the list/quote state is
         # still in scope. Its only inserted text is a partial tab's spaces.
         logical = state.getLines(line, line + 1, state.blkIndent, False)
+        indent = _indent_width(logical)
+        if (
+            item is not None
+            and item.type == "list_item_open"
+            and item.map
+            and item.map[0] == line
+        ):
+            item_prefix = state.src[begin : begin + state.tShift[line]]
+            indent += _list_marker_indent(item_prefix)
+        state.env["line_indents"][state.env["lines"][line]] = indent
+        if "\t" not in state.src[begin:end]:
+            continue
         spaces = min(
             _INDENTED_CODE_COLUMNS - 1, len(logical) - len(logical.lstrip(" "))
         )
@@ -314,6 +407,14 @@ def _mapped_paragraph(state: StateBlock, first: int, last: int, silent: bool) ->
     return True
 
 
+def _list_marker_indent(prefix: str) -> int:
+    tab_width = _INDENTED_CODE_COLUMNS
+    marker = prefix.rstrip(" \t")
+    return max(
+        0, len(prefix.expandtabs(tab_width)) - len(marker.expandtabs(tab_width)) - 1
+    )
+
+
 def _fragment_columns(
     line: str, fragment: str, minimum: int, partial_tab: tuple[int, int] | None
 ) -> range | list[int]:
@@ -327,18 +428,23 @@ def _fragment_columns(
         ):
             body = range(tab + 1, tab + 1 + len(fragment) - residual)
             return [tab] * residual + list(body)
-    # The pipe table parser removes the escape before a literal pipe.
-    original = line[minimum:]
-    column = _ESCAPED_PIPE.sub("", original).find(fragment)
-    if column < 0:
-        return []
-    escapes = {match.start() for match in _ESCAPED_PIPE.finditer(original)}
-    positions = [
-        source_column + minimum
-        for source_column in range(len(original))
-        if source_column not in escapes
-    ]
-    return positions[column : column + len(fragment)]
+    return []
+
+
+def _table_row_projection(line: str) -> tuple[str, list[int]]:
+    # Each inline table token contains one cell with the pipe escapes removed.
+    # Build the projection once per physical row, before matching its cells.
+    escapes = {match.start() for match in _ESCAPED_PIPE.finditer(line)}
+    positions = [column for column in range(len(line)) if column not in escapes]
+    return "".join(line[column] for column in positions), positions
+
+
+def _table_columns(
+    projection: tuple[str, list[int]], fragment: str, minimum: int
+) -> list[int]:
+    line, positions = projection
+    column = line.find(fragment, bisect_left(positions, minimum))
+    return positions[column : column + len(fragment)] if column >= 0 else []
 
 
 def _quote_prefixes(
@@ -377,7 +483,14 @@ def _collect_source(state: StateCore) -> None:
     state.env["quote_prefixes"].update(_quote_prefixes(state, lines, offsets))
     state.env["next_scope"] = len(state.tokens)
     columns: dict[int, int] = {}
+    in_table_row = False
+    table_projection: tuple[str, list[int]] | None = None
     for scope, token in enumerate(state.tokens):
+        if token.type == "tr_open":
+            in_table_row = True
+        elif token.type == "tr_close":
+            in_table_row = False
+            table_projection = None
         if (
             token.type != "inline"
             or token.map is None
@@ -397,7 +510,13 @@ def _collect_source(state: StateCore) -> None:
                 positions.append(offsets[index] - 1 if index < last else None)
             logical: range | list[int] = []
             partial = None
-            if index < last:
+            if in_table_row and index < last:
+                if table_projection is None:
+                    table_projection = _table_row_projection(lines[index])
+                logical = _table_columns(
+                    table_projection, fragment, columns.get(index, 0)
+                )
+            elif index < last:
                 tab = partial_tabs.get(index)
                 partial = (tab[0] - offsets[index], tab[1]) if tab is not None else None
                 logical = _fragment_columns(
@@ -430,6 +549,8 @@ def _source_parser(*, metadata: bool) -> MarkdownIt:
     parser.inline.ruler.at("link", _track_link)
     parser.inline.ruler.at("image", _track_image)
     parser.inline.ruler.at("footnote_inline", _track_inline_note)
+    parser.inline.add_terminator_char("$")
+    parser.inline.ruler.before("escape", "math_context", _track_math)
     parser.inline.ruler.after("footnote_ref", "bare_bracket", _track_bare_bracket)
     parser.core.ruler.at("inline", _collect_source)
     parser.core.ruler.disable("footnote_tail")
@@ -442,6 +563,13 @@ _SCALAR = _source_parser(metadata=True)
 
 def _line_offsets(text: str) -> list[int]:
     return [0, *(match.end() for match in re.finditer("\n", text)), len(text)]
+
+
+def _location(lines: list[int], offset: int, *, metadata: bool) -> str:
+    if metadata:
+        return ""
+    line = bisect_right(lines, offset) - 1
+    return f" at {line + 1}:{offset - lines[line] + 1}"
 
 
 def _unsafe_value(value: str) -> bool:
@@ -632,7 +760,7 @@ def _rewrite(
     # normalized. Use the same input for Markdown-it and the source offsets.
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "\ufffd")
     offsets = _line_offsets(text)
-    source = _SourceMarkup(offsets)
+    source = _SourceMarkup(offsets, metadata)
     tokens = (_SCALAR if metadata else _SOURCE).parse(
         text,
         {
@@ -641,7 +769,12 @@ def _rewrite(
             "brackets": source.brackets,
             "multiline_scopes": source.multiline_scopes,
             "line_prefixes": source.line_prefixes,
+            "line_indents": source.line_indents,
             "quote_prefixes": source.quote_prefixes,
+            "math_ranges": source.math_ranges,
+            "math_end": {},
+            "math_operand_end": {},
+            "math_sources": {},
             "covered_until": 0,
             "comments_exhausted": False,
             "metadata": metadata,
@@ -656,13 +789,46 @@ def _rewrite(
             replacement = _front_matter(text[begin:end], diagnostics, policy=policy)
             edits.append((begin, end, replacement))
     _translate_markup(text, source, edits, diagnostics)
+    result = _apply_edits(text, source, edits, diagnostics)
+    return original if result == text else result
+
+
+def _apply_edits(
+    text: str,
+    source: _SourceMarkup,
+    edits: list[tuple[int, int, str]],
+    diagnostics: _Diagnostics,
+) -> str:
     pieces = []
+    angles = []
     cursor = 0
+    size = 0
     for start, end, replacement in sorted(edits):
-        pieces.extend((text[cursor:start], replacement))
+        gap = text[cursor:start]
+        angle = gap.rfind("<")
+        if angle >= 0 and _ANGLE_CONTENT.fullmatch(gap, angle + 1):
+            angles.append((size + angle, cursor + angle))
+        pieces.extend((gap, replacement))
+        size += len(gap) + len(replacement)
         cursor = end
     result = "".join((*pieces, text[cursor:]))
-    return original if result == text else result
+    # Decide from the surviving text. Separate deletions can both contribute
+    # to a tag or autolink after a literal angle bracket.
+    cursor = 0
+    pieces.clear()
+    for angle, original in angles:
+        in_math = _math_contains(source.math_ranges, original, original + 1)
+        if _tag_or_autolink_after_angle(result, angle, in_math=in_math) and not (
+            _is_escaped(result, angle)
+        ):
+            pieces.extend((result[cursor:angle], "&lt;"))
+            cursor = angle + 1
+            diagnostics.warn(
+                "html_literal",
+                "Tag-like text rendered literally.",
+                _location(source.lines, original, metadata=source.metadata),
+            )
+    return "".join((*pieces, result[cursor:]))
 
 
 def _translate_markup(
@@ -672,6 +838,7 @@ def _translate_markup(
     diagnostics: _Diagnostics,
 ) -> None:
     markup = source.markup
+    source.math_ranges.sort()
     multiline_offsets = {
         element.start for element in markup if element.scope in source.multiline_scopes
     }
@@ -679,6 +846,7 @@ def _translate_markup(
     code_pairs = _code_pairs(markup)
     openings: list[_Opening] = []
     paired_ranges: list[tuple[int, int, int]] = []
+    math_comments: dict[tuple[int, int], list[tuple[int, int]]] = {}
     skip_until = -1
     for index, element in enumerate(markup):
         if index <= skip_until:
@@ -695,7 +863,10 @@ def _translate_markup(
             )
             continue
         if element.comment == "complete":
-            edits.append((start, end, _remove_comment(text, element, source)))
+            if equation := _enclosing_math(source.math_ranges, start, end):
+                math_comments.setdefault(equation, []).append((start, end))
+            else:
+                edits.append((start, end, _remove_comment(text, element, source)))
         elif element.comment == "unclosed":
             diagnostics.warn(
                 "html_unclosed_comment",
@@ -719,7 +890,11 @@ def _translate_markup(
             "html_literal", "Tag-like text rendered literally.", opening.location
         )
         edits.append((opening.offset, opening.offset + 1, "&lt;"))
-    _keep_emptied_lines(text, source, edits, first_edit, multiline_offsets)
+    ordered = sorted(range(first_edit, len(edits)), key=edits.__getitem__)
+    _keep_code_boundaries(text, edits, ordered)
+    _keep_emptied_lines(text, source, edits, ordered, multiline_offsets)
+    for equation, comments in math_comments.items():
+        edits.extend(_math_comment_edits(text, source, equation, comments))
     _escape_brackets(text, source.brackets, paired_ranges, edits)
 
 
@@ -727,38 +902,76 @@ def _keep_emptied_lines(
     text: str,
     source: _SourceMarkup,
     edits: list[tuple[int, int, str]],
-    first_edit: int,
+    ordered: list[int],
     multiline_offsets: set[int],
 ) -> None:
     """Keep continuation lines without masking Markdown revealed by a deletion."""
     by_line: dict[int, list[int]] = {}
-    ordered = sorted(range(first_edit, len(edits)), key=edits.__getitem__)
-    _keep_code_boundaries(text, edits, ordered)
+    line_ends: dict[int, int] = {}
+    joined_line = physical_line = -1
     for index in ordered:
-        start, end, _ = edits[index]
+        start, end, replacement = edits[index]
         line = bisect_right(source.lines, start) - 1
-        if end <= source.lines[line + 1]:
-            by_line.setdefault(line, []).append(index)
+        if line != physical_line:
+            joined_line = line
+        physical_line = bisect_right(source.lines, end - 1) - 1
+        if "\n" in replacement:
+            joined_line = physical_line
+            continue
+        by_line.setdefault(joined_line, []).append(index)
+        line_ends[joined_line] = source.lines[physical_line + 1]
     for line, indices in by_line.items():
+        line_start = source.lines[line]
+        prefix = source.line_prefixes.get(line_start, line_start)
+        has_margin = bool(text[line_start:prefix].strip())
         anchor = next(
-            (
-                index
-                for index in indices
-                if not edits[index][2] and edits[index][0] in multiline_offsets
-            ),
+            (index for index in indices if not edits[index][2]),
             None,
         )
         if anchor is None:
             continue
-        cursor = source.line_prefixes.get(source.lines[line], source.lines[line])
-        for start, end, replacement in (edits[index] for index in indices):
-            if text[cursor:start].strip() or replacement.strip():
-                break
-            cursor = end
-        else:
-            if not text[cursor : source.lines[line + 1]].strip():
-                start, end, _ = edits[anchor]
-                edits[anchor] = (start, end, _STRUCTURE_SPAN)
+        start, end, _ = edits[anchor]
+        empty, indent = _edited_line_shape(
+            text, edits, indices, prefix, line_ends[line]
+        )
+        exposes_code = not empty and (
+            indent is not None
+            and indent + source.line_indents.get(line_start, 0)
+            >= _INDENTED_CODE_COLUMNS
+        )
+        if exposes_code or (empty and (has_margin or start in multiline_offsets)):
+            edits[anchor] = (start, end, _STRUCTURE_SPAN)
+
+
+def _edited_line_shape(
+    text: str,
+    edits: list[tuple[int, int, str]],
+    indices: list[int],
+    prefix: int,
+    line_end: int,
+) -> tuple[bool, int | None]:
+    """Report whether a line emptied and the indentation revealed by removal."""
+    cursor = prefix
+    indent = 0
+    removed = False
+    for start, end, replacement in (edits[index] for index in indices):
+        gap = text[cursor:start]
+        indent += _indent_width(gap)
+        if gap.strip() or replacement.strip():
+            return False, indent if removed else None
+        cursor = end
+        removed = True
+    remaining = text[cursor:line_end]
+    if not remaining.strip():
+        return True, None
+    return False, indent + _indent_width(remaining) if removed else None
+
+
+def _indent_width(text: str) -> int:
+    margin = _INDENT_MARGIN.match(text)
+    if margin is None:
+        return 0
+    return len(margin[0].expandtabs(_INDENTED_CODE_COLUMNS))
 
 
 def _keep_code_boundaries(
@@ -782,11 +995,33 @@ def _keep_code_boundaries(
             anchor = None
 
 
+def _tag_or_autolink_after_angle(text: str, angle: int, *, in_math: bool) -> bool:
+    if (not in_math and _AFTER_ANGLE.match(text, angle + 1)) or (
+        in_math
+        and (HTML_TAG_RE.match(text, angle) or _ACTIVE_DECLARATION.match(text, angle))
+    ):
+        return True
+    match = _ANGLE_DESTINATION.match(text, angle + 1)
+    return match is not None and (
+        EMAIL_RE.fullmatch(match[0]) is not None
+        or AUTOLINK_RE.fullmatch(match[0]) is not None
+    )
+
+
+def _is_escaped(text: str, offset: int) -> bool:
+    start = offset
+    while start and text[start - 1] == "\\":
+        start -= 1
+    return (offset - start) % 2 == 1
+
+
 def _remove_comment(text: str, element: _Markup, source: _SourceMarkup) -> str:
     start, end = element.start, element.end
+    if "\n" not in text[start:end]:
+        return ""
     paragraph_end = source.multiline_scopes.get(element.scope, 0)
     if end <= paragraph_end:
-        return _STRUCTURE_SPAN if "\n" in text[start:end] else ""
+        return _STRUCTURE_SPAN
     # Keep separate paragraphs when the comment spans their boundary. Restore
     # the closing line's Markdown prefix if it still has a continuation.
     line_starts = [start + match.end() for match in re.finditer("\n", text[start:end])]
@@ -795,8 +1030,6 @@ def _remove_comment(text: str, element: _Markup, source: _SourceMarkup) -> str:
         opening_line : source.line_prefixes.get(opening_line, opening_line)
     ]
     leading = _STRUCTURE_SPAN if paragraph_end or before_opening.strip() else ""
-    if not line_starts:
-        return leading
     quote_depth = source.quote_prefixes.get(opening_line, (0, []))[0]
     line = line_starts[-1]
     prefix = source.line_prefixes.get(line)
@@ -810,6 +1043,102 @@ def _remove_comment(text: str, element: _Markup, source: _SourceMarkup) -> str:
         for line in line_starts[:-1]
     )
     return leading + inside + "\n" + trailing
+
+
+def _math_contains(ranges: list[tuple[int, int]], start: int, end: int) -> bool:
+    return _enclosing_math(ranges, start, end) is not None
+
+
+def _enclosing_math(
+    ranges: list[tuple[int, int]], start: int, end: int
+) -> tuple[int, int] | None:
+    index = bisect_right(ranges, (start, float("inf"))) - 1
+    return ranges[index] if index >= 0 and end <= ranges[index][1] else None
+
+
+def _math_comment_edits(
+    text: str,
+    source: _SourceMarkup,
+    equation: tuple[int, int],
+    comments: list[tuple[int, int]],
+) -> list[tuple[int, int, str]]:
+    start, end = equation
+    delimiter = "$$" if text.startswith("$$", start) else "$"
+    body_start, body_end = start + len(delimiter), end - len(delimiter)
+    opening_line = source.lines[bisect_right(source.lines, start) - 1]
+    quote_depth = source.quote_prefixes.get(opening_line, (0, []))[0]
+    groups: list[list[tuple[int, int]]] = []
+    for start, end in comments:
+        if groups and (
+            _math_margin_end(text, source, groups[-1][-1][1], start, quote_depth)
+            == start
+        ):
+            groups[-1].append((start, end))
+        else:
+            groups.append([(start, end)])
+    edits = []
+    for index, group in enumerate(groups):
+        start, end = group[0][0], group[-1][1]
+        begin_line = source.lines[bisect_right(source.lines, start) - 1]
+        end_line = source.lines[bisect_right(source.lines, end)]
+        prefix = source.line_prefixes.get(begin_line, begin_line)
+        if (
+            end_line <= body_end
+            and text[end_line - 1 : end_line] == "\n"
+            and not text[max(body_start, prefix) : start].strip()
+            and not text[end:end_line].strip()
+        ):
+            start, end = max(body_start, begin_line), end_line
+        if delimiter == "$":
+            # A single-dollar delimiter must touch the body after comment
+            # removal. Trim only the edges reached by a removed comment.
+            if (
+                index == 0
+                and _math_margin_end(text, source, body_start, start, quote_depth)
+                == start
+            ):
+                start = body_start
+                end = _math_margin_end(text, source, end, body_end, quote_depth)
+            if (
+                index == len(groups) - 1
+                and _math_margin_end(text, source, end, body_end, quote_depth)
+                == body_end
+            ):
+                end = body_end
+                start = _math_margin_start(text, source, body_start, start, quote_depth)
+        if start != group[0][0] or end != group[-1][1]:
+            edits.append((start, end, ""))
+        else:
+            edits.extend((begin, stop, "") for begin, stop in group)
+    return edits
+
+
+def _math_margin_end(
+    text: str, source: _SourceMarkup, start: int, end: int, quote_depth: int
+) -> int:
+    while start < end:
+        quote_end = _comment_quote_end(source, start, quote_depth)
+        if quote_end > start:
+            start = min(end, quote_end)
+        elif text[start].isspace():
+            start += 1
+        else:
+            break
+    return start
+
+
+def _math_margin_start(
+    text: str, source: _SourceMarkup, start: int, end: int, quote_depth: int
+) -> int:
+    while end > start:
+        if text[end - 1].isspace():
+            end -= 1
+            continue
+        line = source.lines[bisect_right(source.lines, end - 1) - 1]
+        if end > _comment_quote_end(source, line, quote_depth):
+            break
+        end = max(start, line)
+    return end
 
 
 def _comment_quote_end(source: _SourceMarkup, line: int, quote_depth: int) -> int:

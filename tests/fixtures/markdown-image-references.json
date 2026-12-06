@@ -380,6 +380,96 @@
       ]
     },
     {
+      "markdown": "Limit <<!-- editor note -->threshold and ![chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "Label <<!-- editor note -->123@example.test> and ![chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "Label <<!-- editor note -->123<!-- contact -->@example.test> and ![chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "Label <123<!-- contact -->@example.test> and ![chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "| Details | Preview |\n| --- | --- |\n| <span>Size \\| Status</span> | <img src=\"diagram.png\" alt=\"Width \\| Height\"> |",
+      "destinations": [
+        "diagram.png"
+      ]
+    },
+    {
+      "markdown": "| Formula | Chart |\n| --- | --- |\n| $x<<!-- note -->2$ | <img src=\"chart.png\"> |",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "| Formula | Chart |\n| --- | --- |\n| $x<<!-- note -->y$ | <img src=\"chart.png\"> |",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "> <!-- note -->    ![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": ">   <!-- note -->  ![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "- <!-- note -->\t![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "<!-- note -->    ![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "  <!-- note -->  ![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "  <span\n title=\"note\">  ![Chart](chart.png)</span>",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "-   <!-- note -->  ![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "-   <span\n title=\"note\">  ![Chart](chart.png)</span>",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
       "markdown": "<div>\n<!--\n<img src=\"hidden.png\">\n-->\n<img src=\"visible.png\">\n</div>",
       "destinations": [
         "visible.png"

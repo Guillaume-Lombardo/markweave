@@ -192,7 +192,8 @@ class PandocDocxConverter:
                 markdown.entrypoint,
                 markdown.resources,
                 markdown.image_limits,
-            )
+            ),
+            html_policy="reject",
         )
         try:
             temporary = tempfile.TemporaryDirectory(

@@ -149,6 +149,7 @@ type HtmlSourceEdit = {
 };
 
 type PartialTab = [offset: number, residual: number];
+type TableRowProjection = { text: string; positions: number[] };
 type QuotePrefix = { depth: number; ends: number[] };
 
 type HtmlSourceState = {
@@ -160,6 +161,7 @@ type HtmlSourceState = {
   lines: number[];
   multilineScopes: Map<number, number>;
   linePrefixes: Map<number, number>;
+  lineIndents: Map<number, number>;
   quotePrefixes: Map<number, QuotePrefix>;
   paragraphTabs: WeakMap<Token, Map<number, PartialTab>>;
   markup: HtmlSourceToken[];
@@ -285,7 +287,10 @@ function htmlSourceParser(): Parser {
     const token = state.tokens.at(-2)!;
     if (token.content.includes("<")) {
       const context = state.env as HtmlSourceState;
-      context.paragraphTabs.set(token, paragraphTabs(state, first));
+      context.paragraphTabs.set(
+        token,
+        paragraphTabs(state, first, context.lineIndents),
+      );
     }
     return true;
   });
@@ -301,14 +306,22 @@ function htmlSourceParser(): Parser {
 function paragraphTabs(
   state: StateBlock,
   first: number,
+  indents: Map<number, number>,
 ): Map<number, PartialTab> {
   const tabs = new Map<number, PartialTab>();
+  const item = state.tokens.at(-4);
   for (let line = first; line < state.line; line++) {
     const begin = state.bMarks[line]!;
     const end = state.eMarks[line]!;
-    if (!state.src.slice(begin, end).includes("\t")) continue;
     // The block state still has the active list and blockquote indentation.
     const logical = state.getLines(line, line + 1, state.blkIndent, false);
+    let indent = leadingIndent(logical);
+    if (item?.type === "list_item_open" && item.map?.[0] === line) {
+      const itemPrefix = state.src.slice(begin, begin + state.tShift[line]!);
+      indent += listMarkerIndent(itemPrefix);
+    }
+    indents.set(line, indent);
+    if (!state.src.slice(begin, end).includes("\t")) continue;
     const spaces = Math.min(3, /^ */.exec(logical)![0].length);
     for (let residual = 1; residual <= spaces; residual++) {
       const tab = end - logical.length + residual - 1;
@@ -323,6 +336,18 @@ function paragraphTabs(
     }
   }
   return tabs;
+}
+
+function listMarkerIndent(prefix: string): number {
+  const markerEnd = prefix.trimEnd().length;
+  if (markerEnd === prefix.length) return 0;
+  let column = 0;
+  let markerColumn = 0;
+  for (let index = 0; index < prefix.length; index++) {
+    if (index === markerEnd) markerColumn = column;
+    column += prefix[index] === "\t" ? 4 - (column % 4) : 1;
+  }
+  return Math.max(0, column - markerColumn - 1);
 }
 
 function sourceColumns(
@@ -347,18 +372,31 @@ function sourceColumns(
         index < residual ? tab : tab + 1 + index - residual,
       );
   }
-  // Markdown-it removes escaped pipe delimiters when it tokenizes cells.
-  const source = line.slice(minimum);
-  const positions = Array.from(
-    { length: source.length },
-    (_, index) => index,
-  ).filter((index) => source[index] !== "\\" || source[index + 1] !== "|");
-  const relative = source.replace(/\\(?=\|)/g, "").indexOf(fragment);
-  return relative < 0
-    ? []
-    : positions
-        .slice(relative, relative + fragment.length)
-        .map((index) => index + minimum);
+  return [];
+}
+
+function tableRowProjection(line: string): TableRowProjection {
+  // Markdown-it removes pipe escapes from each inline cell token. Share the
+  // normalized source and column offsets across the row.
+  const positions: number[] = [];
+  for (let column = 0; column < line.length; column++)
+    if (line[column] !== "\\" || line[column + 1] !== "|")
+      positions.push(column);
+  return { text: line.replace(/\\(?=\|)/g, ""), positions };
+}
+
+function tableColumns(
+  projection: TableRowProjection,
+  fragment: string,
+  minimum: number,
+): number[] {
+  const { text, positions } = projection;
+  const prior = sourceLine(positions, minimum);
+  const column = text.indexOf(
+    fragment,
+    positions[prior]! < minimum ? prior + 1 : prior,
+  );
+  return column < 0 ? [] : positions.slice(column, column + fragment.length);
 }
 
 function quotePrefixes(
@@ -403,9 +441,13 @@ function collectHtmlSource(state: StateCore): void {
   const columns = new Map<number, number>();
   context.nextScope = state.tokens.length;
   let tableRow: Token["map"] = null;
+  let projection: TableRowProjection | undefined;
   for (const [scope, token] of state.tokens.entries()) {
     if (token.type === "tr_open") tableRow = token.map;
-    if (token.type === "tr_close") tableRow = null;
+    if (token.type === "tr_close") {
+      tableRow = null;
+      projection = undefined;
+    }
     const sourceMap = token.map ?? tableRow;
     if (
       token.type !== "inline" ||
@@ -428,15 +470,14 @@ function collectHtmlSource(state: StateCore): void {
       const tab = partialTabs?.get(index);
       const partial: PartialTab | undefined =
         tab === undefined ? undefined : [tab[0] - offsets[index]!, tab[1]];
-      const positions =
-        index < last
-          ? sourceColumns(
-              lines[index]!,
-              fragment,
-              columns.get(index) ?? 0,
-              partial,
-            )
-          : [];
+      const minimum = columns.get(index) ?? 0;
+      let positions: number[] = [];
+      if (tableRow && index < last) {
+        projection ??= tableRowProjection(lines[index]!);
+        positions = tableColumns(projection, fragment, minimum);
+      } else if (index < last) {
+        positions = sourceColumns(lines[index]!, fragment, minimum, partial);
+      }
       if (positions.length) {
         for (const position of positions)
           context.positions.push(offsets[index]! + position);
@@ -612,8 +653,8 @@ function removeHtmlComment(
   const { source } = context;
   const paragraphEnd = context.multilineScopes.get(token.scope) ?? 0;
   const comment = source.slice(token.start, token.end);
-  if (token.end <= paragraphEnd)
-    return comment.includes("\n") ? HTML_STRUCTURE_SPAN : "";
+  if (!comment.includes("\n")) return "";
+  if (token.end <= paragraphEnd) return HTML_STRUCTURE_SPAN;
   // Keep the closing line in its original list or quote when the comment
   // spans paragraphs and leaves a Markdown continuation on that line.
   const lineStarts = [...comment.matchAll(/\n/g)].map(
@@ -625,8 +666,7 @@ function removeHtmlComment(
     paragraphEnd || source.slice(openingLine, openingPrefix).trim()
       ? HTML_STRUCTURE_SPAN
       : "";
-  const line = lineStarts.pop();
-  if (line === undefined) return leading;
+  const line = lineStarts.pop()!;
   const quoteDepth = context.quotePrefixes.get(openingLine)?.depth ?? 0;
   const quoteEnd = commentQuoteEnd(context, line, quoteDepth);
   const prefix = context.linePrefixes.get(line);
@@ -658,29 +698,55 @@ function keepEmptiedLines(
   context: HtmlSourceState,
   edits: HtmlSourceEdit[],
 ): void {
-  const byLine = new Map<number, HtmlSourceEdit[]>();
+  const byLine = new Map<number, { edits: HtmlSourceEdit[]; end: number }>();
   const { source, lines } = context;
   keepCodeBoundaries(source, edits);
+  let joinedLine = -1;
+  let physicalLine = -1;
   for (const edit of edits) {
     const line = sourceLine(lines, edit.start);
-    if (edit.end > lines[line + 1]!) continue;
-    if (!byLine.has(line)) byLine.set(line, []);
-    byLine.get(line)!.push(edit);
+    if (line !== physicalLine) joinedLine = line;
+    physicalLine = sourceLine(lines, edit.end - 1);
+    if (edit.replacement.includes("\n")) {
+      joinedLine = physicalLine;
+      continue;
+    }
+    if (!byLine.has(joinedLine)) byLine.set(joinedLine, { edits: [], end: 0 });
+    const bucket = byLine.get(joinedLine)!;
+    bucket.edits.push(edit);
+    bucket.end = lines[physicalLine + 1]!;
   }
-  for (const [line, lineEdits] of byLine) {
-    const anchor = lineEdits.find(
-      (edit) => !edit.replacement && edit.preserveLine,
-    );
+  for (const [line, { edits: lineEdits, end }] of byLine) {
+    const lineStart = lines[line]!;
+    const prefix = context.linePrefixes.get(lineStart) ?? lineStart;
+    const hasMargin = Boolean(source.slice(lineStart, prefix).trim());
+    const anchor = lineEdits.find((edit) => !edit.replacement);
     if (!anchor) continue;
-    let cursor = context.linePrefixes.get(lines[line]!) ?? lines[line]!;
+    let cursor = prefix;
+    let indent = context.lineIndents.get(line) ?? 0;
+    let removed = false;
     const hasContent = lineEdits.some((edit) => {
       const gap = source.slice(cursor, edit.start);
+      indent += leadingIndent(gap);
+      if (gap.trim() || edit.replacement.trim()) return true;
       cursor = edit.end;
-      return Boolean(gap.trim() || edit.replacement.trim());
+      removed = true;
+      return false;
     });
-    if (!hasContent && !source.slice(cursor, lines[line + 1]!).trim())
+    const remaining = source.slice(cursor, end);
+    const empty = !hasContent && !remaining.trim();
+    if (!hasContent) indent += leadingIndent(remaining);
+    if (
+      (empty && (hasMargin || anchor.preserveLine)) ||
+      (!empty && removed && indent >= 4)
+    )
       anchor.replacement = HTML_STRUCTURE_SPAN;
   }
+}
+
+function leadingIndent(source: string): number {
+  const margin = /^[ \t]*/.exec(source)![0];
+  return margin.includes("\t") ? 4 : margin.length;
 }
 
 function keepCodeBoundaries(source: string, edits: HtmlSourceEdit[]): void {
@@ -700,6 +766,31 @@ function keepCodeBoundaries(source: string, edits: HtmlSourceEdit[]): void {
       anchor = undefined;
     }
   }
+}
+
+function tagOrAutolinkAfterAngle(source: string, angle: number): boolean {
+  if (
+    parseHtmlTag(source, angle) ||
+    source.startsWith("<!", angle) ||
+    source.startsWith("<?", angle)
+  )
+    return true;
+  const destination = /[^<>\s]+(?=>)/y;
+  destination.lastIndex = angle + 1;
+  const match = destination.exec(source);
+  return Boolean(
+    match &&
+    /[@:]/.test(match[0]) &&
+    DOCUMENT.parseInline(`<${match[0]}>`, {})[0]?.children?.some(
+      (token) => token.type === "link_open" && token.markup === "autolink",
+    ),
+  );
+}
+
+function isEscaped(source: string, offset: number): boolean {
+  let start = offset;
+  while (source[start - 1] === "\\") start--;
+  return (offset - start) % 2 === 1;
 }
 
 function commentQuoteEnd(
@@ -723,6 +814,7 @@ function normalizeImageMarkup(markdown: string, parser: Parser): string {
     lines: [],
     multilineScopes: new Map(),
     linePrefixes: new Map(),
+    lineIndents: new Map(),
     quotePrefixes: new Map(),
     paragraphTabs: new WeakMap(),
     markup: [],
@@ -772,13 +864,34 @@ function normalizeImageMarkup(markdown: string, parser: Parser): string {
     });
   }
   keepEmptiedLines(context, edits);
+  return applyHtmlSourceEdits(source, edits);
+}
+
+function applyHtmlSourceEdits(source: string, edits: HtmlSourceEdit[]): string {
   let cursor = 0;
+  let length = 0;
   const chunks: string[] = [];
+  const angles: number[] = [];
   for (const edit of edits) {
-    chunks.push(source.slice(cursor, edit.start), edit.replacement);
+    const gap = source.slice(cursor, edit.start);
+    const angle = gap.lastIndexOf("<");
+    if (angle >= 0 && /^[^<>\s]*$/.test(gap.slice(angle + 1)))
+      angles.push(length + angle);
+    chunks.push(gap, edit.replacement);
+    length += gap.length + edit.replacement.length;
     cursor = edit.end;
   }
   chunks.push(source.slice(cursor));
+  const result = chunks.join("");
+  cursor = 0;
+  chunks.length = 0;
+  for (const angle of angles) {
+    if (tagOrAutolinkAfterAngle(result, angle) && !isEscaped(result, angle)) {
+      chunks.push(result.slice(cursor, angle), "&lt;");
+      cursor = angle + 1;
+    }
+  }
+  chunks.push(result.slice(cursor));
   return chunks.join("");
 }
 

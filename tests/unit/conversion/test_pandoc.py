@@ -244,14 +244,13 @@ def test_reference_document_is_opaque_to_pandoc_adapter(tmp_path: Path, mocker) 
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("source", ["<script>bad()</script>", "Line one<br>Line two"])
 def test_adapter_revalidates_approved_type_before_subprocess(
-    tmp_path: Path, mocker
+    tmp_path: Path, mocker, source: str
 ) -> None:
     popen = mocker.patch("markweave.conversion.pandoc.subprocess.Popen")
     with pytest.raises(ConversionError) as captured:
-        converter(tmp_path).convert(
-            ApprovedMarkdown("<script>bad()</script>"), b"opaque"
-        )
+        converter(tmp_path).convert(ApprovedMarkdown(source), b"opaque")
     assert captured.value.code is ConversionErrorCode.VALIDATION
     popen.assert_not_called()
 

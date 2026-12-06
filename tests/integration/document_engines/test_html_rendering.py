@@ -236,6 +236,88 @@ def test_html_code_link_label_and_unclosed_comment_are_literal(tmp_path: Path) -
         assert b">the guide</w:t>" in xml
 
 
+def test_html_comment_removal_preserves_literal_comparison_in_docx(
+    tmp_path: Path,
+) -> None:
+    warnings: list[str] = []
+    content = _service(tmp_path).convert(
+        "Limit <<!-- editor note -->threshold.", None, warnings=warnings
+    )
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        assert b"Limit &lt;threshold." in archive.read("word/document.xml")
+    assert warnings == ["html_literal at 1:7: Tag-like text rendered literally."]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Compare $x<<!-- note -->2$.",
+        "Compare $x<<!-- note -->y$.",
+        "Compare $x<<!-- costs $5 -->y$.",
+        "Compare $x<<!-- costs\n$5 -->y$.",
+        "Compare $x<label$.",
+        "Compare $x<total<!-- costs $5 -->$.",
+        "Compare $x<y <!-- note -->$.",
+        "Compare $<!-- note --> x<y$.",
+        "$$\nx<index\n$$",
+        "| Formula |\n| --- |\n| $x<<!-- note -->2$ |",
+        "| Formula |\n| --- |\n| $x<<!-- note -->y$ |",
+    ],
+)
+def test_html_comment_removal_preserves_math_comparison_in_docx(
+    tmp_path: Path, source: str
+) -> None:
+    content = _service(tmp_path).convert(source, None, strict=True)
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        xml = archive.read("word/document.xml")
+        assert b"<m:oMath>" in xml
+        assert b"<m:t>&lt;</m:t>" in xml
+        assert b"markweave-html-structure" not in xml
+
+
+def test_html_removal_preserves_display_math_contents(tmp_path: Path) -> None:
+    content = _service(tmp_path).convert(
+        "$$\nx\n<!-- note\nmore -->\n+y\n$$", None, strict=True
+    )
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        root = fromstring(archive.read("word/document.xml"))
+    math = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+    equation = next(root.iter(math + "oMath"))
+    assert "".join(node.text or "" for node in equation.iter(math + "t")) == "x+y"
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["> Compare $<!-- note -->\n> x<y$.", "> Compare $x<y\n> <!-- note -->$."],
+)
+def test_html_removal_preserves_quoted_math_contents(
+    tmp_path: Path, source: str
+) -> None:
+    content = _service(tmp_path).convert(source, None, strict=True)
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        root = fromstring(archive.read("word/document.xml"))
+    math = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+    equation = next(root.iter(math + "oMath"))
+    assert "".join(node.text or "" for node in equation.iter(math + "t")) == "x<y"
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["-   <!-- note -->  **Chart**", '-   <span\n title="note">  **Chart**</span>'],
+)
+def test_html_removal_preserves_list_item_content_in_docx(
+    tmp_path: Path, source: str
+) -> None:
+    content = _service(tmp_path).convert(source, None)
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        root = fromstring(archive.read("word/document.xml"))
+    word = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    run = next(
+        run for run in root.iter(word + "r") if run.findtext(word + "t") == "Chart"
+    )
+    assert run.find(f"{word}rPr/{word}b") is not None
+
+
 def test_html_code_does_not_warn_for_literal_inner_tags_in_strict_mode(
     tmp_path: Path,
 ) -> None:

@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 import ijson
 import pytest
 
+from markweave.conversion import html_policy
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.conversion.html_policy import sanitize_html
 from markweave.conversion.validation import (
@@ -84,6 +85,88 @@ def test_yaml_scalar_uses_offsets_after_carriage_return_normalization() -> None:
     assert "[Second]{.markweave-html-strong}" in approved.text
     assert "First" in approved.text and "Third" in approved.text
     assert approved.warnings and approved.warnings[0].startswith("html_unwrapped")
+
+
+@pytest.mark.parametrize("comment", ["<!-- note -->", "<!-- one --><!-- two -->"])
+def test_comment_removal_keeps_adjacent_comparison_literal(comment: str) -> None:
+    source = f"Limit <{comment}threshold."
+    approved = validate_markdown(source)
+    assert approved.text == "Limit &lt;threshold."
+    assert approved.warnings == (
+        "html_literal at 1:7: Tag-like text rendered literally.",
+    )
+    with pytest.raises(ConversionError, match=r"html_literal at 1:7"):
+        validate_markdown(source, strict=True)
+    assert validate_markdown(approved.text, html_policy="reject").text == approved.text
+
+
+def test_comment_removal_keeps_an_already_escaped_angle() -> None:
+    approved = validate_markdown(r"Limit \<<!-- note -->threshold.", strict=True)
+    assert approved.text == r"Limit \<threshold."
+
+
+@pytest.mark.parametrize(
+    ("label", "visible", "warns"),
+    [
+        ("<!-- note -->123@example.test", "&lt;123@example.test", True),
+        ("<!-- note -->123<!-- contact -->@example.test", "&lt;123@example.test", True),
+        ("123<!-- contact -->@example.test", "&lt;123@example.test", True),
+        ("<!-- note -->123", "<123", False),
+    ],
+)
+def test_comment_removal_preserves_angles_and_existing_autolinks(
+    label: str, visible: str, warns: bool
+) -> None:
+    source = f"Label <{label}>. See <https://example.test/>."
+    approved = validate_markdown(source)
+    assert approved.text == f"Label {visible}>. See <https://example.test/>."
+    if warns:
+        assert approved.warnings == (
+            "html_literal at 1:7: Tag-like text rendered literally.",
+        )
+        with pytest.raises(ConversionError, match=r"html_literal at 1:7"):
+            validate_markdown(source, strict=True)
+    else:
+        assert not approved.warnings
+        assert validate_markdown(source, strict=True) == approved
+
+
+@pytest.mark.parametrize("operand", ["y", "label"])
+def test_native_math_comparisons_pass_both_html_policy_modes(operand: str) -> None:
+    source = f"Compare $x<{operand}$."
+    assert validate_markdown(source, strict=True).text == source
+    assert validate_markdown(source, html_policy="reject").text == source
+
+
+def test_native_math_does_not_hide_active_markup() -> None:
+    with pytest.raises(ConversionError, match=r"html_active_markup at 1:2"):
+        validate_markdown("$<script>sample</script>$")
+
+
+def test_duplicate_attributes_in_math_remain_literal_markup() -> None:
+    source = '$a<span title="one" title="two">b$'
+    approved = validate_markdown(source)
+    assert "&lt;span" in approved.text
+    assert approved.warnings[0].startswith("html_literal")
+
+
+def test_html_cells_share_one_source_projection_per_table_row(mocker) -> None:
+    project = mocker.spy(html_policy, "_table_row_projection")
+    count = 64
+    header = "| " + " | ".join(f"Item {i}" for i in range(count)) + " |"
+    separator = "|" + "---|" * count
+    row = (
+        "| "
+        + " | ".join(rf"<strong>Size {i} \| Status</strong>" for i in range(count))
+        + " |"
+    )
+
+    approved = validate_markdown("\n".join((header, separator, row)))
+
+    assert approved.text.count("{.markweave-html-strong}") == count
+    assert approved.text.count(r"\|") == count
+    assert not approved.warnings
+    project.assert_called_once_with(row)
 
 
 @pytest.mark.parametrize(

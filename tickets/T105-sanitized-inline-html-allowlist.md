@@ -52,6 +52,10 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   for warning-bearing conversions and both rejection paths.
 - 2026-12-06: Independent review approved the implementation after the quoted-list and YAML
   source-offset regressions were verified with the pinned reader and shared browser fixture.
+- 2026-12-06: Preserved Markdown code delimiters and post-translation slide validation.
+  Shared escaped-pipe projection per table row. Comment removal preserves literal angles,
+  existing autolinks, and native equations in paragraphs and tables. Downstream conversion
+  stages reject residual HTML.
 
 ## Synchronization
 

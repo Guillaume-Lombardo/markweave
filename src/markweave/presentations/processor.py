@@ -90,7 +90,9 @@ class PresentationProcessor:
             self._image_limits,
         )
         warnings = [*document.warnings, *plan.html_warnings]
-        content = DocxConversionService(converter).convert_document(
+        content = DocxConversionService(
+            converter, html_policy="reject"
+        ).convert_document(
             plan.document,
             reference,
             cancellation_requested=cancelled,
