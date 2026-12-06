@@ -7,12 +7,18 @@ to that exact address with :func:`exchange`. The connection never resolves the
 host name again, so a DNS answer that changes between resolution and connection
 cannot redirect it. Redirect responses are refused, and time, cancellation, and
 response size are bounded.
+
+The address policy is an allowlist of networks the caller supplies. It refuses
+nothing on its own, so a feature that accepts user-supplied destinations must
+also refuse special-purpose addresses (loopback, link-local, metadata,
+multicast, reserved, unspecified, and IPv4 embedded in IPv6) before pinning.
 """
 
 from __future__ import annotations
 
 import http.client
 import ipaddress
+import math
 import os
 import queue
 import re
@@ -104,7 +110,7 @@ class PinnedRequest:
     port: int
     address: IPAddress
     method: str
-    path: str
+    path: str = field(repr=False)
     body: bytes = field(repr=False)
     headers: Mapping[str, str] = field(repr=False)
     maximum_response_bytes: int
@@ -112,6 +118,19 @@ class PinnedRequest:
     accepted_statuses: frozenset[int] | None
     cancel_event: threading.Event | None = None
     messages: EgressMessages = DEFAULT_MESSAGES
+
+    def __post_init__(self) -> None:
+        if (
+            not HOST_PATTERN.fullmatch(self.host)
+            or type(self.port) is not int
+            or not 1 <= self.port <= MAX_PORT
+            or not self.path.startswith("/")
+            or type(self.maximum_response_bytes) is not int
+            or self.maximum_response_bytes <= 0
+            or not math.isfinite(self.timeout_seconds)
+            or self.timeout_seconds <= 0
+        ):
+            raise ValueError("Outbound request bounds are invalid")
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +197,8 @@ def resolve_pinned(  # noqa: PLR0913 - explicit resolution budget and policy
     a hung resolver keeps consuming capacity instead of being hidden.
     """
 
+    if not math.isfinite(timeout):
+        raise ValueError("Resolution timeout must be finite")
     deadline = time.monotonic() + timeout
     if timeout <= 0:
         raise EgressUnavailableError(messages.resolution_timed_out)
@@ -323,7 +344,8 @@ def exchange(request: PinnedRequest, context: ssl.SSLContext) -> PinnedResponse:
             raise EgressResponseError(messages.response_too_large)
         return PinnedResponse(response.status, raw)
     except OSError, http.client.HTTPException, RuntimeError, ValueError:
-        raise_if_cancelled(request.cancel_event, messages)
+        if request.cancel_event is not None and request.cancel_event.is_set():
+            raise EgressCancelledError(messages.cancelled) from None
         raise EgressUnavailableError(messages.unavailable) from None
     finally:
         completed.set()

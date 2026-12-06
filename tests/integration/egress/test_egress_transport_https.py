@@ -36,6 +36,8 @@ from markweave.egress.transport import (
 pytestmark = [pytest.mark.integration, pytest.mark.light_coverage]
 LOOPBACK = (ip_network("127.0.0.0/8"),)
 LIMIT = 64
+# Reserved by RFC 6761: the system resolver can never answer for this name.
+UNRESOLVABLE = "hooks.invalid"
 
 
 class HookServer(HTTPServer):
@@ -122,7 +124,10 @@ def _certificate(root: Path) -> tuple[Path, Path, bytes, bytes]:
         .not_valid_before(now - timedelta(minutes=1))
         .not_valid_after(now + timedelta(days=1))
         .add_extension(
-            x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False
+            x509.SubjectAlternativeName(
+                [x509.DNSName("localhost"), x509.DNSName(UNRESOLVABLE)]
+            ),
+            critical=False,
         )
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
         .add_extension(
@@ -230,7 +235,7 @@ def test_primary_path_delivers_to_pinned_address_with_verified_tls(
 def test_rebinding_after_resolution_cannot_move_the_connection(hook: Hook) -> None:
     answers = iter([["127.0.0.1"], ["10.0.0.1"]])
     address = resolve_pinned(
-        "localhost",
+        UNRESOLVABLE,
         hook.port,
         resolver=lambda _host, _port: next(answers),
         slots=threading.BoundedSemaphore(1),
@@ -239,7 +244,7 @@ def test_rebinding_after_resolution_cannot_move_the_connection(hook: Hook) -> No
     )
     response = exchange(
         PinnedRequest(
-            host="localhost",
+            host=UNRESOLVABLE,
             port=hook.port,
             address=address,
             method="POST",
@@ -253,7 +258,8 @@ def test_rebinding_after_resolution_cannot_move_the_connection(hook: Hook) -> No
         tls_context(ca_bundle=hook.ca_bundle),
     )
     assert response.status == 200
-    assert len(hook.server.requests) == 1
+    [(_, _, headers, _)] = hook.server.requests
+    assert headers["host"] == f"{UNRESOLVABLE}:{hook.port}"
 
 
 def test_refused_address_never_reaches_the_server(hook: Hook) -> None:

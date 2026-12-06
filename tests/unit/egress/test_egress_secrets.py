@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 
@@ -101,26 +101,6 @@ def test_fingerprint_identifies_key_and_scope_without_revealing_key() -> None:
     )
 
 
-def test_fixed_vector_stays_readable() -> None:
-    composer_scope = SecretScope(
-        label="Composer",
-        domain=b"markweave-composer",
-        key_identity_domain=b"markweave-composer-key-v1",
-        fields=frozenset({"api_key"}),
-        unavailable_message="Connection credential is unavailable",
-    )
-    cipher = ScopedSecretCipher(KEY, composer_scope)
-    assert cipher.fingerprint == (
-        "2f02fb233ef8daece977a7081e90ed3e3db4cff0e5a67915b8563ad878834317"
-    )
-    sealed = bytes.fromhex(
-        "4d57433121e946f6d33b564fa8b8163b084eb1160ceff15c65d7bb314e4f94e8"
-        "f930a5effcd6efc4ce96ab7661"
-    )
-    record = UUID("00000000-0000-4000-8000-000000000001")
-    assert cipher.open(record, "api_key", sealed) == b"legacy-secret"
-
-
 @pytest.mark.parametrize(
     "change",
     [
@@ -174,7 +154,14 @@ def test_missing_linked_directory_and_malformed_key_files(tmp_path: Path) -> Non
     directory.mkdir(mode=0o700)
     with pytest.raises(SecretError):
         read_key_file(directory, "Webhook")
-    for content in ("short", "g" * 64, KEY.hex() + "\n\n", KEY.hex() + "00"):
+    for content in (
+        "short",
+        "g" * 64,
+        KEY.hex() + "\n\n",
+        KEY.hex() + "00",
+        KEY.hex()[:62] + "  ",
+        " " + KEY.hex()[:62] + " ",
+    ):
         path = _key_file(tmp_path / "bad", content, 0o600)
         with pytest.raises(SecretError, match="file is invalid"):
             read_key_file(path, "Webhook")

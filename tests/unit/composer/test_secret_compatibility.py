@@ -34,3 +34,8 @@ def test_composer_key_errors_keep_their_wording(tmp_path) -> None:
         SecretCipher(b"short")
     with pytest.raises(SecretError, match=r"^Composer secret key file is unavailable$"):
         SecretCipher.from_key_file(tmp_path / "missing")
+    short_key = tmp_path / "short-key"
+    short_key.write_text(KEY.hex()[:62] + "  ", encoding="ascii")
+    short_key.chmod(0o600)
+    with pytest.raises(SecretError, match=r"^Composer secret key file is invalid$"):
+        SecretCipher.from_key_file(short_key)

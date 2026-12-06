@@ -66,7 +66,7 @@ BASE_REQUEST = PinnedRequest(
     port=443,
     address=ip_address("203.0.113.7"),
     method="POST",
-    path="/hook",
+    path="/hook?token=private",
     body=b"private body",
     headers={"Authorization": "private header"},
     maximum_response_bytes=16,
@@ -380,6 +380,53 @@ def test_cancelled_exchange_never_connects(mocker: MockerFixture) -> None:
     with pytest.raises(EgressCancelledError):
         exchange(_request(cancel_event=cancelled), ssl.create_default_context())
     connect.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"host": "Service.example"},
+        {"host": "203.0.113.7:443"},
+        {"port": 0},
+        {"port": 65536},
+        {"port": True},
+        {"path": "hook"},
+        {"path": ""},
+        {"maximum_response_bytes": 0},
+        {"maximum_response_bytes": 1.5},
+        {"timeout_seconds": 0},
+        {"timeout_seconds": -1},
+        {"timeout_seconds": float("inf")},
+        {"timeout_seconds": float("nan")},
+    ],
+)
+def test_request_requires_finite_positive_bounds(change: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="Outbound request bounds are invalid"):
+        _request(**change)
+
+
+@pytest.mark.parametrize("timeout", [float("inf"), float("nan")])
+def test_resolution_requires_a_finite_budget(timeout: float) -> None:
+    with pytest.raises(ValueError, match="must be finite"):
+        _resolve(["203.0.113.4"], timeout=timeout)
+
+
+def test_cancellation_during_transport_failure_hides_the_socket_error(
+    mocker: MockerFixture,
+) -> None:
+    cancelled = threading.Event()
+
+    def refuse(*_args: object, **_kwargs: object) -> object:
+        cancelled.set()
+        raise ConnectionRefusedError("private socket detail")
+
+    mocker.patch(
+        "markweave.egress.transport.socket.create_connection", side_effect=refuse
+    )
+    with pytest.raises(EgressCancelledError) as error:
+        exchange(_request(cancel_event=cancelled), ssl.create_default_context())
+    assert error.value.__cause__ is None
+    assert error.value.__suppress_context__
 
 
 def test_request_and_response_repr_hide_content() -> None:

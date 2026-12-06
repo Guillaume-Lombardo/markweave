@@ -37,7 +37,8 @@ class SecretScope:
 
     ``domain`` prefixes the associated data of every ciphertext, and
     ``key_identity_domain`` prefixes the key fingerprint. Changing either makes
-    existing ciphertexts or key identities unreadable.
+    existing ciphertexts or key identities unreadable. Every feature uses its own
+    domains; sharing one would let that feature open the other's ciphertexts.
     """
 
     label: str
@@ -82,9 +83,12 @@ def read_key_file(path: str | Path, label: str) -> bytes:
     if len(encoded) != _HEX_KEY_BYTES:
         raise SecretError(f"{label} secret key file is invalid")
     try:
-        return bytes.fromhex(encoded.decode("ascii"))
+        key = bytes.fromhex(encoded.decode("ascii"))
     except UnicodeDecodeError, ValueError:
         raise SecretError(f"{label} secret key file is invalid") from None
+    if len(key) != _KEY_BYTES:
+        raise SecretError(f"{label} secret key file is invalid")
+    return key
 
 
 class ScopedSecretCipher:
