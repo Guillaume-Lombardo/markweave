@@ -40,9 +40,16 @@ def _run(
             "mcp_extra_required", "Install markweave[mcp] to run the MCP server."
         ) from None
 
-    profile = resolve_credentials(
-        ProfileStore().load(options.profile), context.token_file
-    )
+    store = ProfileStore()
+    profile = resolve_credentials(store.load(options.profile), context.token_file)
     if profile.api_token is None:
         raise CliError("api_token_required", "The MCP server requires an API token.")
-    serve(profile, options.allow_dir, context.timeout_seconds)
+    protected_paths = [store.profile_directory]
+    if context.token_file is not None:
+        protected_paths.append(context.token_file)
+    serve(
+        profile,
+        options.allow_dir,
+        context.timeout_seconds,
+        protected_paths=protected_paths,
+    )

@@ -32,10 +32,17 @@ def _open_directory(parent_fd: int, parts: tuple[str, ...]) -> int:
 class ToolFiles:
     """File access granted by the launcher, independent of paths from tools."""
 
-    def __init__(self, allow_dirs: Sequence[Path]) -> None:
+    def __init__(
+        self, allow_dirs: Sequence[Path], *, protected_paths: Sequence[Path] = ()
+    ) -> None:
         self.allow_dirs = allow_dirs
         self.cwd = Path.cwd()
         self.roots: dict[Path, int] = {}
+        self.protected_paths = {Path("/proc")}
+        for path in protected_paths:
+            # The CLI token reader permits a launcher-supplied symlink. Block
+            # both that name and its target, including symlinked state homes.
+            self.protected_paths.update((self.cwd / path, path.resolve()))
         self._stack = ExitStack()
 
     def __enter__(self) -> ToolFiles:
@@ -74,6 +81,10 @@ class ToolFiles:
         path = self.cwd / filename
         if not filename or "\0" in filename or ".." in path.parts:
             raise CliError("path_invalid", "The file path is invalid.")
+        if any(path.is_relative_to(protected) for protected in self.protected_paths):
+            raise CliError(
+                "path_protected", "MCP tools cannot access credential or process files."
+            )
         # Choose the most specific grant if allowed directories overlap.
         for root in sorted(self.roots, key=lambda root: -len(root.parts)):
             if path != root and path.is_relative_to(root):

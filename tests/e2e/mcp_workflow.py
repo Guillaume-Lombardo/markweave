@@ -77,7 +77,7 @@ async def _exercise(container: str, root: PurePosixPath, credential: str) -> Non
         blocked = await client.call_tool(
             "convert_markdown", {"input_path": "escape.zip"}
         )
-        assert blocked.isError
+        assert blocked.isError and "source_unsafe" in str(blocked.content)
 
         source = {"input_path": "report.zip"}
         unconfirmed = await client.call_tool("convert_markdown", source)

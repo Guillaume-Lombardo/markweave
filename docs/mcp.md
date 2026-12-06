@@ -56,9 +56,11 @@ standard size limits. Use `get_conversion_options` to see the service's limits.
 The tool returns the job and its warnings. It waits up to 120 seconds by default. Use
 `timeout_seconds` up to 300 seconds or set `wait: false` for immediate submission.
 If the wait expires, use the returned job ID with `get_job_status`.
+If status polling fails after submission, the error includes the existing job ID.
 
 Call `download_job_result` with `job_id` and `output_path` to receive the saved path, size
 in bytes, and SHA-256. Set `overwrite: true` to replace an existing file. Absolute and relative
 file paths must stay within the working directory. Repeat `--allow-dir` to use explicit roots
 in place of the working directory. Relative paths still start at the working directory.
 Use existing directories with no symlink or parent traversal components.
+Tools cannot read or replace the CLI profile files, the configured token file, or process files.

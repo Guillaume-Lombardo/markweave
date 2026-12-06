@@ -39,7 +39,11 @@ _MAX_WAIT = 300.0
 
 
 def serve(
-    profile: ConnectionProfile, allow_dirs: Sequence[Path], timeout: float | None
+    profile: ConnectionProfile,
+    allow_dirs: Sequence[Path],
+    timeout: float | None,
+    *,
+    protected_paths: Sequence[Path] = (),
 ) -> None:
     """Discover the token's scopes and start a local stdio server."""
     client = ConversionHttpClient(profile, timeout=timeout or _DEFAULT_HTTP_TIMEOUT)
@@ -55,7 +59,7 @@ def serve(
         or not all(isinstance(scope, str) for scope in scopes)
     ):
         raise CliError("whoami_invalid", "The service did not return a token identity.")
-    with ToolFiles(allow_dirs) as files:
+    with ToolFiles(allow_dirs, protected_paths=protected_paths) as files:
         build_server(client, files, set(scopes)).run("stdio")
 
 
@@ -116,17 +120,19 @@ class ConversionTools:
     async def convert_markdown(  # noqa: PLR0913 - explicit tool schema
         self,
         *,
-        markdown: str | None = None,
-        input_path: str | None = None,
+        markdown: str = "",
+        input_path: str = "",
         output: Literal["docx", "pdf", "both", "pptx", "pptx-bundle"] = "docx",
         template_id: UUID | None = None,
         template_version_id: UUID | None = None,
         allow_large_archive: StrictBool = False,
-        wait: bool = True,
+        wait: StrictBool = True,
         timeout_seconds: Annotated[float, Field(gt=0, le=_MAX_WAIT)] = _DEFAULT_WAIT,
     ) -> dict[str, Any]:
         """Convert inline Markdown or a local Markdown/ZIP file. Set allow_large_archive to confirm exceeding standard limits. Return the job, including warnings and its ID for follow-up if the wait expires."""
-        if (markdown is None) == (input_path is None):
+        # A plain str annotation prevents the SDK from decoding text such as
+        # "null" or "{}" as a second layer of JSON.
+        if bool(markdown) == bool(input_path):
             raise ToolError("Provide exactly one of markdown or input_path.")
         if (template_id is None) != (template_version_id is None):
             raise ToolError("Provide template_id and template_version_id together.")
@@ -141,12 +147,12 @@ class ConversionTools:
                 "conversion_upload_hard_max_bytes",
                 options["conversion_upload_max_bytes"],
             )
-            if markdown is not None:
+            if markdown:
                 check_size(len(markdown), limit)
                 source = markdown.encode("utf-8")
                 check_size(len(source), limit)
             else:
-                source = self.files.read(input_path or "", limit)
+                source = self.files.read(input_path, limit)
             return self.client.submit(
                 source,
                 source_kind="zip"
@@ -171,15 +177,19 @@ class ConversionTools:
         )
         if not wait or job["state"] in _TERMINAL_STATES:
             return job
-        interval = _poll_interval(response)
-        with anyio.move_on_after(timeout_seconds):
-            while job["state"] not in _TERMINAL_STATES:
-                await anyio.sleep(interval)
-                # A stalled status read cannot extend the wait. The abandoned
-                # operation is a read-only request with its own network timeout.
-                job = await _run_tool(
-                    partial(self._get_job, job["id"]), abandon_on_cancel=True
-                )
+        try:
+            interval = _poll_interval(response)
+            with anyio.move_on_after(timeout_seconds):
+                while job["state"] not in _TERMINAL_STATES:
+                    await anyio.sleep(interval)
+                    # The abandoned read has its own network timeout.
+                    job = await _run_tool(
+                        partial(self._get_job, job["id"]), abandon_on_cancel=True
+                    )
+        except ToolError as error:
+            raise ToolError(
+                f"Job {job['id']} was submitted. Check get_job_status before retrying. {error}"
+            ) from None
         if job["state"] not in _TERMINAL_STATES:
             return {**job, "wait_timed_out": True}
         return job

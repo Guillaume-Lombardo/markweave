@@ -232,6 +232,7 @@ adapter.close()
 """
 
 BASE_FORBIDDEN_MODULES = (
+    "mcp",
     "markdown_it",
     "mdit_py_plugins",
     "yaml",

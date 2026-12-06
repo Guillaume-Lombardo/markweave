@@ -90,6 +90,19 @@ def test_allowed_directory_replaces_cwd_and_accepts_absolute_paths(workspace, tm
             files.read("source.md", 8)
 
 
+def test_credentials_and_process_files_are_excluded_from_granted_paths(workspace):
+    profile_directory = workspace / "profiles"
+    profile_directory.mkdir()
+    credential = workspace / "secret"
+    credential.write_bytes(b"private")
+    token_file = workspace / "token"
+    token_file.symlink_to(credential)
+    with ToolFiles((), protected_paths=(token_file, profile_directory)) as files:
+        for path in ("secret", "token", "profiles/example.json", "/proc/self/environ"):
+            with pytest.raises(CliError, match="credential or process files"):
+                files.open_parent(path)
+
+
 def test_refuse_symlink_components_and_special_or_hardlinked_inputs(
     workspace, tmp_path
 ):
@@ -253,6 +266,9 @@ def test_wait_returns_warnings_or_last_known_job_on_timeout(client, workspace, m
             read.assert_not_called()
             assert await tools.convert_markdown(markdown="ok") == finished
             assert await tools.get_job_status(uuid4()) == finished
+            read.side_effect = CliError("rate_limited", "Too many requests.")
+            with pytest.raises(ToolError, match=f"Job {job['id']} was submitted"):
+                await tools.convert_markdown(markdown="ok")
 
     anyio.run(exercise)
 
@@ -319,6 +335,25 @@ def test_cli_has_no_cookie_fallback(monkeypatch, tmp_path, capsys, mocker):
     output = capsys.readouterr()
     assert output.out == ""
     assert "requires an API token" in output.err
+
+
+def test_cli_starts_stdio_with_authorized_tools(monkeypatch, workspace, mocker):
+    monkeypatch.setenv("XDG_STATE_HOME", str(workspace))
+    monkeypatch.setenv("MARKWEAVE_API_TOKEN", _TEST_API_TOKEN)
+    mocker.patch.object(
+        ProfileStore, "load", return_value=ConnectionProfile("default", _URL)
+    )
+    request = mocker.patch.object(
+        ConversionHttpClient,
+        "request",
+        return_value=ConversionHttpResponse(
+            200, {"authentication": "token", "scopes": ["conversions"]}
+        ),
+    )
+    run = mocker.patch("markweave.mcp.server.FastMCP.run")
+    assert main(("mcp",)) == 0
+    request.assert_called_once_with("GET", "/api/v1/whoami")
+    run.assert_called_once_with("stdio")
 
 
 def test_base_install_reports_missing_extra(mocker, capsys):

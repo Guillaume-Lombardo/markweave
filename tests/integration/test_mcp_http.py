@@ -64,8 +64,7 @@ async def _exercise_mcp(url: str, workspace: Path) -> None:
     state = workspace / "state"
     store = ProfileStore(state)
     token_file = workspace / "token"
-    output = workspace / "documents"
-    output.mkdir()
+    (workspace / "null").write_text("# A local file", encoding="utf-8")
     with httpx.Client(base_url=url, timeout=5) as api:
         login = api.post(
             "/api/v1/login", json={"username": "admin", "password": _ADMIN_PASSWORD}
@@ -102,13 +101,13 @@ async def _exercise_mcp(url: str, workspace: Path) -> None:
                 "--profile",
                 "mcp",
                 "--allow-dir",
-                str(output),
+                str(workspace),
             ],
             env={
                 "XDG_STATE_HOME": str(state),
                 "MARKWEAVE_API_TOKEN": read_token["token"],
             },
-            cwd=output,
+            cwd=workspace,
         )
 
         async with (
@@ -140,9 +139,15 @@ async def _exercise_conversions(
     csrf: dict[str, str],
     token_id: str,
 ) -> None:
+    protocol_errors = []
+
+    async def record_protocol_error(message):
+        if isinstance(message, Exception):
+            protocol_errors.append(message)
+
     async with (
         stdio_client(parameters) as (read, write),
-        ClientSession(read, write) as mcp,
+        ClientSession(read, write, message_handler=record_protocol_error) as mcp,
     ):
         await mcp.initialize()
         tools = {tool.name for tool in (await mcp.list_tools()).tools}
@@ -158,6 +163,7 @@ async def _exercise_conversions(
         assert options["conversion_upload_max_bytes"] == 1024
         forbidden = await mcp.call_tool("convert_markdown", {"input_path": "../token"})
         assert forbidden.isError
+        await _exercise_source_inputs(mcp)
         oversize = {"markdown": "# Report\n\n" + "x" * 2048, "wait": False}
         rejected = await mcp.call_tool("convert_markdown", oversize)
         assert rejected.isError and "archive_size_confirmation_required" in str(
@@ -187,6 +193,28 @@ async def _exercise_conversions(
         assert api.delete(f"/api/v1/tokens/{token_id}", headers=csrf).status_code == 204
         revoked = await mcp.call_tool("get_job_status", job_args)
         assert revoked.isError and "invalid_api_token" in str(revoked.content)
+        assert not protocol_errors
+
+
+async def _exercise_source_inputs(mcp: ClientSession) -> None:
+    for path in ("token", "state/markweave/profiles/mcp.json"):
+        protected = await mcp.call_tool("convert_markdown", {"input_path": path})
+        assert protected.isError and "path_protected" in str(protected.content)
+    for source in (
+        {"markdown": "null"},
+        {"markdown": "{}"},
+        {"markdown": "[]"},
+        {"input_path": "null"},
+    ):
+        accepted = await mcp.call_tool("convert_markdown", {**source, "wait": False})
+        assert not accepted.isError, accepted.content
+        job = accepted.structuredContent
+        assert job is not None
+        assert not (await mcp.call_tool("cancel_job", {"job_id": job["id"]})).isError
+    excessive_wait = await mcp.call_tool(
+        "convert_markdown", {"markdown": "hello", "timeout_seconds": 301}
+    )
+    assert excessive_wait.isError
 
 
 @pytest.mark.integration
