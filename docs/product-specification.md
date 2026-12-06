@@ -862,8 +862,8 @@ ticket (such as T107) may delete the tests that belong only to the code it remov
 
 - **D19 – Archives, images, SVG, and encoding (T171, 2026-12-06).**
   - Accept a benign leading `./` in ZIP members. Ignore `__MACOSX/`, `._*`, `.DS_Store`,
-    `Thumbs.db`, and `desktop.ini` silently. Warn when ignoring other members outside the
-    approved Markdown, image, and D6 bibliography inputs. Scan every member and apply entry,
+    `Thumbs.db`, and `desktop.ini` silently. Ignore all other members outside the approved
+    Markdown, image, and D6 bibliography inputs, and warn. Scan every member and apply entry,
     size, and ratio limits. Never extract ignored members. Keep archive traversal, symlink,
     encryption, bomb, and hard-limit checks.
   - Select root `document.md`, otherwise the sole root candidate among `README.md` and
