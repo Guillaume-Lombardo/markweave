@@ -256,10 +256,19 @@ def test_started_dispatcher_delivers_concurrently_and_stops(
     dispatcher.stop()
 
 
-def test_loop_survives_a_persistence_failure(mocker: MockerFixture) -> None:
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (PersistenceError(), "persistence_failure"),
+        (AttributeError("private detail"), "unexpected_failure"),
+    ],
+)
+def test_loop_survives_a_failed_batch(
+    mocker: MockerFixture, error: Exception, code: str
+) -> None:
     log = mocker.patch("markweave.webhooks.dispatcher.log_event")
     store = Store()
-    store.claim_error = PersistenceError()
+    store.claim_error = error
     dispatcher = _dispatcher(store, _sender(mocker))
     logged = threading.Event()
     log.side_effect = lambda *_args, **_kwargs: logged.set()
@@ -267,6 +276,8 @@ def test_loop_survives_a_persistence_failure(mocker: MockerFixture) -> None:
     assert logged.wait(5)
     dispatcher.stop()
     assert log.call_args.args == ("webhook_dispatch_failed",)
+    assert log.call_args.kwargs["error_code"] == code
+    assert "private detail" not in repr(log.call_args_list)
 
 
 @pytest.mark.parametrize(

@@ -100,6 +100,15 @@ class WebhookDispatcher:
                     error_code="persistence_failure",
                 )
                 processed = 0
+            except Exception:
+                # One bad batch must not stop delivery; its leases expire and
+                # are claimed again.
+                log_event(
+                    "webhook_dispatch_failed",
+                    level=logging.ERROR,
+                    error_code="unexpected_failure",
+                )
+                processed = 0
             if processed == 0:
                 self._stop.wait(self._poll_seconds)
 
