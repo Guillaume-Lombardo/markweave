@@ -476,7 +476,10 @@ def build_components(  # noqa: PLR0912, PLR0915 - explicit resource ownership co
     with ExitStack() as pending_engines:
         for resource in owned_resources:
             pending_engines.callback(resource.close)
-        engine = create_database_engine(database_url)
+        engine = create_database_engine(
+            database_url,
+            connect_timeout_seconds=settings.database_connect_timeout_seconds,
+        )
         pending_engines.callback(engine.dispose)
         upgrade_database(engine)
         readiness_engine = create_database_engine(

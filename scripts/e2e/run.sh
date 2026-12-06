@@ -675,7 +675,7 @@ start_production_router() {
     --env ROUTER_HOST=127.0.0.1 --env ROUTER_PORT=3100 \
     --env "BACKEND_ORIGIN=$backend_origin" \
     --env "FRONTEND_ORIGIN=$frontend_origin" \
-    --env PUBLIC_HOSTS=localhost:3100 \
+    --env PUBLIC_HOSTS=localhost:3100,127.0.0.1:3100 \
     --env ROUTER_REQUEST_MAX_BYTES=4100000 \
     --env ROUTER_UPSTREAM_TIMEOUT_MS=30000 \
     "$frontend_image" node router.mjs >/dev/null
@@ -857,6 +857,47 @@ restart_backend_and_router() {
   start_production_router "$backend_container"
 }
 
+# Stop both distributed workers with SIGTERM and require a graceful exit within
+# the 15-second harness grace (T149). A worker that needs SIGKILL is a product
+# defect, so a stalled worker first dumps its Python thread stacks through
+# PYTHONFAULTHANDLER, then the run fails. Scenarios that need an abrupt stop use
+# an explicit `podman kill --signal KILL` instead.
+stop_distributed_workers() {
+  local worker
+  local -a running=() stalled=()
+  for worker in "$worker_one_name" "$worker_two_name"; do
+    if [[ "$(podman inspect "$worker" --format '{{.State.Running}}')" == true ]]; then
+      running+=("$worker")
+    fi
+  done
+  if ((${#running[@]} == 0)); then
+    return 0
+  fi
+  podman kill --signal TERM "${running[@]}" >/dev/null
+  for worker in "${running[@]}"; do
+    if ! timeout 15 podman wait "$worker" >/dev/null; then
+      stalled+=("$worker")
+    fi
+  done
+  for worker in "${stalled[@]}"; do
+    echo "Worker $worker did not stop within 15 seconds of SIGTERM." >&2
+    podman kill --signal ABRT "$worker" >/dev/null || true
+    timeout 10 podman wait "$worker" >/dev/null \
+      || podman kill --signal KILL "$worker" >/dev/null
+    podman logs --tail 200 "$worker" >&2 || true
+  done
+  if ((${#stalled[@]} > 0)); then
+    return 1
+  fi
+  for worker in "${running[@]}"; do
+    if [[ "$(podman inspect "$worker" --format '{{.State.ExitCode}}')" != 0 ]]; then
+      echo "Worker $worker did not exit cleanly after SIGTERM." >&2
+      podman logs --tail 200 "$worker" >&2 || true
+      return 1
+    fi
+  done
+}
+
 restore_composer_snapshot() {
   # Snapshot only after the browser has created real Composer records. Clear the
   # test profile and restore its full database/object set while the app is stopped.
@@ -867,7 +908,7 @@ restore_composer_snapshot() {
   podman unshare cp -a -- "$composer_key_file" \
     "$temporary_directory/composer-key-backup"
   if [[ "$profile" == distributed ]]; then
-    podman stop --time 15 "$worker_one_name" "$worker_two_name" >/dev/null
+    stop_distributed_workers
     podman exec "$postgres_name" pg_dump --username postgres \
       --dbname md_converter_e2e --format=custom \
       --file=/tmp/md-converter-composer-e2e.dump
@@ -914,7 +955,7 @@ prove_composer_key_loss_continuity() {
   podman rm --force "$router_name" >/dev/null
   podman stop --time 15 "$application_name" >/dev/null
   if [[ "$profile" == distributed ]]; then
-    podman stop --time 15 "$worker_one_name" "$worker_two_name" >/dev/null
+    stop_distributed_workers
   fi
   podman unshare sh -c \
     'chmod 0600 "$1"; openssl rand -hex 32 > "$1"; chmod 0400 "$1"' \
@@ -934,7 +975,7 @@ prove_composer_key_loss_continuity() {
   podman rm --force "$router_name" >/dev/null
   podman stop --time 15 "$application_name" >/dev/null
   if [[ "$profile" == distributed ]]; then
-    podman stop --time 15 "$worker_one_name" "$worker_two_name" >/dev/null
+    stop_distributed_workers
   fi
   podman unshare chmod 0600 "$composer_key_file"
   podman unshare cp -a -- "$temporary_directory/composer-key-backup" \
@@ -1268,7 +1309,7 @@ use_held_runtime() {
   podman rm --force --ignore "$router_name" >/dev/null
   podman rm --force --ignore "$application_name" >/dev/null
   if [[ "$profile" == distributed ]]; then
-    podman stop --time 15 "$worker_one_name" "$worker_two_name" >/dev/null
+    stop_distributed_workers
   fi
   created=("$router_name" "${created[@]}")
   start_frontend_if_stopped
@@ -1942,29 +1983,6 @@ e2e_phase_reverse_api() {
 
 # Service, CLI, recovery, readiness-failure, checkpoint, and snapshot-restore
 # workflows on the initial runtime.
-# T149 temporary diagnostic: capture what a worker does when SIGTERM is ignored.
-t149_stop_workers() {
-  local worker started
-  for worker in "$worker_one_name" "$worker_two_name"; do
-    podman exec "$worker" sh -c 'grep -E "^(State|Threads|SigCgt)" /proc/1/status' \
-      | sed "s/^/T149 $worker before: /" >&2 || true
-  done
-  started="$(date +%s)"
-  podman kill --signal TERM "$worker_one_name" "$worker_two_name" >/dev/null
-  for worker in "$worker_one_name" "$worker_two_name"; do
-    if timeout 15 podman wait "$worker" >/dev/null; then
-      echo "T149: $worker stopped $(( $(date +%s) - started )) s after SIGTERM" >&2
-      continue
-    fi
-    echo "T149: $worker did not stop within 15 s after SIGTERM" >&2
-    podman exec "$worker" sh -c 'grep -E "^(State|Threads|Sig)" /proc/1/status; for t in /proc/1/task/*; do echo "$t $(cat $t/comm) wchan=$(cat $t/wchan) syscall=$(cut -d" " -f1-3 $t/syscall)"; done; cat /proc/net/tcp /proc/net/udp' >&2 || true
-    podman kill --signal ABRT "$worker" >/dev/null || true
-    timeout 10 podman wait "$worker" >/dev/null \
-      || podman kill --signal KILL "$worker" >/dev/null
-    podman logs --timestamps --tail 200 "$worker" >&2 || true
-  done
-}
-
 e2e_phase_service() {
   use_api_runtime
 
@@ -2084,7 +2102,7 @@ e2e_phase_service() {
   # the private temporary directory and are never retained as failure artifacts.
   podman stop --time 15 "$application_name" >/dev/null
   if [[ "$profile" == distributed ]]; then
-    t149_stop_workers
+    stop_distributed_workers
     podman exec "$postgres_name" pg_dump --username postgres --dbname md_converter_e2e \
       --format=custom --file=/tmp/md-converter-e2e.dump
     podman cp "$postgres_name:/tmp/md-converter-e2e.dump" \
@@ -2147,6 +2165,8 @@ e2e_phase_browser_session() {
   run_browser_test "$application_name" /e2e/browser-next-auth.test.mjs \
     --env MARKWEAVE_E2E_PROFILE="$profile" \
     --env MARKWEAVE_E2E_ARTIFACT_DIR=/browser-artifacts
+  run_browser_test "$application_name" /e2e/browser-next-api-tokens.test.mjs \
+    --env MARKWEAVE_E2E_PROFILE="$profile"
   run_browser_test "$application_name" /e2e/browser-next-composer-connections.test.mjs \
     --env MARKWEAVE_E2E_BASE_URL=http://localhost:3100 \
     --env MARKWEAVE_E2E_PROFILE="$profile"

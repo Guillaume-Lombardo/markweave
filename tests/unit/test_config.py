@@ -65,6 +65,7 @@ def test_security_defaults_and_secret_redaction() -> None:
     assert settings.audit_retention_seconds == 31_536_000
     assert (settings.clamav_host, settings.clamav_port) == ("127.0.0.1", 3310)
     assert settings.clamav_timeout_seconds == 5
+    assert settings.database_connect_timeout_seconds == 5
     assert settings.malware_scanning_mode is MalwareScanningMode.CLAMAV
     assert settings.public_origin is None
     assert settings.insecure_evaluation_mode is False
@@ -398,6 +399,8 @@ def test_public_origin_rejects_non_origin_urls(public_origin: str) -> None:
         {"worker_metrics_request_timeout_seconds": float("inf")},
         {"clamav_port": 65_536},
         {"clamav_timeout_seconds": float("inf")},
+        {"database_connect_timeout_seconds": 1},
+        {"database_connect_timeout_seconds": 2.5},
         {"malware_scanning_mode": "disabled"},
     ],
 )

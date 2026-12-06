@@ -133,7 +133,8 @@ exposing stored content or storage locations.
 standalone profile performs one `SELECT 1` and one local object-root access check. The distributed
 profile performs one `SELECT 1` and one S3-compatible `HeadBucket`. Readiness owns separate database
 and S3 clients: migrations and normal SQL/object operations retain their normal pool, timeout, and
-retry behavior. Only the readiness database client disables pool pre-ping and applies a bounded
+retry behavior, and each normal PostgreSQL connection attempt is bounded by
+`MARKWEAVE_DATABASE_CONNECT_TIMEOUT_SECONDS`. Only the readiness database client disables pool pre-ping and applies a bounded
 connect/statement budget; only the readiness S3 client disables retries and applies bounded
 connect/read budgets. These probe-only clients use the required positive finite
 `MARKWEAVE_READINESS_TIMEOUT_SECONDS`; S3 readiness disables retries so one probe remains one

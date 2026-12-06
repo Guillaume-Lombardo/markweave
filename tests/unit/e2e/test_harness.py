@@ -1399,7 +1399,7 @@ def test_next_conversion_admission_phase_holds_workers_and_restores_runtime() ->
     assert runtime.startswith("use_held_runtime\n")
     phase = _function(runner, "use_held_runtime")
 
-    assert 'podman stop --time 15 "$worker_one_name" "$worker_two_name"' in phase
+    assert "stop_distributed_workers" in phase
     assert "MARKWEAVE_JOB_ACTIVE_LIMIT_PER_USER=2" in phase
     assert "MARKWEAVE_JOB_GLOBAL_QUEUE_CAPACITY=3" in phase
     assert "MARKWEAVE_WORKER_IDLE_POLL_SECONDS=600" in phase
@@ -1415,9 +1415,7 @@ def test_next_conversion_admission_phase_holds_workers_and_restores_runtime() ->
     assert phase.index("start_application") < phase.index(
         "MARKWEAVE_JOB_ACTIVE_LIMIT_PER_USER=2"
     )
-    assert phase.index('podman stop --time 15 "$worker_one_name"') < phase.index(
-        "start_application"
-    )
+    assert phase.index("stop_distributed_workers") < phase.index("start_application")
     restore = runtime[
         admission_index : runtime.index(
             'restart_backend_and_router "$application_name"', admission_index
@@ -2163,3 +2161,93 @@ def test_scanner_outage_alias_failure_alone_stays_diagnostic(
     assert statuses["frontend_alias"] != "200"
     assert all(statuses[name] == "200" for name in REQUIRED_OUTAGE_ROUTES)
     assert attempts == 1
+
+
+_WORKER_STOP_STUB = """
+set -euo pipefail
+worker_one_name=final-worker-1
+worker_two_name=final-worker-2
+timeout() {
+  shift
+  "$@"
+}
+podman() {
+  printf '%s\\n' "$*" >>"$PODMAN_LOG"
+  case "$1 $2" in
+    "inspect final-worker-1") [[ "$3" == --format && "$4" == *Running* ]] \\
+      && echo "$ONE_RUNNING" || echo "$ONE_EXIT" ;;
+    "inspect final-worker-2") [[ "$3" == --format && "$4" == *Running* ]] \\
+      && echo "$TWO_RUNNING" || echo "$TWO_EXIT" ;;
+    "wait final-worker-1") [[ "$ONE_STALLS" != true ]] ;;
+    "wait final-worker-2") [[ "$TWO_STALLS" != true ]] ;;
+    *) return 0 ;;
+  esac
+}
+"""
+
+
+def _run_worker_stop(tmp_path: Path, **state: str) -> tuple[int, list[str], str]:
+    helper = _function(_runner_text(), "stop_distributed_workers")
+    log = tmp_path / "podman.log"
+    log.touch()
+    environment = {
+        "ONE_RUNNING": "true",
+        "TWO_RUNNING": "true",
+        "ONE_EXIT": "0",
+        "TWO_EXIT": "0",
+        "ONE_STALLS": "false",
+        "TWO_STALLS": "false",
+        **state,
+    }
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f"{_WORKER_STOP_STUB}\\nstop_distributed_workers() {{\\n{helper}\\n}}\\n"
+            "stop_distributed_workers",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=os.environ | environment | {"PODMAN_LOG": str(log)},
+    )
+    return result.returncode, log.read_text().splitlines(), result.stderr
+
+
+@pytest.mark.unit
+@pytest.mark.container_runtime_guard_exempt(
+    reason="the bash script stubs podman with a shell function; no runtime starts"
+)
+def test_distributed_worker_stop_requires_a_graceful_sigterm_exit(
+    tmp_path: Path,
+) -> None:
+    runner = _runner_text()
+    assert 'podman stop --time 15 "$worker_one_name"' not in runner
+    assert runner.count("    stop_distributed_workers\n") == 5
+    assert '"${worker_reverse_runtime[@]}" --env PYTHONFAULTHANDLER=1' in runner
+
+    code, calls, _stderr = _run_worker_stop(tmp_path)
+    assert code == 0
+    assert "kill --signal TERM final-worker-1 final-worker-2" in calls
+    assert not any("ABRT" in call or "KILL" in call for call in calls)
+
+    code, calls, stderr = _run_worker_stop(tmp_path / "stall", TWO_STALLS="true")
+    assert code == 1
+    assert "final-worker-2 did not stop within 15 seconds of SIGTERM" in stderr
+    assert "kill --signal ABRT final-worker-2" in calls
+    assert "logs --tail 200 final-worker-2" in calls
+    assert "kill --signal ABRT final-worker-1" not in calls
+
+    code, _calls, stderr = _run_worker_stop(tmp_path / "exit", ONE_EXIT="137")
+    assert code == 1
+    assert "final-worker-1 did not exit cleanly after SIGTERM" in stderr
+
+    code, calls, _stderr = _run_worker_stop(tmp_path / "partial", ONE_RUNNING="false")
+    assert code == 0
+    assert "kill --signal TERM final-worker-2" in calls
+
+    code, calls, _stderr = _run_worker_stop(
+        tmp_path / "stopped", ONE_RUNNING="false", TWO_RUNNING="false"
+    )
+    assert code == 0
+    assert not any(call.startswith("kill") for call in calls)

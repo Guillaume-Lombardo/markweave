@@ -39,14 +39,23 @@ from markweave.persistence.schema import (
     UserRow,
 )
 
+# libpq rounds connect_timeout to whole seconds and treats 1 as 2.
+MIN_CONNECT_TIMEOUT_SECONDS = 2
+
 
 def create_database_engine(
     database_url: str | URL,
     *,
     timeout_seconds: float | None = None,
     pool_pre_ping: bool = True,
+    connect_timeout_seconds: int | None = None,
 ) -> Engine:
-    """Create a profile-neutral synchronous SQLAlchemy engine."""
+    """Create a profile-neutral synchronous SQLAlchemy engine.
+
+    ``connect_timeout_seconds`` bounds only PostgreSQL connection establishment.
+    Without it psycopg waits up to its 130-second default for an unreachable
+    server, and a worker cannot observe SIGTERM until that attempt returns.
+    """
     try:
         if isinstance(database_url, str) and database_url.startswith("postgresql://"):
             database_url = database_url.replace(
@@ -58,6 +67,15 @@ def create_database_engine(
         sqlite = resolved_url.get_backend_name() == "sqlite"
         connect_args: dict[str, object] = {"check_same_thread": False} if sqlite else {}
         engine_options: dict[str, object] = {}
+        if connect_timeout_seconds is not None:
+            if (
+                isinstance(connect_timeout_seconds, bool)
+                or not isinstance(connect_timeout_seconds, int)
+                or connect_timeout_seconds < MIN_CONNECT_TIMEOUT_SECONDS
+            ):
+                raise ValueError("Database connect timeout must be at least 2 seconds")
+            if not sqlite:
+                connect_args["connect_timeout"] = connect_timeout_seconds
         if timeout_seconds is not None:
             if timeout_seconds <= 0 or not math.isfinite(timeout_seconds):
                 raise ValueError("Database timeout must be positive and finite")
