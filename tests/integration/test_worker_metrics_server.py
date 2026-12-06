@@ -5,7 +5,7 @@ from contextlib import suppress
 from datetime import datetime
 from http.client import HTTPResponse
 from select import select
-from socket import create_connection
+from socket import create_connection, socket
 from threading import Event, Lock
 from threading import enumerate as enumerate_threads
 from time import monotonic, sleep
@@ -190,6 +190,62 @@ def test_worker_metrics_server_releases_slot_before_scrape_completes(
         assert queue.calls == 2
     finally:
         allow_release.set()
+        server.stop()
+
+
+def test_worker_metrics_server_shutdown_closes_queued_request(
+    mocker: MockerFixture,
+) -> None:
+    queue = _QueueObserver()
+    server = MetricsHttpServer(
+        OperationalMetrics(),
+        queue,
+        host="127.0.0.1",
+        port=0,
+        max_connections=1,
+        observation_limit=1,
+    )
+    closing_response = Event()
+    finish_response = Event()
+    queued_request = Event()
+    server.start()
+    try:
+        assert server._server is not None
+        shutdown_request = server._server.shutdown_request
+        process_request = server._server.process_request
+
+        def delay_first_close(request: socket) -> None:
+            if not closing_response.is_set():
+                closing_response.set()
+                finish_response.wait()
+            shutdown_request(request)
+
+        def note_queued_request(request: socket, address: tuple[str, int]) -> None:
+            process_request(request, address)
+            queued_request.set()
+
+        mocker.patch.object(server._server, "shutdown_request", delay_first_close)
+        host, port = server.address
+        assert _get(f"http://{host}:{port}/metrics")[0] == 200
+        assert closing_response.wait(2)
+        mocker.patch.object(server._server, "process_request", note_queued_request)
+        with (
+            create_connection((host, port), timeout=2) as second,
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            second.sendall(b"GET /metrics HTTP/1.0\r\n\r\n")
+            assert queued_request.wait(2)
+            stopped = pool.submit(server.stop)
+            try:
+                assert server._stopping.wait(2)
+            finally:
+                finish_response.set()
+            stopped.result(timeout=3)
+            assert queue.calls == 1
+            with suppress(ConnectionResetError):
+                assert second.recv(1) == b""
+    finally:
+        finish_response.set()
         server.stop()
 
 

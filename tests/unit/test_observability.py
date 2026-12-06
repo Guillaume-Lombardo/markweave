@@ -519,6 +519,7 @@ def test_bounded_metrics_server_admission_and_failure_paths(
     server = object.__new__(observability._BoundedMetricsHttpServer)
     server._admission = mocker.Mock()
     server._executor = mocker.Mock()
+    server._stopping = observability.Event()
     server._request_timeout_seconds = 0.5
     server.shutdown_request = mocker.Mock()
     server._reject_saturated = mocker.Mock()

@@ -889,6 +889,7 @@ class MetricsHttpServer:
                     max_connections=self._max_connections,
                     accept_queue_size=self._accept_queue_size,
                     request_timeout_seconds=self._request_timeout_seconds,
+                    stopping=self._stopping,
                 )
             except OSError:
                 raise MetricsServerError("Metrics listener failed to start") from None
@@ -1032,7 +1033,7 @@ class _DeadlineReader(BufferedIOBase):
 class _BoundedMetricsHttpServer(HTTPServer):
     """Bound request preparation and keep socket writes on the fixed worker pool."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - explicit bind and request lifecycle settings
         self,
         server_address: tuple[str, int],
         handler: type[_BufferedMetricsHandler],
@@ -1040,10 +1041,12 @@ class _BoundedMetricsHttpServer(HTTPServer):
         max_connections: int,
         accept_queue_size: int,
         request_timeout_seconds: float,
+        stopping: Event,
     ) -> None:
         self.request_queue_size = accept_queue_size
         self._request_timeout_seconds = request_timeout_seconds
         self._handler_class = handler
+        self._stopping = stopping
         self._admission = BoundedSemaphore(max_connections)
         self._executor = ThreadPoolExecutor(
             max_workers=max_connections,
@@ -1074,8 +1077,12 @@ class _BoundedMetricsHttpServer(HTTPServer):
         self, request: socket, client_address: tuple[str, int]
     ) -> None:
         try:
+            response = b""
             try:
-                response = self._handler_class(request, client_address, self).response
+                if not self._stopping.is_set():
+                    response = self._handler_class(
+                        request, client_address, self
+                    ).response
             finally:
                 # The client can finish as soon as it reads Content-Length bytes.
                 # Release before sending any bytes, and before EOF on read failures.

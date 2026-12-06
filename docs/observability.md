@@ -91,8 +91,9 @@ joining its fixed worker pool, so a blocked scrape cannot leak a request thread 
 open indefinitely. The listener releases a request's admission slot before sending the prepared
 response, so a client can reconnect as soon as it finishes reading. The same fixed pool performs
 the writes, and the admission limit also bounds requests queued behind those writes. Saturated
-connections receive a content-free `503`. Bind and scrape failures are content-free and never
-expose provider details. API and worker counters are intentionally separate process series; this surface does not
+connections receive a content-free `503`. During shutdown, queued connections close without
+starting a new request. Bind and scrape failures are content-free and never expose provider
+details. API and worker counters are intentionally separate process series; this surface does not
 claim in-process or cross-replica aggregation. The `external-worker` entrypoint uses this lifecycle.
 
 The application factory owns the main, readiness, and observation database engines it constructs.

@@ -49,6 +49,9 @@ seen at the same time was removed from main by T107; it is out of scope.
   metrics listener and checks both responses.
 - 2026-12-06: The loopback regression returned HTTP 503 on the unchanged listener. The 75 targeted
   metrics integration and observability unit cases passed with the fix.
+- 2026-12-06: Closed queued sockets as soon as shutdown begins so they cannot delay shutdown with
+  a new request read. The loopback test observed a second queue query before this follow-up and
+  only the original query after it. All 76 targeted cases passed.
 
 ## Synchronization
 
