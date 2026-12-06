@@ -19,6 +19,8 @@ RETRY_DELAYS: tuple[timedelta, ...] = (
 )
 MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
 AUTO_DISABLE_AFTER = timedelta(days=3)
+# A failure this long after the previous one starts a new failure window.
+FAILURE_WINDOW_GAP = timedelta(hours=24)
 MAX_PENDING_AGE = timedelta(days=3)
 # Unfinished deliveries above which an endpoint refuses test pings and redelivery.
 MAX_MANUAL_BACKLOG = 10

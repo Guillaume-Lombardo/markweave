@@ -72,7 +72,7 @@ class Store:
         self, worker_id: str, *, limit: int, lease_seconds: float
     ) -> list[ClaimedDelivery]:
         assert worker_id.startswith("webhooks-")
-        assert limit == 2
+        assert 1 <= limit <= 2
         assert lease_seconds > 0
         if self.claim_error is not None:
             raise self.claim_error
@@ -301,3 +301,60 @@ def test_invalid_bounds_are_refused(mocker: MockerFixture, bounds: dict) -> None
             retention=timedelta(days=7),
             **options,
         )
+
+
+def test_loop_survives_logging_that_raises(mocker: MockerFixture) -> None:
+    calls = threading.Semaphore(0)
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        calls.release()
+        raise ValueError("log refused")
+
+    mocker.patch("markweave.webhooks.dispatcher.log_event", side_effect=broken)
+    store = Store()
+    store.claim_error = AttributeError("private detail")
+    dispatcher = _dispatcher(store, _sender(mocker))
+    dispatcher.start()
+    try:
+        # Two reports prove the loop went round again after the first raised.
+        assert calls.acquire(timeout=5)
+        assert calls.acquire(timeout=5)
+        assert dispatcher.running
+    finally:
+        dispatcher.stop()
+
+
+def test_an_attempt_that_raises_frees_its_slot(mocker: MockerFixture) -> None:
+    log = mocker.patch("markweave.webhooks.dispatcher.log_event")
+    store = Store(
+        [[_claimed("d1")], [_claimed("d2")]], RecordedOutcome(DeliveryState.SUCCEEDED)
+    )
+    delivered = threading.Event()
+    record = store.record
+
+    def record_or_fail(
+        claimed: ClaimedDelivery, outcome: AttemptOutcome
+    ) -> RecordedOutcome | None:
+        if claimed.id == "d1":
+            raise AttributeError("private detail")
+        delivered.set()
+        return record(claimed, outcome)
+
+    mocker.patch.object(store, "record", side_effect=record_or_fail)
+    sender = _sender(mocker, return_value=AttemptOutcome(True, False, status=200))
+    dispatcher = _dispatcher(store, sender)
+    dispatcher.start()
+    try:
+        assert delivered.wait(5)
+    finally:
+        dispatcher.stop()
+    assert [identifier for identifier, _ in store.records] == ["d2"]
+    assert (
+        mocker.call(
+            "webhook_dispatch_failed",
+            level=logging.ERROR,
+            error_code="unexpected_failure",
+        )
+        in log.call_args_list
+    )
+    assert "private detail" not in repr(log.call_args_list)

@@ -46,6 +46,7 @@ _SUCCESS_MAX = 300
 _RETRYABLE_STATUSES = frozenset({408, 429})
 _SERVER_ERROR_MIN = 500
 _SERVER_ERROR_MAX = 600
+_STATUS_MIN = 100
 
 MESSAGES = EgressMessages(
     cancelled="Webhook delivery was cancelled",
@@ -86,6 +87,9 @@ class DeliveryCancelledError(Exception):
 
 
 def classify_status(status: int) -> AttemptOutcome:
+    if not _STATUS_MIN <= status < _SERVER_ERROR_MAX:
+        # Not an HTTP status code: an unreliable destination, never recorded.
+        return AttemptOutcome(False, True, error=DeliveryError.DESTINATION_UNAVAILABLE)
     if _SUCCESS_MIN <= status < _SUCCESS_MAX:
         return AttemptOutcome(delivered=True, retryable=False, status=status)
     retryable = (

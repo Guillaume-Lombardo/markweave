@@ -86,6 +86,25 @@ def test_enabled_feature_builds_a_store_and_a_stopped_dispatcher(
     assert store.policy.address_policy.refuse_special_purpose
 
 
+@pytest.mark.parametrize(("ports", "warned"), [((443,), True), ((443, 80), False)])
+def test_http_networks_without_port_80_are_reported(
+    tmp_path: Path, mocker: MockerFixture, ports: tuple[int, ...], warned: bool
+) -> None:
+    log = mocker.patch("markweave.webhooks.runtime.log_event")
+    settings = _settings(
+        tmp_path,
+        webhook_allowed_ports=ports,
+        webhook_private_networks=("10.20.0.0/16",),
+        webhook_http_networks=("10.20.30.0/24",),
+    )
+    store, _ = _build(settings)
+    assert store is not None
+    assert (
+        mocker.call("webhook_http_port_closed", level=logging.WARNING)
+        in log.call_args_list
+    ) is warned
+
+
 @pytest.mark.parametrize("problem", ["missing-key", "weak-key", "bad-ca", "large-ca"])
 def test_unusable_material_closes_the_feature_without_failing_startup(
     tmp_path: Path, mocker: MockerFixture, problem: str

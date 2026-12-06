@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 _MAX_CA_BUNDLE_BYTES = 1024 * 1024
 _RESOLUTION_SLOTS = 8
+_HTTP_PORT = 80
 
 
 def build_webhook_runtime(
@@ -49,6 +50,12 @@ def build_webhook_runtime(
     except SecretError, EgressPolicyError, OSError:
         log_event("webhooks_unavailable", level=logging.WARNING)
         return None, None
+    if (
+        settings.webhook_http_networks
+        and _HTTP_PORT not in settings.webhook_allowed_ports
+    ):
+        # Plain http:// endpoints then need an explicit port the list allows.
+        log_event("webhook_http_port_closed", level=logging.WARNING)
     policy = WebhookDestinationPolicy.from_settings(settings)
     store = SqlWebhookStore(
         engine,

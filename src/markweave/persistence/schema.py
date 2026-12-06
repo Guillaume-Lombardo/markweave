@@ -1966,6 +1966,7 @@ class WebhookEndpointRow(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
     disabled_reason: Mapped[str | None] = mapped_column(String(16))
     failing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )

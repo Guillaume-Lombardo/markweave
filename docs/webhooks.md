@@ -88,8 +88,10 @@ scope. The [API guide](api-guide.md#webhooks) lists the routes.
 - **Rotate** with `POST /api/v1/webhooks/{endpoint_id}/rotate-secret`. The response contains the
   new secret once. For the next 24 hours every request is signed with both the new and the
   previous secret, so you can deploy the new secret without dropping messages. Another rotation
-  is refused with `409 WEBHOOK_ROTATION_IN_PROGRESS` until that window closes; delete and
-  recreate the endpoint to replace a leaked secret at once.
+  is refused with `409 WEBHOOK_ROTATION_IN_PROGRESS` until that window closes.
+- **Emergency rotation**: if a secret leaks, delete the endpoint and create a new one. Deletion
+  stops signing with every old secret at once; deploy the new secret and reject the old one in
+  the receiver.
 - **Disable or enable** with `PATCH /api/v1/webhooks/{endpoint_id}` and `{"enabled":false}`.
   Events for a disabled endpoint are not queued, and queued deliveries are discarded.
 - **Delete** with `DELETE /api/v1/webhooks/{endpoint_id}`. Its delivery history is deleted too.
@@ -128,7 +130,11 @@ Retries wait 10 seconds, 1 minute, 5 minutes, 30 minutes, 2 hours, 6 hours, and 
 most eight attempts in about 24 hours. A delivery still pending three days after it was queued is
 discarded as `expired`. When every attempt to an endpoint has failed for three days, Markweave
 disables it with reason `failures` and writes an audit entry; re-enable it after fixing the
-receiver. Any successful delivery resets that failure window.
+receiver. Any successful delivery resets that failure window, and so does a quiet day: a failure
+24 hours or more after the previous one starts a new window.
+
+An endpoint has at most one attempt in flight, and owners take turns for the delivery slots, so
+one owner's slow or numerous endpoints cannot hold every slot while other owners wait.
 
 Deliveries are leased, so several API replicas or a restart never send the same attempt twice in
 parallel. A delivery interrupted by shutdown returns to the queue without consuming an attempt.

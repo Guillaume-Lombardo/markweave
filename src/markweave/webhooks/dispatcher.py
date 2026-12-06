@@ -11,7 +11,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import suppress
 from datetime import timedelta
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -28,6 +29,8 @@ from markweave.webhooks.destinations import WebhookUrlError
 from markweave.webhooks.models import DeliveryState
 
 if TYPE_CHECKING:
+    from concurrent.futures import Future
+
     from markweave.persistence.webhooks import SqlWebhookStore
     from markweave.webhooks.delivery import WebhookSender
     from markweave.webhooks.models import ClaimedDelivery
@@ -90,47 +93,58 @@ class WebhookDispatcher:
             executor.shutdown(wait=True, cancel_futures=True)
 
     def _run(self) -> None:
+        """Keep every slot busy without waiting for the slowest attempt.
+
+        A slot is claimed again as soon as its attempt ends, so a slow
+        destination holds only its own slot. Nothing raised by one iteration,
+        its logging included, ends the loop: abandoned leases expire and are
+        claimed again.
+        """
+
+        inflight: set[Future[None]] = set()
         while not self._stop.is_set():
             try:
-                processed = self.run_once()
+                inflight = self._fill(inflight)
             except PersistenceError:
-                log_event(
-                    "webhook_dispatch_failed",
-                    level=logging.WARNING,
-                    error_code="persistence_failure",
+                _report("persistence_failure", logging.WARNING)
+            except Exception:  # the loop must survive any batch
+                _report("unexpected_failure", logging.ERROR)
+            if inflight:
+                _, inflight = wait(
+                    inflight, timeout=self._poll_seconds, return_when=FIRST_COMPLETED
                 )
-                processed = 0
-            except Exception:
-                # One bad batch must not stop delivery; its leases expire and
-                # are claimed again.
-                log_event(
-                    "webhook_dispatch_failed",
-                    level=logging.ERROR,
-                    error_code="unexpected_failure",
-                )
-                processed = 0
-            if processed == 0:
+            else:
                 self._stop.wait(self._poll_seconds)
 
-    def run_once(self) -> int:
-        """Run maintenance when due, then claim and deliver one batch."""
+    def _fill(self, inflight: set[Future[None]]) -> set[Future[None]]:
+        executor = self._executor
+        free = self._concurrency - len(inflight)
+        if executor is None or free < 1:
+            return inflight
+        claimed = self._claim(free)
+        return inflight | {executor.submit(self._deliver_safely, c) for c in claimed}
 
+    def _claim(self, limit: int) -> list[ClaimedDelivery]:
         if time.monotonic() >= self._next_maintenance:
             self._store.purge(retention=self._retention, limit=PURGE_BATCH)
             self._next_maintenance = time.monotonic() + MAINTENANCE_INTERVAL_SECONDS
-        claimed = self._store.claim(
-            self._worker_id, limit=self._concurrency, lease_seconds=self._lease_seconds
+        return self._store.claim(
+            self._worker_id, limit=limit, lease_seconds=self._lease_seconds
         )
-        if not claimed:
-            return 0
-        executor = self._executor
-        if executor is None:
-            for item in claimed:
-                self._deliver(item)
-        else:
-            for future in [executor.submit(self._deliver, item) for item in claimed]:
-                future.result()
+
+    def run_once(self) -> int:
+        """Run maintenance when due, then claim and deliver one batch in turn."""
+
+        claimed = self._claim(self._concurrency)
+        for item in claimed:
+            self._deliver(item)
         return len(claimed)
+
+    def _deliver_safely(self, claimed: ClaimedDelivery) -> None:
+        try:
+            self._deliver(claimed)
+        except Exception:  # one attempt must not stop its slot
+            _report("unexpected_failure", logging.ERROR)
 
     def _deliver(self, claimed: ClaimedDelivery) -> None:
         try:
@@ -177,6 +191,12 @@ class WebhookDispatcher:
             claimed.payload,
             self._stop,
         )
+
+
+def _report(error_code: str, level: int) -> None:
+    # Logging must never be what stops delivery.
+    with suppress(Exception):
+        log_event("webhook_dispatch_failed", level=level, error_code=error_code)
 
 
 def _log_outcome(

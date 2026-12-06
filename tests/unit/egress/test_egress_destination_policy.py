@@ -55,6 +55,7 @@ SPECIAL_PURPOSE = [
     "fe80::1",
     "fd00:ec2::254",
     "100.100.100.200",
+    "168.63.129.16",
     "192.0.0.192",
     "0.0.0.0",  # noqa: S104 - a refused answer, not a bind address
     "0.1.2.3",

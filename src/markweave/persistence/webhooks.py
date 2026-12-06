@@ -34,6 +34,7 @@ from markweave.webhooks.destinations import WebhookUrlError
 from markweave.webhooks.events import ping_event
 from markweave.webhooks.models import (
     AUTO_DISABLE_AFTER,
+    FAILURE_WINDOW_GAP,
     MAX_ATTEMPTS,
     MAX_MANUAL_BACKLOG,
     MAX_PENDING_AGE,
@@ -188,6 +189,7 @@ class SqlWebhookStore:
                 enabled=True,
                 disabled_reason=None,
                 failing_since=None,
+                last_failed_at=None,
                 created_at=now,
                 updated_at=now,
             )
@@ -232,7 +234,7 @@ class SqlWebhookStore:
                 now = self._clock.now()
                 row.enabled = enabled
                 row.disabled_reason = None if enabled else DisabledReason.OWNER.value
-                row.failing_since = None
+                row.failing_since = row.last_failed_at = None
                 row.updated_at = now
                 _audit(
                     database,
@@ -399,31 +401,115 @@ class SqlWebhookStore:
                     updated_at=now,
                 )
             )
-            query = (
-                select(WebhookDeliveryRow)
-                .where(
-                    or_(
-                        and_(
-                            WebhookDeliveryRow.state == DeliveryState.PENDING.value,
-                            WebhookDeliveryRow.next_attempt_at <= now,
-                        ),
-                        and_(
-                            WebhookDeliveryRow.state == DeliveryState.DELIVERING.value,
-                            WebhookDeliveryRow.lease_expires_at < now,
-                        ),
-                    )
-                )
-                .order_by(WebhookDeliveryRow.next_attempt_at, WebhookDeliveryRow.id)
-                .limit(limit)
-            )
-            if self._engine.dialect.name == "postgresql":
-                query = query.with_for_update(skip_locked=True)
             claimed: list[ClaimedDelivery] = []
-            for row in database.scalars(query).all():
+            for row in self._fair_due_rows(database, now, limit):
                 item = self._lease(database, row, worker_id, now, lease_seconds)
                 if item is not None:
                     claimed.append(item)
             return claimed
+
+    def _fair_due_rows(
+        self, database: Session, now: datetime, limit: int
+    ) -> list[WebhookDeliveryRow]:
+        """Pick due rows one per idle endpoint, taking owners in turn.
+
+        An endpoint with an attempt in flight gets no second one, and each
+        owner's turn counts the attempts it already has in flight, so one
+        owner's slow or numerous endpoints cannot hold every slot while
+        another owner waits.
+        """
+
+        due = or_(
+            and_(
+                WebhookDeliveryRow.state == DeliveryState.PENDING.value,
+                WebhookDeliveryRow.next_attempt_at <= now,
+            ),
+            and_(
+                WebhookDeliveryRow.state == DeliveryState.DELIVERING.value,
+                WebhookDeliveryRow.lease_expires_at < now,
+            ),
+        )
+        in_flight = and_(
+            WebhookDeliveryRow.state == DeliveryState.DELIVERING.value,
+            WebhookDeliveryRow.lease_expires_at >= now,
+        )
+        busy = select(WebhookDeliveryRow.endpoint_id).where(in_flight)
+        owner_load = (
+            select(
+                WebhookDeliveryRow.owner_id,
+                func.count().label("in_flight"),
+            )
+            .where(in_flight)
+            .group_by(WebhookDeliveryRow.owner_id)
+            .subquery()
+        )
+        first = (
+            select(
+                WebhookDeliveryRow.id,
+                WebhookDeliveryRow.owner_id,
+                WebhookDeliveryRow.next_attempt_at,
+                func.row_number()
+                .over(
+                    partition_by=WebhookDeliveryRow.endpoint_id,
+                    order_by=(
+                        WebhookDeliveryRow.next_attempt_at,
+                        WebhookDeliveryRow.id,
+                    ),
+                )
+                .label("endpoint_rank"),
+            )
+            .where(due, WebhookDeliveryRow.endpoint_id.not_in(busy))
+            .subquery()
+        )
+        turns = (
+            select(
+                first.c.id,
+                first.c.next_attempt_at,
+                (
+                    func.row_number().over(
+                        partition_by=first.c.owner_id,
+                        order_by=(first.c.next_attempt_at, first.c.id),
+                    )
+                    + func.coalesce(owner_load.c.in_flight, 0)
+                ).label("turn"),
+            )
+            .select_from(
+                first.outerjoin(owner_load, owner_load.c.owner_id == first.c.owner_id)
+            )
+            .where(first.c.endpoint_rank == 1)
+            .subquery()
+        )
+        chosen = list(
+            database.scalars(
+                select(turns.c.id)
+                .order_by(turns.c.turn, turns.c.next_attempt_at, turns.c.id)
+                .limit(limit)
+            ).all()
+        )
+        if not chosen:
+            return []
+        rows = select(WebhookDeliveryRow).where(WebhookDeliveryRow.id.in_(chosen), due)
+        if self._engine.dialect.name == "postgresql":
+            # Other dispatchers pick concurrently: lock each chosen endpoint,
+            # endpoint before delivery as everywhere, then check it is still
+            # idle now that no other claim can lease on it.
+            endpoints = database.scalars(
+                select(WebhookEndpointRow.id)
+                .where(
+                    WebhookEndpointRow.id.in_(
+                        select(WebhookDeliveryRow.endpoint_id).where(
+                            WebhookDeliveryRow.id.in_(chosen)
+                        )
+                    )
+                )
+                .with_for_update(key_share=True, skip_locked=True)
+            ).all()
+            rows = rows.where(
+                WebhookDeliveryRow.endpoint_id.in_(endpoints),
+                WebhookDeliveryRow.endpoint_id.not_in(busy),
+            ).with_for_update(skip_locked=True)
+        ordered = {identifier: index for index, identifier in enumerate(chosen)}
+        return sorted(database.scalars(rows).all(), key=lambda row: ordered[row.id])
 
     def _lease(
         self,
@@ -531,10 +617,12 @@ class SqlWebhookStore:
 
         with self._transaction() as database:
             # Lock the endpoint before its delivery, the order delete() uses.
+            # FOR NO KEY UPDATE: outbox writes, which only share the key,
+            # are not held up by an outcome.
             endpoint = database.scalar(
                 select(WebhookEndpointRow)
                 .where(WebhookEndpointRow.id == claimed.endpoint_id)
-                .with_for_update()
+                .with_for_update(key_share=True)
             )
             row = database.scalar(
                 select(WebhookDeliveryRow)
@@ -556,7 +644,7 @@ class SqlWebhookStore:
                 row.lease_expires_at = None
                 _finish(row, DeliveryState.SUCCEEDED, now)
                 if endpoint is not None:
-                    endpoint.failing_since = None
+                    endpoint.failing_since = endpoint.last_failed_at = None
                 return RecordedOutcome(DeliveryState.SUCCEEDED)
             state = self._schedule(
                 row,
@@ -573,7 +661,14 @@ class SqlWebhookStore:
     ) -> bool:
         if endpoint is None or not endpoint.enabled:
             return False
-        if endpoint.failing_since is None:
+        previous = _optional_utc(endpoint.last_failed_at)
+        endpoint.last_failed_at = now
+        if (
+            endpoint.failing_since is None
+            or previous is None
+            or now - previous >= FAILURE_WINDOW_GAP
+        ):
+            # An isolated failure after a quiet day is not three days of failures.
             endpoint.failing_since = now
             return False
         if now - _utc(endpoint.failing_since) < AUTO_DISABLE_AFTER:

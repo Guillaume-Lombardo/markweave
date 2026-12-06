@@ -268,7 +268,7 @@ profiles; conversion workers and document engines never reach the network. See t
 | `MARKWEAVE_WEBHOOK_ALLOWED_PORTS` | JSON array, `[443]` | Destination ports an endpoint URL may use. |
 | `MARKWEAVE_WEBHOOK_ALLOWED_HOSTS` | JSON array, empty | Optional allowlist of exact lowercase host names or `*.suffix` patterns. An empty list allows any public host name. IP literals are refused when the list is set. |
 | `MARKWEAVE_WEBHOOK_PRIVATE_NETWORKS` | JSON array, empty | Private CIDRs (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7` or narrower) that endpoints may resolve to. Loopback, link-local, metadata, multicast, reserved, shared (`100.64/10`), and other special-purpose ranges can never be listed. |
-| `MARKWEAVE_WEBHOOK_HTTP_NETWORKS` | JSON array, empty | Subset of the private networks where plain `http://` endpoints are allowed. Public destinations always require HTTPS. |
+| `MARKWEAVE_WEBHOOK_HTTP_NETWORKS` | JSON array, empty | Subset of the private networks where plain `http://` endpoints are allowed. Public destinations always require HTTPS. Add `80` or the receivers' ports to `MARKWEAVE_WEBHOOK_ALLOWED_PORTS`; without port `80`, the API logs `webhook_http_port_closed` at startup. When you open private or HTTP networks, also set `MARKWEAVE_WEBHOOK_ALLOWED_HOSTS` so that users can reach only the internal receivers you intend. |
 | `MARKWEAVE_WEBHOOK_CA_BUNDLE_PATH` | Optional absolute path | PEM bundle of private CAs trusted in addition to the system store, for HTTPS endpoints on private networks. Limited to 1 MiB. |
 | `MARKWEAVE_WEBHOOK_MAX_ENDPOINTS_PER_USER` | `10`, 1–100 | Endpoint limit per owner. |
 | `MARKWEAVE_WEBHOOK_DELIVERY_CONCURRENCY` | `2`, 1–32 | Concurrent delivery attempts per API process. |

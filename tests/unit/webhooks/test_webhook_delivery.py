@@ -73,6 +73,7 @@ SPECIAL_PURPOSE_ANSWERS = [
     "169.254.169.254",
     "169.254.1.1",
     "100.100.100.200",
+    "168.63.129.16",
     "224.0.0.1",
     "239.255.255.250",
     "240.0.0.1",
@@ -320,3 +321,10 @@ def test_status_classification_follows_d9(
 def test_sender_rejects_an_invalid_timeout() -> None:
     with pytest.raises(ValueError, match="timeout"):
         WebhookSender(POLICY, tls_context(), timeout_seconds=float("nan"))
+
+
+@pytest.mark.parametrize("status", [0, 99, 600, 999])
+def test_a_status_outside_http_is_unavailable_and_not_recorded(status: int) -> None:
+    assert classify_status(status) == AttemptOutcome(
+        False, True, error=DeliveryError.DESTINATION_UNAVAILABLE
+    )

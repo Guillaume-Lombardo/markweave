@@ -63,6 +63,7 @@ _LOG_EVENTS = frozenset(
         "webhook_delivery_succeeded",
         "webhook_dispatch_failed",
         "webhook_endpoint_auto_disabled",
+        "webhook_http_port_closed",
         "webhooks_unavailable",
         "worker_retry_scheduled",
     }
@@ -133,6 +134,7 @@ _LOG_ERROR_CODES = frozenset(
         "http_status",
         "endpoint_unavailable",
         "expired",
+        "unexpected_failure",
     }
 )
 _REVERSION_OPERATIONS = frozenset(

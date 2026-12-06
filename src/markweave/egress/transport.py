@@ -112,9 +112,15 @@ SPECIAL_PURPOSE_NETWORKS: tuple[IPNetwork, ...] = _networks(
     "fec0::/10",  # deprecated site-local
     "ff00::/8",  # multicast
 )
-# Cloud metadata services, refused even if a range around them is re-opened.
+# Cloud metadata and host agent services, refused even where they are public
+# or a range around them is re-opened.
 METADATA_ADDRESSES: frozenset[IPAddress] = frozenset(
-    ipaddress.ip_address(value) for value in ("100.100.100.200", "fd00:ec2::254")
+    ipaddress.ip_address(value)
+    for value in (
+        "100.100.100.200",  # Alibaba Cloud metadata
+        "168.63.129.16",  # Azure WireServer and host agent
+        "fd00:ec2::254",  # AWS metadata over IPv6
+    )
 )
 # Non-global ranges that an explicit allowlist may re-open under
 # ``refuse_special_purpose``: RFC 1918 and unique local.

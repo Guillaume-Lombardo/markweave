@@ -13,7 +13,7 @@ import socket
 import ssl
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
@@ -45,6 +45,7 @@ from markweave.webhooks.destinations import WebhookDestinationPolicy
 from markweave.webhooks.dispatcher import WebhookDispatcher
 from markweave.webhooks.models import (
     AUTO_DISABLE_AFTER,
+    FAILURE_WINDOW_GAP,
     MAX_ATTEMPTS,
     MAX_MANUAL_BACKLOG,
     RETRY_DELAYS,
@@ -142,6 +143,11 @@ class _Receiver(BaseHTTPRequestHandler):
             self._send(503, b"later")
         elif server.mode == "gone":
             self._send(410, b"gone")
+        elif server.mode == "invalid_status":
+            # Parsable by http.client, but no HTTP status.
+            self.send_response(999, "X")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
         elif server.mode == "large":
             self._send(200, b"x" * (1024 * 1024))
         elif server.mode == "slow":
@@ -634,6 +640,8 @@ def delivery_contract(  # noqa: PLR0915 - one ordered scenario
         assert outcome == AttemptOutcome(
             False, True, error=DeliveryError.DESTINATION_UNAVAILABLE
         )
+        # The endpoint takes its next attempt once this one is recorded.
+        assert store.record(slow, outcome) is not None
         tls.server.release.set()
 
         tls.server.mode = "drip"
@@ -764,25 +772,44 @@ def retry_and_lease_contract(client: TestClient) -> None:  # noqa: PLR0915 - one
     expired = deliveries(engine, endpoint_id)[-1]
     assert (expired.state, expired.last_error) == ("discarded", "expired")
 
-    with Session(engine) as database, database.begin():
-        database.execute(
-            update(WebhookEndpointRow)
-            .where(WebhookEndpointRow.id == endpoint_id)
-            .values(failing_since=clock.now() - AUTO_DISABLE_AFTER)
-        )
+    def failing_for_three_days(last_failure: timedelta) -> None:
+        with Session(engine) as database, database.begin():
+            database.execute(
+                update(WebhookEndpointRow)
+                .where(WebhookEndpointRow.id == endpoint_id)
+                .values(
+                    failing_since=clock.now() - AUTO_DISABLE_AFTER,
+                    last_failed_at=clock.now() - last_failure,
+                )
+            )
+
+    # A failure a quiet day after the previous one starts a new window.
+    failing_for_three_days(FAILURE_WINDOW_GAP)
     store.ping(alice_user, UUID(endpoint_id))
+    (isolated,) = store.claim("isolated", limit=5, lease_seconds=30)
+    recorded = store.record(isolated, retry)
+    assert recorded is not None and not recorded.auto_disabled
+    with Session(engine) as database:
+        row = database.get(WebhookEndpointRow, endpoint_id)
+        assert row is not None and row.failing_since is not None
+        assert _utc(row.failing_since) == clock.now()
+
+    failing_for_three_days(timedelta(hours=1))
     store.ping(alice_user, UUID(endpoint_id))
-    first, second = store.claim("disable", limit=1, lease_seconds=30) + store.claim(
-        "disable", limit=1, lease_seconds=30
-    )
+    (first,) = store.claim("disable", limit=5, lease_seconds=30)
+    assert first.id != isolated.id
     recorded = store.record(first, retry)
     assert recorded is not None and recorded.auto_disabled
     endpoint = client.get(f"/api/v1/webhooks/{endpoint_id}", headers=alice).json()
     assert (endpoint["enabled"], endpoint["disabled_reason"]) == (False, "failures")
-    assert store.record(second, retry) is not None
     clock.advance(timedelta(minutes=10))
-    assert store.claim("disabled", limit=5, lease_seconds=30) == []
-    assert deliveries(engine, endpoint_id)[-2].state == "discarded"
+    # Each claim discards the next due delivery of a disabled endpoint.
+    for _ in range(2):
+        assert store.claim("disabled", limit=5, lease_seconds=30) == []
+    assert [row.state for row in deliveries(engine, endpoint_id)[-2:]] == [
+        "discarded",
+        "discarded",
+    ]
     assert any(
         row["operation"] == "webhook_auto_disable"
         for row in client.get("/api/v1/audit?limit=100", headers=admin).json()
@@ -841,7 +868,11 @@ def concurrent_claim_contract(client: TestClient) -> None:
         barrier.wait()
         leased: list[str] = []
         while batch := store.claim(f"worker-{worker}", limit=3, lease_seconds=60):
-            leased.extend(item.id for item in batch)
+            # An endpoint never has two attempts in flight.
+            assert len({item.endpoint_id for item in batch}) == len(batch)
+            for item in batch:
+                leased.append(item.id)
+                assert store.record(item, AttemptOutcome(True, False, status=204))
         return leased
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -851,8 +882,115 @@ def concurrent_claim_contract(client: TestClient) -> None:
     assert len(set(claimed)) == expected
     for endpoint_id in endpoint_ids:
         rows = deliveries(engine_of(client), endpoint_id)
-        assert {row.state for row in rows} == {"delivering"}
+        assert {row.state for row in rows} == {"succeeded"}
         assert {row.attempts for row in rows} == {1}
+
+
+def _wait_until(condition: Callable[[], bool], seconds: float = 10) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "condition not reached in time"
+        time.sleep(0.05)
+
+
+def fairness_and_resilience_contract(
+    client: TestClient, directory: Path, address: str
+) -> None:
+    """Owners take turns, slow endpoints hold only their slot, and no reply stops
+    the dispatcher."""
+
+    admin = session(client)
+    users = {name: create_user(client, admin, name)[1] for name in ("a", "b", "c", "d")}
+    engine = engine_of(client)
+    store = store_of(client)
+
+    def endpoint(owner: str, url: str) -> str:
+        created = client.post(
+            "/api/v1/webhooks", headers=users[owner], json={"url": url}
+        )
+        assert created.status_code == 201, created.text
+        return created.json()["id"]
+
+    def ping(owner: str, endpoint_id: str) -> str:
+        sent = client.post(f"/api/v1/webhooks/{endpoint_id}/test", headers=users[owner])
+        assert sent.status_code == 202
+        return sent.json()["id"]
+
+    def state(endpoint_id: str, delivery_id: str) -> WebhookDeliveryRow:
+        (row,) = [
+            row for row in deliveries(engine, endpoint_id) if row.id == delivery_id
+        ]
+        return row
+
+    # Owners take turns, counting the attempts each already has in flight, and
+    # an endpoint never has two attempts in flight.
+    owners = {endpoint("a", f"https://{HOOK_HOST}/a{index}"): "a" for index in range(3)}
+    owners |= {
+        endpoint("b", f"https://{HOOK_HOST}/b{index}"): "b" for index in range(2)
+    }
+    for endpoint_id, owner in owners.items():
+        for _ in range(2 if owner == "a" else 1):
+            ping(owner, endpoint_id)
+    turns = [
+        sorted(
+            owners[item.endpoint_id]
+            for item in store.claim("fair", limit=2, lease_seconds=60)
+        )
+        for _ in range(3)
+    ]
+    assert turns == [["a", "b"], ["a", "b"], ["a"]]
+    assert store.claim("fair", limit=2, lease_seconds=60) == []
+    for endpoint_id, owner in owners.items():
+        removed = client.delete(f"/api/v1/webhooks/{endpoint_id}", headers=users[owner])
+        assert removed.status_code == 204
+
+    with (
+        receiver(directory, address, secure=False) as slow,
+        receiver(directory, address, secure=False) as fast,
+    ):
+        slow.server.mode = "slow"
+        fast.server.mode = "invalid_status"
+        held = {endpoint("c", slow.url(f"/slow{index}")): [] for index in range(2)}
+        for endpoint_id, sent in held.items():
+            sent.extend(ping("c", endpoint_id) for _ in range(2))
+        quick = endpoint("d", fast.url("/fast"))
+        odd = ping("d", quick)
+        dispatcher = WebhookDispatcher(
+            store,
+            sender_for(store, address, b""),
+            concurrency=3,
+            poll_seconds=0.05,
+            retention=timedelta(days=7),
+        )
+        dispatcher.start()
+        try:
+            # A reply that is no HTTP status is a retryable unavailable
+            # destination, logged without a status, and the loop keeps going.
+            _wait_until(lambda: state(quick, odd).last_error is not None)
+            retried = state(quick, odd)
+            assert (retried.state, retried.attempts) == ("pending", 1)
+            assert retried.last_error == "destination_unavailable"
+            assert retried.last_status is None
+            assert any(
+                thread.name == "webhook-dispatcher" and thread.is_alive()
+                for thread in threading.enumerate()
+            )
+            # The other owner's slow endpoints hold their own slots only.
+            fast.server.mode = "ok"
+            later = ping("d", quick)
+            _wait_until(lambda: state(quick, later).state == "succeeded", 5)
+            assert not slow.server.release.is_set()
+            assert len(slow.received) == len(held)
+            slow.server.release.set()
+            _wait_until(
+                lambda: all(
+                    state(endpoint_id, delivery_id).state == "succeeded"
+                    for endpoint_id, sent in held.items()
+                    for delivery_id in sent
+                )
+            )
+        finally:
+            dispatcher.stop()
 
 
 def key_and_disabled_contract(client: TestClient, directory: Path) -> None:

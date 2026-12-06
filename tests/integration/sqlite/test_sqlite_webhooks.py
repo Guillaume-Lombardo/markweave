@@ -66,5 +66,11 @@ def test_concurrent_claims_are_exclusive(client: TestClient) -> None:
     contracts.concurrent_claim_contract(client)
 
 
+def test_dispatch_is_fair_and_survives_any_reply(
+    client: TestClient, tmp_path: Path, address: str
+) -> None:
+    contracts.fairness_and_resilience_contract(client, tmp_path, address)
+
+
 def test_sealed_records_bind_key_and_policy(client: TestClient, tmp_path: Path) -> None:
     contracts.key_and_disabled_contract(client, tmp_path)
