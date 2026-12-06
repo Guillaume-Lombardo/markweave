@@ -178,3 +178,19 @@ def test_consecutive_nested_page_breaks_do_not_create_empty_slides():
     result = plan(prefix + "  Bullet after both breaks\n")
     assert result.titles == ("One", "Untitled slide")
     assert result.document.markdown.count("- \n  Bullet after both breaks") == 1
+
+
+def test_nested_list_marker_is_retained_when_its_div_is_unwrapped():
+    result = plan(
+        "# One\n\n- ::: {.page-break}\n"
+        "  - ::: {.unsupported}\n    Inner bullet\n    :::\n  :::\n"
+    )
+    assert result.titles == ("One", "Untitled slide")
+    assert "- \n  - \n    Inner bullet\n" in result.document.markdown
+
+
+def test_consecutive_empty_page_breaks_inside_a_quote_do_not_add_slides():
+    result = plan(
+        "# One\n\n> - ::: {.page-break}\n>   :::\n>   ::: {.page-break}\n>   :::\n"
+    )
+    assert result.titles == ("One",)

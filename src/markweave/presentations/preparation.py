@@ -289,7 +289,9 @@ def _metadata_edits(
 def _apply_edits(
     lines: list[str], source_lines: list[int], edits: list[tuple[int, int, str]]
 ) -> None:
-    for start, end, replacement in sorted(edits, reverse=True):
+    # Reverse equal-position insertions too, so outer prefixes end up first.
+    ordered = sorted(edits, key=lambda edit: edit[:2])
+    for start, end, replacement in reversed(ordered):
         new_lines = markdown_lines(replacement)
         original = source_lines[start:end] or source_lines[start : start + 1]
         lines[start:end] = new_lines
@@ -356,6 +358,10 @@ def _list_prefix_edit(
     return first_content, first_content, prefix + "\n"
 
 
+def _is_page_break(token: Token) -> bool:
+    return bool({"page-break", ".page-break"} & token.meta["classes"])
+
+
 def _div_edits(
     lines: list[str], source_lines: list[int], warnings: list[str]
 ) -> list[tuple[int, int, str]]:
@@ -377,13 +383,22 @@ def _div_edits(
         for token in (div.opener, div.closer)
         if token is not None
     }
+    # An unwrapped div may itself open a nested list item. Its source line
+    # retains the nested marker and is a valid place to reopen the outer list.
+    removed_markers.difference_update(
+        index
+        for div in removed
+        if not _is_page_break(div.opener)
+        and (index := _marker_line(div.opener)) in item_ends
+    )
     for div in removed:
         token = div.opener
         index = _marker_line(token)
         column = token.meta["column"]
         prefix = lines[index][: column - 1]
         replacement = prefix + "\n"
-        if {"page-break", ".page-break"} & token.meta["classes"]:
+        page_break = _is_page_break(token)
+        if page_break:
             replacement = "\n---\n\n"
             if index in item_ends and (
                 prefix_edit := _list_prefix_edit(
@@ -403,7 +418,8 @@ def _div_edits(
         if div.closer is not None:
             index = _marker_line(div.closer)
             column = div.closer.meta["column"]
-            edits.append((index, index + 1, lines[index][: column - 1] + "\n"))
+            replacement = "\n" if page_break else lines[index][: column - 1] + "\n"
+            edits.append((index, index + 1, replacement))
     return edits
 
 
