@@ -1,0 +1,376 @@
+"""Linear raw HTML rules: equivalence with markdown-it and bounded time (T174)."""
+
+from __future__ import annotations
+
+import importlib
+import json
+import pkgutil
+import random
+import re
+import subprocess
+import sys
+import time
+from collections.abc import MutableMapping
+from typing import Any
+
+import pytest
+from markdown_it import MarkdownIt
+from markdown_it.common.html_re import HTML_TAG_RE, open_tag
+from markdown_it.rules_block import html_block
+from markdown_it.rules_inline import html_inline
+from markdown_it.token import Token
+from pytest_mock import MockerFixture
+
+import markweave
+from markweave.conversion import html_policy, image_references, markdown_html
+from markweave.conversion.markdown_html import (
+    html_block_linear,
+    html_inline_linear,
+    is_open_tag,
+    linear_html_plugin,
+    open_tag_end,
+)
+
+pytestmark = pytest.mark.unit
+
+_OPEN_TAG = re.compile(open_tag)
+# Spaces that Python's ``\s`` accepts, some of which an unquoted value accepts too.
+_SPACES = ("\u00a0", "\u3000", "\u2028", "\u0085", "\x0b", "\x1c", " ", "\t")
+_TAG_ALPHABET = (*_SPACES, "'", '"', "=", "/", ">", "<", "-", "a", "b", "1", ":", "`")
+_DOCUMENT_FRAGMENTS = (
+    *_TAG_ALPHABET,
+    "\n",
+    "\n\n",
+    "    ",
+    "- ",
+    "> ",
+    "1. ",
+    "<b",
+    "<div",
+    "</b",
+    "<a href=",
+    "</a>",
+    "<!--",
+    "-->",
+    "<?",
+    "?>",
+    "<!X",
+    "<![CDATA[",
+    "]]>",
+    "[",
+    "](u)",
+    "]: u",
+    "`",
+    "$",
+    "*",
+    "x=y",
+)
+_UNIT = " a=x\u00a0y"
+_REPEATS = 40
+_BOUND_SECONDS = 2.0
+
+
+def _stock(options: dict[str, bool] | None = None) -> MarkdownIt:
+    return MarkdownIt("commonmark", options or {"html": True})
+
+
+def _linear(options: dict[str, bool] | None = None) -> MarkdownIt:
+    return _stock(options).use(linear_html_plugin)
+
+
+def _tokens(parser: MarkdownIt, source: str) -> list[MutableMapping[str, Any]]:
+    return [token.as_dict() for token in parser.parse(source)]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "<b>",
+        "<b-1 />",
+        "<b a>",
+        "<b a = 'x>y' c=\"<\" d=e/>",
+        "<b a=x\u00a0/y>",
+        "<b a=x\u00a0y=z>",
+        "<b a=x\u00a0y\u00a0=z>",
+        "<b a=x\u00a0=z>",
+        "<b a=>",
+        "<b =a>",
+        "<b a/ >",
+        "<b a='x' c>",
+        "<b a='x'c>",
+        "<b\u00a0a>",
+        "<b:c>",
+        "<b a",
+        "<b a=x\u00a0y\u00a0",
+        "</b>",
+        "<1>",
+    ],
+)
+def test_open_tag_automaton_matches_the_markdown_it_grammar(source: str) -> None:
+    expected = _OPEN_TAG.match(source)
+    assert open_tag_end(source, 0) == (expected.end() if expected else None)
+    assert is_open_tag(source, 0) is (expected is not None)
+
+
+def test_open_tag_automaton_matches_the_regex_on_seeded_fuzz() -> None:
+    generator = random.Random(174)  # noqa: S311 - reproducible fuzz input
+    for _ in range(40_000):
+        size = generator.randint(0, 12)
+        body = "".join(generator.choices(_TAG_ALPHABET, k=size))
+        source = generator.choice(("<b", "<b-", "<", "x<a", "<b a=x")) + body
+        start = source.find("<") if generator.random() < 0.5 else 0
+        expected = _OPEN_TAG.match(source, start) if start >= 0 else None
+        actual = open_tag_end(source, start) if start >= 0 else None
+        assert actual == (expected.end() if expected else None), repr(source)
+
+
+def test_linear_rules_match_markdown_it_tokens_on_seeded_fuzz() -> None:
+    generator = random.Random(939)  # noqa: S311 - reproducible fuzz input
+    stock, linear = _stock(), _linear()
+    for _ in range(6_000):
+        size = generator.randint(1, 14)
+        source = "".join(generator.choices(_DOCUMENT_FRAGMENTS, k=size))
+        assert _tokens(linear, source) == _tokens(stock, source), repr(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "<b a=x>\ntext\n\nafter",
+        "<b a=x>  \n- item",
+        "</b>\u00a0\ntext",
+        "</b> text",
+        "<b a=x> text\nmore",
+        "para\n<b a=x>\nmore",
+        "- <b a=x>\n  inside\nlazy\n\nout",
+        "> <b>\n> quoted\nlazy",
+        "- a\n\n  <b>\n  in\nout",
+        "    <b>",
+        "<div>\nblock\n\ntext",
+        "<!-- c -->\n<b>",
+        "<b>\n",
+        "<b>",
+        "t <b a='x'> <a href=\"u\">link</a> </b>",
+        '[<a href="u">x</a>](v)',
+        "[x <b a=x>](u)",
+        "t <",
+        "t <b",
+        "<a\u00a0b>",
+    ],
+)
+def test_linear_rules_match_markdown_it_on_block_and_inline_cases(source: str) -> None:
+    assert _tokens(_linear(), source) == _tokens(_stock(), source)
+
+
+def test_linear_rules_leave_html_disabled_parsers_unchanged() -> None:
+    source = "<b a=x>\n\nt <b> </b> <!-- c -->"
+    disabled = {"html": False}
+    assert _tokens(_linear(disabled), source) == _tokens(_stock(disabled), source)
+    assert not any(
+        token.type.startswith("html") for token in _linear(disabled).parse(source)
+    )
+
+
+def test_linear_rules_keep_link_levels_like_markdown_it() -> None:
+    # Linkify skips text inside a raw HTML link, which the rule tracks.
+    source = "<a href='u'>https://example.com</a> https://example.org"
+    options = {"html": True, "linkify": True}
+    stock = _stock(options).enable("linkify")
+    linear = _linear(options).enable("linkify")
+    children = _inline_children(linear, source)
+    assert _tokens(linear, source) == _tokens(stock, source)
+    assert [token.type for token in children].count("link_open") == 1
+
+
+def test_linear_block_rule_keeps_the_termination_chains() -> None:
+    stock, linear = _stock(), _linear()
+    for chain in ("", "paragraph", "reference", "blockquote"):
+        expected = [
+            html_block_linear if rule is html_block else rule
+            for rule in stock.block.ruler.getRules(chain)
+        ]
+        assert linear.block.ruler.getRules(chain) == expected
+
+
+def test_linear_block_rule_requires_the_known_markdown_it_sequences(
+    mocker: MockerFixture,
+) -> None:
+    *earlier, (_, end, terminates) = markdown_html.HTML_SEQUENCES
+    changed = [*earlier, (re.compile("^<x"), end, terminates)]
+    mocker.patch.object(markdown_html, "HTML_SEQUENCES", changed)
+
+    with pytest.raises(RuntimeError, match="sequences changed"):
+        markdown_html._earlier_sequences()
+
+
+def _module_parsers() -> list[tuple[str, MarkdownIt]]:
+    parsers = []
+    for module in pkgutil.walk_packages(markweave.__path__, "markweave."):
+        if ".migrations" in module.name:
+            continue
+        namespace = vars(importlib.import_module(module.name))
+        parsers.extend(
+            (f"{module.name}.{name}", value)
+            for name, value in namespace.items()
+            if isinstance(value, MarkdownIt)
+        )
+    return parsers
+
+
+def test_every_module_parser_uses_the_linear_rules() -> None:
+    parsers = _module_parsers()
+    assert {name for name, _ in parsers} >= {
+        "markweave.conversion.image_references.MARKDOWN",
+        "markweave.conversion.image_references.METADATA_MARKDOWN",
+        "markweave.conversion.html_policy._SOURCE",
+        "markweave.conversion.html_policy._SCALAR",
+        "markweave.conversion.mermaid._MARKDOWN",
+        "markweave.presentations.preparation._PARSER",
+    }
+    for name, parser in parsers:
+        inline_rules = parser.inline.ruler.getRules("")
+        block_rules = parser.block.ruler.getRules("")
+        assert html_inline not in inline_rules, name
+        assert html_block not in block_rules, name
+        assert (
+            html_inline_linear in inline_rules
+            or html_policy._source_markup in inline_rules
+        ), name
+    # The source parsers still parse block structure without HTML blocks.
+    assert html_block_linear not in html_policy._SOURCE.block.ruler.getRules("")
+    assert html_block_linear in image_references.MARKDOWN.block.ruler.getRules("")
+
+
+def _payloads(space: str) -> dict[str, str]:
+    unit = _UNIT.replace("\u00a0", space) * _REPEATS
+    return {
+        "html-block": "<b" + unit + "=",
+        "html-inline": "t <b" + unit + " zz=foo=bar>",
+        "link-label": "[<b" + unit + " zz=foo=bar>",
+        "inline-math": "$x<b-" + unit + " zz=foo=bar> + 1$",
+        "display-math": "$$\nx<b-" + unit + " zz=foo=bar> + 1\n$$",
+    }
+
+
+_SPACES_UNDER_TEST = ("\u00a0", "\u3000", "\u2028", "\u0085")
+_ENTRY_POINTS = (
+    "validate_markdown",
+    "sanitize_html",
+    "image_destinations",
+    "MARKDOWN",
+    "METADATA_MARKDOWN",
+    "mermaid",
+    "presentation",
+)
+# Each case runs in one child process that the test can stop: a reintroduced
+# exponential path must fail at the deadline, not hang the session.
+_TIMING_SCRIPT = """
+import json, sys, time
+from contextlib import suppress
+from markweave.conversion import html_policy, image_references, mermaid
+from markweave.conversion.errors import ConversionError
+from markweave.conversion.validation import validate_markdown
+from markweave.presentations import preparation
+
+def guarded(function):
+    def run(source):
+        with suppress(ConversionError):
+            function(source)
+    return run
+
+entries = {
+    "validate_markdown": guarded(validate_markdown),
+    "sanitize_html": guarded(html_policy.sanitize_html),
+    "image_destinations": image_references.image_destinations,
+    "MARKDOWN": image_references.MARKDOWN.parse,
+    "METADATA_MARKDOWN": image_references.METADATA_MARKDOWN.parse,
+    "mermaid": mermaid._MARKDOWN.parse,
+    "presentation": preparation._PARSER.parse,
+}
+for case, entry, source in json.load(sys.stdin):
+    print(case, flush=True)
+    started = time.perf_counter()
+    entries[entry](source)
+    print(case, time.perf_counter() - started, flush=True)
+"""
+_TIMING_DEADLINE_SECONDS = 120
+
+
+def _case(entry: str, path: str, space: str) -> str:
+    return f"{entry}:{path}:U+{ord(space):04X}"
+
+
+@pytest.fixture(scope="module")
+def payload_seconds() -> dict[str, float]:
+    cases = [
+        (_case(entry, path, space), entry, source)
+        for entry in _ENTRY_POINTS
+        for space in _SPACES_UNDER_TEST
+        for path, source in _payloads(space).items()
+    ]
+    try:
+        result = subprocess.run(
+            (sys.executable, "-I", "-c", _TIMING_SCRIPT),
+            input=json.dumps(cases),
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=_TIMING_DEADLINE_SECONDS,
+        )
+    except subprocess.TimeoutExpired as error:
+        output = error.stdout or b""
+        text = output.decode() if isinstance(output, bytes) else output
+        # A line holding only a case name started without finishing.
+        started = [line for line in text.splitlines() if len(line.split()) == 1]
+        pytest.fail(f"payload parsing did not finish; last started: {started[-1:]}")
+    assert result.returncode == 0, result.stderr
+    measured = (line.split() for line in result.stdout.splitlines())
+    return {fields[0]: float(fields[1]) for fields in measured if len(fields) == 2}
+
+
+@pytest.mark.parametrize("space", _SPACES_UNDER_TEST)
+@pytest.mark.parametrize("path", sorted(_payloads(" ")))
+@pytest.mark.parametrize("entry", _ENTRY_POINTS)
+def test_open_tag_backtracking_payloads_finish_quickly(
+    payload_seconds: dict[str, float], space: str, path: str, entry: str
+) -> None:
+    assert payload_seconds[_case(entry, path, space)] < _BOUND_SECONDS
+
+
+def test_open_tag_backtracking_payload_still_parses_as_markdown_it_would() -> None:
+    # The stock regex needs exponential time here, so compare a small size.
+    source = "t <b" + _UNIT * 6 + " zz=foo=bar>"
+    assert _tokens(_linear(), source) == _tokens(_stock(), source)
+    assert HTML_TAG_RE.match(source, 2) is None
+    assert [token.type for token in _inline_children(_linear(), source)] == ["text"]
+
+
+def _inline_children(parser: MarkdownIt, source: str) -> list[Token]:
+    (_, inline, _) = parser.parse(source)
+    return inline.children or []
+
+
+def test_open_tag_automaton_stays_linear_with_unicode_spaces() -> None:
+    source = "<b-" + _UNIT * 20_000 + " zz=foo=bar> + 1"
+    started = time.perf_counter()
+
+    assert not is_open_tag(source, 0)
+    assert time.perf_counter() - started < 5
+
+
+def test_open_tag_automaton_stops_without_reading_the_rest() -> None:
+    # Revalidation asks once per math comparison, starting in the full text.
+    text = "<b+" + "x" * 10_000_000
+    started = time.perf_counter()
+
+    assert not any(is_open_tag(text, 0) for _ in range(20_000))
+    assert time.perf_counter() - started < 2
+
+
+@pytest.mark.parametrize("opener", ["<a b ", "<a b='", '<a b="', "<a b=x\u00a0"])
+def test_many_unterminated_open_tags_stay_fast(opener: str) -> None:
+    source = "t " + opener * 20_000
+    started = time.perf_counter()
+
+    image_references.MARKDOWN.parse(source)
+    assert time.perf_counter() - started < 5

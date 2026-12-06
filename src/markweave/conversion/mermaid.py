@@ -36,12 +36,18 @@ from markweave.conversion.errors import (
     validation_error,
 )
 from markweave.conversion.images import ImageLimits, normalize_image
+from markweave.conversion.markdown_html import linear_html_plugin
 from markweave.conversion.validation import ApprovedMarkdown, validate_document
 from markweave.jobs.policy import DiagramResourceBudget
 
 _GENERATED_DIRECTORY = ".md-converter-mermaid"
 _SOURCE_MAP_SIZE = 2
-_MARKDOWN = MarkdownIt("commonmark").use(front_matter_plugin).use(footnote_plugin)
+_MARKDOWN = (
+    MarkdownIt("commonmark")
+    .use(linear_html_plugin)
+    .use(front_matter_plugin)
+    .use(footnote_plugin)
+)
 _CONFIGURATION_DIRECTIVE = re.compile(r"(?i)%%\s*\{")
 
 
