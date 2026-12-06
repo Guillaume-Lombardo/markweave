@@ -728,8 +728,12 @@ def test_forward_template_approved_external_hyperlinks_only(  # noqa: PLR0913, P
         ('<a:hlinkMouseOver r:id="linked"/>', False),
     ],
 )
-def test_hyperlink_relationship_cannot_be_used_as_another_resource(
-    limits, declaration, font_policy, markup, accepted
+@pytest.mark.parametrize(
+    "relationship_part",
+    ["word/_rels/document.xml.rels", "word/_RELS/DOCUMENT.XML.RELS"],
+)
+def test_hyperlink_relationship_cannot_be_used_as_another_resource(  # noqa: PLR0913, PLR0917 - parameterized policy cases
+    limits, declaration, font_policy, markup, accepted, relationship_part
 ):
     namespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     payload = (
@@ -743,12 +747,13 @@ def test_hyperlink_relationship_cannot_be_used_as_another_resource(
     template = _docx(
         {
             "word/document.xml": payload,
-            "word/_rels/document.xml.rels": _relationship(
+            relationship_part: _relationship(
                 "https://example.test",
                 "hyperlink",
                 strict=accepted and "sr:id=" in markup,
             ),
-        }
+        },
+        remove=frozenset({"word/_rels/document.xml.rels"} - {relationship_part}),
     )
     if accepted:
         validate_template(template, declaration, limits, font_policy)
@@ -800,8 +805,11 @@ def test_forward_template_validates_drawing_hyperlink_actions(
         _assert_code(template, expected, limits, declaration, font_policy)
 
 
+@pytest.mark.parametrize(
+    "relationship_part", ["word/_rels/drawing.vml.rels", "word/_RELS/DRAWING.VML.RELS"]
+)
 def test_forward_template_rejects_external_hyperlinks_from_uninspected_parts(
-    limits, declaration, font_policy
+    limits, declaration, font_policy, relationship_part
 ):
     payload = (
         b'<v:imagedata xmlns:v="urn:schemas-microsoft-com:vml" '
@@ -810,9 +818,7 @@ def test_forward_template_rejects_external_hyperlinks_from_uninspected_parts(
     template = _docx(
         {
             "word/drawing.vml": payload,
-            "word/_rels/drawing.vml.rels": _relationship(
-                "https://example.test", "hyperlink"
-            ),
+            relationship_part: _relationship("https://example.test", "hyperlink"),
         }
     )
     _assert_code(

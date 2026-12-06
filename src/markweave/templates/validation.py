@@ -551,11 +551,12 @@ def _inspect_package_relationships(
     office_targets: list[str] = []
     relationships = _Relationships()
     for part_name, root in roots.items():
-        if not part_name.endswith(".rels"):
+        relationship_part = _part_key(part_name) if forward else part_name
+        if not relationship_part.endswith(".rels"):
             continue
         if root.tag != f"{{{_REL_NS}}}Relationships":
             _invalid_package()
-        source = _relationship_source(part_name)
+        source = _relationship_source(relationship_part)
         if (
             source != PurePosixPath("/")
             and _part_key(source.as_posix()) not in part_keys
@@ -587,8 +588,11 @@ def _inspect_package_relationships(
             resolved = _internal_target(source, target)
             if _part_key(resolved) not in part_keys:
                 _invalid_package()
-            if part_name == _ROOT_RELS and relationship_type == _OFFICE_DOCUMENT_REL:
-                office_targets.append(resolved)
+            if (
+                relationship_part == _ROOT_RELS
+                and relationship_type == _OFFICE_DOCUMENT_REL
+            ):
+                office_targets.append(_part_key(resolved) if forward else resolved)
         relationships.identifiers[source_name] = frozenset(identifiers)
     if office_targets != [main_part]:
         _invalid_package()
@@ -646,20 +650,23 @@ def _inspect_relationship_references(
     identifiers_by_source: dict[str, frozenset[str]],
     relationships: _Relationships | None = None,
 ) -> None:
-    if relationships is not None and relationships.hyperlinks.keys() - roots.keys():
+    if relationships is not None and relationships.hyperlinks.keys() - {
+        _part_key(name) for name in roots
+    }:
         _error(
             TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
             "Template contains an external hyperlink from an unsupported part.",
         )
     for part_name, root in roots.items():
-        if part_name.endswith(".rels") or part_name == _CONTENT_TYPES:
+        source_key = _part_key(part_name) if relationships is not None else part_name
+        if source_key.endswith(".rels") or part_name == _CONTENT_TYPES:
             continue
-        identifiers = identifiers_by_source.get(part_name, frozenset())
+        identifiers = identifiers_by_source.get(source_key, frozenset())
         links = (
-            relationships.hyperlinks.get(part_name, set()) if relationships else set()
+            relationships.hyperlinks.get(source_key, set()) if relationships else set()
         )
         removed = (
-            relationships.attached_templates.get(part_name, set())
+            relationships.attached_templates.get(source_key, set())
             if relationships
             else set()
         )
@@ -907,7 +914,7 @@ def _validate_template(
     roots = {
         part_name: _parse_xml(payload, limits)
         for part_name, payload in payloads.items()
-        if part_name == _CONTENT_TYPES or part_name.endswith((".xml", ".rels"))
+        if _part_key(part_name).endswith((".xml", ".rels"))
     }
     if roots[_CONTENT_TYPES].tag != f"{{{_TYPE_NS}}}Types":
         _invalid_package()
