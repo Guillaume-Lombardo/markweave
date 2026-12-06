@@ -638,6 +638,11 @@ def _inspect_relationship_references(
     identifiers_by_source: dict[str, frozenset[str]],
     relationships: _Relationships | None = None,
 ) -> None:
+    if relationships is not None and relationships.hyperlinks.keys() - roots.keys():
+        _error(
+            TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
+            "Template contains an external hyperlink from an unsupported part.",
+        )
     for part_name, root in roots.items():
         if part_name.endswith(".rels") or part_name == _CONTENT_TYPES:
             continue

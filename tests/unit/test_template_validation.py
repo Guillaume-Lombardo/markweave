@@ -779,6 +779,30 @@ def test_forward_template_rejects_unapproved_drawing_hyperlink_action(
     )
 
 
+def test_forward_template_rejects_external_hyperlinks_from_uninspected_parts(
+    limits, declaration, font_policy
+):
+    payload = (
+        b'<v:imagedata xmlns:v="urn:schemas-microsoft-com:vml" '
+        b'xmlns:o="urn:schemas-microsoft-com:office:office" o:relid="linked"/>'
+    )
+    template = _docx(
+        {
+            "word/drawing.vml": payload,
+            "word/_rels/drawing.vml.rels": _relationship(
+                "https://example.test", "hyperlink"
+            ),
+        }
+    )
+    _assert_code(
+        template,
+        TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
+        limits,
+        declaration,
+        font_policy,
+    )
+
+
 @pytest.mark.parametrize("external", [False, True])
 def test_attached_template_removes_relationship_and_reference(
     limits, declaration, font_policy, external
