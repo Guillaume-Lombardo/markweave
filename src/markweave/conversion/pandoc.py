@@ -27,6 +27,7 @@ from markweave.conversion.validation import (
     validate_document,
 )
 
+_CROSS_REFERENCE_FILTER = Path(__file__).resolve().with_name("cross_references.lua")
 _PAGE_BREAK_FILTER = Path(__file__).resolve().with_name("page_breaks.lua")
 
 _REQUIRED_DOCX_PARTS = frozenset(
@@ -127,6 +128,7 @@ class PandocDocxConverter:
         *,
         deadline_monotonic: float | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
+        warnings: list[str] | None = None,
     ) -> bytes:
         validated = validate_document(
             ApprovedDocument(
@@ -142,14 +144,20 @@ class PandocDocxConverter:
             )
         except OSError:
             raise self._workspace_failure() from None
+        workspace = Path(temporary.name)
         try:
             result = self._convert_in_workspace(
-                Path(temporary.name),
+                workspace,
                 replace(validated, document_options=markdown.document_options),
                 reference_docx,
                 deadline_monotonic=deadline_monotonic,
                 cancellation_requested=cancellation_requested,
             )
+            if (
+                warnings is not None
+                and (workspace / "unresolved-cross-references").exists()
+            ):
+                warnings.append("Some cross-references could not be resolved.")
         except Exception:
             try:
                 temporary.cleanup()
@@ -191,7 +199,7 @@ class PandocDocxConverter:
                 reference_path.write_bytes(reference_docx)
         except OSError:
             raise self._workspace_failure() from None
-        structure_arguments = []
+        structure_arguments = [f"--lua-filter={_CROSS_REFERENCE_FILTER}"]
         if self.output_format == "docx":
             structure_arguments.append(f"--lua-filter={_PAGE_BREAK_FILTER}")
             if markdown.document_options is not None:

@@ -24,6 +24,8 @@ Raw TeX outside dollar delimiters stays ordinary text. Malformed TeX, such as `$
 the conversion: the original source, including its dollar delimiters, stays on the slide as literal
 text. Pandoc writes a slide body that contains math as Office 2010 drawing content without a
 fallback, so an application that does not support that extension may omit the whole text box.
+Use [cross-references](pandoc-docx.md#cross-references) for numbered figures, tables, and display
+equations across slides.
 
 ```markdown
 ---

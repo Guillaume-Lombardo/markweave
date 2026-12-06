@@ -186,6 +186,7 @@ class LocalConverter:
         if document is not None:
             warnings += document.warnings
         self._checkpoint(deadline_monotonic, cancelled)
+        conversion_warnings: list[str] = []
         if document is None:
             docx = pipeline.docx.convert(
                 markdown,
@@ -193,6 +194,7 @@ class LocalConverter:
                 **options,
                 deadline_monotonic=deadline_monotonic,
                 cancellation_requested=cancelled,
+                warnings=conversion_warnings,
             )
         else:
             docx = pipeline.docx.convert_document(
@@ -201,6 +203,7 @@ class LocalConverter:
                 **options,
                 deadline_monotonic=deadline_monotonic,
                 cancellation_requested=cancelled,
+                warnings=conversion_warnings,
             )
         self._checkpoint(deadline_monotonic, cancelled)
         outputs: dict[LocalOutput, bytes] = {}
@@ -241,7 +244,9 @@ class LocalConverter:
             outputs=outputs,
             pdf_manifest=pdf_manifest,
         )
-        return LocalConversionResult(outputs, manifest, engines, warnings)
+        return LocalConversionResult(
+            outputs, manifest, engines, (*warnings, *conversion_warnings)
+        )
 
     def _validate_template(self, template: bytes | None) -> str | None:
         if template is None:

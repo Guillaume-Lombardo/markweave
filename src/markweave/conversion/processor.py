@@ -244,6 +244,7 @@ class ProductionTemplateAwareProcessor:
         cancellation_requested: CancellationProbe,
     ) -> tuple[bytes, tuple[str, ...]]:
         source_kind = job.source_kind
+        warnings: list[str] = []
         if source_kind is SourceKind.ARCHIVE:
             if source[:4] not in {b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"}:
                 raise _source_integrity_error()
@@ -259,8 +260,9 @@ class ProductionTemplateAwareProcessor:
                 document_options=job.document_options,
                 deadline_monotonic=deadline_monotonic,
                 cancellation_requested=cancellation_requested,
+                warnings=warnings,
             )
-            return content, document.warnings
+            return content, (*document.warnings, *warnings)
         if source_kind is not SourceKind.MARKDOWN or source[:4] in {
             b"PK\x03\x04",
             b"PK\x05\x06",
@@ -280,9 +282,10 @@ class ProductionTemplateAwareProcessor:
             document_options=job.document_options,
             deadline_monotonic=deadline_monotonic,
             cancellation_requested=cancellation_requested,
+            warnings=warnings,
         )
 
-        return content, ()
+        return content, tuple(warnings)
 
     def _traceability_context(
         self, job: ConversionJob, template: TemplateVersion | None

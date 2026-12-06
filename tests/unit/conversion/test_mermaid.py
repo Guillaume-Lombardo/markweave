@@ -149,6 +149,7 @@ def test_preprocessor_propagates_worker_deadline_to_renderer_and_engine(mocker) 
         b"reference",
         deadline_monotonic=42.0,
         cancellation_requested=None,
+        warnings=None,
     )
 
 
