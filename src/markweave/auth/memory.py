@@ -35,7 +35,11 @@ class MemoryUserRepository:
             existing_id = self._normalized_ids.get(normalized_username)
             if existing_id is not None:
                 existing = self._users[existing_id]
-                if existing.role is not Role.ADMIN:
+                if (
+                    existing.role is not Role.ADMIN
+                    or existing.last_sso_at is not None
+                    or not existing.password_hash
+                ):
                     raise ConfigurationError(
                         "Initial administrator conflicts with an account"
                     )

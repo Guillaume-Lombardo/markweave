@@ -380,7 +380,9 @@ def test_oidc_identity_and_flow_are_atomic_across_postgres_connections() -> None
         now = datetime.now(UTC)
         flow = OidcFlow("nonce", "verifier", now + timedelta(minutes=5), None)
         repository.begin(state, "browser", flow, now)
-        identity = OidcIdentity("https://idp.example.test", uuid4().hex, Role.ADMIN)
+        identity = OidcIdentity(
+            "https://idp.example.test", uuid4().hex, Role.ADMIN, int(now.timestamp())
+        )
         with ThreadPoolExecutor(max_workers=2) as workers:
             consumes = [
                 workers.submit(repository.consume, state, "browser", now)
@@ -401,7 +403,11 @@ def test_oidc_identity_and_flow_are_atomic_across_postgres_connections() -> None
         assert accounts[0] == accounts[1]
         assert accounts[0].role is Role.ADMIN
         downgraded = repository.reconcile(
-            OidcIdentity(identity.issuer, identity.subject, Role.USER), None, now
+            OidcIdentity(
+                identity.issuer, identity.subject, Role.USER, identity.issued_at + 1
+            ),
+            None,
+            now,
         )
         assert downgraded.id == accounts[0].id
         assert downgraded.role is Role.USER

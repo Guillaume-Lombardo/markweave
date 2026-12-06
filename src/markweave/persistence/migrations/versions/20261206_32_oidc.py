@@ -28,6 +28,7 @@ def upgrade() -> None:
             nullable=False,
             unique=True,
         ),
+        sa.Column("last_issued_at", sa.BigInteger(), nullable=False),
     )
     op.create_table(
         "oidc_flows",
@@ -38,6 +39,7 @@ def upgrade() -> None:
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("link_user_id", sa.String(36)),
         sa.Column("link_auth_version", sa.Integer()),
+        sa.Column("link_session_digest", sa.String(64)),
     )
     op.create_index("ix_oidc_flows_expires_at", "oidc_flows", ["expires_at"])
 

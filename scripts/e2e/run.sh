@@ -2234,12 +2234,14 @@ e2e_phase_reverse_lifecycle() {
 
 use_oidc_runtime() {
   local issuer_url="$1"
+  local local_login="${2:-all}"
   podman rm --force --ignore "$router_name" "$application_name" >/dev/null
   created=("$router_name" "${created[@]}")
   start_frontend_if_stopped
   start_application \
     --env MARKWEAVE_INSECURE_EVALUATION_MODE=true \
     --env MARKWEAVE_PUBLIC_ORIGIN=http://localhost:3100 \
+    --env "MARKWEAVE_LOCAL_LOGIN=$local_login" \
     --env "MARKWEAVE_OIDC_ISSUER=$issuer_url" \
     --env MARKWEAVE_OIDC_CLIENT_ID=markweave \
     --env MARKWEAVE_OIDC_CLIENT_SECRET=oidc-e2e-client-secret \
@@ -2278,7 +2280,7 @@ e2e_phase_browser_oidc() {
     --cap-drop=all --security-opt=no-new-privileges \
     --env KC_BOOTSTRAP_ADMIN_USERNAME=test-operator \
     --env KC_BOOTSTRAP_ADMIN_PASSWORD=oidc-e2e-operator-password \
-    --volume "$browser_runtime_directory/fixtures/oidc-realm.json:/opt/keycloak/data/import/oidc-realm.json:ro,z" \
+    --volume "$browser_runtime_directory/fixtures/oidc-realm.json:/opt/keycloak/data/import/markweave-e2e-realm.json:ro,z" \
     "$keycloak_image" start-dev --import-realm --http-port=8180 --hostname=http://localhost:8180 >/dev/null
   wait_for_oidc_discovery "$keycloak_issuer"
   run_browser_test "$application_name" /e2e/browser-next-oidc.test.mjs \
@@ -2286,7 +2288,9 @@ e2e_phase_browser_oidc() {
   reject_oidc_query_in_logs
   podman rm --force "$keycloak_name" >/dev/null
 
-  use_oidc_runtime "$claims_issuer"
+  use_oidc_runtime "$claims_issuer" admins
+  e2e_podman exec "$application_name" /opt/md-converter/venv/bin/python \
+    /e2e/seed_oidc_inactive_token.py "$claims_issuer" /browser-session/oidc-token
   created=("$oidc_claims_name" "${created[@]}")
   e2e_podman run --detach --name "$oidc_claims_name" \
     --network "container:$application_name" --user "$runtime_uid:0" \

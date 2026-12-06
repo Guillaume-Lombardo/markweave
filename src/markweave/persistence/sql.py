@@ -215,7 +215,12 @@ class SqlUserRepository:
             return user
         except KeyError:
             existing = self.get_by_normalized_username(normalized_username)
-            if existing is None or existing.role is not Role.ADMIN:
+            if (
+                existing is None
+                or existing.role is not Role.ADMIN
+                or existing.last_sso_at is not None
+                or not existing.password_hash
+            ):
                 raise ConfigurationError(
                     "Initial administrator conflicts with an account"
                 ) from None

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from markweave.auth.models import (
     AuthenticationAuditContext,
     AuthenticationAuditOperation,
+    Role,
     User,
 )
 from markweave.auth.oidc_models import (
@@ -22,7 +23,12 @@ from markweave.auth.oidc_models import (
 )
 from markweave.auth.security import digest_token
 from markweave.persistence.errors import PersistenceError
-from markweave.persistence.schema import ExternalIdentityRow, OidcFlowRow, UserRow
+from markweave.persistence.schema import (
+    ExternalIdentityRow,
+    OidcFlowRow,
+    SessionRow,
+    UserRow,
+)
 from markweave.persistence.sql import (
     SqlUserRepository,
     _user,
@@ -63,25 +69,33 @@ class SqlOidcRepository:
                     expires_at=flow.expires_at,
                     link_user_id=str(flow.link.user_id) if flow.link else None,
                     link_auth_version=flow.link.auth_version if flow.link else None,
+                    link_session_digest=flow.link.session_digest if flow.link else None,
                 )
             )
 
     def consume(self, state: str, browser: str, now: datetime) -> OidcFlow:
         with self._transaction() as database:
-            row = database.scalars(
-                delete(OidcFlowRow)
+            row = database.scalar(
+                select(OidcFlowRow)
                 .where(
                     OidcFlowRow.state_digest == digest_token(state),
                     OidcFlowRow.browser_digest == digest_token(browser),
                 )
-                .returning(OidcFlowRow)
-            ).one_or_none()
+                .with_for_update()
+            )
             if row is None:
                 raise OidcLoginError
+            database.delete(row)
             expires_at = _utc(row.expires_at)
             link = (
-                OidcLink(UUID(row.link_user_id), row.link_auth_version)
-                if row.link_user_id is not None and row.link_auth_version is not None
+                OidcLink(
+                    UUID(row.link_user_id),
+                    row.link_auth_version,
+                    row.link_session_digest,
+                )
+                if row.link_user_id is not None
+                and row.link_auth_version is not None
+                and row.link_session_digest is not None
                 else None
             )
             flow = OidcFlow(row.nonce, row.verifier, expires_at, link)
@@ -105,19 +119,35 @@ class SqlOidcRepository:
                 ExternalIdentityRow, (identity.issuer, identity.subject)
             )
             if link is not None:
+                if not identity.admitted:
+                    raise OidcLoginError
                 return self._link(database, identity, link, external, now)
             if external is None:
+                if not identity.admitted:
+                    raise OidcLoginError
                 return self._provision(database, identity, now)
 
             row = self._locked_user(database, external.user_id)
+            if identity.issued_at < external.last_issued_at or (
+                identity.issued_at == external.last_issued_at
+                and row.role == Role.USER.value
+                and identity.role is Role.ADMIN
+            ):
+                # When claims share a timestamp, keep the less privileged role.
+                raise OidcLoginError
+            external.last_issued_at = identity.issued_at
             operation = None
             if row.role != identity.role.value:
                 row.role = identity.role.value
                 # Both upgrades and downgrades invalidate previously issued sessions.
                 row.auth_version += 1
                 operation = AuthenticationAuditOperation.OIDC_ROLE_CHANGE
-            row.last_sso_at = now
-            return self._finish(database, row, operation, now)
+            if identity.admitted:
+                row.last_sso_at = now
+            user = self._finish(database, row, operation, now)
+        if not identity.admitted:
+            raise OidcLoginError
+        return user
 
     @staticmethod
     def _locked_user(database: Session, user_id: str) -> UserRow:
@@ -145,13 +175,29 @@ class SqlOidcRepository:
             or row.password_change_required
         ):
             raise OidcLoginError
+        session = database.scalar(
+            select(SessionRow)
+            .where(SessionRow.token_digest == link.session_digest)
+            .with_for_update()
+        )
+        if (
+            session is None
+            or session.user_id != row.id
+            or session.auth_version != row.auth_version
+            or min(_utc(session.idle_expires_at), _utc(session.absolute_expires_at))
+            <= now
+        ):
+            raise OidcLoginError
         row.role = identity.role.value
         row.password_hash = None
         row.auth_version += 1
         row.last_sso_at = now
         database.add(
             ExternalIdentityRow(
-                issuer=identity.issuer, subject=identity.subject, user_id=row.id
+                issuer=identity.issuer,
+                subject=identity.subject,
+                user_id=row.id,
+                last_issued_at=identity.issued_at,
             )
         )
         return self._finish(database, row, AuthenticationAuditOperation.OIDC_LINK, now)
@@ -175,7 +221,10 @@ class SqlOidcRepository:
         database.flush()
         database.add(
             ExternalIdentityRow(
-                issuer=identity.issuer, subject=identity.subject, user_id=row.id
+                issuer=identity.issuer,
+                subject=identity.subject,
+                user_id=row.id,
+                last_issued_at=identity.issued_at,
             )
         )
         return self._finish(

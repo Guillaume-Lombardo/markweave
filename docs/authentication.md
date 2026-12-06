@@ -242,10 +242,12 @@ account's jobs and templates, sign in with its local password, go to **API token
 **Link SSO** before using the SSO sign-in button. Linking an already assigned external identity
 fails. Successful linking replaces local password sign-in for that account.
 
-Every successful SSO login refreshes the account's role. Role changes invalidate previous
-sessions, and API tokens use the current role on every call. Deactivation in Markweave takes
-precedence over the provider's claims. Sign-out ends the Markweave session. The provider may still
-have its own active browser session. Markweave persists no provider tokens.
+SSO refreshes the account's role from the most recent signed claims. Older callbacks cannot
+restore removed privileges. Failed admission can remove the administrator role without granting
+a new session. Role changes invalidate previous sessions, and API tokens use the current role
+on every call. Deactivation in Markweave takes precedence over the provider's claims. Sign-out
+ends the Markweave session. The provider may still have its own active browser session.
+Markweave persists no provider tokens.
 
 ### Administrator break-glass
 

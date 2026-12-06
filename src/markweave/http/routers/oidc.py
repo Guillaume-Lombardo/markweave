@@ -13,6 +13,7 @@ from markweave.auth.errors import AuthenticationError
 from markweave.auth.models import User, normalize_username
 from markweave.auth.oidc_models import OidcFlow, OidcLink, OidcLoginError
 from markweave.auth.oidc_provider import CALLBACK_PATH
+from markweave.auth.security import digest_token
 from markweave.http.dependencies import HttpDependencies
 from markweave.http.errors import error_responses
 from markweave.http.responses import set_csrf_cookie, set_session_cookie
@@ -115,13 +116,17 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:  # noqa: PLR0915
         responses=error_responses(401, 403, 404, 503),
     )
     def oidc_link(
+        request: Request,
         response: Response,
         user: Annotated[User, Depends(dependencies.password_change_actor)],
     ) -> OidcAuthorization:
-        if user.password_change_required or not can_link(user):
+        token = dependencies.session_token(request)
+        if token is None or user.password_change_required or not can_link(user):
             raise HTTPException(403, "This account cannot be linked.")
         try:
-            target, browser = start_flow(OidcLink(user.id, user.auth_version))
+            target, browser = start_flow(
+                OidcLink(user.id, user.auth_version, digest_token(token))
+            )
         except OidcLoginError:
             raise HTTPException(503, "Single sign-on is unavailable.") from None
         set_flow_cookie(response, browser)
@@ -150,10 +155,12 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:  # noqa: PLR0915
                 raise OidcLoginError
             flow = repository.consume(state, browser, auth.clock.now())
             if flow.link is not None:
+                if current_session is None:
+                    raise OidcLoginError
                 actor = auth.authenticate(current_session)
-                if OidcLink(actor.id, actor.auth_version) != flow.link or not can_link(
-                    actor
-                ):
+                if OidcLink(
+                    actor.id, actor.auth_version, digest_token(current_session)
+                ) != flow.link or not can_link(actor):
                     raise OidcLoginError
                 result.headers["Location"] = "/tokens?sso=failed"
             codes = query.getlist("code")

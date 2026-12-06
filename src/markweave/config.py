@@ -453,7 +453,7 @@ class Settings(ConversionLimitSettings):
         parsed = urlsplit(issuer)
         if (
             not self.oidc_url_allowed(issuer)
-            or parsed.query
+            or "?" in issuer
             or self.public_origin is None
             or not self.oidc_url_allowed(str(self.public_origin))
             or not self.oidc_client_id

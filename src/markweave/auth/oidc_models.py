@@ -15,6 +15,7 @@ class OidcLoginError(Exception):
 class OidcLink:
     user_id: UUID
     auth_version: int
+    session_digest: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,3 +31,5 @@ class OidcIdentity:
     issuer: str
     subject: str
     role: Role
+    issued_at: int
+    admitted: bool = True

@@ -136,7 +136,7 @@ class OidcProvider:
                         raise OidcLoginError
                     body.extend(chunk)
             payload = json.loads(body)
-        except httpx.HTTPError, ValueError, RecursionError:
+        except httpx.HTTPError, httpx.InvalidURL, ValueError, RecursionError:
             raise OidcLoginError from None
         if not isinstance(payload, dict):
             raise OidcLoginError
@@ -207,6 +207,7 @@ class OidcProvider:
         except jwt.PyJWTError, ValueError, TypeError, OverflowError, RecursionError:
             raise OidcLoginError from None
         subject = claims["sub"]
+        issued_at = claims["iat"]
         if (
             claims["aud"] not in (self.client_id, [self.client_id])
             or claims.get("azp", self.client_id) != self.client_id
@@ -215,6 +216,8 @@ class OidcProvider:
             or not subject.isascii()
             or not subject.isprintable()
             or len(subject) > MAX_SUBJECT_LENGTH
+            or type(issued_at) is not int
+            or issued_at < 0
         ):
             raise OidcLoginError
         return claims
@@ -259,19 +262,21 @@ class OidcProvider:
         domains = self.settings.oidc_allowed_email_domains
         email_claims = claims if "email" in claims else userinfo
         email = email_claims.get("email")
-        domain = (
-            email.rpartition("@")[2].casefold()
-            if isinstance(email, str) and email_claims.get("email_verified") is True
+        local, _, domain = (
+            email.rpartition("@") if isinstance(email, str) else ("", "", "")
+        )
+        verified_domain = (
+            domain.casefold()
+            if local and email_claims.get("email_verified") is True
             else ""
         )
-        if (allowed_groups or domains) and not (
-            group_set.intersection(allowed_groups)
-            or any(domain == allowed.casefold() for allowed in domains)
-        ):
-            raise OidcLoginError
+        admitted = not (allowed_groups or domains) or (
+            bool(group_set.intersection(allowed_groups))
+            or any(verified_domain == allowed.casefold() for allowed in domains)
+        )
         role = (
             Role.ADMIN
-            if group_set.intersection(self.settings.oidc_admin_groups)
+            if admitted and group_set.intersection(self.settings.oidc_admin_groups)
             else Role.USER
         )
-        return OidcIdentity(self.issuer, claims["sub"], role)
+        return OidcIdentity(self.issuer, claims["sub"], role, claims["iat"], admitted)

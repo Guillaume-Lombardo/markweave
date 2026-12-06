@@ -25,7 +25,7 @@ from markweave.app import create_app
 from markweave.auth.models import Role
 from markweave.auth.oidc_models import OidcFlow, OidcIdentity, OidcLoginError
 from markweave.auth.oidc_provider import CALLBACK_PATH, OidcProvider
-from markweave.config import Settings
+from markweave.config import ConfigurationError, Settings
 from markweave.http.routers.oidc import BASE_PATH, FLOW_COOKIE
 from markweave.persistence.migrations import upgrade_database, upgrade_database_to
 from markweave.persistence.oidc import SqlOidcRepository
@@ -370,7 +370,7 @@ def test_only_one_replica_consumes_state_and_provisions_identity(
     repo.begin("expired", "browser", OidcFlow("nonce", "verifier", now, None), now)
     with pytest.raises(OidcLoginError):
         repo.consume("expired", "browser", now)
-    identity = OidcIdentity(ISSUER, "race", Role.USER)
+    identity = OidcIdentity(ISSUER, "race", Role.USER, int(now.timestamp()))
 
     def consume() -> OidcFlow | None:
         try:
@@ -533,3 +533,99 @@ def test_oidc_environment_json_is_decoded_by_runtime_loader(
     assert loaded.oidc_allowed_groups == {"employees"}
     assert loaded.oidc_scopes == ("openid", "groups")
     assert loaded.oidc_allowed_email_domains == {"example.test"}
+
+
+def test_stale_admin_callbacks_cannot_restore_privileges(
+    tmp_path: Path, idp: FixtureIdp
+) -> None:
+    with TestClient(create_app(settings(tmp_path)), base_url=APP) as client:
+        now = int(datetime.now(UTC).timestamp())
+        idp.claims.update(iat=now - 2)
+        assert callback(client, start(client, idp)).headers["location"] == "/convert"
+        assert client.get("/api/v1/session").json()["role"] == "admin"
+        idp.claims.update(iat=now, groups=[])
+        assert callback(client, start(client, idp)).headers["location"] == "/convert"
+        assert client.get("/api/v1/session").json()["role"] == "user"
+        for timestamp in (now - 1, now):
+            idp.claims.update(iat=timestamp, groups=["admins"])
+            assert (
+                callback(client, start(client, idp)).headers["location"]
+                == "/login?sso=failed"
+            )
+            assert client.get("/api/v1/session").json()["role"] == "user"
+
+
+def test_rejected_new_claims_remove_admin_privilege(
+    tmp_path: Path, idp: FixtureIdp
+) -> None:
+    config = settings(tmp_path, oidc_allowed_groups=["admins"])
+    app = create_app(config)
+    with (
+        TestClient(app, base_url=APP) as first,
+        TestClient(app, base_url=APP) as second,
+    ):
+        assert callback(first, start(first, idp)).headers["location"] == "/convert"
+        previous = first.get("/api/v1/session").json()
+        idp.claims["groups"] = []
+        assert (
+            callback(second, start(second, idp)).headers["location"]
+            == "/login?sso=failed"
+        )
+        assert first.get("/api/v1/session").status_code == 401
+        stored = app.state.components.authentication.users.get_by_normalized_username(
+            previous["username"]
+        )
+        assert stored is not None
+        assert stored.role is Role.USER
+        assert stored.auth_version == 1
+
+
+def test_link_cannot_commit_after_local_session_logout(
+    tmp_path: Path,
+    idp: FixtureIdp,
+    mocker: MockerFixture,
+) -> None:
+    app = create_app(settings(tmp_path))
+    auth = app.state.components.authentication
+    provider, _ = app.state.components.oidc
+    with TestClient(app, base_url=APP) as client:
+        admin_csrf = {"X-CSRF-Token": login(client).json()["csrf_token"]}
+        created = client.post(
+            "/api/v1/admin/users",
+            headers=admin_csrf,
+            json={"username": "alice", "password": PASSWORD},
+        )
+        assert created.status_code == 201
+        local_csrf = {"X-CSRF-Token": login(client, "alice").json()["csrf_token"]}
+        linked = client.post(BASE_PATH + "/link", headers=local_csrf)
+        assert linked.status_code == 200
+        state = idp.open(linked.json()["authorization_url"])
+        session = client.cookies["md_converter_session"]
+        verify = provider.verify
+
+        def verify_after_logout(**kwargs: str) -> OidcIdentity:
+            identity = verify(**kwargs)
+            auth.logout(session)
+            return identity
+
+        mocker.patch.object(provider, "verify", side_effect=verify_after_logout)
+        assert callback(client, state).headers["location"] == "/tokens?sso=failed"
+        assert client.get("/api/v1/session").status_code == 401
+        assert login(client, "alice").status_code == 200
+
+
+def test_initial_admin_cannot_reuse_an_oidc_account(
+    tmp_path: Path, idp: FixtureIdp
+) -> None:
+    config = settings(tmp_path)
+    with TestClient(create_app(config), base_url=APP) as client:
+        assert callback(client, start(client, idp)).headers["location"] == "/convert"
+        username = client.get("/api/v1/session").json()["username"]
+    collision = Settings.model_validate(
+        {**config.model_dump(), "initial_admin_username": username}
+    )
+    with (
+        pytest.raises(ConfigurationError, match="Initial administrator conflicts"),
+        TestClient(create_app(collision), base_url=APP),
+    ):
+        pytest.fail("The configured break-glass account has no password")

@@ -44,6 +44,7 @@ test("Keycloak login, Link SSO, role removal, replay and local deactivation", as
   const browser = await chromium.launch({
     executablePath: process.env.MARKWEAVE_E2E_CHROMIUM || "/usr/bin/google-chrome-stable",
     headless: true,
+    chromiumSandbox: true,
   });
   try {
     const newPage = () => browser.newPage({ baseURL: origin, serviceWorkers: "block" });

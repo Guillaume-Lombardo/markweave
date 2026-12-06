@@ -56,6 +56,7 @@ class ExternalIdentityRow(Base):
     user_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="CASCADE"), unique=True
     )
+    last_issued_at: Mapped[int] = mapped_column(BigInteger)
 
 
 class OidcFlowRow(Base):
@@ -70,6 +71,7 @@ class OidcFlowRow(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     link_user_id: Mapped[str | None] = mapped_column(String(36))
     link_auth_version: Mapped[int | None]
+    link_session_digest: Mapped[str | None] = mapped_column(String(64))
 
 
 class SessionRow(Base):
