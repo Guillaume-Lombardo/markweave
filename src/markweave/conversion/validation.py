@@ -443,6 +443,7 @@ def _validate_metadata(
 
 
 _HTML_LOCATION = re.compile(r" at (\d+):(\d+)")
+type MetadataLocations = dict[tuple[int, int | None], tuple[int, int]]
 
 
 def _original_html_location(message: str, source_lines: tuple[int, ...]) -> str:
@@ -457,13 +458,14 @@ def _original_html_location(message: str, source_lines: tuple[int, ...]) -> str:
     return _HTML_LOCATION.sub(replace_location, message)
 
 
-def _prepare_source(
+def _prepare_source(  # noqa: PLR0913 - explicit policy and source location inputs
     markdown: str,
     *,
     policy: HtmlPolicy,
     strict: bool,
     allow_empty: bool = False,
     source_lines: tuple[int, ...] = (),
+    metadata_locations: MetadataLocations | None = None,
 ) -> tuple[str, tuple[str, ...], tuple[int, ...], _SourcePositions | None]:
     if not isinstance(markdown, str) or (not allow_empty and not markdown.strip()):
         raise validation_error("Markdown input must not be empty.")
@@ -498,7 +500,9 @@ def _prepare_source(
         text, source_edits=resource_edits
     )
     for warning in resource_warnings:
-        original_warning = _locate_resource_warning(warning, positions, source_lines)
+        original_warning = _locate_resource_warning(
+            warning, positions, source_lines, metadata_locations or {}
+        )
         if strict:
             raise validation_error(
                 original_warning.reason,
@@ -525,23 +529,28 @@ def _locate_resource_warning(
     warning: ResourceWarning,
     positions: _SourcePositions | None,
     source_lines: tuple[int, ...],
+    metadata_locations: MetadataLocations,
 ) -> ResourceWarning:
     if warning.location is None:
         return warning
     row, column = warning.location
     if positions is not None:
         if warning.metadata:
-            location = _original_metadata_warning(warning.category, positions)
+            location = _original_metadata_warning(
+                warning.category, positions, metadata_locations
+            )
             if location is not None:
                 return replace(warning, location=location)
         return replace(warning, location=positions.locate(row - 1, column))
+    if warning.metadata and warning.location in metadata_locations:
+        return replace(warning, location=metadata_locations[warning.location])
     if source_lines:
         return replace(warning, location=(source_lines[row - 1], column))
     return warning
 
 
 def _original_metadata_warning(
-    category: str, positions: _SourcePositions
+    category: str, positions: _SourcePositions, metadata_locations: MetadataLocations
 ) -> tuple[int, int] | None:
     # HTML translation may serialize the whole mapping and remove blank lines.
     for token in _MARKDOWN.parse(positions.original):
@@ -561,6 +570,9 @@ def _original_metadata_warning(
                 mark = scalar.start_mark
                 if mark is not None:
                     row = opening_line + mark.line
+                    location = (row + 1, mark.column + 1)
+                    if location in metadata_locations:
+                        return metadata_locations[location]
                     line = (
                         positions.source_lines[row]
                         if positions.source_lines
@@ -590,6 +602,7 @@ def validate_document(
     html_policy: HtmlPolicy = "sanitize",
     strict: bool = False,
     allow_empty: bool = False,
+    metadata_locations: MetadataLocations | None = None,
 ) -> ApprovedMarkdown:
     """Bind every local image reference to one normalized archive resource."""
 
@@ -631,6 +644,7 @@ def validate_document(
         strict=strict,
         allow_empty=allow_empty,
         source_lines=document.source_lines,
+        metadata_locations=metadata_locations,
     )
     _validate_text(text, document.entrypoint, approved_paths, source_lines, positions)
     return ApprovedMarkdown(

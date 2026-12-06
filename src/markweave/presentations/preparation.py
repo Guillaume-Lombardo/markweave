@@ -32,7 +32,7 @@ from markweave.conversion.image_references import (
 from markweave.conversion.images import ImageLimits
 from markweave.conversion.markdown_html import linear_html_plugin
 from markweave.conversion.source_format import INVALID_ENCODING, decode_markdown
-from markweave.conversion.validation import validate_document
+from markweave.conversion.validation import MetadataLocations, validate_document
 from markweave.presentations.models import PresentationDialect, PresentationOptions
 
 _PARSER = (
@@ -224,13 +224,14 @@ def plan_presentation(
     strict: bool = False,
 ) -> PresentationPlan:
     """Normalize only known syntax, preserving code and warning about ignored styling."""
-    normalized, dialect, warnings, source_lines = _apply_marp(
+    normalized, dialect, warnings, source_lines, metadata_locations = _apply_marp(
         document.markdown, options.dialect
     )
     approved = validate_document(
         replace(document, markdown=normalized, source_lines=source_lines),
         html_policy=html_policy,
         strict=strict,
+        metadata_locations=metadata_locations,
     )
     warnings.extend(approved.warnings)
     normalized, source_lines, tokens = _normalize_divs(
@@ -287,7 +288,7 @@ def _normalize_divs(
 def _presentation_images(
     markdown: str, dialect: PresentationDialect
 ) -> tuple[str, ...]:
-    text, _, warnings, _ = _apply_marp(markdown, dialect)
+    text, _, warnings, _, _ = _apply_marp(markdown, dialect)
     with suppress(ConversionError):
         text, _ = sanitize_html(text)
     normalized, _, _ = _normalize_divs(
@@ -298,12 +299,12 @@ def _presentation_images(
 
 def _apply_marp(
     markdown: str, dialect: PresentationDialect
-) -> tuple[str, PresentationDialect, list[str], tuple[int, ...]]:
+) -> tuple[str, PresentationDialect, list[str], tuple[int, ...], MetadataLocations]:
     lines = markdown_lines(markdown)
     tokens = _PARSER.parse(markdown)
     warnings: list[str] = []
     edits: list[tuple[int, int, str]] = []
-    dialect, edits = _metadata_edits(tokens, dialect, warnings)
+    dialect, edits, metadata_locations = _metadata_edits(tokens, dialect, warnings)
     if dialect is PresentationDialect.AUTO:
         dialect = PresentationDialect.MARKDOWN
     for token in tokens:
@@ -331,13 +332,14 @@ def _apply_marp(
         edits.append((token.map[0], token.map[1], replacement))
     source_lines = list(range(1, len(lines) + 1))
     _apply_edits(lines, source_lines, edits)
-    return "".join(lines), dialect, warnings, tuple(source_lines)
+    return "".join(lines), dialect, warnings, tuple(source_lines), metadata_locations
 
 
 def _metadata_edits(
     tokens: list, dialect: PresentationDialect, warnings: list[str]
-) -> tuple[PresentationDialect, list[tuple[int, int, str]]]:
+) -> tuple[PresentationDialect, list[tuple[int, int, str]], MetadataLocations]:
     edits: list[tuple[int, int, str]] = []
+    locations: MetadataLocations = {}
     for token in tokens:
         if token.type != "front_matter" or token.map is None:
             continue
@@ -396,15 +398,32 @@ def _metadata_edits(
                         location,
                     )
                 )
-        replacement = (
-            "---\n"
-            + yaml.safe_dump(accepted, allow_unicode=True, sort_keys=True)
-            + "---\n"
-            if accepted
-            else ""
-        )
+        replacement = ""
+        if accepted:
+            serialized = yaml.safe_dump(accepted, allow_unicode=True, sort_keys=True)
+            replacement = f"---\n{serialized}---\n"
+            locations.update(_metadata_locations(serialized, metadata, opening_line))
         edits.append((token.map[0], token.map[1], replacement))
-    return dialect, edits
+    return dialect, edits, locations
+
+
+def _metadata_locations(
+    serialized: str, original: dict, opening_line: int
+) -> MetadataLocations:
+    mapping = yaml_mapping(serialized, opening_line)
+    locations: MetadataLocations = {}
+    if mapping is not None:
+        for key, value in mapping.value:
+            submitted = original[key.value][0].start_mark
+            normalized = value.start_mark
+            if normalized is not None and submitted is not None:
+                locations[
+                    (opening_line + 1 + normalized.line, normalized.column + 1)
+                ] = (
+                    opening_line + 1 + submitted.line,
+                    submitted.column + 1,
+                )
+    return locations
 
 
 def _apply_edits(

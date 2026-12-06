@@ -332,6 +332,21 @@ def test_presentation_plan_surfaces_an_omitted_badge() -> None:
     )
 
 
+@pytest.mark.parametrize("title", ["Title", "<b>Title</b>"])
+def test_metadata_warning_points_to_original_scalar_after_sorting(title: str) -> None:
+    source = f"---\ntitle: '{title}'\n\n\nauthor:    '[Jane](jane.md)'\n---\n\n# Slide"
+    result = plan(source)
+    assert "file_link_removed at 5:12: File link rendered as text." in result.warnings
+    with pytest.raises(ConversionError) as error:
+        plan_presentation(
+            ApprovedDocument(source, PurePosixPath("slides.md"), ()),
+            PresentationOptions(),
+            strict=True,
+        )
+    assert error.value.category == "file_link_removed"
+    assert error.value.location == (5, 12)
+
+
 def test_link_revealed_by_div_unwrapping_updates_outline_and_strict_validation() -> (
     None
 ):
