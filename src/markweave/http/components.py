@@ -674,7 +674,10 @@ def build_components(  # noqa: PLR0912, PLR0915 - explicit resource ownership co
         components = AppComponents(
             authentication=authentication,
             api_tokens=SqlApiTokens(engine, settings, authentication.clock),
-            oidc=(OidcProvider(settings), SqlOidcRepository(engine))
+            oidc=(
+                OidcProvider(settings),
+                SqlOidcRepository(engine, authentication.clock),
+            )
             if settings.oidc_issuer is not None
             else None,
             readiness=ProfileReadinessProbe(

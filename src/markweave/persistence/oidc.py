@@ -41,12 +41,15 @@ if TYPE_CHECKING:
 
     from sqlalchemy import Engine
 
+    from markweave.auth.ports import Clock
+
 
 class SqlOidcRepository:
     """Persist short-lived flow material and stable external identities."""
 
-    def __init__(self, engine: Engine) -> None:
+    def __init__(self, engine: Engine, clock: Clock) -> None:
         self.engine = engine
+        self.clock = clock
 
     @contextmanager
     def _transaction(self) -> Generator[Session]:
@@ -73,7 +76,7 @@ class SqlOidcRepository:
                 )
             )
 
-    def consume(self, state: str, browser: str, now: datetime) -> OidcFlow:
+    def consume(self, state: str, browser: str) -> OidcFlow:
         with self._transaction() as database:
             row = database.scalar(
                 select(OidcFlowRow)
@@ -85,6 +88,7 @@ class SqlOidcRepository:
             )
             if row is None:
                 raise OidcLoginError
+            now = self.clock.now()
             database.delete(row)
             expires_at = _utc(row.expires_at)
             link = (
@@ -103,9 +107,23 @@ class SqlOidcRepository:
             raise OidcLoginError
         return flow
 
-    def reconcile(
-        self, identity: OidcIdentity, link: OidcLink | None, now: datetime
-    ) -> User:
+    def claim_version(self, issuer: str, subject: str) -> int:
+        """Snapshot the verified subject before requesting UserInfo."""
+        try:
+            with Session(self.engine) as database:
+                return (
+                    database.scalar(
+                        select(ExternalIdentityRow.claim_version).where(
+                            ExternalIdentityRow.issuer == issuer,
+                            ExternalIdentityRow.subject == subject,
+                        )
+                    )
+                    or 0
+                )
+        except SQLAlchemyError:
+            raise PersistenceError from None
+
+    def reconcile(self, identity: OidcIdentity, link: OidcLink | None) -> User:
         with self._transaction() as database:
             if self.engine.dialect.name == "postgresql":
                 # Serialize first provisioning for a subject before an identity row exists.
@@ -118,30 +136,41 @@ class SqlOidcRepository:
             external = database.get(
                 ExternalIdentityRow, (identity.issuer, identity.subject)
             )
+            current_version = external.claim_version if external is not None else 0
+            if (
+                identity.userinfo_version is not None
+                and identity.userinfo_version != current_version
+            ):
+                raise OidcLoginError
             if link is not None:
                 if not identity.admitted:
                     raise OidcLoginError
-                return self._link(database, identity, link, external, now)
+                return self._link(database, identity, link, external)
             if external is None:
                 if not identity.admitted:
                     raise OidcLoginError
-                return self._provision(database, identity, now)
+                return self._provision(database, identity, self.clock.now())
 
             row = self._locked_user(database, external.user_id)
             if identity.issued_at < external.last_issued_at or (
                 identity.issued_at == external.last_issued_at
-                and row.role == Role.USER.value
-                and identity.role is Role.ADMIN
+                and (
+                    (not external.last_admitted and identity.admitted)
+                    or (row.role == Role.USER.value and identity.role is Role.ADMIN)
+                )
             ):
-                # When claims share a timestamp, keep the less privileged role.
+                # When claims share a timestamp, keep the more restrictive decision.
                 raise OidcLoginError
             external.last_issued_at = identity.issued_at
+            external.last_admitted = identity.admitted
+            external.claim_version += 1
             operation = None
             if row.role != identity.role.value:
                 row.role = identity.role.value
                 # Both upgrades and downgrades invalidate previously issued sessions.
                 row.auth_version += 1
                 operation = AuthenticationAuditOperation.OIDC_ROLE_CHANGE
+            now = self.clock.now()
             if identity.admitted:
                 row.last_sso_at = now
             user = self._finish(database, row, operation, now)
@@ -164,7 +193,6 @@ class SqlOidcRepository:
         identity: OidcIdentity,
         link: OidcLink,
         external: ExternalIdentityRow | None,
-        now: datetime,
     ) -> User:
         row = self._locked_user(database, str(link.user_id))
         if (
@@ -180,6 +208,7 @@ class SqlOidcRepository:
             .where(SessionRow.token_digest == link.session_digest)
             .with_for_update()
         )
+        now = self.clock.now()
         if (
             session is None
             or session.user_id != row.id
@@ -198,6 +227,8 @@ class SqlOidcRepository:
                 subject=identity.subject,
                 user_id=row.id,
                 last_issued_at=identity.issued_at,
+                last_admitted=True,
+                claim_version=1,
             )
         )
         return self._finish(database, row, AuthenticationAuditOperation.OIDC_LINK, now)
@@ -225,6 +256,8 @@ class SqlOidcRepository:
                 subject=identity.subject,
                 user_id=row.id,
                 last_issued_at=identity.issued_at,
+                last_admitted=True,
+                claim_version=1,
             )
         )
         return self._finish(

@@ -29,6 +29,8 @@ def upgrade() -> None:
             unique=True,
         ),
         sa.Column("last_issued_at", sa.BigInteger(), nullable=False),
+        sa.Column("last_admitted", sa.Boolean(), nullable=False),
+        sa.Column("claim_version", sa.BigInteger(), nullable=False),
     )
     op.create_table(
         "oidc_flows",

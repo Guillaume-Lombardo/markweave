@@ -57,6 +57,8 @@ class ExternalIdentityRow(Base):
         String(36), ForeignKey("users.id", ondelete="CASCADE"), unique=True
     )
     last_issued_at: Mapped[int] = mapped_column(BigInteger)
+    last_admitted: Mapped[bool] = mapped_column(Boolean)
+    claim_version: Mapped[int] = mapped_column(BigInteger)
 
 
 class OidcFlowRow(Base):

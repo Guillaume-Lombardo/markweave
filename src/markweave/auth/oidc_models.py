@@ -33,3 +33,4 @@ class OidcIdentity:
     role: Role
     issued_at: int
     admitted: bool = True
+    userinfo_version: int | None = None

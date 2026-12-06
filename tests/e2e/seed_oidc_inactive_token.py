@@ -2,7 +2,8 @@
 
 import os
 import sys
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from markweave.auth.api_tokens import TokenScope
@@ -13,6 +14,14 @@ from markweave.config import Settings
 from markweave.persistence.api_tokens import SqlApiTokens
 from markweave.persistence.oidc import SqlOidcRepository
 from markweave.persistence.sql import managed_database_engine, standalone_database_url
+
+
+@dataclass(frozen=True, slots=True)
+class SeedClock:
+    time: datetime
+
+    def now(self) -> datetime:
+        return self.time
 
 
 def main(issuer: str, token_path: Path) -> None:
@@ -29,7 +38,7 @@ def main(issuer: str, token_path: Path) -> None:
         issuer, "fixture-subject", Role.USER, int(prior.timestamp())
     )
     with managed_database_engine(database_url) as engine:
-        owner = SqlOidcRepository(engine).reconcile(identity, None, prior)
+        owner = SqlOidcRepository(engine, SeedClock(prior)).reconcile(identity, None)
         _, token = SqlApiTokens(engine, config, clock).create(
             owner, "OIDC inactivity fixture", frozenset({TokenScope.CONVERSIONS}), 1
         )

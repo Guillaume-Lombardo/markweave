@@ -25,6 +25,7 @@ from markweave.app import create_app
 from markweave.auth.models import Role
 from markweave.auth.oidc_models import OidcFlow, OidcIdentity, OidcLoginError
 from markweave.auth.oidc_provider import CALLBACK_PATH, OidcProvider
+from markweave.auth.security import SystemClock
 from markweave.config import ConfigurationError, Settings
 from markweave.http.routers.oidc import BASE_PATH, FLOW_COOKIE
 from markweave.persistence.migrations import upgrade_database, upgrade_database_to
@@ -363,27 +364,25 @@ def test_only_one_replica_consumes_state_and_provisions_identity(
 ) -> None:
     engine = create_database_engine(standalone_database_url(tmp_path))
     upgrade_database(engine)
-    repo = SqlOidcRepository(engine)
+    repo = SqlOidcRepository(engine, SystemClock())
     now = datetime.now(UTC)
     flow = OidcFlow("nonce", "verifier", now + timedelta(minutes=5), None)
     repo.begin("state", "browser", flow, now)
     repo.begin("expired", "browser", OidcFlow("nonce", "verifier", now, None), now)
     with pytest.raises(OidcLoginError):
-        repo.consume("expired", "browser", now)
+        repo.consume("expired", "browser")
     identity = OidcIdentity(ISSUER, "race", Role.USER, int(now.timestamp()))
 
     def consume() -> OidcFlow | None:
         try:
-            return repo.consume("state", "browser", now)
+            return repo.consume("state", "browser")
         except OidcLoginError:
             return None
 
     with ThreadPoolExecutor(max_workers=2) as workers:
         assert list(workers.map(lambda _: consume(), range(2))).count(flow) == 1
-        users = list(
-            workers.map(lambda _: repo.reconcile(identity, None, now), range(2))
-        )
-    assert users[0] == users[1]
+        users = list(workers.map(lambda _: repo.reconcile(identity, None), range(2)))
+    assert users[0].id == users[1].id
     assert users[0].password_hash is None
     engine.dispose()
 
@@ -580,10 +579,12 @@ def test_rejected_new_claims_remove_admin_privilege(
         assert stored.auth_version == 1
 
 
-def test_link_cannot_commit_after_local_session_logout(
+@pytest.mark.parametrize("end_session", ["logout", "expiry"])
+def test_link_requires_a_live_local_session_at_commit(
     tmp_path: Path,
     idp: FixtureIdp,
     mocker: MockerFixture,
+    end_session: str,
 ) -> None:
     app = create_app(settings(tmp_path))
     auth = app.state.components.authentication
@@ -602,15 +603,26 @@ def test_link_cannot_commit_after_local_session_logout(
         state = idp.open(linked.json()["authorization_url"])
         session = client.cookies["md_converter_session"]
         verify = provider.verify
+        clock_patch = None
 
-        def verify_after_logout(**kwargs: str) -> OidcIdentity:
+        def verify_after_session_ends(**kwargs: Any) -> OidcIdentity:
+            nonlocal clock_patch
             identity = verify(**kwargs)
-            auth.logout(session)
+            if end_session == "logout":
+                auth.logout(session)
+            else:
+                clock_patch = mocker.patch.object(
+                    auth.clock,
+                    "now",
+                    return_value=datetime.now(UTC) + timedelta(days=1),
+                )
             return identity
 
-        mocker.patch.object(provider, "verify", side_effect=verify_after_logout)
+        mocker.patch.object(provider, "verify", side_effect=verify_after_session_ends)
         assert callback(client, state).headers["location"] == "/tokens?sso=failed"
         assert client.get("/api/v1/session").status_code == 401
+        if clock_patch is not None:
+            mocker.stop(clock_patch)
         assert login(client, "alice").status_code == 200
 
 
@@ -629,3 +641,65 @@ def test_initial_admin_cannot_reuse_an_oidc_account(
         TestClient(create_app(collision), base_url=APP),
     ):
         pytest.fail("The configured break-glass account has no password")
+
+
+def test_overlapping_userinfo_cannot_override_a_newer_role_decision(
+    tmp_path: Path,
+    idp: FixtureIdp,
+    mocker: MockerFixture,
+) -> None:
+    app = create_app(settings(tmp_path))
+    _, repository = app.state.components.oidc
+    now = int(datetime.now(UTC).timestamp())
+    idp.claims.update(iat=now - 2)
+    with TestClient(app, base_url=APP) as client:
+        assert callback(client, start(client, idp)).headers["location"] == "/convert"
+        assert client.get("/api/v1/session").json()["role"] == "admin"
+        idp.claims.update(iat=now)
+        idp.claims.pop("groups")
+        request = idp.request
+
+        def overlap(outbound: httpx.Request) -> httpx.Response:
+            response = request(outbound)
+            if outbound.url.path.endswith("/userinfo"):
+                repository.reconcile(
+                    OidcIdentity(ISSUER, "employee-1", Role.USER, now - 1), None
+                )
+            return response
+
+        mocker.patch.object(idp, "request", side_effect=overlap)
+        assert (
+            callback(client, start(client, idp)).headers["location"]
+            == "/login?sso=failed"
+        )
+        assert client.get("/api/v1/session").status_code == 401
+
+
+def test_admission_denial_wins_over_equally_dated_claims(
+    tmp_path: Path, idp: FixtureIdp
+) -> None:
+    config = settings(tmp_path, oidc_allowed_groups=["employees"])
+    app = create_app(config)
+    now = int(datetime.now(UTC).timestamp())
+    idp.claims.update(iat=now - 1, groups=["employees"])
+    with TestClient(app, base_url=APP) as client:
+        assert callback(client, start(client, idp)).headers["location"] == "/convert"
+        username = client.get("/api/v1/session").json()["username"]
+        users = app.state.components.authentication.users
+        initial = users.get_by_normalized_username(username)
+        assert initial is not None
+        client.cookies.clear()
+        idp.claims.update(iat=now, groups=[])
+        assert (
+            callback(client, start(client, idp)).headers["location"]
+            == "/login?sso=failed"
+        )
+        idp.claims["groups"] = ["employees"]
+        assert (
+            callback(client, start(client, idp)).headers["location"]
+            == "/login?sso=failed"
+        )
+        assert client.get("/api/v1/session").status_code == 401
+        current = users.get_by_normalized_username(username)
+        assert current is not None
+        assert current.last_sso_at == initial.last_sso_at

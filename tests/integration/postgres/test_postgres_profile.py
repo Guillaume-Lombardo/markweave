@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from markweave.app import create_app
 from markweave.auth.models import Role, Session, User
 from markweave.auth.oidc_models import OidcFlow, OidcIdentity, OidcLoginError
+from markweave.auth.security import SystemClock
 from markweave.config import Settings
 from markweave.persistence.errors import PersistenceError
 from markweave.persistence.migrations import (
@@ -375,7 +376,7 @@ def test_oidc_identity_and_flow_are_atomic_across_postgres_connections() -> None
     engine = create_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"])
     try:
         upgrade_database(engine)
-        repository = SqlOidcRepository(engine)
+        repository = SqlOidcRepository(engine, SystemClock())
         state = uuid4().hex
         now = datetime.now(UTC)
         flow = OidcFlow("nonce", "verifier", now + timedelta(minutes=5), None)
@@ -385,8 +386,7 @@ def test_oidc_identity_and_flow_are_atomic_across_postgres_connections() -> None
         )
         with ThreadPoolExecutor(max_workers=2) as workers:
             consumes = [
-                workers.submit(repository.consume, state, "browser", now)
-                for _ in range(2)
+                workers.submit(repository.consume, state, "browser") for _ in range(2)
             ]
             assert (
                 sum(
@@ -396,18 +396,15 @@ def test_oidc_identity_and_flow_are_atomic_across_postgres_connections() -> None
                 == 1
             )
             accounts = list(
-                workers.map(
-                    lambda _: repository.reconcile(identity, None, now), range(2)
-                )
+                workers.map(lambda _: repository.reconcile(identity, None), range(2))
             )
-        assert accounts[0] == accounts[1]
+        assert accounts[0].id == accounts[1].id
         assert accounts[0].role is Role.ADMIN
         downgraded = repository.reconcile(
             OidcIdentity(
                 identity.issuer, identity.subject, Role.USER, identity.issued_at + 1
             ),
             None,
-            now,
         )
         assert downgraded.id == accounts[0].id
         assert downgraded.role is Role.USER

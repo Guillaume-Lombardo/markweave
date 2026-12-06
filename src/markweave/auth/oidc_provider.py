@@ -16,6 +16,8 @@ from markweave.auth.models import Role
 from markweave.auth.oidc_models import OidcIdentity, OidcLoginError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from markweave.config import Settings
 
 CALLBACK_PATH = "/api/v1/auth/oidc/callback"
@@ -90,7 +92,14 @@ class OidcProvider:
             endpoint._replace(query=urlencode([*existing, *params.items()]))
         )
 
-    def verify(self, *, code: str, nonce: str, verifier: str) -> OidcIdentity:
+    def verify(
+        self,
+        *,
+        code: str,
+        nonce: str,
+        verifier: str,
+        read_claim_version: Callable[[str, str], int],
+    ) -> OidcIdentity:
         with self._client() as client:
             metadata = self._discover(client)
             tokens = self._request(
@@ -109,8 +118,10 @@ class OidcProvider:
                 ),
             )
             claims = self._id_token(client, metadata, tokens.get("id_token"), nonce)
-            userinfo = self._userinfo(client, metadata, tokens, claims)
-        return self._identity(claims, userinfo)
+            userinfo, version = self._userinfo(
+                client, metadata, tokens, claims, read_claim_version
+            )
+        return self._identity(claims, userinfo, version)
 
     @staticmethod
     def _client() -> httpx.Client:
@@ -228,16 +239,20 @@ class OidcProvider:
         metadata: Discovery,
         tokens: dict[str, Any],
         claims: dict[str, Any],
-    ) -> dict[str, Any]:
+        read_claim_version: Callable[[str, str], int],
+    ) -> tuple[dict[str, Any], int | None]:
         groups_missing = self.settings.oidc_group_claim not in claims
         email_missing = (
             self.settings.oidc_allowed_email_domains and "email" not in claims
         )
         if not metadata.userinfo or not (groups_missing or email_missing):
-            return {}
+            return {}, None
         token = tokens.get("access_token")
         if not isinstance(token, str) or not token or not token.isascii():
             raise OidcLoginError
+        # UserInfo is mutable. Fence the observation against every concurrent
+        # reconciliation for this verified subject before starting the request.
+        version = read_claim_version(self.issuer, claims["sub"])
         userinfo = self._request(
             client,
             "GET",
@@ -246,10 +261,10 @@ class OidcProvider:
         )
         if userinfo.get("sub") != claims["sub"]:
             raise OidcLoginError
-        return userinfo
+        return userinfo, version
 
     def _identity(
-        self, claims: dict[str, Any], userinfo: dict[str, Any]
+        self, claims: dict[str, Any], userinfo: dict[str, Any], version: int | None
     ) -> OidcIdentity:
         claim = self.settings.oidc_group_claim
         groups = claims.get(claim, userinfo.get(claim, []))
@@ -279,4 +294,6 @@ class OidcProvider:
             if admitted and group_set.intersection(self.settings.oidc_admin_groups)
             else Role.USER
         )
-        return OidcIdentity(self.issuer, claims["sub"], role, claims["iat"], admitted)
+        return OidcIdentity(
+            self.issuer, claims["sub"], role, claims["iat"], admitted, version
+        )

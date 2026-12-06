@@ -153,7 +153,7 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:  # noqa: PLR0915
                 FLOW_HANDLE.fullmatch(state) and FLOW_HANDLE.fullmatch(browser)
             ):
                 raise OidcLoginError
-            flow = repository.consume(state, browser, auth.clock.now())
+            flow = repository.consume(state, browser)
             if flow.link is not None:
                 if current_session is None:
                     raise OidcLoginError
@@ -173,9 +173,12 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:  # noqa: PLR0915
             ):
                 raise OidcLoginError
             identity = provider.verify(
-                code=codes[0], nonce=flow.nonce, verifier=flow.verifier
+                code=codes[0],
+                nonce=flow.nonce,
+                verifier=flow.verifier,
+                read_claim_version=repository.claim_version,
             )
-            user = repository.reconcile(identity, flow.link, auth.clock.now())
+            user = repository.reconcile(identity, flow.link)
         except OidcLoginError, AuthenticationError:
             return result
         login = auth.issue_session(user)
