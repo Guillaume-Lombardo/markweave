@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from functools import partial
+from http.client import HTTPException
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlencode
@@ -255,6 +256,8 @@ async def _run_tool[T](
         raise ToolError(
             API_TOKEN_RE.sub("[redacted]", f"{error.code}: {error.message}")
         ) from None
+    except HTTPException:
+        raise ToolError("The service returned an invalid HTTP response.") from None
 
 
 def _poll_interval(response: ConversionHttpResponse) -> int:

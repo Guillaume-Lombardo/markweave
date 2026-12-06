@@ -29,6 +29,13 @@ def _open_directory(parent_fd: int, parts: tuple[str, ...]) -> int:
     return fd
 
 
+def _absolute_path(cwd: Path, filename: str | Path) -> Path:
+    path = cwd / filename
+    # On supported platforms both POSIX root spellings name the same directory.
+    # Keep one spelling for lexical comparisons and descriptor traversal.
+    return Path("/", *path.parts[1:])
+
+
 class ToolFiles:
     """File access granted by the launcher, independent of paths from tools."""
 
@@ -42,7 +49,12 @@ class ToolFiles:
         for path in protected_paths:
             # The CLI token reader permits a launcher-supplied symlink. Block
             # both that name and its target, including symlinked state homes.
-            self.protected_paths.update((self.cwd / path, path.resolve()))
+            self.protected_paths.update(
+                (
+                    _absolute_path(self.cwd, path),
+                    _absolute_path(self.cwd, path.resolve()),
+                )
+            )
         self._stack = ExitStack()
 
     def __enter__(self) -> ToolFiles:
@@ -55,7 +67,7 @@ class ToolFiles:
             root_fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             self._stack.callback(os.close, root_fd)
             for directory in self.allow_dirs or (self.cwd,):
-                path = self.cwd / directory
+                path = _absolute_path(self.cwd, directory)
                 if ".." in path.parts:
                     raise ValueError
                 directory_fd = _open_directory(root_fd, path.parts[1:])
@@ -78,7 +90,7 @@ class ToolFiles:
 
     def open_parent(self, filename: str) -> tuple[Path, int]:
         """Return the absolute path and an owned descriptor for its parent."""
-        path = self.cwd / filename
+        path = _absolute_path(self.cwd, filename)
         if not filename or "\0" in filename or ".." in path.parts:
             raise CliError("path_invalid", "The file path is invalid.")
         if any(path.is_relative_to(protected) for protected in self.protected_paths):

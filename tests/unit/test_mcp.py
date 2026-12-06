@@ -6,6 +6,8 @@ import builtins
 import io
 import os
 from hashlib import sha256
+from http.client import BadStatusLine
+from pathlib import Path
 from uuid import uuid4
 
 import anyio
@@ -101,6 +103,13 @@ def test_credentials_and_process_files_are_excluded_from_granted_paths(workspace
         for path in ("secret", "token", "profiles/example.json", "/proc/self/environ"):
             with pytest.raises(CliError, match="credential or process files"):
                 files.open_parent(path)
+
+    double_slash_root = Path(f"/{workspace}")
+    with (
+        ToolFiles((double_slash_root,), protected_paths=(credential,)) as files,
+        pytest.raises(CliError, match="credential or process files"),
+    ):
+        files.open_parent(f"/{credential}")
 
 
 def test_refuse_symlink_components_and_special_or_hardlinked_inputs(
@@ -240,7 +249,13 @@ def test_convert_checks_limits_and_forwards_confirmed_file_and_unique_key(
     assert options.call_args.args[1].endswith("template_kind=pptx")
 
 
-def test_wait_returns_warnings_or_last_known_job_on_timeout(client, workspace, mocker):
+@pytest.mark.parametrize(
+    "poll_error",
+    [CliError("rate_limited", "Too many requests."), BadStatusLine("invalid status")],
+)
+def test_wait_returns_warnings_or_last_known_job_on_timeout(
+    client, workspace, mocker, poll_error
+):
     job = _job("queued")
     finished = {
         **job,
@@ -266,7 +281,7 @@ def test_wait_returns_warnings_or_last_known_job_on_timeout(client, workspace, m
             read.assert_not_called()
             assert await tools.convert_markdown(markdown="ok") == finished
             assert await tools.get_job_status(uuid4()) == finished
-            read.side_effect = CliError("rate_limited", "Too many requests.")
+            read.side_effect = poll_error
             with pytest.raises(ToolError, match=f"Job {job['id']} was submitted"):
                 await tools.convert_markdown(markdown="ok")
 
