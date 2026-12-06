@@ -11,6 +11,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
+from markweave.cli.credentials import resolve_credentials
 from markweave.cli.errors import CliError
 from markweave.cli.http import HttpTransport, api_error
 from markweave.cli.output import OutputWriter
@@ -51,6 +52,11 @@ class _RequestOption(argparse.Action):
         request = namespace.command_name
         if isinstance(request, _Request) and isinstance(values, str):
             request.values[self.dest] = values
+
+
+class _SaveTokenOption(_RequestOption):
+    def __call__(self, parser, namespace, values, option_string=None) -> None:
+        super().__call__(parser, namespace, "true", option_string)
 
 
 class _RejectPasswordArgument(argparse.Action):
@@ -109,12 +115,34 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         command_handler=_logout,
     )
 
-    whoami = subparsers.add_parser("whoami", help="Show the active remote session.")
+    whoami = subparsers.add_parser("whoami", help="Show the active remote identity.")
     _profile_argument(whoami)
     _reject_password_arguments(whoami)
     whoami.set_defaults(
         command_name=_Request("whoami", {"profile": _DEFAULT_PROFILE}),
         command_handler=_whoami,
+    )
+
+    profiles = subparsers.add_parser("profile", help="Configure remote connections.")
+    profile_commands = profiles.add_subparsers(
+        dest="profile_command", metavar="COMMAND"
+    )
+    configure = profile_commands.add_parser(
+        "set", help="Save a remote URL and optional API token."
+    )
+    _profile_argument(configure)
+    configure.add_argument(
+        "--url", action=_RequestOption, required=True, help="HTTPS base URL."
+    )
+    configure.add_argument(
+        "--save-token",
+        action=_SaveTokenOption,
+        nargs=0,
+        help="Store the resolved API token in the private profile.",
+    )
+    configure.set_defaults(
+        command_name=_Request("profile set", {"profile": _DEFAULT_PROFILE}),
+        command_handler=_set_profile,
     )
 
     password = subparsers.add_parser(
@@ -151,6 +179,22 @@ def _reject_password_arguments(parser: argparse.ArgumentParser) -> None:
         )
 
 
+def _set_profile(
+    context: CommandContext, writer: OutputWriter, command: _Request
+) -> None:
+    name = validate_profile_name(_value(command, "profile"))
+    service_url = validate_service_url(_value(command, "url"), verify_tls=True)
+    store = ProfileStore()
+    existing = _existing_profile(store, name, service_url)
+    profile = existing or ConnectionProfile(name, service_url)
+    if command.values.get("save_token") == "true":
+        profile = resolve_credentials(profile, context.token_file)
+        if profile.api_token is None:
+            raise CliError("api_token_required", "An API token source is required.")
+    store.save(profile)
+    writer.success("Profile saved.", {"profile": name, "status": "configured"})
+
+
 def _login(context: CommandContext, writer: OutputWriter, command: _Request) -> None:
     profile_name = validate_profile_name(_value(command, "profile"))
     service_url = validate_service_url(_value(command, "url"), verify_tls=True)
@@ -166,7 +210,13 @@ def _login(context: CommandContext, writer: OutputWriter, command: _Request) -> 
         verify_tls=True,
         timeout=context.timeout_seconds,
         session_cookie_name=session_cookie_name,
-    ).login(username, password, previous_profile=previous_profile)
+    ).login(
+        username,
+        password,
+        previous_profile=previous_profile
+        if previous_profile and previous_profile.session_state
+        else None,
+    )
     if response.status != _OK or response.payload is None or response.session is None:
         raise api_error(response, fallback="login_failed")
     csrf = response.payload.get("csrf_token")
@@ -204,6 +254,12 @@ def _logout(context: CommandContext, writer: OutputWriter, command: _Request) ->
     profile_name = validate_profile_name(_value(command, "profile"))
     store = ProfileStore()
     profile = store.load(profile_name)
+    if profile.session_state is None:
+        store.delete(profile_name)
+        writer.success(
+            "Local profile removed.", {"profile": profile_name, "status": "removed"}
+        )
+        return
     response = _transport(profile, context).logout(profile)
     if response.status not in {204, 401}:
         raise api_error(response, fallback="logout_failed")
@@ -214,10 +270,15 @@ def _logout(context: CommandContext, writer: OutputWriter, command: _Request) ->
 def _whoami(context: CommandContext, writer: OutputWriter, command: _Request) -> None:
     profile_name = validate_profile_name(_value(command, "profile"))
     store = ProfileStore()
-    profile = store.load(profile_name)
-    response = _transport(profile, context).session(profile)
+    profile = resolve_credentials(store.load(profile_name), context.token_file)
+    transport = _transport(profile, context)
+    response = (
+        transport.whoami(profile)
+        if profile.api_token is not None
+        else transport.session(profile)
+    )
     if response.status != _OK or response.payload is None:
-        if response.status == _UNAUTHORIZED:
+        if response.status == _UNAUTHORIZED and profile.session_state is not None:
             store.delete(profile_name)
         raise api_error(response, fallback="session_expired")
     username = response.payload.get("username")
@@ -249,6 +310,10 @@ def _change_password(
     profile_name = validate_profile_name(_value(command, "profile"))
     store = ProfileStore()
     profile = store.load(profile_name)
+    if profile.session_state is None:
+        raise CliError(
+            "session_required", "A session profile is required for password renewal."
+        )
     session = _transport(profile, context).session(profile)
     if session.status != _OK or session.payload is None:
         if session.status == _UNAUTHORIZED:
@@ -312,7 +377,11 @@ def _transport(profile: ConnectionProfile, context: CommandContext) -> HttpTrans
         profile.service_url,
         verify_tls=True,
         timeout=context.timeout_seconds,
-        session_cookie_name=_profile_cookie_name(profile),
+        session_cookie_name=(
+            _profile_cookie_name(profile)
+            if profile.session_state is not None
+            else _DEFAULT_SESSION_COOKIE_NAME
+        ),
     )
 
 

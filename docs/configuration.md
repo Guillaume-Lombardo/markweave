@@ -50,6 +50,9 @@ deployment concerns; binding a socket does not authorize public exposure.
 | `MARKWEAVE_SESSION_IDLE_SECONDS` | Deprecated 0.x compatibility input | Accepted with a startup warning; persisted administrator policy is authoritative |
 | `MARKWEAVE_SESSION_ABSOLUTE_SECONDS` | `28800`, positive | Both profiles; operator hard ceiling for every role policy |
 | `MARKWEAVE_SESSION_COOKIE_NAME` | `md_converter_session`, nonblank | Both profiles |
+| `MARKWEAVE_API_TOKENS_ENABLED` | `true` | Operator ceiling for API token issuance and authentication. The persisted administrator policy can also disable both. |
+| `MARKWEAVE_API_TOKEN_MAX_LIFETIME_DAYS` | `365`, 1–365 | Maximum at issuance for both profiles. The default lifetime and administrator scope are each limited to 90 days. |
+| `MARKWEAVE_API_TOKEN_REQUESTS_PER_MINUTE` | `120`, positive | Shared per-token request limit for both profiles. |
 | `MARKWEAVE_PUBLIC_ORIGIN` | Optional | Both profiles; exact HTTP(S) scheme, host, optional port only |
 | `MARKWEAVE_INSECURE_EVALUATION_MODE` | `false` | Both profiles; explicit loopback-only test exception |
 

@@ -23,6 +23,7 @@ from urllib.request import (
 )
 from uuid import UUID
 
+from markweave.cli.credentials import credential_headers, resolve_credentials
 from markweave.cli.errors import CliError
 from markweave.cli.output import OutputWriter
 from markweave.cli.profiles import (
@@ -135,9 +136,7 @@ class _AdministrationClient:
     ) -> _Response:
         headers = {"Accept": accept}
         if profile is not None:
-            headers["Cookie"] = profile.session_state or ""
-            if csrf:
-                headers["X-CSRF-Token"] = profile.csrf_state or ""
+            headers.update(credential_headers(profile, csrf=csrf))
         if if_match is not None:
             headers["If-Match"] = if_match
         encoded = None
@@ -514,7 +513,7 @@ def _authenticated(
     context: CommandContext, command: _Command
 ) -> tuple[ConnectionProfile, _AdministrationClient]:
     name = validate_profile_name(_string(command, "profile"))
-    profile = ProfileStore().load(name)
+    profile = resolve_credentials(ProfileStore().load(name), context.token_file)
     return profile, _AdministrationClient(
         profile.service_url, timeout=context.timeout_seconds
     )

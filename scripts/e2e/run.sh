@@ -2124,6 +2124,8 @@ e2e_phase_browser_session() {
   run_browser_test "$application_name" /e2e/browser-next-auth.test.mjs \
     --env MARKWEAVE_E2E_PROFILE="$profile" \
     --env MARKWEAVE_E2E_ARTIFACT_DIR=/browser-artifacts
+  run_browser_test "$application_name" /e2e/browser-next-api-tokens.test.mjs \
+    --env MARKWEAVE_E2E_PROFILE="$profile"
   run_browser_test "$application_name" /e2e/browser-next-composer-connections.test.mjs \
     --env MARKWEAVE_E2E_BASE_URL=http://localhost:3100 \
     --env MARKWEAVE_E2E_PROFILE="$profile"

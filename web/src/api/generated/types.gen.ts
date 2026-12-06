@@ -17,6 +17,72 @@ export type ActiveUpdateRequest = {
 };
 
 /**
+ * ApiTokenListResponse
+ */
+export type ApiTokenListResponse = {
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+    /**
+     * Maximum Lifetime Days
+     */
+    maximum_lifetime_days: number;
+    /**
+     * Tokens
+     */
+    tokens: Array<ApiTokenResponse>;
+};
+
+/**
+ * ApiTokenPolicyResponse
+ */
+export type ApiTokenPolicyResponse = {
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+};
+
+/**
+ * ApiTokenResponse
+ */
+export type ApiTokenResponse = {
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Expires At
+     */
+    expires_at: string;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Last Used At
+     */
+    last_used_at: string | null;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Owner Id
+     */
+    owner_id: string;
+    /**
+     * Revoked At
+     */
+    revoked_at: string | null;
+    /**
+     * Scopes
+     */
+    scopes: Array<TokenScope>;
+};
+
+/**
  * AuditRecordResponse
  *
  * Administrator-visible content-free immutable audit evidence.
@@ -63,11 +129,23 @@ export type AuditRecordResponse = {
      */
     owner_id: string;
     /**
+     * Request Id
+     */
+    request_id?: string | null;
+    /**
+     * Route
+     */
+    route?: string | null;
+    /**
      * Sizes
      */
     sizes?: Array<{
         [key: string]: string | number;
     }>;
+    /**
+     * Status
+     */
+    status?: number | null;
     /**
      * Target Id
      */
@@ -2102,6 +2180,66 @@ export type ConversionResponse = {
 };
 
 /**
+ * CreateApiTokenRequest
+ */
+export type CreateApiTokenRequest = {
+    /**
+     * Expires In Days
+     */
+    expires_in_days?: number | null;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Scopes
+     */
+    scopes: Array<TokenScope>;
+};
+
+/**
+ * CreatedApiTokenResponse
+ */
+export type CreatedApiTokenResponse = {
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Expires At
+     */
+    expires_at: string;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Last Used At
+     */
+    last_used_at: string | null;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Owner Id
+     */
+    owner_id: string;
+    /**
+     * Revoked At
+     */
+    revoked_at: string | null;
+    /**
+     * Scopes
+     */
+    scopes: Array<TokenScope>;
+    /**
+     * Token
+     */
+    token: string;
+};
+
+/**
  * CredentialWriteRequest
  */
 export type CredentialWriteRequest = {
@@ -3371,6 +3509,13 @@ export type TemplateVersionResponse = {
 };
 
 /**
+ * TokenScope
+ *
+ * Scopes issued by Markweave.
+ */
+export type TokenScope = 'conversions' | 'templates:read' | 'templates:write' | 'webhooks' | 'admin';
+
+/**
  * TypedTemplateListResponse
  */
 export type TypedTemplateListResponse = {
@@ -3577,6 +3722,37 @@ export type ValidationError = {
 export type ValueProvenance = 'supplied' | 'cited' | 'model_suggested' | 'human_approved' | 'human_edited' | 'unresolved';
 
 /**
+ * WhoAmIResponse
+ */
+export type WhoAmIResponse = {
+    /**
+     * Authentication
+     */
+    authentication: 'session' | 'token';
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Password Change Required
+     */
+    password_change_required: boolean;
+    role: Role;
+    /**
+     * Scopes
+     */
+    scopes: Array<TokenScope>;
+    /**
+     * Token Id
+     */
+    token_id: string | null;
+    /**
+     * Username
+     */
+    username: string;
+};
+
+/**
  * CredentialWriteRequest
  */
 export type CredentialWriteRequestWritable = {
@@ -3601,6 +3777,49 @@ export type CredentialWriteRequestWritable = {
      */
     revoke?: boolean;
 };
+
+export type SetApiTokenPolicyApiV1AdminApiTokenPolicyPutData = {
+    body: ApiTokenPolicyResponse;
+    headers?: {
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/admin/api-token-policy';
+};
+
+export type SetApiTokenPolicyApiV1AdminApiTokenPolicyPutErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type SetApiTokenPolicyApiV1AdminApiTokenPolicyPutError = SetApiTokenPolicyApiV1AdminApiTokenPolicyPutErrors[keyof SetApiTokenPolicyApiV1AdminApiTokenPolicyPutErrors];
+
+export type SetApiTokenPolicyApiV1AdminApiTokenPolicyPutResponses = {
+    /**
+     * Successful Response
+     */
+    200: ApiTokenPolicyResponse;
+};
+
+export type SetApiTokenPolicyApiV1AdminApiTokenPolicyPutResponse = SetApiTokenPolicyApiV1AdminApiTokenPolicyPutResponses[keyof SetApiTokenPolicyApiV1AdminApiTokenPolicyPutResponses];
 
 export type GetPolicyApiV1AdminComposerPolicyGetData = {
     body?: never;
@@ -3833,6 +4052,10 @@ export type ListUsersApiV1AdminUsersGetErrors = {
      * The operation is forbidden
      */
     403: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
 };
 
 export type ListUsersApiV1AdminUsersGetError = ListUsersApiV1AdminUsersGetErrors[keyof ListUsersApiV1AdminUsersGetErrors];
@@ -3878,6 +4101,10 @@ export type CreateUserApiV1AdminUsersPostErrors = {
      * The request is invalid
      */
     422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
 };
 
 export type CreateUserApiV1AdminUsersPostError = CreateUserApiV1AdminUsersPostErrors[keyof CreateUserApiV1AdminUsersPostErrors];
@@ -3926,6 +4153,10 @@ export type SetUserActiveApiV1AdminUsersUserIdActivePatchErrors = {
      * The request is invalid
      */
     422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
 };
 
 export type SetUserActiveApiV1AdminUsersUserIdActivePatchError = SetUserActiveApiV1AdminUsersUserIdActivePatchErrors[keyof SetUserActiveApiV1AdminUsersUserIdActivePatchErrors];
@@ -4064,6 +4295,10 @@ export type ListAuditRecordsApiV1AuditGetErrors = {
      * The request is invalid
      */
     422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
     /**
      * The service is not ready
      */
@@ -9073,6 +9308,10 @@ export type GetConversionOptionsApiV1ConversionOptionsGetErrors = {
      */
     422: HttpValidationError;
     /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
      * The service is not ready
      */
     503: ErrorResponse;
@@ -9126,6 +9365,10 @@ export type ListConversionsApiV1ConversionsGetErrors = {
      * The request is invalid
      */
     422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
     /**
      * The service is not ready
      */
@@ -9242,6 +9485,10 @@ export type CancelConversionApiV1ConversionsJobIdDeleteErrors = {
      */
     422: ErrorResponse;
     /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
      * The service is not ready
      */
     503: ErrorResponse;
@@ -9283,6 +9530,10 @@ export type GetConversionApiV1ConversionsJobIdGetErrors = {
      * The request is invalid
      */
     422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
     /**
      * The service is not ready
      */
@@ -9330,6 +9581,10 @@ export type DownloadConversionApiV1ConversionsJobIdResultGetErrors = {
      */
     422: ErrorResponse;
     /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
      * The service is not ready
      */
     503: ErrorResponse;
@@ -9375,6 +9630,10 @@ export type DownloadConversionManifestApiV1ConversionsJobIdResultManifestGetErro
      * The request is invalid
      */
     422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
     /**
      * The service is not ready
      */
@@ -9536,6 +9795,10 @@ export type PreviewPresentationApiV1PresentationPlanPostErrors = {
      */
     422: ErrorResponse;
     /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
      * The service is not ready
      */
     503: ErrorResponse;
@@ -9564,6 +9827,10 @@ export type DownloadPresentationReferenceApiV1PresentationReferenceGetErrors = {
      * Authentication failed or is required
      */
     401: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
     /**
      * The service is not ready
      */
@@ -9889,6 +10156,10 @@ export type GetTemplateAdministrationContextApiV1TemplateContextGetErrors = {
      */
     401: ErrorResponse;
     /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
      * The service is not ready
      */
     503: ErrorResponse;
@@ -9931,6 +10202,10 @@ export type ClearPreferredTemplateApiV1TemplatePreferenceDeleteErrors = {
      * The request is invalid
      */
     422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
     /**
      * The service is not ready
      */
@@ -9994,6 +10269,10 @@ export type ListTemplatesApiV1TemplatesGetErrors = {
      */
     422: ErrorResponse;
     /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
      * The service is not ready
      */
     503: ErrorResponse;
@@ -10040,6 +10319,10 @@ export type CreateTemplateApiV1TemplatesPostErrors = {
      * The request is invalid
      */
     422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
     /**
      * The service is not ready
      */
@@ -10105,6 +10388,10 @@ export type DeleteTemplateApiV1TemplatesTemplateIdDeleteErrors = {
      */
     428: ErrorResponse;
     /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
      * The service is not ready
      */
     503: ErrorResponse;
@@ -10146,6 +10433,10 @@ export type GetTemplateApiV1TemplatesTemplateIdGetErrors = {
      * The request is invalid
      */
     422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
     /**
      * The service is not ready
      */
@@ -10211,6 +10502,10 @@ export type UpdateTemplateApiV1TemplatesTemplateIdPatchErrors = {
      */
     428: ErrorResponse;
     /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
      * The service is not ready
      */
     503: ErrorResponse;
@@ -10275,6 +10570,10 @@ export type ArchiveTemplateApiV1TemplatesTemplateIdArchivePostErrors = {
      */
     428: ErrorResponse;
     /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
      * The service is not ready
      */
     503: ErrorResponse;
@@ -10316,6 +10615,10 @@ export type DownloadCurrentTemplateApiV1TemplatesTemplateIdContentGetErrors = {
      * The request is invalid
      */
     422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
     /**
      * The service is not ready
      */
@@ -10385,6 +10688,10 @@ export type ReplaceTemplateApiV1TemplatesTemplateIdContentPutErrors = {
      */
     428: ErrorResponse;
     /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
      * The service is not ready
      */
     503: ErrorResponse;
@@ -10436,6 +10743,10 @@ export type SetPreferredTemplateApiV1TemplatesTemplateIdPreferredPutErrors = {
      * The request is invalid
      */
     422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
     /**
      * The service is not ready
      */
@@ -10489,6 +10800,10 @@ export type SetSystemFallbackTemplateApiV1TemplatesTemplateIdSystemFallbackPutEr
      */
     422: ErrorResponse;
     /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
      * The service is not ready
      */
     503: ErrorResponse;
@@ -10530,6 +10845,10 @@ export type ListTemplateVersionsApiV1TemplatesTemplateIdVersionsGetErrors = {
      * The request is invalid
      */
     422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
     /**
      * The service is not ready
      */
@@ -10578,6 +10897,10 @@ export type DownloadTemplateVersionApiV1TemplatesTemplateIdVersionsVersionIdCont
      * The request is invalid
      */
     422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
     /**
      * The service is not ready
      */
@@ -10647,6 +10970,10 @@ export type RestoreTemplateVersionApiV1TemplatesTemplateIdVersionsVersionIdResto
      */
     428: ErrorResponse;
     /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
      * The service is not ready
      */
     503: ErrorResponse;
@@ -10662,6 +10989,231 @@ export type RestoreTemplateVersionApiV1TemplatesTemplateIdVersionsVersionIdResto
 };
 
 export type RestoreTemplateVersionApiV1TemplatesTemplateIdVersionsVersionIdRestorePostResponse = RestoreTemplateVersionApiV1TemplatesTemplateIdVersionsVersionIdRestorePostResponses[keyof RestoreTemplateVersionApiV1TemplatesTemplateIdVersionsVersionIdRestorePostResponses];
+
+export type RevokeAllApiTokensApiV1TokensDeleteData = {
+    body?: never;
+    headers?: {
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/tokens';
+};
+
+export type RevokeAllApiTokensApiV1TokensDeleteErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type RevokeAllApiTokensApiV1TokensDeleteError = RevokeAllApiTokensApiV1TokensDeleteErrors[keyof RevokeAllApiTokensApiV1TokensDeleteErrors];
+
+export type RevokeAllApiTokensApiV1TokensDeleteResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type RevokeAllApiTokensApiV1TokensDeleteResponse = RevokeAllApiTokensApiV1TokensDeleteResponses[keyof RevokeAllApiTokensApiV1TokensDeleteResponses];
+
+export type ListApiTokensApiV1TokensGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Offset
+         */
+        offset?: number;
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/api/v1/tokens';
+};
+
+export type ListApiTokensApiV1TokensGetErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type ListApiTokensApiV1TokensGetError = ListApiTokensApiV1TokensGetErrors[keyof ListApiTokensApiV1TokensGetErrors];
+
+export type ListApiTokensApiV1TokensGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: ApiTokenListResponse;
+};
+
+export type ListApiTokensApiV1TokensGetResponse = ListApiTokensApiV1TokensGetResponses[keyof ListApiTokensApiV1TokensGetResponses];
+
+export type CreateApiTokenApiV1TokensPostData = {
+    body: CreateApiTokenRequest;
+    headers?: {
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/tokens';
+};
+
+export type CreateApiTokenApiV1TokensPostErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The request conflicts with current state
+     */
+    409: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type CreateApiTokenApiV1TokensPostError = CreateApiTokenApiV1TokensPostErrors[keyof CreateApiTokenApiV1TokensPostErrors];
+
+export type CreateApiTokenApiV1TokensPostResponses = {
+    /**
+     * Successful Response
+     */
+    201: CreatedApiTokenResponse;
+};
+
+export type CreateApiTokenApiV1TokensPostResponse = CreateApiTokenApiV1TokensPostResponses[keyof CreateApiTokenApiV1TokensPostResponses];
+
+export type RevokeApiTokenApiV1TokensTokenIdDeleteData = {
+    body?: never;
+    headers?: {
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path: {
+        /**
+         * Token Id
+         */
+        token_id: string;
+    };
+    query?: never;
+    url: '/api/v1/tokens/{token_id}';
+};
+
+export type RevokeApiTokenApiV1TokensTokenIdDeleteErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type RevokeApiTokenApiV1TokensTokenIdDeleteError = RevokeApiTokenApiV1TokensTokenIdDeleteErrors[keyof RevokeApiTokenApiV1TokensTokenIdDeleteErrors];
+
+export type RevokeApiTokenApiV1TokensTokenIdDeleteResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type RevokeApiTokenApiV1TokensTokenIdDeleteResponse = RevokeApiTokenApiV1TokensTokenIdDeleteResponses[keyof RevokeApiTokenApiV1TokensTokenIdDeleteResponses];
+
+export type WhoamiApiV1WhoamiGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/whoami';
+};
+
+export type WhoamiApiV1WhoamiGetErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The caller has exceeded a configured quota
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type WhoamiApiV1WhoamiGetError = WhoamiApiV1WhoamiGetErrors[keyof WhoamiApiV1WhoamiGetErrors];
+
+export type WhoamiApiV1WhoamiGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: WhoAmIResponse;
+};
+
+export type WhoamiApiV1WhoamiGetResponse = WhoamiApiV1WhoamiGetResponses[keyof WhoamiApiV1WhoamiGetResponses];
 
 export type LiveHealthLiveGetData = {
     body?: never;

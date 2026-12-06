@@ -2,7 +2,7 @@
 ticket: T114
 linear_id: G1L-639
 linear_url: https://linear.app/g1lom/issue/G1L-639/t114-add-scoped-revocable-api-tokens
-status: Backlog
+status: In Progress
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -50,6 +50,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
   Not started.
 - 2026-12-06: Aligned acceptance and sequencing with amended D7 under T170.
+- 2026-12-06: Started implementation. Reverse conversion remains session-only under D15/D16.
 
 ## Synchronization
 

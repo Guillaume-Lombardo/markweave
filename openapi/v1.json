@@ -15,6 +15,116 @@
         "title": "ActiveUpdateRequest",
         "type": "object"
       },
+      "ApiTokenListResponse": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "maximum_lifetime_days": {
+            "title": "Maximum Lifetime Days",
+            "type": "integer"
+          },
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenResponse"
+            },
+            "title": "Tokens",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled",
+          "maximum_lifetime_days",
+          "tokens"
+        ],
+        "title": "ApiTokenListResponse",
+        "type": "object"
+      },
+      "ApiTokenPolicyResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "ApiTokenPolicyResponse",
+        "type": "object"
+      },
+      "ApiTokenResponse": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/TokenScope"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "owner_id",
+          "name",
+          "scopes",
+          "created_at",
+          "expires_at",
+          "last_used_at",
+          "revoked_at"
+        ],
+        "title": "ApiTokenResponse",
+        "type": "object"
+      },
       "AuditRecordResponse": {
         "description": "Administrator-visible content-free immutable audit evidence.",
         "properties": {
@@ -90,6 +200,29 @@
             "title": "Owner Id",
             "type": "string"
           },
+          "request_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route"
+          },
           "sizes": {
             "default": [],
             "items": {
@@ -107,6 +240,17 @@
             },
             "title": "Sizes",
             "type": "array"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
           },
           "target_id": {
             "format": "uuid",
@@ -3673,6 +3817,120 @@
         "title": "ConversionResponse",
         "type": "object"
       },
+      "CreateApiTokenRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/TokenScope"
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "scopes"
+        ],
+        "title": "CreateApiTokenRequest",
+        "type": "object"
+      },
+      "CreatedApiTokenResponse": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/TokenScope"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "owner_id",
+          "name",
+          "scopes",
+          "created_at",
+          "expires_at",
+          "last_used_at",
+          "revoked_at",
+          "token"
+        ],
+        "title": "CreatedApiTokenResponse",
+        "type": "object"
+      },
       "CredentialWriteRequest": {
         "properties": {
           "api_key": {
@@ -5682,6 +5940,18 @@
         "title": "TemplateVersionResponse",
         "type": "object"
       },
+      "TokenScope": {
+        "description": "Scopes issued by Markweave.",
+        "enum": [
+          "conversions",
+          "templates:read",
+          "templates:write",
+          "webhooks",
+          "admin"
+        ],
+        "title": "TokenScope",
+        "type": "string"
+      },
       "TypedTemplateListResponse": {
         "properties": {
           "limit": {
@@ -5974,9 +6244,72 @@
         ],
         "title": "ValueProvenance",
         "type": "string"
+      },
+      "WhoAmIResponse": {
+        "properties": {
+          "authentication": {
+            "enum": [
+              "session",
+              "token"
+            ],
+            "title": "Authentication",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "password_change_required": {
+            "title": "Password Change Required",
+            "type": "boolean"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/TokenScope"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "token_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Id"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "role",
+          "password_change_required",
+          "authentication",
+          "token_id",
+          "scopes"
+        ],
+        "title": "WhoAmIResponse",
+        "type": "object"
       }
     },
     "securitySchemes": {
+      "ApiToken": {
+        "bearerFormat": "mwk_<id>_<secret>",
+        "description": "Use Bearer alone. Combining it with a session cookie returns 401.",
+        "scheme": "bearer",
+        "type": "http"
+      },
       "SessionCookie": {
         "description": "Opaque authenticated Markweave session cookie.",
         "in": "cookie",
@@ -5991,6 +6324,140 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/admin/api-token-policy": {
+      "put": {
+        "operationId": "set_api_token_policy_api_v1_admin_api_token_policy_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiTokenPolicyResponse"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenPolicyResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed or is required",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The operation is forbidden",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request is invalid",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The service is not ready",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Set Api Token Policy",
+        "tags": [
+          "api tokens"
+        ]
+      }
+    },
     "/api/v1/admin/composer-policy": {
       "get": {
         "operationId": "get_policy_api_v1_admin_composer_policy_get",
@@ -6728,11 +7195,47 @@
                 }
               }
             }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "List Users",
         "tags": [
           "administration"
+        ],
+        "x-api-token-scopes": [
+          "admin"
         ]
       },
       "post": {
@@ -6860,11 +7363,47 @@
                 }
               }
             }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Create User",
         "tags": [
           "administration"
+        ],
+        "x-api-token-scopes": [
+          "admin"
         ]
       }
     },
@@ -7004,11 +7543,47 @@
                 }
               }
             }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Set User Active",
         "tags": [
           "administration"
+        ],
+        "x-api-token-scopes": [
+          "admin"
         ]
       }
     },
@@ -7402,6 +7977,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -7422,9 +8022,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "List Audit Records",
         "tags": [
           "administration"
+        ],
+        "x-api-token-scopes": [
+          "admin"
         ]
       }
     },
@@ -23050,6 +23661,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -23070,8 +23706,19 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Get Conversion Options",
         "tags": [
+          "conversions"
+        ],
+        "x-api-token-scopes": [
           "conversions"
         ]
       }
@@ -23198,6 +23845,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -23218,8 +23890,19 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "List Conversions",
         "tags": [
+          "conversions"
+        ],
+        "x-api-token-scopes": [
           "conversions"
         ]
       },
@@ -23413,6 +24096,12 @@
             },
             "description": "The caller has exceeded a configured quota",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Correlation-ID": {
                 "description": "Server-generated request correlation identifier.",
                 "schema": {
@@ -23447,8 +24136,19 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Create Conversion",
         "tags": [
+          "conversions"
+        ],
+        "x-api-token-scopes": [
           "conversions"
         ]
       }
@@ -23580,6 +24280,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -23600,8 +24325,19 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Cancel Conversion",
         "tags": [
+          "conversions"
+        ],
+        "x-api-token-scopes": [
           "conversions"
         ]
       },
@@ -23696,6 +24432,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -23716,8 +24477,19 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Get Conversion",
         "tags": [
+          "conversions"
+        ],
+        "x-api-token-scopes": [
           "conversions"
         ]
       }
@@ -23834,6 +24606,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -23854,8 +24651,19 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Download Conversion",
         "tags": [
+          "conversions"
+        ],
+        "x-api-token-scopes": [
           "conversions"
         ]
       }
@@ -23971,6 +24779,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -23991,8 +24824,19 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Download Conversion Manifest",
         "tags": [
+          "conversions"
+        ],
+        "x-api-token-scopes": [
           "conversions"
         ]
       }
@@ -24428,6 +25272,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -24448,9 +25317,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Preview Presentation",
         "tags": [
           "presentations"
+        ],
+        "x-api-token-scopes": [
+          "conversions"
         ]
       }
     },
@@ -24497,6 +25377,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -24517,9 +25422,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Download Presentation Reference",
         "tags": [
           "presentations"
+        ],
+        "x-api-token-scopes": [
+          "conversions"
         ]
       }
     },
@@ -25475,6 +26391,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -25495,9 +26436,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Get Template Administration Context",
         "tags": [
           "templates"
+        ],
+        "x-api-token-scopes": [
+          "templates:read"
         ]
       }
     },
@@ -25592,6 +26544,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -25612,9 +26589,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Clear Preferred Template",
         "tags": [
           "templates"
+        ],
+        "x-api-token-scopes": [
+          "templates:write"
         ]
       }
     },
@@ -25785,6 +26773,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -25805,9 +26818,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "List Templates",
         "tags": [
           "templates"
+        ],
+        "x-api-token-scopes": [
+          "templates:read"
         ]
       },
       "post": {
@@ -25942,6 +26966,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -25962,9 +27011,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Create Template",
         "tags": [
           "templates"
+        ],
+        "x-api-token-scopes": [
+          "templates:write"
         ]
       }
     },
@@ -26142,6 +27202,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -26162,9 +27247,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Delete Template",
         "tags": [
           "templates"
+        ],
+        "x-api-token-scopes": [
+          "templates:write"
         ]
       },
       "get": {
@@ -26264,6 +27360,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -26284,9 +27405,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Get Template",
         "tags": [
           "templates"
+        ],
+        "x-api-token-scopes": [
+          "templates:read"
         ]
       },
       "patch": {
@@ -26485,6 +27617,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -26505,9 +27662,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Update Template",
         "tags": [
           "templates"
+        ],
+        "x-api-token-scopes": [
+          "templates:write"
         ]
       }
     },
@@ -26698,6 +27866,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -26718,9 +27911,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Archive Template",
         "tags": [
           "templates"
+        ],
+        "x-api-token-scopes": [
+          "templates:write"
         ]
       }
     },
@@ -26843,6 +28047,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -26863,9 +28092,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Download Current Template",
         "tags": [
           "templates"
+        ],
+        "x-api-token-scopes": [
+          "templates:read"
         ]
       },
       "put": {
@@ -27083,6 +28323,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -27103,9 +28368,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Replace Template",
         "tags": [
           "templates"
+        ],
+        "x-api-token-scopes": [
+          "templates:write"
         ]
       }
     },
@@ -27229,6 +28505,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -27249,9 +28550,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Set Preferred Template",
         "tags": [
           "templates"
+        ],
+        "x-api-token-scopes": [
+          "templates:write"
         ]
       }
     },
@@ -27375,6 +28687,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -27395,9 +28732,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Set System Fallback Template",
         "tags": [
           "templates"
+        ],
+        "x-api-token-scopes": [
+          "templates:write"
         ]
       }
     },
@@ -27497,6 +28845,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -27517,9 +28890,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "List Template Versions",
         "tags": [
           "templates"
+        ],
+        "x-api-token-scopes": [
+          "templates:read"
         ]
       }
     },
@@ -27652,6 +29036,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -27672,9 +29081,20 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Download Template Version",
         "tags": [
           "templates"
+        ],
+        "x-api-token-scopes": [
+          "templates:read"
         ]
       }
     },
@@ -27875,6 +29295,31 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "API token rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
             "content": {
               "application/json": {
@@ -27895,10 +29340,685 @@
             }
           }
         },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
         "summary": "Restore Template Version",
         "tags": [
           "templates"
+        ],
+        "x-api-token-scopes": [
+          "templates:write"
         ]
+      }
+    },
+    "/api/v1/tokens": {
+      "delete": {
+        "operationId": "revoke_all_api_tokens_api_v1_tokens_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed or is required",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The operation is forbidden",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The service is not ready",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Revoke All Api Tokens",
+        "tags": [
+          "api tokens"
+        ]
+      },
+      "get": {
+        "operationId": "list_api_tokens_api_v1_tokens_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenListResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed or is required",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The operation is forbidden",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request is invalid",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The service is not ready",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List Api Tokens",
+        "tags": [
+          "api tokens"
+        ]
+      },
+      "post": {
+        "operationId": "create_api_token_api_v1_tokens_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateApiTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedApiTokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed or is required",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The operation is forbidden",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with current state",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request is invalid",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The service is not ready",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Create Api Token",
+        "tags": [
+          "api tokens"
+        ]
+      }
+    },
+    "/api/v1/tokens/{token_id}": {
+      "delete": {
+        "operationId": "revoke_api_token_api_v1_tokens__token_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Token Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed or is required",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The operation is forbidden",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The requested resource was not found",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request is invalid",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The service is not ready",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Revoke Api Token",
+        "tags": [
+          "api tokens"
+        ]
+      }
+    },
+    "/api/v1/whoami": {
+      "get": {
+        "operationId": "whoami_api_v1_whoami_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhoAmIResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed or is required",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The operation is forbidden",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The caller has exceeded a configured quota",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until another request may be sent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The service is not ready",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": []
+          }
+        ],
+        "summary": "Whoami",
+        "tags": [
+          "api tokens"
+        ],
+        "x-api-token-scopes": []
       }
     },
     "/health/live": {

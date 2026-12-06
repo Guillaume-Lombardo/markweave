@@ -2,7 +2,9 @@
 
 from fastapi import FastAPI
 
+from markweave.auth.api_tokens import ApiTokenError
 from markweave.config import Settings
+from markweave.http.api_token_auth import ApiTokenAuthentication, token_error_response
 from markweave.http.components import AppComponents, build_components
 from markweave.http.dependencies import HttpDependencies
 from markweave.http.errors import install_error_handlers
@@ -11,6 +13,7 @@ from markweave.http.middleware import BoundedRequestBody, ConversionUploadLifeti
 from markweave.http.openapi import document_openapi_contract
 from markweave.http.routers import (
     administration,
+    api_tokens,
     audit_observability,
     authentication,
     composer_admin_policy,
@@ -85,6 +88,12 @@ def create_app(  # noqa: PLR0913 - explicit lifecycle composition inputs
     )
     app.add_middleware(ConversionUploadLifetime)
     app.add_middleware(
+        ApiTokenAuthentication,
+        routes=app.router.routes,
+        store=resolved_components.api_tokens,
+        cookie_name=resolved_settings.session_cookie_name,
+    )
+    app.add_middleware(
         CorrelationMiddleware,
         metrics=resolved_components.metrics,
     )
@@ -102,6 +111,10 @@ def create_app(  # noqa: PLR0913 - explicit lifecycle composition inputs
     )
     install_error_handlers(app)
 
+    @app.exception_handler(ApiTokenError)
+    def handle_api_token_error(_request, error: ApiTokenError):
+        return token_error_response(error)
+
     public_origin = (
         str(resolved_settings.public_origin).rstrip("/").casefold()
         if resolved_settings.public_origin is not None
@@ -116,6 +129,7 @@ def create_app(  # noqa: PLR0913 - explicit lifecycle composition inputs
     routers = (
         audit_observability.build_router(dependencies, embedded_worker),
         authentication.build_router(dependencies),
+        api_tokens.build_router(dependencies),
         composer_admin_policy.build_router(dependencies),
         composer_authors.build_router(dependencies),
         composer_connections.build_router(dependencies),

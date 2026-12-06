@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { chromium } from "playwright-core";
+import { login } from "./browser-helpers.mjs";
+
+const baseUrl = "http://localhost:3100";
+const cliUrl = "http://127.0.0.1:3100";
+const scanner = /^mwk_[a-f0-9]{32}_[A-Za-z0-9_-]{43}$/;
+
+test("create in the browser, convert through the API, use the installed CLI, and revoke", async () => {
+  const profile = process.env.MARKWEAVE_E2E_PROFILE;
+  assert.ok(profile === "standalone" || profile === "distributed");
+  const browser = await chromium.launch({
+    executablePath: process.env.MARKWEAVE_E2E_CHROMIUM || "/usr/bin/google-chrome-stable",
+    headless: true,
+  });
+  const directory = await mkdtemp(join(tmpdir(), "api-token-e2e-"));
+  try {
+    const context = await browser.newContext({ baseURL: baseUrl, serviceWorkers: "block" });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const page = await context.newPage();
+    await login(page, baseUrl, "e2e-admin", "e2e-admin-password");
+    await page.getByRole("link", { name: "API tokens", exact: true }).click();
+    const name = "Final image conversion token";
+    await page.getByLabel("Token name").fill(name);
+    await page.getByRole("button", { name: "Create token" }).click();
+    const secretField = page.getByLabel("New token, shown once");
+    const secret = await secretField.inputValue();
+    assert.ok(scanner.test(secret), "token format");
+    await page.getByRole("button", { name: "Copy", exact: true }).click();
+    await page.getByRole("button", { name: "Copied", exact: true }).waitFor();
+    assert.ok(await page.evaluate(async (value) => await navigator.clipboard.readText() === value, secret), "clipboard token");
+    await page.evaluate(() => navigator.clipboard.writeText(""));
+    await page.getByRole("button", { name: "Dismiss" }).click();
+    await secretField.waitFor({ state: "detached" });
+    await page.reload();
+    await page.getByText(name, { exact: true }).waitFor();
+    assert.equal(await secretField.count(), 0);
+
+    const headers = { Authorization: "Bearer " + secret };
+    const identify = () => fetch(baseUrl + "/api/v1/whoami", { headers });
+    assert.equal((await identify()).status, 200);
+    assert.equal((await fetch(baseUrl + "/api/v1/admin/users", { headers })).status, 403);
+    assert.equal((await fetch(baseUrl + "/api/v1/tokens", { headers })).status, 401);
+
+    const form = new FormData();
+    form.set("source", new Blob(["# Forward conversion under an API token"]), "token.md");
+    form.set("output", "docx");
+    const submitted = await fetch(baseUrl + "/api/v1/conversions", { method: "POST", headers, body: form });
+    assert.equal(submitted.status, 202);
+    const id = (await submitted.json()).id;
+
+    const ambient = { ...process.env };
+    delete ambient.MARKWEAVE_API_TOKEN;
+    const run = (args, token, expected = 0) => {
+      const result = spawnSync("/opt/md-converter/venv/bin/markweave", ["--json", ...args], {
+        encoding: "utf8",
+        timeout: 15_000,
+        env: {
+          ...ambient,
+          XDG_STATE_HOME: directory,
+          ...(token ? { MARKWEAVE_API_TOKEN: token } : {}),
+        },
+      });
+      assert.equal(result.status, expected);
+      assert.ok(!result.stdout.includes(secret) && !result.stderr.includes(secret), "CLI output is secret-free");
+      return JSON.parse(expected === 0 ? result.stdout : result.stderr);
+    };
+
+    run(["profile", "set", "--url", cliUrl]);
+    assert.equal(run(["whoami"], secret).username, "e2e-admin");
+    const tokenFile = join(directory, "credential");
+    await writeFile(tokenFile, secret + "\n", { mode: 0o600 });
+    assert.equal(run(["--token-file", tokenFile, "whoami"]).username, "e2e-admin");
+    run(["--token-file", tokenFile, "profile", "set", "--url", cliUrl, "--save-token"]);
+    assert.equal((await stat(join(directory, "markweave", "profiles", "default.json"))).mode & 0o777, 0o600);
+    assert.equal(run(["whoami"]).username, "e2e-admin");
+    assert.equal(run(["jobs", "show", id]).id, id);
+
+    const row = page.getByRole("listitem").filter({ hasText: name });
+    page.once("dialog", (dialog) => void dialog.accept());
+    await row.getByRole("button", { name: "Revoke", exact: true }).click();
+    await row.getByText("Revoked").waitFor();
+    assert.equal((await identify()).status, 401);
+    assert.equal(run(["whoami"], undefined, 1).error.code, "invalid_api_token");
+  } finally {
+    await browser.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
