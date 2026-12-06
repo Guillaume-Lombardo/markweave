@@ -46,7 +46,7 @@ def test_real_worker_generates_without_any_template(tmp_path, output, archive_in
             package = io.BytesIO()
             with zipfile.ZipFile(package, "w") as source_zip:
                 source_zip.writestr(
-                    "slides.md", original + b"\n![Local image](image.png)\n"
+                    "README.md", original + b"\n![Local image](image.png)\n"
                 )
                 source_zip.writestr("image.png", image.getvalue())
             original = package.getvalue()
@@ -56,7 +56,7 @@ def test_real_worker_generates_without_any_template(tmp_path, output, archive_in
             headers=headers,
             files={"source": (filename, original)},
         )
-        assert preview.status_code == 200
+        assert preview.status_code == 200, preview.text
         assert preview.json()["titles"] == ["First", "Second"]
         created = client.post(
             "/api/v1/conversions",

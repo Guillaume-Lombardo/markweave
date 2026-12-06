@@ -124,6 +124,25 @@ def test_selects_the_sole_root_fallback_entrypoint(filename: str) -> None:
 
 
 @pytest.mark.unit
+def test_root_marker_does_not_collide_with_a_directory_name() -> None:
+    data = archive_bytes(
+        [
+            ("./", b""),
+            ("xx.xx/", b""),
+            ("./README.md", b"![Chart](xx.xx/chart.png)"),
+            ("xx.xx/chart.png", png_bytes()),
+        ]
+    )
+
+    document = prepare_archive(data, LIMITS, IMAGE_LIMITS)
+
+    assert document.entrypoint.as_posix() == "README.md"
+    (chart,) = document.resources
+    assert chart.path.as_posix() == "xx.xx/chart.png"
+    assert chart.content.startswith(b"\x89PNG\r\n\x1a\n")
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     "entries",
     [

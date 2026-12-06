@@ -1236,6 +1236,35 @@ def validate_external_hyperlinks(content: bytes) -> None:
         raise WorkflowFailure("external hyperlinks: relationship targets differ")
 
 
+def exercise_remote_image_policy(
+    client: ServiceClient, template: dict[str, Any]
+) -> None:
+    image_url = "https://images.example.invalid/pixel.png"
+    _job, location = submit_conversion(
+        client,
+        template,
+        "docx",
+        f"# Remote image\n\n![Image description]({image_url})\n".encode(),
+        filename="remote-image.md",
+    )
+    terminal = wait_for_job(client, location)
+    if terminal.get("state") != "succeeded" or not any(
+        warning.startswith("remote_image_omitted")
+        for warning in terminal.get("warnings", ())
+    ):
+        raise WorkflowFailure("remote image: conversion or omission warning missing")
+    result = client.request("GET", f"{location}/result")
+    expect(result, 200, "remote image result")
+    validate_docx(result.body, "remote image DOCX result")
+    with zipfile.ZipFile(io.BytesIO(result.body)) as document:
+        if (
+            b"Image description" not in document.read("word/document.xml")
+            or image_url.encode() not in document.read("word/_rels/document.xml.rels")
+            or any(name.startswith("word/media/") for name in document.namelist())
+        ):
+            raise WorkflowFailure("remote image: description or HTTPS link missing")
+
+
 def exercise_security_boundaries(arguments: argparse.Namespace) -> None:
     """Exercise archive/image and template rejection paths through the final image."""
 
@@ -1308,12 +1337,13 @@ def exercise_security_boundaries(arguments: argparse.Namespace) -> None:
     expect(result, 200, "external hyperlinks result")
     validate_external_hyperlinks(result.body)
 
+    exercise_remote_image_policy(client, template)
     require_failed_conversion(
         client,
         template,
-        b"# Remote image\n\n![blocked](https://images.example.invalid/pixel.png)\n",
-        label="remote-image",
-        filename="remote-image.md",
+        b"# Local file URI\n\n![blocked](file:///image.png)\n",
+        label="file-uri-image",
+        filename="file-uri-image.md",
     )
 
     stored = _zip_fixture(
