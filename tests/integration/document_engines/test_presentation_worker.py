@@ -35,8 +35,9 @@ def test_real_worker_generates_without_any_template(tmp_path, output, archive_in
         with zipfile.ZipFile(io.BytesIO(reference.content)) as package:
             assert "ppt/presentation.xml" in package.namelist()
         original = (
+            b"::: {.page-break}\n:::\n\n"
             b"## First\n\n::: {.unsupported}\nEditable text\n:::\n\n"
-            b"::: {.page-break}\n:::\n\n## Second\n\n- A bullet\n"
+            b"::: {.page-break}\n:::\n\n::: {.page-break}\n:::\n\n## Second\n\n- A bullet\n"
         )
         filename = "slides.md"
         if archive_input:
@@ -50,6 +51,13 @@ def test_real_worker_generates_without_any_template(tmp_path, output, archive_in
                 source_zip.writestr("image.png", image.getvalue())
             original = package.getvalue()
             filename = "slides.zip"
+        preview = client.post(
+            "/api/v1/presentation-plan",
+            headers=headers,
+            files={"source": (filename, original)},
+        )
+        assert preview.status_code == 200
+        assert preview.json()["titles"] == ["First", "Second"]
         created = client.post(
             "/api/v1/conversions",
             headers=headers,
@@ -62,7 +70,7 @@ def test_real_worker_generates_without_any_template(tmp_path, output, archive_in
         finished = client.get(f"/api/v1/conversions/{job_id}").json()
         assert finished["state"] == "succeeded", finished
         assert any(
-            warning.startswith("[presentation_div at 3:1]")
+            warning.startswith("[presentation_div at 6:1]")
             for warning in finished["warnings"]
         )
         result = client.get(f"/api/v1/conversions/{job_id}/result")
@@ -82,6 +90,14 @@ def test_real_worker_generates_without_any_template(tmp_path, output, archive_in
                 )
                 content = bundle.read("presentation.pptx")
         with zipfile.ZipFile(io.BytesIO(content)) as slides:
+            assert sorted(
+                name
+                for name in slides.namelist()
+                if name.startswith("ppt/slides/slide")
+            ) == [
+                "ppt/slides/slide1.xml",
+                "ppt/slides/slide2.xml",
+            ]
             if archive_input:
                 assert any(name.startswith("ppt/media/") for name in slides.namelist())
             assert b"Editable text" in slides.read("ppt/slides/slide1.xml")

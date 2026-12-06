@@ -51,7 +51,7 @@ _SOURCE_MAP_SIZE = 2
 _MARKDOWN = MarkdownIt("commonmark").use(front_matter_plugin).use(footnote_plugin)
 _CONFIGURATION_DIRECTIVE = re.compile(r"%%\s*\{")
 _DIRECTIVE_END = re.compile(r"\}[ \t]*%%")
-_FRONT_MATTER_DELIMITER = re.compile(r"^---[ \t]*(?:\n|$)", re.MULTILINE)
+_MERMAID_WHITESPACE = "\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 _SECURE_KEYS = (
     "secure",
     "securityLevel",
@@ -311,33 +311,58 @@ def _strip_directives(
                 location,
             )
         )
-    return ("".join(pieces) + source[offset:]).lstrip("\ufeff \t\n")
+    return "".join(pieces) + source[offset:]
+
+
+def _first_content_line(lines: list[str]) -> int:
+    return next(
+        (index for index, line in enumerate(lines) if line.strip(_MERMAID_WHITESPACE)),
+        len(lines),
+    )
 
 
 def _sanitize_diagram(
     source: str, index: int, location: tuple[int, int], warnings: list[str]
 ) -> str:
-    source = _strip_directives(source, index, location, warnings)
+    lines = markdown_lines(source)
+    first = _first_content_line(lines)
+    has_front_matter = (
+        first < len(lines) and lines[first].strip(_MERMAID_WHITESPACE) == "---"
+    )
+    if not has_front_matter:
+        source = _strip_directives(source, index, location, warnings)
+        lines = markdown_lines(source)
+        first = _first_content_line(lines)
     title = None
-    if opening := _FRONT_MATTER_DELIMITER.match(source):
-        closing = _FRONT_MATTER_DELIMITER.search(source, opening.end())
+    if first < len(lines) and lines[first].strip(_MERMAID_WHITESPACE) == "---":
+        opening = lines[first]
+        indent = opening[: opening.index("---")]
+        delimiter = indent + "---"
+        closing = next(
+            (
+                position
+                for position in range(first + 1, len(lines))
+                if lines[position].rstrip(_MERMAID_WHITESPACE) == delimiter
+            ),
+            None,
+        )
         if closing is None:
             raise validation_error(
-                f"Mermaid diagram {index} has unclosed YAML front matter. Close it with ---.",
+                f"Mermaid diagram {index} has unclosed YAML front matter. Close it with --- at the opening delimiter's indentation.",
                 category="mermaid_syntax",
-                location=location,
+                location=(location[0] + first + 1, len(indent) + 1),
             )
         try:
             mapping = yaml_mapping(
-                source[opening.end() : closing.start()], location[0] + 1
+                "".join(lines[first + 1 : closing]), location[0] + first + 1
             )
         except ConversionError as error:
             raise validation_error(
                 f"Mermaid diagram {index} has invalid YAML front matter. Use key: value pairs and check indentation and quotes.",
                 category="mermaid_syntax",
-                location=location,
-            ) from error
-        source = source[closing.end() :].lstrip()
+                location=error.location,
+            ) from None
+        lines = lines[closing + 1 :]
         ignored = False
         for key, value in mapping.value if mapping is not None else ():
             if (
@@ -356,12 +381,19 @@ def _sanitize_diagram(
                     location,
                 )
             )
-        if _FRONT_MATTER_DELIMITER.match(source):
-            raise validation_error(
-                f"Mermaid diagram {index} contains multiple front matter blocks. Keep a single YAML block.",
-                category="mermaid_syntax",
-                location=location,
-            )
+    source = "".join(lines)
+    if has_front_matter:
+        source = _strip_directives(source, index, location, warnings)
+    source = source.lstrip(_MERMAID_WHITESPACE)
+    if (
+        source.startswith("---")
+        and source.split("\n", 1)[0].strip(_MERMAID_WHITESPACE) == "---"
+    ):
+        raise validation_error(
+            f"Mermaid diagram {index} contains multiple front matter blocks. Keep a single YAML block.",
+            category="mermaid_syntax",
+            location=location,
+        )
     if not any(
         line.strip() and not line.lstrip().startswith("%%")
         for line in source.splitlines()

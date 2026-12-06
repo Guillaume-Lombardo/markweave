@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import re
-import shlex
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Literal
 
 import yaml
 from markdown_it import MarkdownIt
+from markdown_it.rules_block import StateBlock
 from markdown_it.token import Token
 from mdit_py_plugins.front_matter import front_matter_plugin
+from mdit_py_plugins.utils import is_code_block
 from yaml.nodes import ScalarNode
 
 from markweave.conversion.archive import (
@@ -31,11 +32,72 @@ _METADATA = frozenset(
     {"title", "author", "date", "subtitle", "description", "keywords"}
 )
 _DIRECTIVE = re.compile(r"^_?([A-Za-z][\w-]*)\s*:")
-_FENCE = re.compile(r"^( {0,3})(:{3,})[ \t]*(.*?)[ \t]*$")
-_TRAILING_FENCE = re.compile(r"[ \t]+:+$")
+_FENCE = re.compile(r"(:{3,})[ \t]*(.*?)[ \t]*$")
+_BARE_CLASS = re.compile(r"[^\s]+")
+_SPACES = re.compile(r"[ \t]*")
+_ATTRIBUTE = re.compile(r'(?:[.#][\w:-]+|[^\s={}<>]+=(?:"[^"]*"|[^\s=<>`}{\'"]+))')
+
 _ALLOWED_DIV = re.compile(
     r"^(?:notes|columns|column|\{\.(?:notes|columns|column)(?:\s+width=\"?(?:100|[1-9][0-9]?)%\"?)?\})$"
 )
+
+
+def _div_marker(state: StateBlock, start: int, _end: int, silent: bool) -> bool:
+    """Tokenize only Pandoc div markers within the current Markdown container."""
+    if is_code_block(state, start):
+        return False
+    offset = state.bMarks[start] + state.tShift[start]
+    match = _FENCE.fullmatch(state.src[offset : state.eMarks[start]])
+    if match is None or not _is_div_attributes(match[2]):
+        return False
+    if not silent:
+        token = state.push("presentation_div", "", 0)
+        token.map = [start, start + 1]
+        token.markup = match[1]
+        token.info = match[2]
+        token.meta["column"] = offset - state.src.rfind("\n", 0, offset)
+        state.line = start + 1
+    return True
+
+
+def _is_div_attributes(attributes: str) -> bool:
+    # A bare class has no spaces. Brace groups contain Pandoc-style attributes.
+    if not attributes or _BARE_CLASS.fullmatch(attributes):
+        return True
+    offset = 0
+    while offset < len(attributes) and attributes[offset] == "{":
+        offset += 1
+        values = 0
+        while offset < len(attributes):
+            whitespace = _SPACES.match(attributes, offset)
+            if whitespace is not None:
+                offset = whitespace.end()
+            if offset < len(attributes) and attributes[offset] == "}" and values:
+                offset += 1
+                break
+            match = _ATTRIBUTE.match(attributes, offset)
+            if match is None:
+                return False
+            offset = match.end()
+            values += 1
+        else:
+            return False
+    return offset == len(attributes)
+
+
+_PARSER.block.ruler.before(
+    "fence",
+    "presentation_div",
+    _div_marker,
+    {"alt": ["paragraph", "reference", "blockquote", "list"]},
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _Div:
+    opener: Token
+    closer: Token | None
+    end: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,48 +283,65 @@ def _apply_edits(
         ]
 
 
-def _div_markers(text: str, tokens: list[Token]):
-    excluded = {
-        index
-        for token in tokens
-        if token.type in {"fence", "code_block", "front_matter", "html_block"}
-        and token.map
-        for index in range(*token.map)
-    }
-    for index, line in enumerate(markdown_lines(text)):
-        if index not in excluded and (marker := _FENCE.fullmatch(line.rstrip("\r\n"))):
-            yield index, len(marker[1]) + 1, _TRAILING_FENCE.sub("", marker[3])
+def _divs(tokens: list[Token], line_count: int) -> list[_Div]:
+    active: list[Token] = []
+    divs: list[_Div] = []
+    for token in tokens:
+        if token.map is not None:
+            line = token.map[0]
+            while active and active[-1].level > token.level:
+                divs.append(_Div(active.pop(), None, line))
+        if token.type != "presentation_div" or token.map is None:
+            continue
+        if token.info:
+            active.append(token)
+            continue
+        owner = next(
+            (
+                position
+                for position in range(len(active) - 1, -1, -1)
+                if active[position].level == token.level
+                and len(active[position].markup) <= len(token.markup)
+            ),
+            None,
+        )
+        if owner is not None:
+            divs.extend(
+                _Div(opening, None, token.map[0]) for opening in active[owner + 1 :]
+            )
+            divs.append(_Div(active[owner], token, token.map[0]))
+            del active[owner:]
+    divs.extend(_Div(opening, None, line_count) for opening in active)
+    return sorted(divs, key=lambda div: _marker_line(div.opener))
+
+
+def _marker_line(token: Token) -> int:
+    assert token.map is not None  # noqa: S101 - div marker tokens have a source map
+    return token.map[0]
 
 
 def _is_page_break(attributes: str) -> bool:
     if attributes in {"page-break", ".page-break"}:
         return True
-    if attributes.startswith("{") and attributes.endswith("}"):
-        try:
-            return ".page-break" in shlex.split(attributes[1:-1])
-        except ValueError:
-            return False
-    return False
+    return attributes.startswith("{") and any(
+        item[0] == ".page-break" for item in _ATTRIBUTE.finditer(attributes)
+    )
 
 
 def _div_edits(
     lines: list[str], source_lines: list[int], warnings: list[str]
 ) -> list[tuple[int, int, str]]:
-    text = "".join(lines)
     edits: list[tuple[int, int, str]] = []
-    stack: list[bool] = []
-    for index, column, attributes in _div_markers(text, _PARSER.parse(text)):
-        if not attributes:
-            if stack and stack.pop():
-                edits.append((index, index + 1, "\n"))
+    for div in _divs(_PARSER.parse("".join(lines)), len(lines)):
+        token = div.opener
+        if _ALLOWED_DIV.fullmatch(token.info):
             continue
-        page_break = _is_page_break(attributes)
-        unwrap = page_break or not _ALLOWED_DIV.fullmatch(attributes)
-        stack.append(unwrap)
-        if page_break:
-            edits.append((index, index + 1, "\n---\n\n"))
-        elif unwrap:
-            edits.append((index, index + 1, "\n"))
+        index = _marker_line(token)
+        column = token.meta["column"]
+        if _is_page_break(token.info):
+            replacement = "\n---\n\n"
+        else:
+            replacement = lines[index][: column - 1] + "\n"
             warnings.append(
                 diagnostic(
                     "presentation_div",
@@ -270,22 +349,51 @@ def _div_edits(
                     (source_lines[index], column),
                 )
             )
+        edits.append((index, index + 1, replacement))
+        if div.closer is not None:
+            index = _marker_line(div.closer)
+            column = div.closer.meta["column"]
+            edits.append((index, index + 1, lines[index][: column - 1] + "\n"))
     return edits
+
+
+def _rule_boundaries(tokens: list[Token]) -> list[tuple[int, str]]:
+    boundaries: list[tuple[int, str]] = []
+    current: tuple[int, str] | None = None
+    for index, token in enumerate(tokens):
+        if (
+            token.map is None
+            or token.level != 0
+            or token.type in {"front_matter", "presentation_div"}
+        ):
+            continue
+        if token.type == "hr":
+            if current is not None:
+                boundaries.append(current)
+                current = None
+            continue
+        if current is None:
+            current = (token.map[0], "Untitled slide")
+        if token.type == "heading_open" and current[1] == "Untitled slide":
+            current = (current[0], tokens[index + 1].content[:200])
+    if current is not None:
+        boundaries.append(current)
+    return boundaries
 
 
 def _outline(
     tokens: list, text: str, slide_level: int, explicit: bool
 ) -> tuple[tuple[str, ...], bool]:
-    boundaries: list[tuple[int, str]] = [(0, "Untitled slide")]
-    for index, token in enumerate(tokens):
-        if token.map is None or token.level != 0:
-            continue
-        if explicit and token.type == "hr":
-            boundaries.append((token.map[1], "Untitled slide"))
-        elif token.type == "heading_open":
+    if explicit:
+        boundaries = _rule_boundaries(tokens)
+    else:
+        boundaries = [(0, "Untitled slide")]
+        for index, token in enumerate(tokens):
+            if token.map is None or token.level != 0 or token.type != "heading_open":
+                continue
             title = tokens[index + 1].content[:200]
-            if not explicit and int(token.tag[1:]) <= slide_level:
-                if boundaries[-1][0] == 0 and boundaries[-1][1] == "Untitled slide":
+            if int(token.tag[1:]) <= slide_level:
+                if boundaries[-1] == (0, "Untitled slide"):
                     boundaries[-1] = (token.map[0], title)
                 else:
                     boundaries.append((token.map[0], title))
@@ -295,7 +403,7 @@ def _outline(
     crowded = any(
         len(" ".join(lines[start:end]).split()) > _CROWDED_SLIDE_WORDS
         for (start, _), (end, _) in zip(
-            boundaries, [*boundaries[1:], (len(lines), "")], strict=True
+            boundaries, [*boundaries[1:], (len(lines), "")], strict=False
         )
     )
     titles = tuple(title for _, title in boundaries)
@@ -310,19 +418,10 @@ def _outline(
 def _visible_tokens(text: str) -> list[Token]:
     """Do not mistake headings, rules or div syntax inside notes/code for slides."""
     tokens = _PARSER.parse(text)
-    markers = {index: attributes for index, _, attributes in _div_markers(text, tokens)}
-    notes: set[int] = set()
-    stack: list[bool] = []
-    active_notes = 0
-    for index, _ in enumerate(markdown_lines(text)):
-        attributes = markers.get(index)
-        if attributes == "":
-            if stack and stack.pop():
-                active_notes -= 1
-        elif attributes is not None:
-            is_notes = attributes in {"notes", "{.notes}"}
-            stack.append(is_notes)
-            active_notes += is_notes
-        if active_notes:
-            notes.add(index)
+    notes = {
+        index
+        for div in _divs(tokens, len(markdown_lines(text)))
+        if div.opener.info in {"notes", "{.notes}"}
+        for index in range(_marker_line(div.opener), div.end)
+    }
     return [token for token in tokens if token.map is None or token.map[0] not in notes]

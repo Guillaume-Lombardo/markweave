@@ -9930,6 +9930,10 @@ export type PreviewPresentationApiV1PresentationPlanPostErrors = {
      */
     403: ErrorResponse;
     /**
+     * The upload body did not arrive before its deadline
+     */
+    408: ErrorResponse;
+    /**
      * The request body is too large
      */
     413: ErrorResponse;
@@ -9938,7 +9942,7 @@ export type PreviewPresentationApiV1PresentationPlanPostErrors = {
      */
     422: ErrorResponse;
     /**
-     * API token rate limit reached.
+     * The caller has exceeded a configured quota
      */
     429: ErrorResponse;
     /**

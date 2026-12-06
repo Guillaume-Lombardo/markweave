@@ -233,6 +233,11 @@ def test_empty_mermaid_fence_warns_and_skips_renderer(mocker) -> None:
         ('%%{init: {"securityLevel": "loose"}}%%\n', "", "mermaid_directive"),
         ("%% { initialize: { theme: 'dark' } } %%\n", "", "mermaid_directive"),
         (
+            "\u00a0---\u00a0\n  title: Diagram\n  config:\n    securityLevel: loose\n\u00a0---\u00a0\n",
+            '---\ntitle: "Diagram"\n---\n',
+            "mermaid_metadata",
+        ),
+        (
             "---\ntitle: Diagram\nconfig:\n  securityLevel: loose\n---\n",
             '---\ntitle: "Diagram"\n---\n',
             "mermaid_metadata",
@@ -257,13 +262,19 @@ def test_configuration_is_stripped_before_renderer(mocker, prefix, sanitized, ca
 
 
 @pytest.mark.parametrize(
-    "source",
-    ["%%{init:", "---\nconfig: [", "---\nconfig: [\n---", "---\n---\n---\n---"],
+    ("source", "expected_position"),
+    [
+        ("%%{init:", "3:3"),
+        ("---\nconfig: [", "4:1"),
+        ("---\nconfig: [\n---", "6:1"),
+        ("---\n---\n---\n---", "3:3"),
+    ],
 )
-def test_malformed_mermaid_configuration_is_located(mocker, source):
+def test_malformed_mermaid_configuration_is_located(mocker, source, expected_position):
     renderer = mocker.Mock()
     with pytest.raises(
-        ConversionError, match=r"\[mermaid_syntax at 3:3\] Mermaid diagram 1"
+        ConversionError,
+        match=rf"\[mermaid_syntax at {expected_position}\] Mermaid diagram 1",
     ):
         render_mermaid(
             ApprovedMarkdown(f"# Intro\n\n  ```mermaid\n  {source}\n  ```"),

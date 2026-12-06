@@ -625,16 +625,27 @@ def test_each_xml_complexity_limit_is_enforced(
 
 def test_theme_and_font_table_references_ignore_unused_script_mappings() -> None:
     root = ElementTree.fromstring(  # noqa: S314 - fixed test literal
-        f'<root xmlns:w="{WORD_NS}" '
+        f'<a:theme xmlns:w="{WORD_NS}" '
         'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
         '<w:font w:name="Carlito"/><a:latin typeface="Caladea"/>'
         '<a:ea typeface="Unused"/><a:font script="Jpan" typeface="Yu Mincho"/>'
-        '<w:rFonts w:eastAsia="DejaVu Serif"/></root>'
+        '<w:rFonts w:eastAsia="DejaVu Serif"/></a:theme>'
     )
     assert template_validation._referenced_fonts({"theme.xml": root}) == (
         "Caladea",
         "Carlito",
         "DejaVu Serif",
+    )
+
+
+def test_explicit_drawingml_script_fonts_outside_the_theme_still_count() -> None:
+    root = ElementTree.fromstring(  # noqa: S314 - fixed test literal
+        '<a:rPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        '<a:ea typeface="Carlito"/><a:cs typeface="Caladea"/></a:rPr>'
+    )
+    assert template_validation._referenced_fonts({"word/document.xml": root}) == (
+        "Caladea",
+        "Carlito",
     )
 
 

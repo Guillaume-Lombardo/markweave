@@ -25625,6 +25625,25 @@
               }
             }
           },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The upload body did not arrive before its deadline",
+            "headers": {
+              "X-Correlation-ID": {
+                "description": "Server-generated request correlation identifier.",
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "413": {
             "content": {
               "application/json": {
@@ -25671,7 +25690,7 @@
                 }
               }
             },
-            "description": "API token rate limit reached.",
+            "description": "The caller has exceeded a configured quota",
             "headers": {
               "Retry-After": {
                 "description": "Seconds until another request may be sent.",
@@ -25698,6 +25717,11 @@
             },
             "description": "The service is not ready",
             "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Correlation-ID": {
                 "description": "Server-generated request correlation identifier.",
                 "schema": {

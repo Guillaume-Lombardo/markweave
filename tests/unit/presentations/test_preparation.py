@@ -95,7 +95,7 @@ def test_metadata_cover_and_notes_do_not_create_false_slide_breaks():
 
 def test_unsupported_divs_unwrap_and_page_breaks_keep_their_content():
     result = plan(
-        "# One\n\n:::: {.private}\n::: {.page-break .other} :::\n:::\n\n# Two\n\nRetained\n::::\n"
+        "# One\n\n:::: {.private}\n::: {.page-break .other}\n:::\n\n# Two\n\nRetained\n::::\n"
     )
     assert result.titles == ("One", "Two")
     assert result.explicit_breaks
@@ -109,5 +109,28 @@ def test_unsupported_divs_unwrap_and_page_breaks_keep_their_content():
 def test_validation_reason_points_to_original_location_after_div_edit():
     with pytest.raises(ConversionError, match=r"\[markdown_html at 7:1\]"):
         plan(
-            "# Slide\n\n::: {.page-break .other} :::\n:::\n\n# Next\n<script>private</script>\n"
+            "# Slide\n\n::: {.page-break .other}\n:::\n\n# Next\n<script>private</script>\n"
         )
+
+
+def test_nested_divs_keep_list_quote_and_ordinary_colon_prose():
+    result = plan(
+        "## A\n\n::: This is ordinary prose\n\n"
+        "> ::: {.box}\n> Quoted\n> :::\n\n"
+        "- ::: {.box}\n  Item\n  :::\n"
+    )
+    assert "::: This is ordinary prose" in result.document.markdown
+    assert "> Quoted" in result.document.markdown
+    assert "- \n  Item\n" in result.document.markdown
+    assert "::: {.box}" not in result.document.markdown
+    assert [warning.split("]")[0] for warning in result.warnings[:2]] == [
+        "[presentation_div at 5:3",
+        "[presentation_div at 9:3",
+    ]
+
+
+def test_empty_explicit_slide_segments_are_not_listed():
+    div = "::: {.page-break}\n:::\n\n"
+    result = plan(div + "# A\n\nContents\n\n" + div * 2)
+    assert result.explicit_breaks
+    assert result.titles == ("A",)

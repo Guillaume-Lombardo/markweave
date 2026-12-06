@@ -128,6 +128,46 @@ def _package_paths_are_distinct(paths: tuple[PurePosixPath, ...]) -> bool:
     return True
 
 
+def _inline_location(
+    block: Token,
+    literal: str,
+    lines: list[str] | None,
+    source_lines: tuple[int, ...],
+    fallback: tuple[int, int | None] | None,
+) -> tuple[int, int | None] | None:
+    if block.map is None or lines is None or fallback is None:
+        return fallback
+    if literal:
+        start, end = block.map
+        first_line = literal.split("\n", 1)[0]
+        matches = [
+            (index, lines[index].find(first_line))
+            for index in range(start, min(end, len(lines)))
+            if first_line in lines[index]
+        ]
+        if len(matches) == 1:
+            index, column = matches[0]
+            if lines[index].find(first_line, column + 1) == -1:
+                return (source_lines[index] if source_lines else index + 1, column + 1)
+    return fallback[0], None
+
+
+def _inline_literal(token: Token, block: Token) -> str:
+    if token.type == "html_inline":
+        return token.content
+    target = token.attrGet("src") if token.type == "image" else token.attrGet("href")
+    if not isinstance(target, str):
+        return ""
+    marker = "!" if token.type == "image" else ""
+    if not marker and f"<{target}>" in block.content:
+        return f"<{target}>"
+    when_inline = re.search(
+        rf"{marker}\[[^\n\]]*\]\(<?{re.escape(target)}(?=[>)\s])",
+        block.content,
+    )
+    return when_inline[0] if when_inline else ""
+
+
 def _validate_tokens(  # noqa: PLR0913 - source positions are optional for metadata
     blocks: list[Token],
     *,
@@ -135,7 +175,7 @@ def _validate_tokens(  # noqa: PLR0913 - source positions are optional for metad
     approved_paths: frozenset[PurePosixPath],
     lines: list[str] | None = None,
     source_lines: tuple[int, ...] = (),
-    metadata_location: tuple[int, int] | None = None,
+    metadata_location: tuple[int, int | None] | None = None,
 ) -> None:
     for block in blocks:
         location = metadata_location
@@ -169,17 +209,37 @@ def _validate_tokens(  # noqa: PLR0913 - source positions are optional for metad
                 raise validation_error(
                     "Markdown input contains a raw attribute.",
                     category="markdown_raw_attribute",
-                    location=location,
+                    location=_inline_location(
+                        block,
+                        following.content.split("}", 1)[0] + "}",
+                        lines,
+                        source_lines,
+                        location,
+                    ),
                 )
         for token in _walk([block]):
-            _validate_token(token, entrypoint, approved_paths, location)
+            try:
+                _validate_token(token, entrypoint, approved_paths, location)
+            except ConversionError as error:
+                if block.type != "inline":
+                    raise
+                diagnostic_location = _inline_location(
+                    block,
+                    _inline_literal(token, block),
+                    lines,
+                    source_lines,
+                    location,
+                )
+                raise validation_error(
+                    error.reason, category=error.category, location=diagnostic_location
+                ) from None
 
 
 def _validate_token(
     token: Token,
     entrypoint: PurePosixPath,
     approved_paths: frozenset[PurePosixPath],
-    location: tuple[int, int] | None,
+    location: tuple[int, int | None] | None,
 ) -> None:
     if token.type in {"html_block", "html_inline"}:
         raise validation_error(

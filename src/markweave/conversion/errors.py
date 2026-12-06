@@ -34,12 +34,18 @@ class ConversionError(RuntimeError):
     def __init__(self, code: ConversionErrorCode, message: str) -> None:
         super().__init__(message)
         self.code = code
+        self.category = code.value
+        self.reason = message
+        self.location: tuple[int, int | None] | None = None
 
 
 def diagnostic(
-    category: str, message: str, location: tuple[int, int] | None = None
+    category: str, message: str, location: tuple[int, int | None] | None = None
 ) -> str:
-    marker = f" at {location[0]}:{location[1]}" if location is not None else ""
+    marker = ""
+    if location is not None:
+        line, column = location
+        marker = f" at {line}" if column is None else f" at {line}:{column}"
     return f"[{category}{marker}] {message}"
 
 
@@ -47,8 +53,15 @@ def validation_error(
     message: str,
     *,
     category: str = "validation",
-    location: tuple[int, int] | None = None,
+    location: tuple[int, int | None] | None = None,
 ) -> ConversionError:
-    if category != "validation" or location is not None:
-        message = diagnostic(category, message, location)
-    return ConversionError(ConversionErrorCode.VALIDATION, message)
+    summary = (
+        diagnostic(category, message, location)
+        if category != "validation" or location is not None
+        else message
+    )
+    error = ConversionError(ConversionErrorCode.VALIDATION, summary)
+    error.reason = message
+    error.category = category
+    error.location = location
+    return error

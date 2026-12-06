@@ -765,6 +765,9 @@ def _inspect_styles(root: ElementTree.Element) -> None:
 def _referenced_fonts(roots: dict[str, ElementTree.Element]) -> tuple[str, ...]:
     fonts: dict[str, str] = {}
     for root in roots.values():
+        drawing_fonts = {f"{{{_DRAWING_NS}}}latin"}
+        if root.tag != f"{{{_DRAWING_NS}}}theme":
+            drawing_fonts.update({f"{{{_DRAWING_NS}}}ea", f"{{{_DRAWING_NS}}}cs"})
         for node in root.iter():
             if node.tag == f"{{{_WORD_NS}}}font":
                 value = node.get(f"{{{_WORD_NS}}}name")
@@ -774,7 +777,7 @@ def _referenced_fonts(roots: dict[str, ElementTree.Element]) -> tuple[str, ...]:
                 for attribute, value in node.attrib.items():
                     if attribute.rsplit("}", 1)[-1] in _FONT_ATTRIBUTES and value:
                         fonts.setdefault(_font_key(value), value)
-            elif node.tag == f"{{{_DRAWING_NS}}}latin":
+            elif node.tag in drawing_fonts:
                 value = node.get("typeface")
                 if value:
                     fonts.setdefault(_font_key(value), value)

@@ -478,3 +478,21 @@ def test_invalid_yaml_diagnostic_contains_location_and_repair_but_no_input():
     assert message.startswith("[yaml_front_matter at ")
     assert "Check indentation, quotes, and key: value syntax" in message
     assert "private-data" not in message
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "location"),
+    [
+        ("First paragraph line\nHere <b>HTML</b>\n", (2, 6)),
+        ("First paragraph line\nHere ![alt](https://example.test/a.png)\n", (2, 6)),
+        (
+            "First paragraph line\nHere ![alt][img]\n\n[img]: https://example.test/a.png\n",
+            (1, None),
+        ),
+    ],
+)
+def test_inline_diagnostic_locates_the_construct_when_known(source, location):
+    with pytest.raises(ConversionError) as error:
+        validate_markdown(source)
+    assert error.value.location == location

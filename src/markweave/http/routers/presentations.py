@@ -3,13 +3,18 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from fastapi.routing import APIRoute
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from markweave.auth.models import User
 from markweave.conversion.errors import ConversionError
 from markweave.http.dependencies import HttpDependencies
-from markweave.http.errors import ConversionValidationHTTPError, error_responses
+from markweave.http.errors import (
+    ConversionValidationHTTPError,
+    capacity_error_responses,
+    error_responses,
+)
 from markweave.http.routers.conversions import _admit_source
 from markweave.jobs.errors import JobRequestError
 from markweave.jobs.models import SourceKind, source_kind_for_filename
@@ -26,16 +31,12 @@ class PresentationPlanResponse(BaseModel):
     explicit_breaks: bool
 
 
-def build_router(dependencies: HttpDependencies) -> APIRouter:
+def build_router(
+    dependencies: HttpDependencies, admission_route: type[APIRoute]
+) -> APIRouter:
     router = APIRouter()
     settings = dependencies.settings
 
-    @router.post(
-        "/api/v1/presentation-plan",
-        response_model=PresentationPlanResponse,
-        tags=["presentations"],
-        responses=error_responses(401, 403, 413, 422, 503),
-    )
     async def preview_presentation(
         actor: Annotated[User, Depends(dependencies.mutation_actor)],
         source: Annotated[UploadFile, File()],
@@ -75,6 +76,16 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:
             warnings=plan.warnings,
             explicit_breaks=plan.explicit_breaks,
         )
+
+    router.add_api_route(
+        "/api/v1/presentation-plan",
+        preview_presentation,
+        methods=["POST"],
+        route_class_override=admission_route,
+        response_model=PresentationPlanResponse,
+        tags=["presentations"],
+        responses=capacity_error_responses(401, 403, 408, 413, 422, 429, 503),
+    )
 
     @router.get(
         "/api/v1/presentation-reference",

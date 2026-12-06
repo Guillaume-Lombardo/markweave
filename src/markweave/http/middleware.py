@@ -24,6 +24,8 @@ class ConversionUploadLifetime:
             not in {
                 "/api/v1/conversions",
                 f"{root_path}/api/v1/conversions",
+                "/api/v1/presentation-plan",
+                f"{root_path}/api/v1/presentation-plan",
             }
         ):
             await self._app(scope, receive, send)
@@ -53,18 +55,16 @@ class ConversionUploadLifetime:
 class BoundedRequestBody:
     """Bound upload request bytes before multipart parsing or spooling."""
 
-    def __init__(  # noqa: PLR0913 - explicit independent request boundaries
+    def __init__(
         self,
         app: ASGIApp,
         *,
-        conversion_maximum_bytes: int,
         reversion_maximum_bytes: int | None,
         template_maximum_bytes: int,
         template_metadata_maximum_bytes: int,
         composer_maximum_bytes: int | None = None,
     ) -> None:
         self._app = app
-        self._conversion_maximum_bytes = conversion_maximum_bytes
         self._reversion_maximum_bytes = reversion_maximum_bytes
         self._template_maximum_bytes = template_maximum_bytes
         self._template_metadata_maximum_bytes = template_metadata_maximum_bytes
@@ -80,11 +80,7 @@ class BoundedRequestBody:
             and path.startswith("/api/v1/templates/")
             and path.endswith("/content")
         )
-        if method == "POST" and path == "/api/v1/presentation-plan":
-            maximum_bytes = self._conversion_maximum_bytes
-            error_code = "CONVERSION_REQUEST_TOO_LARGE"
-            error_message = "The conversion request is too large."
-        elif method == "POST" and path == "/api/v1/reversions":
+        if method == "POST" and path == "/api/v1/reversions":
             if self._reversion_maximum_bytes is None:
                 await self._reject_unavailable(send)
                 return

@@ -53,7 +53,7 @@ def test_resize_dimensions(size, pixels, expected) -> None:
         assert result.warning is None
     else:
         assert result.warning == (
-            f"Image 'assets/photo.png' resized from {size[0]}\u00d7{size[1]} "
+            f"[image_resize] Image 'assets/photo.png' resized from {size[0]}\u00d7{size[1]} "
             f"to {expected[0]}\u00d7{expected[1]}."
         )
 

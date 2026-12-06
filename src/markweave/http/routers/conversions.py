@@ -74,7 +74,7 @@ _RESULT_EXTENSIONS = {
 }
 
 
-def _upload_route(dependencies: HttpDependencies) -> type[APIRoute]:
+def upload_route(dependencies: HttpDependencies) -> type[APIRoute]:
     slots = BoundedSemaphore(dependencies.settings.conversion_upload_max_in_flight)
 
     class ConversionUploadRoute(APIRoute):
@@ -206,7 +206,9 @@ async def _admit_source(
     return content, limits if override else ()
 
 
-def build_router(dependencies: HttpDependencies) -> APIRouter:
+def build_router(
+    dependencies: HttpDependencies, admission_route: type[APIRoute]
+) -> APIRouter:
     """Build conversion routes bound to one application."""
 
     router = APIRouter()
@@ -328,7 +330,7 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:
         "/api/v1/conversions",
         create_conversion,
         methods=["POST"],
-        route_class_override=_upload_route(dependencies),
+        route_class_override=admission_route,
         response_model=ConversionResponse,
         status_code=status.HTTP_202_ACCEPTED,
         tags=["conversions"],
