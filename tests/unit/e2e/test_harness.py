@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -2168,18 +2169,30 @@ set -euo pipefail
 worker_one_name=final-worker-1
 worker_two_name=final-worker-2
 timeout() {
+  printf 'timeout %s\\n' "$1" >>"$PODMAN_LOG"
   shift
   "$@"
+}
+running() {
+  # A worker stops at the shared wait unless it stalls.
+  if [[ -e "$PODMAN_LOG.waited" && "$2" != true ]]; then
+    echo false
+  else
+    echo "$1"
+  fi
 }
 podman() {
   printf '%s\\n' "$*" >>"$PODMAN_LOG"
   case "$1 $2" in
-    "inspect final-worker-1") [[ "$3" == --format && "$4" == *Running* ]] \\
-      && echo "$ONE_RUNNING" || echo "$ONE_EXIT" ;;
-    "inspect final-worker-2") [[ "$3" == --format && "$4" == *Running* ]] \\
-      && echo "$TWO_RUNNING" || echo "$TWO_EXIT" ;;
-    "wait final-worker-1") [[ "$ONE_STALLS" != true ]] ;;
-    "wait final-worker-2") [[ "$TWO_STALLS" != true ]] ;;
+    "inspect final-worker-1")
+      [[ "$INSPECT_FAILS" != true ]] || return 125
+      [[ "$4" == *Running* ]] && running "$ONE_RUNNING" "$ONE_STALLS" \\
+        || echo "$ONE_EXIT" ;;
+    "inspect final-worker-2") [[ "$4" == *Running* ]] \\
+      && running "$TWO_RUNNING" "$TWO_STALLS" || echo "$TWO_EXIT" ;;
+    "wait "*)
+      touch "$PODMAN_LOG.waited"
+      [[ "$ONE_STALLS" != true && "$TWO_STALLS" != true ]] ;;
     *) return 0 ;;
   esac
 }
@@ -2188,6 +2201,7 @@ podman() {
 
 def _run_worker_stop(tmp_path: Path, **state: str) -> tuple[int, list[str], str]:
     helper = _function(_runner_text(), "stop_distributed_workers")
+    tmp_path.mkdir(parents=True, exist_ok=True)
     log = tmp_path / "podman.log"
     log.touch()
     environment = {
@@ -2197,13 +2211,14 @@ def _run_worker_stop(tmp_path: Path, **state: str) -> tuple[int, list[str], str]
         "TWO_EXIT": "0",
         "ONE_STALLS": "false",
         "TWO_STALLS": "false",
+        "INSPECT_FAILS": "false",
         **state,
     }
     result = subprocess.run(
         [
             "bash",
             "-c",
-            f"{_WORKER_STOP_STUB}\\nstop_distributed_workers() {{\\n{helper}\\n}}\\n"
+            f"{_WORKER_STOP_STUB}\nstop_distributed_workers() {{\n{helper}\n}}\n"
             "stop_distributed_workers",
         ],
         check=False,
@@ -2223,12 +2238,15 @@ def test_distributed_worker_stop_requires_a_graceful_sigterm_exit(
 ) -> None:
     runner = _runner_text()
     assert 'podman stop --time 15 "$worker_one_name"' not in runner
-    assert runner.count("    stop_distributed_workers\n") == 5
+    assert len(re.findall(r"(?m)^ +stop_distributed_workers$", runner)) == 5
     assert '"${worker_reverse_runtime[@]}" --env PYTHONFAULTHANDLER=1' in runner
 
-    code, calls, _stderr = _run_worker_stop(tmp_path)
-    assert code == 0
+    code, calls, stderr = _run_worker_stop(tmp_path)
+    assert code == 0, stderr
     assert "kill --signal TERM final-worker-1 final-worker-2" in calls
+    # One shared grace period from the signal, not one per worker.
+    assert calls.count("timeout 15") == 1
+    assert "wait final-worker-1 final-worker-2" in calls
     assert not any("ABRT" in call or "KILL" in call for call in calls)
 
     code, calls, stderr = _run_worker_stop(tmp_path / "stall", TWO_STALLS="true")
@@ -2237,6 +2255,10 @@ def test_distributed_worker_stop_requires_a_graceful_sigterm_exit(
     assert "kill --signal ABRT final-worker-2" in calls
     assert "logs --tail 200 final-worker-2" in calls
     assert "kill --signal ABRT final-worker-1" not in calls
+
+    code, calls, _stderr = _run_worker_stop(tmp_path / "inspect", INSPECT_FAILS="true")
+    assert code == 1
+    assert not any(call.startswith("kill") for call in calls)
 
     code, _calls, stderr = _run_worker_stop(tmp_path / "exit", ONE_EXIT="137")
     assert code == 1

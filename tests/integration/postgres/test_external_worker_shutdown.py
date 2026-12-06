@@ -34,8 +34,10 @@ METRICS_REQUEST_TIMEOUT_SECONDS = 1.0
 SHUTDOWN_BOUND_SECONDS = (
     CONNECT_TIMEOUT_SECONDS + 2 * METRICS_REQUEST_TIMEOUT_SECONDS + 1.0
 )
-# Process start-up, interpreter exit, and loaded CI hosts.
-SCHEDULING_SLACK_SECONDS = 4.0
+# Interpreter exit after the worker loop and runtime close.
+EXIT_SLACK_SECONDS = 1.0
+# Diagnostic wait only: lets a slow exit be measured instead of killed.
+DIAGNOSTIC_WAIT_SECONDS = 30.0
 STARTUP_TIMEOUT_SECONDS = 60.0
 
 
@@ -78,6 +80,9 @@ class SilenceableTcpProxy:
     def close(self) -> None:
         self._closed.set()
         self.silence()
+        # Closing alone does not wake a blocked accept() on Linux.
+        with suppress(OSError):
+            self._listener.shutdown(socket.SHUT_RDWR)
         self._listener.close()
         with self._lock:
             held, self._held = self._held, []
@@ -247,11 +252,11 @@ def test_worker_blocked_on_unanswered_database_connect_exits_on_sigterm(
         started = monotonic()
         worker.send_signal(signal.SIGTERM)
         try:
-            worker.wait(timeout=SHUTDOWN_BOUND_SECONDS + SCHEDULING_SLACK_SECONDS)
+            worker.wait(timeout=DIAGNOSTIC_WAIT_SECONDS)
         except subprocess.TimeoutExpired:
             pytest.fail(
                 "worker ignored SIGTERM while its database connection attempt "
-                f"was pending for more than {SHUTDOWN_BOUND_SECONDS:.0f} s"
+                f"was pending for more than {DIAGNOSTIC_WAIT_SECONDS:.0f} s"
             )
         elapsed = monotonic() - started
     finally:
@@ -261,5 +266,8 @@ def test_worker_blocked_on_unanswered_database_connect_exits_on_sigterm(
 
     output = log_path.read_text(errors="replace")
     assert worker.returncode == 0, output[-4_000:]
-    assert elapsed <= SHUTDOWN_BOUND_SECONDS + SCHEDULING_SLACK_SECONDS
+    assert elapsed <= SHUTDOWN_BOUND_SECONDS + EXIT_SLACK_SECONDS, (
+        f"worker exited {elapsed:.2f} s after SIGTERM; "
+        f"documented bound is {SHUTDOWN_BOUND_SECONDS:.0f} s"
+    )
     assert "Traceback" not in output

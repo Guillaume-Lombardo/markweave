@@ -44,6 +44,12 @@ class _StopAfter:
 
 
 class _StopAfterChecks(_StopAfter):
+    """Stop after a number of stop checks.
+
+    An idle turn checks four times: at the loop head, before each family, and
+    before forward cleanup. A turn that processes forward work checks three times.
+    """
+
     def __init__(self, checks: int) -> None:
         super().__init__([], 1)
         self._remaining = checks
@@ -128,7 +134,7 @@ def test_reverse_broker_failure_does_not_block_forward(
     reverse.reconcile_step.side_effect = BrokerError(
         BrokerErrorCategory.TRANSPORT_FAILURE
     )
-    stop = _StopAfterChecks(2)
+    stop = _StopAfterChecks(7)
     loop.run(stop)
 
     assert forward.run_once.call_count >= 1
@@ -216,7 +222,7 @@ def test_reverse_fault_categories_publish_their_exact_degraded_scope(
     forward.run_once.side_effect = [False, True]
     reverse.reconcile_step.side_effect = error
 
-    loop.run(_StopAfterChecks(2))
+    loop.run(_StopAfterChecks(7))
 
     rendered = metrics.render(QueueSnapshot(0, 0, 0))
     assert fault_gauge in rendered
@@ -309,7 +315,7 @@ def test_due_reverse_cleanup_is_one_quantum_when_both_queues_are_empty(
     forward.run_once.return_value = False
     reverse.cleanup.return_value = 2
 
-    loop.run(_StopAfterChecks(1))
+    loop.run(_StopAfterChecks(4))
 
     reverse.cleanup.assert_called_once_with()
     reverse.reconcile_step.assert_not_called()
@@ -336,7 +342,7 @@ def test_reverse_cleanup_failure_isolated_and_scheduled_for_retry(
     forward.run_once.return_value = False
     reverse.cleanup.side_effect = ObjectStoreError("failed")
 
-    loop.run(_StopAfterChecks(1))
+    loop.run(_StopAfterChecks(4))
 
     reverse.cleanup.assert_called_once_with()
     rendered = metrics.render(QueueSnapshot(0, 0, 0))
@@ -361,12 +367,50 @@ def test_forward_recovery_and_cleanup_failures_remain_retryable(
     forward.recover.side_effect = PersistenceError()
     forward.cleanup.side_effect = PersistenceError()
 
-    loop.run(_StopAfterChecks(1))
+    loop.run(_StopAfterChecks(4))
 
     forward.run_once.assert_not_called()
     forward.cleanup.assert_called_once_with(limit=5)
     rendered = metrics.render(QueueSnapshot(0, 0, 0))
     assert 'md_converter_worker_retries_total{operation="worker_loop"} 2' in rendered
+
+
+class _StopOnRecovery(_StopAfter):
+    """Signal SIGTERM while forward recovery waits on the database."""
+
+    def __init__(self) -> None:
+        super().__init__([], 1)
+        self.requested = False
+
+    def is_set(self) -> bool:
+        return self.requested
+
+
+def test_stop_during_forward_recovery_skips_remaining_operations(
+    mocker: MockerFixture,
+) -> None:
+    events: list[str] = []
+    loop, forward, reverse, _bridge = _loop(
+        mocker,
+        events,
+        forward_schedule=WorkerSchedule(0.1, 0.01, 5, 2),
+        reverse_schedule=ReversionSchedule(0.01, 3),
+    )
+    stop = _StopOnRecovery()
+
+    def recover() -> int:
+        stop.requested = True
+        raise PersistenceError
+
+    forward.recover.side_effect = recover
+
+    loop.run(stop)
+
+    # Each skipped operation could wait for its own database connect timeout.
+    forward.run_once.assert_not_called()
+    forward.cleanup.assert_not_called()
+    reverse.reconcile_step.assert_not_called()
+    reverse.cleanup.assert_not_called()
 
 
 def test_due_forward_cleanup_success_does_not_schedule_a_retry(
@@ -383,7 +427,7 @@ def test_due_forward_cleanup_success_does_not_schedule_a_retry(
     forward.run_once.side_effect = None
     forward.run_once.return_value = False
 
-    loop.run(_StopAfterChecks(1))
+    loop.run(_StopAfterChecks(4))
 
     forward.cleanup.assert_called_once_with(limit=5)
     assert "md_converter_worker_retries_total" not in metrics.render(
