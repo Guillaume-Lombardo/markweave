@@ -44,12 +44,26 @@ class ApiToken:
 
 
 @dataclass(frozen=True, slots=True)
+class TokenIdentity:
+    """Public identifiers established by a matching credential digest."""
+
+    token_id: str
+    owner_id: UUID
+    administrator: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class Principal:
     """A session or an authenticated API token with current effective rights."""
 
     user: User = field(repr=False)
     token_id: str | None = None
     scopes: frozenset[TokenScope] = frozenset()
+
+    def token_identity(self) -> TokenIdentity | None:
+        if self.token_id is None:
+            return None
+        return TokenIdentity(self.token_id, self.user.id, self.user.role is Role.ADMIN)
 
     @classmethod
     def from_token(cls, user: User, token: ApiToken) -> Principal:
@@ -78,8 +92,11 @@ class ApiTokenError(Exception):
         self.status = status
         self.code = code
         self.retry_after = retry_after
-        self.principal: Principal | None = None
+        self.token_identity: TokenIdentity | None = None
+        self.rate_audit_id: UUID | None = None
 
 
-def invalid_token() -> ApiTokenError:
-    return ApiTokenError(401, "INVALID_API_TOKEN", "A valid API token is required.")
+def invalid_token(identity: TokenIdentity | None = None) -> ApiTokenError:
+    error = ApiTokenError(401, "INVALID_API_TOKEN", "A valid API token is required.")
+    error.token_identity = identity
+    return error

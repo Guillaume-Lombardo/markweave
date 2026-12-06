@@ -23,6 +23,7 @@ def credential(letter: str) -> str:
 def test_precedence_never_merges_credentials(tmp_path, monkeypatch):
     file = tmp_path / "token"
     file.write_text(credential("f") + "\n", encoding="ascii")
+    file.chmod(0o400)
     profile = ConnectionProfile("default", URL, api_token=credential("p"))
     monkeypatch.setenv("MARKWEAVE_API_TOKEN", credential("e"))
     assert resolve_credentials(profile, file).api_token == credential("e")
@@ -54,10 +55,41 @@ def test_invalid_token_file_refuses_profile_fallback(tmp_path, monkeypatch, kind
         file.write_bytes(b"\xff")
     elif kind == "malformed":
         file.write_bytes(b"malformed")
+    if file.is_file():
+        file.chmod(0o600)
     with pytest.raises(CliError, match="API token"):
         resolve_credentials(
             ConnectionProfile("default", URL, api_token=credential("p")), file
         )
+
+
+@pytest.mark.parametrize("unsafe", ["group", "other", "ownership"])
+def test_token_file_requires_private_mode_and_current_owner(
+    tmp_path,
+    monkeypatch,
+    capsys,
+    unsafe,
+):
+    monkeypatch.setenv("XDG_STATE_HOME", os.fspath(tmp_path))
+    monkeypatch.delenv("MARKWEAVE_API_TOKEN", raising=False)
+    file = tmp_path / "token"
+    file.write_text(credential("f"), encoding="ascii")
+    file.chmod({"group": 0o640, "other": 0o604, "ownership": 0o600}[unsafe])
+    store = ProfileStore(tmp_path)
+    store.save(ConnectionProfile("default", URL, api_token=credential("p")))
+    if unsafe == "ownership":
+        monkeypatch.setattr(os, "getuid", lambda: file.stat().st_uid + 1)
+        # Resolve against an already-loaded profile to isolate token-file ownership.
+        with pytest.raises(CliError, match="owned by the current user") as raised:
+            resolve_credentials(ConnectionProfile("default", URL), file)
+        assert raised.value.code == "api_token_file_unsafe"
+        return
+
+    assert main(("--json", "--token-file", str(file), "whoami")) == 1
+    output = capsys.readouterr()
+    assert "api_token_file_unsafe" in output.err
+    assert credential("f") not in output.out + output.err
+    assert credential("p") not in output.out + output.err
 
 
 def test_cli_token_profile_and_safe_output(tmp_path, monkeypatch, mocker, capsys):
@@ -65,6 +97,7 @@ def test_cli_token_profile_and_safe_output(tmp_path, monkeypatch, mocker, capsys
     monkeypatch.delenv("MARKWEAVE_API_TOKEN", raising=False)
     file = tmp_path / "token"
     file.write_text(credential("f"), encoding="ascii")
+    file.chmod(0o600)
     assert main(("profile", "set", "--url", URL, "--save-token")) == 1
     assert (
         main(

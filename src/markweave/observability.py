@@ -39,6 +39,7 @@ _LOG_METHODS = _METRIC_METHODS | {"OTHER"}
 _LOG_EVENTS = frozenset(
     {
         "api_token_read",
+        "api_token_refused",
         "composer_connection_unavailable",
         "http_request_completed",
         "job_expiration_completed",

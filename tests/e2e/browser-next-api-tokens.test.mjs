@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -111,6 +111,9 @@ test("create in the browser, convert through the API, use the installed CLI, and
     assert.equal(run(["whoami"], secret).username, alice);
     const tokenFile = join(directory, "credential");
     await writeFile(tokenFile, secret + "\n", { mode: 0o600 });
+    await chmod(tokenFile, 0o640);
+    assert.equal(run(["--token-file", tokenFile, "whoami"], undefined, 1).error.code, "api_token_file_unsafe");
+    await chmod(tokenFile, 0o600);
     assert.equal(run(["--token-file", tokenFile, "whoami"]).username, alice);
     run(["--token-file", tokenFile, "profile", "set", "--url", cliUrl, "--save-token"]);
     assert.equal((await stat(join(directory, "markweave", "profiles", "default.json"))).mode & 0o777, 0o600);

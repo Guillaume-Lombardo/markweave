@@ -68,9 +68,11 @@ With a session and the usual CSRF protection for mutations:
 
 The default limit is 120 requests per minute per token, shared across replicas. `429` includes
 `Retry-After` in seconds. Markweave updates `last_used_at` at most once every five minutes.
-The durable audit captures token lifecycle events, refused uses, mutations, and administrator
-reads. Standard token reads produce structured log events with public identifiers and request
-correlation.
+The durable audit captures lifecycle events, mutations, administrator reads, and refused uses
+whose token secret matches a stored digest. Refusals with an unverified credential produce
+structured logs without credential values. Repeated rate-limit refusals produce one durable
+entry per token per minute window. Standard token reads produce structured log events with public
+identifiers and request correlation.
 
 ## Conversions
 

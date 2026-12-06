@@ -1,12 +1,15 @@
 """The distributed application shares token state across PostgreSQL clients."""
 
 import os
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
 
 from markweave.app import create_app
 from markweave.config import Settings
+from markweave.persistence import api_tokens as token_persistence
 from tests.integration.auth.test_api_tokens import issue, session
 from tests.settings import template_settings
 
@@ -14,7 +17,7 @@ from tests.settings import template_settings
 @pytest.mark.integration
 @pytest.mark.requires_postgres
 @pytest.mark.requires_s3
-def test_distributed_api_token_state_is_shared() -> None:
+def test_distributed_api_token_state_is_shared(mocker) -> None:
     settings = Settings(
         **template_settings(),
         initial_admin_username="admin",
@@ -41,6 +44,29 @@ def test_distributed_api_token_state_is_shared() -> None:
         admin = session(primary)
         created, authorization = issue(primary, admin)
         assert peer.get("/api/v1/whoami", headers=authorization).status_code == 200
+        simultaneous = Barrier(2, timeout=10)
+        original_audit = token_persistence.add_token_audit
+
+        def write_together(*args, **kwargs):
+            simultaneous.wait()
+            return original_audit(*args, **kwargs)
+
+        audit = mocker.patch.object(
+            token_persistence,
+            "add_token_audit",
+            side_effect=write_together,
+        )
+        with ThreadPoolExecutor(max_workers=2) as requests:
+            responses = list(
+                requests.map(
+                    lambda client: client.get("/api/v1/whoami", headers=authorization),
+                    (primary, peer),
+                )
+            )
+            assert [response.status_code for response in responses] == [429, 429]
+            assert audit.call_count == 2
+        mocker.stop(audit)
+
         assert primary.get("/api/v1/whoami", headers=authorization).status_code == 429
         assert (
             primary.delete(f"/api/v1/tokens/{created['id']}", headers=admin).status_code
@@ -49,3 +75,4 @@ def test_distributed_api_token_state_is_shared() -> None:
         assert peer.get("/api/v1/whoami", headers=authorization).status_code == 401
         audits = peer.get("/api/v1/audit", headers=admin).json()
         assert "api_token_revoke" in {row["operation"] for row in audits}
+        assert sum(row.get("status") == 429 for row in audits) == 1

@@ -248,8 +248,10 @@ markweave --token-file /run/secrets/markweave-token jobs list --profile work
 ```
 
 The CLI checks `MARKWEAVE_API_TOKEN` first, then the global `--token-file` option, then the
-profile. An invalid higher-priority credential causes a failure. The selected token is sent
-only in the Bearer header. Keep the token itself out of command arguments.
+profile. A token file must be a regular file owned by the account running the CLI, with no
+group or other permissions. Use mode `0600`, or `0400` for a read-only file. An invalid
+higher-priority credential causes a failure. The selected token is sent only in the Bearer
+header. Keep the token itself out of command arguments.
 
 To save the resolved token, pass `--save-token` to `profile set`. This explicitly replaces
 any session stored in the same profile. The profile is owner-only and written atomically with

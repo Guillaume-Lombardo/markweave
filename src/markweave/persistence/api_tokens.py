@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from datetime import timedelta
 from math import ceil
 from typing import TYPE_CHECKING
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -20,6 +20,7 @@ from markweave.auth.api_tokens import (
     ApiTokenError,
     Principal,
     TokenAuditOperation,
+    TokenIdentity,
     TokenScope,
     invalid_token,
     token_owner_eligible,
@@ -27,10 +28,14 @@ from markweave.auth.api_tokens import (
 from markweave.auth.errors import AUTHENTICATION_REQUIRED, FORBIDDEN
 from markweave.auth.models import Role
 from markweave.persistence.errors import PersistenceError
-from markweave.persistence.schema import ApiTokenPolicyRow, ApiTokenRow, UserRow
+from markweave.persistence.schema import (
+    ApiTokenAuditRow,
+    ApiTokenPolicyRow,
+    ApiTokenRow,
+    UserRow,
+)
 from markweave.persistence.sql import _user, _utc, serialize_sqlite_write
 from markweave.persistence.token_audit import (
-    SYSTEM_ID,
     TokenRequestEvidence,
     add_token_audit,
     revoke_user_api_tokens,
@@ -244,55 +249,89 @@ class SqlApiTokens:
             raise invalid_token()
         token_id, secret = match.groups()
         with self._transaction(write=False) as database:
-            lookup = database.execute(
-                select(ApiTokenRow.owner_id, ApiTokenRow.secret_digest).where(
-                    ApiTokenRow.id == token_id
-                )
-            ).one_or_none()
-            digest = lookup.secret_digest if lookup is not None else DUMMY_DIGEST
-            if not secrets.compare_digest(_digest(secret), digest) or lookup is None:
-                raise invalid_token()
-            owner_id = str(lookup.owner_id)
-        with self._transaction(write=not recheck) as database:
-            owner_row = (
-                database.get(UserRow, owner_id)
-                if recheck
-                else self._lock_owner(database, owner_id)
-            )
             row = database.get(ApiTokenRow, token_id)
-            if row is None or owner_row is None or row.owner_id != owner_id:
+            digest = row.secret_digest if row is not None else DUMMY_DIGEST
+            if not secrets.compare_digest(_digest(secret), digest) or row is None:
                 raise invalid_token()
-            owner = _user(owner_row)
+            identity = TokenIdentity(token_id, UUID(row.owner_id))
             now = self._clock.now()
-            if (
-                row.revoked_at is not None
-                or _utc(row.expires_at) <= now
-                or not token_owner_eligible(owner)
-                or not self._enabled(database)
-            ):
-                raise invalid_token()
-            principal = Principal.from_token(owner, _token(row))
-            if not recheck:
-                try:
-                    self._record_use(row, now)
-                except ApiTokenError as error:
-                    error.principal = principal
-                    raise
+            limited_window = None if recheck else self._limited_window(row, now)
+            if recheck or limited_window is not None:
+                principal = self._validated_principal(
+                    database,
+                    row,
+                    database.get(UserRow, row.owner_id),
+                    identity,
+                    now,
+                )
+                if limited_window is not None:
+                    raise self._rate_limit_error(row, limited_window, now, principal)
+                return principal
+        with self._transaction() as database:
+            owner_row = self._lock_owner(database, str(identity.owner_id))
+            row = database.get(ApiTokenRow, token_id)
+            if row is None:
+                raise invalid_token(identity)
+            now = self._clock.now()
+            principal = self._validated_principal(
+                database, row, owner_row, identity, now
+            )
+            if (limited_window := self._limited_window(row, now)) is not None:
+                raise self._rate_limit_error(row, limited_window, now, principal)
+            self._record_use(row, now)
             return principal
+
+    def _validated_principal(
+        self,
+        database: Session,
+        row: ApiTokenRow,
+        owner_row: UserRow | None,
+        identity: TokenIdentity,
+        now: datetime,
+    ) -> Principal:
+        if owner_row is None or row.owner_id != str(identity.owner_id):
+            raise invalid_token(identity)
+        owner = _user(owner_row)
+        if (
+            row.revoked_at is not None
+            or _utc(row.expires_at) <= now
+            or not token_owner_eligible(owner)
+            or not self._enabled(database)
+        ):
+            raise invalid_token(identity)
+        return Principal.from_token(owner, _token(row))
+
+    def _limited_window(self, row: ApiTokenRow, now: datetime) -> datetime | None:
+        started = row.window_started_at
+        if (
+            started is None
+            or row.window_requests < self._settings.api_token_requests_per_minute
+        ):
+            return None
+        started = _utc(started)
+        return started if now < started + RATE_WINDOW else None
+
+    @staticmethod
+    def _rate_limit_error(
+        row: ApiTokenRow, started: datetime, now: datetime, principal: Principal
+    ) -> ApiTokenError:
+        wait = ceil((started + RATE_WINDOW - now).total_seconds())
+        error = ApiTokenError(
+            429,
+            "API_TOKEN_RATE_LIMIT",
+            "The API token rate limit has been reached.",
+            retry_after=max(1, wait),
+        )
+        error.token_identity = principal.token_identity()
+        # Every refusal in this token window uses the same audit row ID.
+        error.rate_audit_id = uuid5(UUID(row.id), started.isoformat())
+        return error
 
     def _record_use(self, row: ApiTokenRow, now: datetime) -> None:
         started = row.window_started_at
         if started is None or _utc(started) + RATE_WINDOW <= now:
             row.window_started_at = now
             row.window_requests = 0
-        elif row.window_requests >= self._settings.api_token_requests_per_minute:
-            wait = ceil((_utc(started) + RATE_WINDOW - now).total_seconds())
-            raise ApiTokenError(
-                429,
-                "API_TOKEN_RATE_LIMIT",
-                "The API token rate limit has been reached.",
-                retry_after=max(1, wait),
-            )
         row.window_requests += 1
         if (
             row.last_used_at is None
@@ -304,9 +343,16 @@ class SqlApiTokens:
         self,
         operation: TokenAuditOperation,
         evidence: TokenRequestEvidence,
-        principal: Principal | None,
+        identity: TokenIdentity,
     ) -> None:
-        owner = str(principal.user.id) if principal else SYSTEM_ID
+        if evidence.rate_audit_id is not None:
+            with self._transaction(write=False) as database:
+                if (
+                    database.get(ApiTokenAuditRow, str(evidence.rate_audit_id))
+                    is not None
+                ):
+                    return
+        owner = str(identity.owner_id)
         with self._transaction() as database:
             add_token_audit(
                 database,
@@ -314,8 +360,8 @@ class SqlApiTokens:
                 self._clock.now(),
                 actor_id=owner,
                 owner_id=owner,
-                target_id=(principal.token_id if principal else None) or SYSTEM_ID,
-                admin=principal is not None and principal.user.role is Role.ADMIN,
+                target_id=identity.token_id,
+                admin=identity.administrator,
                 evidence=evidence,
             )
 

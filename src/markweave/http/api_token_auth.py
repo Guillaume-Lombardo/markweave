@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from starlette.routing import BaseRoute
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+    from markweave.auth.api_tokens import TokenIdentity
     from markweave.persistence.api_tokens import SqlApiTokens
 
 # Entries use FastAPI's registered route templates and explicitly list their methods.
@@ -130,6 +131,30 @@ class ApiTokenAuthentication:
                 return route.path_format if isinstance(route, APIRoute) else None
         return None
 
+    async def _refusal_response(
+        self,
+        error: ApiTokenError,
+        evidence: TokenRequestEvidence,
+        identity: TokenIdentity | None,
+    ) -> JSONResponse:
+        if identity is None:
+            log_event("api_token_refused", status_code=error.status)
+        elif self._store is not None:
+            try:
+                await run_in_threadpool(
+                    self._store.audit_request,
+                    TokenAuditOperation.REFUSED,
+                    replace(
+                        evidence,
+                        status=error.status,
+                        rate_audit_id=error.rate_audit_id,
+                    ),
+                    identity,
+                )
+            except PersistenceError:
+                return token_error_response(_persistence_error())
+        return token_error_response(error)
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self._app(scope, receive, send)
@@ -146,7 +171,7 @@ class ApiTokenAuthentication:
             getattr(request.state, CORRELATION_STATE_KEY),
             f"{method} {route}" if route is not None else None,
         )
-        principal = None
+        identity = None
         store = self._store
         try:
             if (
@@ -162,7 +187,12 @@ class ApiTokenAuthentication:
             if bearer is None:
                 raise invalid_token()
             principal = await run_in_threadpool(store.authenticate, bearer[1])
-            if operation is None or operation not in TOKEN_OPERATIONS:
+            identity = principal.token_identity()
+            if (
+                identity is None
+                or operation is None
+                or operation not in TOKEN_OPERATIONS
+            ):
                 raise invalid_token()
             required = TOKEN_OPERATIONS[operation]
             require_scope(principal, required)
@@ -176,19 +206,13 @@ class ApiTokenAuthentication:
                     if is_read
                     else TokenAuditOperation.MUTATION
                 )
-                await run_in_threadpool(store.audit_request, audit, evidence, principal)
+                await run_in_threadpool(store.audit_request, audit, evidence, identity)
         except ApiTokenError as error:
-            response = token_error_response(error)
-            if store is not None:
-                try:
-                    await run_in_threadpool(
-                        store.audit_request,
-                        TokenAuditOperation.REFUSED,
-                        replace(evidence, status=error.status),
-                        principal or error.principal,
-                    )
-                except PersistenceError:
-                    response = token_error_response(_persistence_error())
+            response = await self._refusal_response(
+                error,
+                evidence,
+                identity or error.token_identity,
+            )
             await response(scope, receive, send)
             return
         except PersistenceError:
@@ -203,15 +227,15 @@ class ApiTokenAuthentication:
                         store.audit_request,
                         TokenAuditOperation.REFUSED,
                         replace(evidence, status=status),
-                        principal,
+                        identity,
                     )
                 elif is_read and not is_admin:
                     log_event(
                         "api_token_read",
                         method=method,
                         status_code=status,
-                        owner_id=str(principal.user.id),
-                        target_id=str(UUID(principal.token_id)),
+                        owner_id=str(identity.owner_id),
+                        target_id=str(UUID(identity.token_id)),
                     )
             await send(message)
 

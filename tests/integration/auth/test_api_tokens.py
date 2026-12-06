@@ -6,6 +6,7 @@ import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select, update
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from markweave.api_token_format import API_TOKEN_RE
 from markweave.auth.models import Role
+from markweave.persistence import api_tokens as token_persistence
 from markweave.persistence.retention import SqlRetentionRepository
 from markweave.persistence.schema import ApiTokenAuditRow, ApiTokenRow, UserRow
 from markweave.templates.validation import ValidatedTemplate
@@ -169,12 +171,123 @@ def test_bearer_only_scope_csrf_content_free_audit(client, mocker):
         row.get("route") == "POST /api/v1/conversions" and row.get("request_id")
         for row in audits
     )
+    assert {
+        (row["status"], row["owner_id"], row["target_id"].replace("-", ""))
+        for row in audits
+        if row["operation"] == "api_token_refused"
+    } == {(401, payload["owner_id"], token_id), (403, payload["owner_id"], token_id)}
     if (
         payload["token"] in str(audits)
         or admin_token["token"] in str(audits)
         or digest.hex() in str(audits)
     ):
         pytest.fail("A credential leaked into audit records")
+
+
+def test_unverified_bearer_only_emits_safe_structured_logs(client, mocker):
+    admin = session(client)
+    created, _ = issue(client, admin)
+    reserve_write = mocker.spy(token_persistence, "serialize_sqlite_write")
+    log = mocker.patch("markweave.http.api_token_auth.log_event")
+    candidates = ("malformed", f"mwk_{uuid4().hex}_{'x' * 43}", created["token"][:-1])
+    match = API_TOKEN_RE.fullmatch(created["token"])
+    assert match is not None
+    wrong_secret = "x" if match[2][-1] != "x" else "y"
+    wrong_digest = created["token"][:-1] + wrong_secret
+
+    for value in (*candidates, wrong_digest):
+        for path in ("/api/v1/whoami", "/api/v1/session", "/unregistered"):
+            assert client.get(path, headers=bearer(value)).status_code == 401
+
+    with Session(engine(client)) as database:
+        assert (
+            database.scalars(
+                select(ApiTokenAuditRow).where(
+                    ApiTokenAuditRow.operation == "api_token_refused"
+                )
+            ).all()
+            == []
+        )
+    reserve_write.assert_not_called()
+    assert (
+        log.call_args_list == [mocker.call("api_token_refused", status_code=401)] * 12
+    )
+
+
+@pytest.mark.parametrize("reason", ["expired", "revoked", "renewal"])
+def test_verified_refusal_is_attributed_to_its_token_and_owner(client, mocker, reason):
+    admin = session(client)
+    owner_id, owner = create_user(client, admin, "token-owner")
+    created, authorization = issue(client, owner)
+    if reason == "expired":
+        clock = mocker.patch.object(client.app.state.components.api_tokens, "_clock")
+        clock.now.return_value = datetime.fromisoformat(created["expires_at"])
+    elif reason == "revoked":
+        assert (
+            client.delete(
+                f"/api/v1/tokens/{created['id']}",
+                headers=admin,
+            ).status_code
+            == 204
+        )
+    else:
+        assert (
+            client.patch(
+                f"/api/v1/admin/users/{owner_id}/password-change-required",
+                headers=admin,
+                json={"required": True},
+            ).status_code
+            == 200
+        )
+
+    response = client.get("/api/v1/whoami", headers=authorization)
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "INVALID_API_TOKEN"
+    audits = [
+        row
+        for row in client.get("/api/v1/audit", headers=admin).json()
+        if row["operation"] == "api_token_refused"
+    ]
+    assert len(audits) == 1
+    assert audits[0]["owner_id"] == audits[0]["actor_id"] == owner_id
+    assert audits[0]["target_id"].replace("-", "") == created["id"]
+    assert audits[0]["status"] == 401
+    assert audits[0]["route"] == "GET /api/v1/whoami"
+    assert audits[0]["request_id"] == response.headers["X-Correlation-ID"]
+
+
+def test_rate_limit_audit_is_once_per_window_without_repeated_writes(client, mocker):
+    admin = session(client)
+    tokens = client.app.state.components.api_tokens
+    mocker.patch.object(tokens._settings, "api_token_requests_per_minute", 1)
+    clock = mocker.patch.object(tokens, "_clock")
+    started = datetime.now(UTC)
+    clock.now.return_value = started
+    created, authorization = issue(client, admin)
+    reserve_write = mocker.spy(token_persistence, "serialize_sqlite_write")
+
+    for window in range(2):
+        clock.now.return_value = started + timedelta(minutes=window)
+        assert client.get("/api/v1/whoami", headers=authorization).status_code == 200
+        clock.now.return_value += timedelta(seconds=10)
+        first = client.get("/api/v1/whoami", headers=authorization)
+        assert first.status_code == 429
+        assert first.headers["Retry-After"] == "50"
+        reserve_write.reset_mock()
+        for _ in range(6):
+            assert (
+                client.get("/api/v1/whoami", headers=authorization).status_code == 429
+            )
+        reserve_write.assert_not_called()
+        with Session(engine(client)) as database:
+            rows = database.scalars(
+                select(ApiTokenAuditRow)
+                .where(ApiTokenAuditRow.status == 429)
+                .order_by(ApiTokenAuditRow.created_at)
+            ).all()
+            assert len(rows) == window + 1
+            assert rows[-1].target_id == created["id"]
+            assert rows[-1].request_id == first.headers["X-Correlation-ID"]
 
 
 def test_account_changes_recompute_and_revoke(client):

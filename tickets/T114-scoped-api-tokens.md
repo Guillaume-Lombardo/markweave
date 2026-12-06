@@ -54,6 +54,9 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-12-06: Added token management, scoped Bearer authorization, storage and audit, web
   settings, and CLI credentials. Verified the SQLite and PostgreSQL token contracts and
   registered the browser, API, and installed CLI scenario in the two-profile final-image matrix.
+- 2026-12-06: Applied the security review. Unverified credentials produce structured logs,
+  verified refusals retain token and owner IDs, rate-limit evidence is recorded once per
+  token window, and CLI token files require private permissions and current-user ownership.
 
 ## Synchronization
 

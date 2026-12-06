@@ -57,8 +57,14 @@ def _read_token_file(path: Path) -> str:
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
         with os.fdopen(descriptor, "rb") as token_file:
-            if not stat.S_ISREG(os.fstat(token_file.fileno()).st_mode):
+            metadata = os.fstat(token_file.fileno())
+            if not stat.S_ISREG(metadata.st_mode):
                 raise OSError
+            if metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+                raise CliError(
+                    "api_token_file_unsafe",
+                    "The API token file must be owned by the current user and inaccessible to group and others.",
+                )
             content = token_file.read(_MAX_TOKEN_FILE_BYTES + 1)
         if len(content) > _MAX_TOKEN_FILE_BYTES:
             raise OSError
