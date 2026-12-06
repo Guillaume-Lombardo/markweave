@@ -42,7 +42,10 @@ test(
         mimeType: "text/markdown",
         buffer: Buffer.from(oversizedPdfMarkdown()),
       });
-      await page.getByRole("radio", { name: "PDF", exact: true }).click();
+      await page
+        .getByRole("radio", { name: "PDF", exact: true })
+        .locator("..")
+        .click();
 
       const accepted = page.waitForResponse(
         (response) =>

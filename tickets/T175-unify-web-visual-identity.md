@@ -187,6 +187,14 @@ shadow-lg), full-width 40–44px primary "Sign in", "or" hairline divider, full-
 
 - 2026-12-06: Recorded the binding round 1 council decisions (Opus 3.5, Sol 6.8, Neon 3.2).
   Implementation started from main.
+- 2026-12-06: Validated the visual changes with 1,002 web tests, including 91.96% branch and
+  97.97% line coverage. The standalone production-image browser checks covered authentication,
+  forward conversions with local images, editable PowerPoint, and the workspace shell. A separate
+  smoke check covered account creation, token policy, and token revocation with focus restoration.
+  Round 2 contains 192 captures across four viewport and color-scheme combinations. The independent
+  implementation review is complete. Round 2 design scores and distributed CI remain pending.
+  The local Python test run was interrupted after 923 tests passed.
+
 
 ## Synchronization
 

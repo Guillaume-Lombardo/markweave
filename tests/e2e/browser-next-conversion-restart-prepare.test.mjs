@@ -51,7 +51,10 @@ test(
         mimeType: "text/markdown",
         buffer: Buffer.from("# Recover this conversion after restart\n"),
       });
-      await page.getByRole("radio", { name: "DOCX", exact: true }).click();
+      await page
+        .getByRole("radio", { name: "DOCX", exact: true })
+        .locator("..")
+        .click();
       const accepted = page.waitForResponse(
         (response) =>
           response.url().endsWith("/api/v1/conversions") &&

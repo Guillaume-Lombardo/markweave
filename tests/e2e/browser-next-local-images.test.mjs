@@ -54,7 +54,7 @@ async function convertAndDownload(page, expectedName, mediaPrefix) {
       response.url().endsWith("/api/v1/conversions") &&
       response.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "Convert" }).click();
+  await page.getByRole("button", { name: /^(Convert|Create slides)$/ }).click();
   const response = await accepted;
   assert.equal(response.status(), 202);
   const job = await response.json();
@@ -84,7 +84,9 @@ async function expectRefusedBeforeUpload(page, files, message, start = false) {
   await page.getByLabel(/Source file/).setInputFiles(files);
   if (start) {
     await page.getByText(/^Packaged /).waitFor();
-    await page.getByRole("button", { name: "Convert" }).click();
+    await page
+      .getByRole("button", { name: /^(Convert|Create slides)$/ })
+      .click();
   }
   await page.getByRole("alert").filter({ hasText: message }).waitFor();
   page.off("request", count);
@@ -109,7 +111,10 @@ test(
         serviceWorkers: "block",
       });
       const page = await signIn(context);
-      await page.getByRole("radio", { name: "DOCX", exact: true }).click();
+      await page
+        .getByRole("radio", { name: "DOCX", exact: true })
+        .locator("..")
+        .click();
 
       // Primary path: a selected folder keeps the image's relative path.
       const folder = mkdtempSync(join(tmpdir(), "t104-folder-"));

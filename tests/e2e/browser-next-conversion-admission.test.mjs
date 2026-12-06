@@ -84,7 +84,10 @@ async function prepareSubmission(page, name) {
     mimeType: "text/markdown",
     buffer: Buffer.from("# Held admission through Next.js\n"),
   });
-  await page.getByRole("radio", { name: "DOCX", exact: true }).click();
+  await page
+    .getByRole("radio", { name: "DOCX", exact: true })
+    .locator("..")
+    .click();
 }
 
 async function submitUi(page) {
