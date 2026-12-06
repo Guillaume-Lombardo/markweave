@@ -337,19 +337,25 @@ def _marker_line(token: Token) -> int:
     return token.map[0]
 
 
+def _first_retained_line(
+    lines: list[str], start: int, end: int, removed_markers: set[int]
+) -> int | None:
+    return next(
+        (
+            index
+            for index in range(start, end)
+            if index not in removed_markers and lines[index].strip(" \t\r\n>")
+        ),
+        None,
+    )
+
+
 def _list_prefix_edit(
     lines: list[str], div: _Div, item_end: int, removed_markers: set[int]
 ) -> tuple[int, int, str] | None:
     token = div.opener
     start = _marker_line(token)
-    first_content = next(
-        (
-            index
-            for index in range(start + 1, item_end)
-            if index not in removed_markers and lines[index].strip(" \t\r\n>")
-        ),
-        None,
-    )
+    first_content = _first_retained_line(lines, start + 1, item_end, removed_markers)
     if first_content is None:
         return None
     # Reopen the list at its first content line, after any slide separators
@@ -418,7 +424,18 @@ def _div_edits(
         if div.closer is not None:
             index = _marker_line(div.closer)
             column = div.closer.meta["column"]
-            replacement = "\n" if page_break else lines[index][: column - 1] + "\n"
+            # Keep a quoted blank line after retained content so the
+            # following paragraph remains in the same quote or list item.
+            if (
+                page_break
+                and _first_retained_line(
+                    lines, _marker_line(token) + 1, index, removed_markers
+                )
+                is None
+            ):
+                replacement = ""
+            else:
+                replacement = lines[index][: column - 1] + "\n"
             edits.append((index, index + 1, replacement))
     return edits
 

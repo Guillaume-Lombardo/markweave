@@ -194,3 +194,15 @@ def test_consecutive_empty_page_breaks_inside_a_quote_do_not_add_slides():
         "# One\n\n> - ::: {.page-break}\n>   :::\n>   ::: {.page-break}\n>   :::\n"
     )
     assert result.titles == ("One",)
+
+
+def test_page_break_does_not_detach_a_following_paragraph_from_a_quoted_list_item():
+    result = plan(
+        "# One\n\n> - ::: {.page-break}\n"
+        ">   First paragraph\n>   :::\n>   Second paragraph\n"
+    )
+    assert result.titles == ("One", "Untitled slide")
+    assert (
+        "> - \n>   First paragraph\n>   \n>   Second paragraph\n"
+        in result.document.markdown
+    )
