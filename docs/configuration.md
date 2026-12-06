@@ -234,7 +234,9 @@ administrator's durable policy can turn Composer off but cannot expand that ceil
 | `MARKWEAVE_COMPOSER_DRAFT_RETENTION_SECONDS` | Positive integer | Required when Composer is enabled; whole owner draft, source, and linked revision-history cleanup window |
 
 The destination and network lists are separate controls: a DNS name alone never grants access to
-an arbitrary resolved address. Keep the key file in an operator secret mount and include the same
+an arbitrary resolved address. Composer calls go through the shared pinned transport described in
+[Architecture](architecture.md#security-model), which resolves and pins the address on every call
+and refuses redirects. Keep the key file in an operator secret mount and include the same
 key identity in the backup and restore procedure; database and object backups alone cannot recover
 encrypted credentials. Rotate or revoke a connection's credential through Composer's authorized
 configuration flow. Never put model keys, private keys, document content, or private citations in
