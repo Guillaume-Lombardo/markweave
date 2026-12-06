@@ -211,6 +211,12 @@ def test_integrity_revision_round_trip_uses_sqlite_334_table_copy(
     before = inspect(engine)
     expected_foreign_keys = before.get_foreign_keys("conversion_jobs")
     expected_indexes = before.get_indexes("conversion_jobs")
+    citation_index = "ix_conversion_jobs_citation_style_version_id"
+    assert [
+        index["column_names"]
+        for index in expected_indexes
+        if index["name"] == citation_index
+    ] == [["citation_style_version_id"]]
     assert {
         column["name"] for column in before.get_columns("conversion_jobs")
     } >= INTEGRITY_COLUMNS
@@ -221,7 +227,9 @@ def test_integrity_revision_round_trip_uses_sqlite_334_table_copy(
         column["name"] for column in downgraded.get_columns("conversion_jobs")
     )
     assert downgraded.get_foreign_keys("conversion_jobs") == expected_foreign_keys
-    assert downgraded.get_indexes("conversion_jobs") == expected_indexes
+    assert downgraded.get_indexes("conversion_jobs") == [
+        index for index in expected_indexes if index["name"] != citation_index
+    ]
 
     upgrade_database(engine)
     upgraded = inspect(engine)
