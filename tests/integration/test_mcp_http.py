@@ -1,0 +1,236 @@
+"""Exercise the CLI and MCP stdio against a live Markweave HTTP service."""
+
+from __future__ import annotations
+
+import socket
+import sys
+from pathlib import Path
+from threading import Thread
+from time import sleep
+
+import anyio
+import httpx
+import pytest
+import uvicorn
+from mcp import ClientSession, StdioServerParameters, stdio_client
+
+from markweave.app import create_app
+from markweave.cli.profiles import ProfileStore
+from markweave.cli.types import ConnectionProfile
+from markweave.config import Settings
+from tests.settings import template_settings
+
+_ADMIN_PASSWORD = "admin-" + "password"
+
+
+def make_settings(**profile) -> Settings:
+    return Settings(
+        **template_settings(),
+        **profile,
+        initial_admin_username="Admin",
+        initial_admin_password=_ADMIN_PASSWORD,
+        argon2_memory_cost=8,
+        argon2_time_cost=1,
+        argon2_parallelism=1,
+        conversion_upload_max_bytes=1024,
+        conversion_request_max_bytes=20_000,
+        conversion_retry_after_seconds=1,
+        job_result_retention_seconds=3600,
+        malware_scanning_mode="trusted-upstream",
+    )
+
+
+def exercise_mcp(settings: Settings, workspace: Path) -> None:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        server = uvicorn.Server(uvicorn.Config(create_app(settings), log_level="error"))
+        thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+        try:
+            for _ in range(500):
+                if server.started:
+                    break
+                sleep(0.01)
+            assert server.started
+            anyio.run(_exercise_mcp, url, workspace)
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+            assert not thread.is_alive()
+
+
+async def _exercise_mcp(url: str, workspace: Path) -> None:
+    state = workspace / "state"
+    store = ProfileStore(state)
+    token_file = workspace / "token.md"
+    for extension in ("md", "MARKDOWN", "mkd"):
+        (workspace / f"report.{extension}").write_text(
+            "# A local file", encoding="utf-8"
+        )
+    with httpx.Client(base_url=url, timeout=5) as api:
+        login = api.post(
+            "/api/v1/login", json={"username": "admin", "password": _ADMIN_PASSWORD}
+        )
+        assert login.status_code == 200
+        csrf = {
+            "X-CSRF-Token": login.json()["csrf_token"],
+            "Cookie": f"md_converter_session={login.cookies['md_converter_session']}",
+        }
+
+        def issue(scopes):
+            response = api.post(
+                "/api/v1/tokens",
+                json={"name": "mcp-test", "scopes": scopes},
+                headers=csrf,
+            )
+            assert response.status_code == 201
+            return response.json()
+
+        read_token = issue(["templates:write"])
+        conversion_token = issue(["conversions"])
+        admin_token = issue(["admin"])
+        store.save(
+            ConnectionProfile("mcp", url, None, None, api_token=admin_token["token"])
+        )
+        token_file.touch(mode=0o600)
+        token_file.write_text(conversion_token["token"], encoding="ascii")
+        parameters = StdioServerParameters(
+            command=str(Path(sys.executable).with_name("markweave")),
+            args=[
+                "--token-file",
+                str(token_file),
+                "mcp",
+                "--profile",
+                "mcp",
+                "--allow-dir",
+                str(workspace),
+            ],
+            env={
+                "XDG_STATE_HOME": str(state),
+                "MARKWEAVE_API_TOKEN": read_token["token"],
+            },
+            cwd=workspace,
+        )
+
+        async with (
+            stdio_client(parameters) as (read, write),
+            ClientSession(read, write) as mcp,
+        ):
+            await mcp.initialize()
+            assert [tool.name for tool in (await mcp.list_tools()).tools] == [
+                "list_templates"
+            ]
+            templates = await mcp.call_tool("list_templates")
+            assert not templates.isError
+
+        parameters.env = {"XDG_STATE_HOME": str(state)}
+        await _exercise_conversions(parameters, api, csrf, conversion_token["id"])
+
+        parameters.args = ["mcp", "--profile", "mcp"]
+        async with (
+            stdio_client(parameters) as (read, write),
+            ClientSession(read, write) as mcp,
+        ):
+            await mcp.initialize()
+            assert not (await mcp.list_tools()).tools
+
+
+async def _exercise_conversions(
+    parameters: StdioServerParameters,
+    api: httpx.Client,
+    csrf: dict[str, str],
+    token_id: str,
+) -> None:
+    protocol_errors = []
+
+    async def record_protocol_error(message):
+        if isinstance(message, Exception):
+            protocol_errors.append(message)
+
+    async with (
+        stdio_client(parameters) as (read, write),
+        ClientSession(read, write, message_handler=record_protocol_error) as mcp,
+    ):
+        await mcp.initialize()
+        tools = {tool.name for tool in (await mcp.list_tools()).tools}
+        assert tools == {
+            "get_conversion_options",
+            "convert_markdown",
+            "get_job_status",
+            "download_job_result",
+            "cancel_job",
+        }
+        options = (await mcp.call_tool("get_conversion_options")).structuredContent
+        assert options is not None
+        assert options["conversion_upload_max_bytes"] == 1024
+        forbidden = await mcp.call_tool(
+            "convert_markdown", {"input_path": "../token.md"}
+        )
+        assert forbidden.isError
+        await _exercise_source_inputs(mcp)
+        oversize = {"markdown": "# Report\n\n" + "x" * 2048, "wait": False}
+        rejected = await mcp.call_tool("convert_markdown", oversize)
+        assert rejected.isError and "archive_size_confirmation_required" in str(
+            rejected.content
+        )
+        accepted = await mcp.call_tool(
+            "convert_markdown", {**oversize, "allow_large_archive": True}
+        )
+        assert not accepted.isError
+        job = accepted.structuredContent
+        assert job is not None and job["state"] == "queued"
+        job_args = {"job_id": job["id"]}
+        status = await mcp.call_tool("get_job_status", job_args)
+        assert (
+            status.structuredContent is not None
+            and status.structuredContent["state"] == "queued"
+        )
+        not_ready = await mcp.call_tool(
+            "download_job_result", {**job_args, "output_path": "result.docx"}
+        )
+        assert not_ready.isError
+        cancelled = await mcp.call_tool("cancel_job", job_args)
+        assert (
+            cancelled.structuredContent is not None
+            and cancelled.structuredContent["state"] == "cancelled"
+        )
+        assert api.delete(f"/api/v1/tokens/{token_id}", headers=csrf).status_code == 204
+        revoked = await mcp.call_tool("get_job_status", job_args)
+        assert revoked.isError and "invalid_api_token" in str(revoked.content)
+        assert not protocol_errors
+
+
+async def _exercise_source_inputs(mcp: ClientSession) -> None:
+    protected = await mcp.call_tool("convert_markdown", {"input_path": "token.md"})
+    assert protected.isError and "path_protected" in str(protected.content)
+    for source in (
+        {"markdown": "null"},
+        {"markdown": "{}"},
+        {"markdown": "[]"},
+        *(
+            {"input_path": f"report.{extension}"}
+            for extension in ("md", "MARKDOWN", "mkd")
+        ),
+    ):
+        accepted = await mcp.call_tool("convert_markdown", {**source, "wait": False})
+        assert not accepted.isError, accepted.content
+        job = accepted.structuredContent
+        assert job is not None
+        assert not (await mcp.call_tool("cancel_job", {"job_id": job["id"]})).isError
+    excessive_wait = await mcp.call_tool(
+        "convert_markdown", {"markdown": "hello", "timeout_seconds": 301}
+    )
+    assert excessive_wait.isError
+
+
+@pytest.mark.integration
+@pytest.mark.light_coverage
+def test_mcp_standalone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MARKWEAVE_API_TOKEN", raising=False)
+    exercise_mcp(
+        make_settings(
+            storage_profile="standalone", standalone_data_directory=tmp_path / "data"
+        ),
+        tmp_path,
+    )

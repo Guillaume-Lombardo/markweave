@@ -97,6 +97,11 @@ class ProfileStore:
             state_home if state_home is not None else _default_state_home()
         )
 
+    @property
+    def profile_directory(self) -> Path:
+        """Return the directory used for connection profiles."""
+        return self._state_home / "markweave" / "profiles"
+
     def load(self, name: str) -> ConnectionProfile:
         """Load one validated profile without exposing its opaque values."""
         path = self._path(name)
@@ -180,12 +185,7 @@ class ProfileStore:
         return directory
 
     def _path(self, name: str) -> Path:
-        return (
-            self._state_home
-            / "markweave"
-            / "profiles"
-            / f"{validate_profile_name(name)}.json"
-        )
+        return self.profile_directory / f"{validate_profile_name(name)}.json"
 
     @staticmethod
     def _reject_unsafe_existing_path(path: Path) -> None:
