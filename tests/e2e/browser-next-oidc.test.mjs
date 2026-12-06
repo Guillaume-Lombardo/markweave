@@ -123,7 +123,16 @@ test("Keycloak login, Link SSO, replay, group removal and local deactivation", a
     assert.equal((await sessionRequest(member, "/api/v1/session")).status, 401);
     assert.equal((await whoami()).status, 401);
     await denied.context().close();
+    await member.context().close();
     await changeGroup(employeeGroup, "PUT");
+    // Keycloak's signed iat has second precision. The new admission must postdate the refusal.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const restored = await newPage();
+    await openKeycloak(restored);
+    await submitKeycloak(restored);
+    await restored.waitForURL(origin + "/convert");
+    assert.equal((await sessionRequest(restored, "/api/v1/session")).status, 200);
+    assert.equal((await whoami()).status, 401);
     const deactivated = await sessionRequest(admin, "/api/v1/admin/users/" + localId + "/active", {
       method: "PATCH",
       mutate: true,
@@ -131,8 +140,8 @@ test("Keycloak login, Link SSO, replay, group removal and local deactivation", a
       body: JSON.stringify({ active: false }),
     });
     assert.equal(deactivated.status, 200);
-    assert.equal((await sessionRequest(member, "/api/v1/session")).status, 401);
-    await member.context().close();
+    assert.equal((await sessionRequest(restored, "/api/v1/session")).status, 401);
+    await restored.context().close();
     await admin.context().close();
 
     const inactive = await newPage();

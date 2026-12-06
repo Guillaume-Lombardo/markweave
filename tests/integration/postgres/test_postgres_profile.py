@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 from uuid import uuid4
 
 import pytest
@@ -416,6 +417,35 @@ def test_oidc_identity_and_flow_are_atomic_across_postgres_connections() -> None
         assert downgraded.auth_version == accounts[0].auth_version + 1
         with engine.begin() as connection:
             connection.execute(delete(UserRow).where(UserRow.id == str(downgraded.id)))
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.requires_postgres
+def test_oidc_flow_capacity_is_shared_across_postgres_connections(mocker) -> None:
+    mocker.patch("markweave.persistence.oidc.OIDC_FLOW_CAPACITY", 1)
+    engine = create_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"])
+    ready = Barrier(2, timeout=10)
+    repository = SqlOidcRepository(engine, SystemClock())
+    now = datetime.now(UTC)
+    flow = OidcFlow("nonce", "verifier", now + timedelta(minutes=5), None)
+
+    def begin(state: str) -> str | None:
+        ready.wait()
+        try:
+            repository.begin(state, "browser", flow, now)
+        except OidcLoginError:
+            return None
+        return state
+
+    try:
+        upgrade_database(engine)
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = list(workers.map(begin, [uuid4().hex, uuid4().hex], timeout=20))
+        accepted = [state for state in results if state is not None]
+        assert len(accepted) == 1
+        assert repository.consume(accepted[0], "browser") == flow
     finally:
         engine.dispose()
 

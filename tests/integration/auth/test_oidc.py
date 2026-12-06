@@ -6,15 +6,21 @@ import base64
 import hashlib
 import json
 import logging
+import ssl
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import jwt
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 from fastapi.testclient import TestClient
 from jwt.algorithms import RSAAlgorithm
 from pydantic import SecretStr, ValidationError
@@ -431,6 +437,66 @@ def test_private_issuer_requires_explicit_admission(tmp_path: Path) -> None:
     assert Settings.model_validate(config).oidc_allowed_groups == {"employees"}
 
 
+def test_oidc_https_uses_configured_ca_without_env_proxy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    now = datetime.now(UTC)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(minutes=5))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False
+        )
+        .sign(key, hashes.SHA256())
+    )
+    cert_path = tmp_path / "provider.crt"
+    key_path = tmp_path / "provider.key"
+    cert_path.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(cert_path, key_path)
+
+    class DiscoveryHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"issuer":"local-test"}')
+
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+    with ThreadingHTTPServer(("127.0.0.1", 0), DiscoveryHandler) as server:
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            endpoint = f"https://localhost:{server.server_port}/.well-known/openid-configuration"
+            with OidcProvider._client() as client, pytest.raises(OidcLoginError):
+                OidcProvider._request(client, "GET", endpoint)
+            monkeypatch.setenv("SSL_CERT_FILE", str(cert_path))
+            with OidcProvider._client() as client:
+                assert OidcProvider._request(client, "GET", endpoint) == {
+                    "issuer": "local-test"
+                }
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+
+
 def test_access_logs_omit_callback_credentials() -> None:
     message = '%s - "%s %s HTTP/%s" %d'
     record = logging.LogRecord(
@@ -478,7 +544,10 @@ def test_admission_groups_or_verified_email_domain(  # noqa: PLR0913, PLR0917 - 
             assert client.get("/api/v1/session").json()["role"] == "user"
 
 
-def test_oidc_disabled_and_discovery_failure(tmp_path: Path, idp: FixtureIdp) -> None:
+def test_oidc_disabled_and_discovery_failure(
+    tmp_path: Path, idp: FixtureIdp, mocker: MockerFixture
+) -> None:
+    mocker.patch("markweave.persistence.oidc.OIDC_FLOW_CAPACITY", 1)
     config = settings(tmp_path)
     disabled = Settings.model_validate(
         {
@@ -497,6 +566,8 @@ def test_oidc_disabled_and_discovery_failure(tmp_path: Path, idp: FixtureIdp) ->
         response = client.get(BASE_PATH + "/login", follow_redirects=False)
         assert response.headers["location"] == "/login?sso=failed"
         assert FLOW_COOKIE not in client.cookies
+        idp.response = None
+        assert callback(client, start(client, idp)).headers["location"] == "/convert"
 
 
 def test_sqlite_upgrade_preserves_existing_users_and_sessions(tmp_path: Path) -> None:
@@ -658,6 +729,7 @@ def test_admins_only_suspends_existing_local_credentials(tmp_path: Path) -> None
         )
         assert login(client, "alice").status_code == 200
         token = issue_conversions_token(client)
+        token["Cookie"] = ""
         cookies = client.cookies
     admins_only = Settings.model_validate(
         {**config.model_dump(), "local_login": "admins"}
