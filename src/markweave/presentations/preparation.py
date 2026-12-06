@@ -462,18 +462,30 @@ def _remove_empty_quote_wrappers(
         if source_lines[index] in synthetic
     }
     retained.difference_update(literal_lines)
-    removed = [
+    removed = {
         index
         for index, source_line in enumerate(source_lines)
         if source_line in synthetic
         and index not in retained
         and ">" in lines[index]
         and not lines[index].strip(" \t\r\n>")
-    ]
-    for index in reversed(removed):
-        # A blank line can change a tight list into a loose one.
-        del lines[index]
-        del source_lines[index]
+    }
+    # Removing a whole top-level block must not join its neighbors. In
+    # particular, a slide rule adjacent to text can become a Setext heading.
+    separators = {
+        token.map[1] - 1
+        for token in tokens
+        if token.type in {"blockquote_open", "code_block"}
+        and token.level == 0
+        and token.map is not None
+        and removed.issuperset(range(*token.map))
+    }
+    for index in sorted(removed, reverse=True):
+        if index in separators:
+            lines[index] = "\n"
+        else:
+            del lines[index]
+            del source_lines[index]
     return bool(removed)
 
 

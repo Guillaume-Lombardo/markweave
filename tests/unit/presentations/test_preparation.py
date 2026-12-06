@@ -244,3 +244,10 @@ def test_closing_quote_from_an_outer_unsupported_div_leaves_no_slide():
     assert result.titles == ("One",)
     assert "> Some text" in result.document.markdown
     assert result.document.markdown.rstrip().endswith("---")
+
+
+def test_unwrapping_empty_quote_does_not_turn_a_slide_rule_into_a_heading():
+    result = plan("# One\n\nSome text\n> ::: {.box}\n> :::\n---\n\n# Two\n")
+    assert result.explicit_breaks
+    assert result.titles == ("One", "Two")
+    assert "Some text\n\n---" in result.document.markdown
