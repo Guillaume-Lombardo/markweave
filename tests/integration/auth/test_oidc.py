@@ -23,7 +23,13 @@ from sqlalchemy.orm import Session
 
 from markweave.app import create_app
 from markweave.auth.models import Role, User
-from markweave.auth.oidc_models import OidcFlow, OidcIdentity, OidcLink, OidcLoginError
+from markweave.auth.oidc_models import (
+    OidcFlow,
+    OidcIdentity,
+    OidcLink,
+    OidcLoginError,
+    OidcUserInfoConflict,
+)
 from markweave.auth.oidc_provider import CALLBACK_PATH, OidcProvider
 from markweave.auth.security import SystemClock
 from markweave.config import ConfigurationError, Settings
@@ -802,3 +808,72 @@ def test_permissive_userinfo_retry_preserves_concurrent_restrictions(
         assert decision is not None
         assert decision.last_admitted is concurrent_admission
         assert (decision.user_id is not None) is concurrent_admission
+
+
+@pytest.mark.parametrize("concurrent_admission", [False, True])
+def test_userinfo_retry_fails_if_restriction_follows_first_conflict(
+    tmp_path: Path,
+    idp: FixtureIdp,
+    mocker: MockerFixture,
+    concurrent_admission: bool,
+) -> None:
+    config = settings(tmp_path, oidc_allowed_groups=["employees"])
+    app = create_app(config)
+    _, repository = app.state.components.oidc
+    now = int(datetime.now(UTC).timestamp())
+    if concurrent_admission:
+        repository.reconcile(
+            OidcIdentity(ISSUER, "employee-1", Role.ADMIN, now - 3), None
+        )
+    idp.claims.update(iat=now)
+    idp.claims.pop("groups")
+    idp.userinfo["groups"] = ["employees", "admins"]
+    request = idp.request
+    reconcile = repository.reconcile
+    observations = 0
+
+    def overlap(outbound: httpx.Request) -> httpx.Response:
+        nonlocal observations
+        if outbound.url.path.endswith("/userinfo"):
+            observations += 1
+            if observations == 1:
+                reconcile(OidcIdentity(ISSUER, "employee-1", Role.ADMIN, now - 2), None)
+        return request(outbound)
+
+    def commit_restriction_after_conflict(
+        identity: OidcIdentity, link: OidcLink | None
+    ) -> User:
+        try:
+            return reconcile(identity, link)
+        except OidcUserInfoConflict:
+            if observations == 1:
+                restriction = OidcIdentity(
+                    ISSUER,
+                    "employee-1",
+                    Role.USER,
+                    now - 1,
+                    admitted=concurrent_admission,
+                )
+                if concurrent_admission:
+                    reconcile(restriction, None)
+                else:
+                    with pytest.raises(OidcLoginError):
+                        reconcile(restriction, None)
+            raise
+
+    mocker.patch.object(idp, "request", side_effect=overlap)
+    mocker.patch.object(
+        repository, "reconcile", side_effect=commit_restriction_after_conflict
+    )
+    with TestClient(app, base_url=APP) as client:
+        assert (
+            callback(client, start(client, idp)).headers["location"]
+            == "/login?sso=failed"
+        )
+        assert observations == 2
+        assert client.get("/api/v1/session").status_code == 401
+    with Session(repository.engine) as database:
+        decision = database.get(ExternalIdentityRow, (ISSUER, "employee-1"))
+        assert decision is not None
+        assert decision.last_admitted is concurrent_admission
+        assert decision.last_role == Role.USER.value

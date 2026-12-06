@@ -130,8 +130,15 @@ class OidcProvider:
             try:
                 return reconcile(identity)
             except OidcUserInfoConflict as conflict:
+                # The version and authorization ceiling belong to the same
+                # transaction. A later update must invalidate this retry.
+                retry_version = conflict.claim_version
                 userinfo, version = self._userinfo(
-                    client, metadata, tokens, claims, read_claim_version
+                    client,
+                    metadata,
+                    tokens,
+                    claims,
+                    lambda _issuer, _subject: retry_version,
                 )
                 refreshed = self._identity(claims, userinfo, version)
                 admitted = (

@@ -14,8 +14,11 @@ class OidcLoginError(Exception):
 class OidcUserInfoConflict(OidcLoginError):
     """The provider must refresh its mutable claims before attempting login."""
 
-    def __init__(self, *, role_ceiling: Role, admitted: bool) -> None:
+    def __init__(
+        self, *, claim_version: int, role_ceiling: Role, admitted: bool
+    ) -> None:
         super().__init__()
+        self.claim_version = claim_version
         self.role_ceiling = role_ceiling
         self.admitted = admitted
 

@@ -211,7 +211,9 @@ class SqlOidcRepository:
                     self._apply_role(database, row, Role.USER, now)
             if conflict:
                 return OidcUserInfoConflict(
-                    role_ceiling=Role(subject.last_role), admitted=subject.last_admitted
+                    claim_version=subject.claim_version,
+                    role_ceiling=Role(subject.last_role),
+                    admitted=subject.last_admitted,
                 )
             return OidcLoginError()
 

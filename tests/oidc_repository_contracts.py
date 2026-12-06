@@ -106,6 +106,7 @@ def exercise_oidc_downgrade_on_userinfo_conflict(repository: SqlOidcRepository) 
         repository.reconcile(replace(candidate, issued_at=12), None)
 
     promoted = repository.reconcile(replace(candidate, issued_at=13), None)
+    promoted_decision = repository.claim_version(candidate.issuer, candidate.subject)
     for older in (
         replace(candidate, issued_at=12, role=Role.USER),
         replace(candidate, issued_at=12, role=Role.USER, admitted=False),
@@ -113,3 +114,12 @@ def exercise_oidc_downgrade_on_userinfo_conflict(repository: SqlOidcRepository) 
         with pytest.raises(OidcLoginError):
             repository.reconcile(older, None)
     assert users.get_by_id(admin.id) == promoted
+    with Session(repository.engine) as database:
+        decision = database.get(
+            ExternalIdentityRow, (candidate.issuer, candidate.subject)
+        )
+        assert decision is not None
+        assert decision.claim_version == promoted_decision
+        assert decision.last_role == Role.ADMIN.value
+        assert decision.last_admitted
+        assert decision.last_issued_at == 13
