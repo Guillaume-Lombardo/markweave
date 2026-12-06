@@ -80,6 +80,7 @@ export async function sessionRequest(page, pathName, options = {}) {
       const response = await fetch(pathName, {
         method: options.method || "GET",
         headers,
+        body: options.body,
       });
       return {
         status: response.status,
