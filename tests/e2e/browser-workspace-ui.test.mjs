@@ -200,7 +200,7 @@ test(
           });
           const reverseRoute = route === "/revert";
           const sourceName = (name, bytes) =>
-            reverseRoute ? `Selected ${name} (${bytes} bytes).` : name;
+            reverseRoute ? `Selected ${name} (${bytes} B).` : name;
           const downloadName = reverseRoute
             ? "Download result"
             : /^Download \.(docx|pdf|zip|pptx)$/;

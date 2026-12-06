@@ -282,9 +282,14 @@ test(
           capabilities.format_families.flatMap((family) => family.extensions),
         ),
       ]);
+      const uploadLimit = phase === "admission" ? "1 KB" : "1 MB";
+      assert.equal(
+        capabilities.maximum_upload_bytes,
+        phase === "admission" ? 1024 : 1_000_000,
+      );
       await page
         .getByText(
-          `Choose or drop exactly one supported document (maximum ${capabilities.maximum_upload_bytes} bytes).`,
+          `Choose or drop exactly one supported document (maximum ${uploadLimit}).`,
           { exact: true },
         )
         .waitFor();
@@ -296,7 +301,6 @@ test(
       assert.equal(reverseSubmissions.length, 0);
 
       if (phase === "admission") {
-        assert.equal(capabilities.maximum_upload_bytes, 1024);
         await input.setInputFiles({
           buffer: Buffer.alloc(capabilities.maximum_upload_bytes + 1, 65),
           mimeType: "application/rtf",
