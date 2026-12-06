@@ -432,8 +432,14 @@ def _build_composer_step_runtime(  # noqa: PLR0913, PLR0917 - explicit runtime p
 
 def build_components(  # noqa: PLR0912, PLR0915 - explicit resource ownership composition
     settings: Settings,
+    *,
+    webhook_delivery: bool = True,
 ) -> AppComponents:
-    """Assemble the selected coherent persistent storage profile."""
+    """Assemble the selected coherent persistent storage profile.
+
+    ``webhook_delivery=False`` skips the webhook key, store, and dispatcher for
+    processes that only record job transitions, such as external workers.
+    """
 
     job_policies = build_job_policies(settings)
     owned_resources: tuple[Any, ...] = ()
@@ -683,8 +689,10 @@ def build_components(  # noqa: PLR0912, PLR0915 - explicit resource ownership co
             composer_model_steps=composer_model_step_repository,
             composer_library=composer_library,
         )
-        webhook_store, webhook_dispatcher = build_webhook_runtime(
-            settings, engine, authentication.clock
+        webhook_store, webhook_dispatcher = (
+            build_webhook_runtime(settings, engine, authentication.clock)
+            if webhook_delivery
+            else (None, None)
         )
         components = AppComponents(
             authentication=authentication,

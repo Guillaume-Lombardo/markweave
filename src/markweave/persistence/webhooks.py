@@ -340,7 +340,6 @@ class SqlWebhookStore:
             self._assert_current_actor(database, actor)
             endpoint = self._owned(database, actor, endpoint_id)
             _require_enabled(endpoint)
-            _require_backlog_room(database, endpoint)
             source = database.scalar(
                 select(WebhookDeliveryRow).where(
                     WebhookDeliveryRow.id == str(delivery_id),
@@ -357,6 +356,7 @@ class SqlWebhookStore:
                     "WEBHOOK_DELIVERY_IN_PROGRESS",
                     "The webhook delivery is still in progress.",
                 )
+            _require_backlog_room(database, endpoint)
             now = self._clock.now()
             row = WebhookDeliveryRow(
                 id=str(uuid4()),

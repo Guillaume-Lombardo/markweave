@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from cryptography import x509
@@ -823,6 +823,17 @@ def concurrent_claim_contract(client: TestClient) -> None:
     refused = client.post(f"/api/v1/webhooks/{endpoint_ids[0]}/test", headers=alice)
     assert refused.status_code == 409
     assert refused.json()["error"]["code"] == "WEBHOOK_BACKLOG"
+    base = f"/api/v1/webhooks/{endpoint_ids[0]}/deliveries"
+    pending = deliveries(engine_of(client), endpoint_ids[0])[0].id
+    for delivery_id, status, code in (
+        (uuid4(), 404, "WEBHOOK_DELIVERY_NOT_FOUND"),
+        (pending, 409, "WEBHOOK_DELIVERY_IN_PROGRESS"),
+    ):
+        response = client.post(f"{base}/{delivery_id}/redeliver", headers=alice)
+        assert (response.status_code, response.json()["error"]["code"]) == (
+            status,
+            code,
+        )
     expected = 3 * MAX_MANUAL_BACKLOG
     barrier = threading.Barrier(4, timeout=10)
 

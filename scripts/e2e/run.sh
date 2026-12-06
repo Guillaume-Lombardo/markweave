@@ -1883,6 +1883,16 @@ if [[ "$profile" == standalone ]]; then
 fi
 
 application_mode=serve
+# Workers receive the same webhook settings so they queue events; only the API
+# mounts the key and CA and delivers.
+webhook_settings=(
+  --env MARKWEAVE_WEBHOOKS_ENABLED=true
+  --env MARKWEAVE_WEBHOOK_SECRET_KEY_PATH=/run/secrets/webhook-key
+  --env MARKWEAVE_WEBHOOK_CA_BUNDLE_PATH=/run/webhook-e2e-ca.crt
+  --env 'MARKWEAVE_WEBHOOK_ALLOWED_PORTS=[8443]'
+  --env "MARKWEAVE_WEBHOOK_PRIVATE_NETWORKS=[\"$webhook_receiver_address/32\"]"
+  --env MARKWEAVE_WEBHOOK_POLL_SECONDS=0.25
+)
 application_settings=(
   "${E2E_SETTINGS[@]}"
   --env MARKWEAVE_USER_PROVISIONING_FILE=/run/secrets/users.csv
@@ -1902,12 +1912,7 @@ application_settings=(
   --env MARKWEAVE_COMPOSER_TIMEOUT_SECONDS=3
   --env MARKWEAVE_COMPOSER_PENDING_PUBLICATION_STALE_SECONDS=60
   --env MARKWEAVE_COMPOSER_DRAFT_RETENTION_SECONDS=86400
-  --env MARKWEAVE_WEBHOOKS_ENABLED=true
-  --env MARKWEAVE_WEBHOOK_SECRET_KEY_PATH=/run/secrets/webhook-key
-  --env MARKWEAVE_WEBHOOK_CA_BUNDLE_PATH=/run/webhook-e2e-ca.crt
-  --env 'MARKWEAVE_WEBHOOK_ALLOWED_PORTS=[8443]'
-  --env "MARKWEAVE_WEBHOOK_PRIVATE_NETWORKS=[\"$webhook_receiver_address/32\"]"
-  --env MARKWEAVE_WEBHOOK_POLL_SECONDS=0.25
+  "${webhook_settings[@]}"
 )
 if [[ "$profile" == standalone ]]; then
   application_settings+=(
@@ -1944,6 +1949,7 @@ if [[ "$profile" == distributed ]]; then
       podman run --detach --name "$worker" --network "$network_name" \
       "${scanner_host_mapping[@]}" \
       --publish 127.0.0.1::9464 "${hardened_runtime[@]}" "${E2E_SETTINGS[@]}" \
+      "${webhook_settings[@]}" \
       "${worker_reverse_runtime[@]}" --env PYTHONFAULTHANDLER=1 \
       "$image" worker >/dev/null
   done

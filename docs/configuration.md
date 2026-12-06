@@ -263,7 +263,7 @@ profiles; conversion workers and document engines never reach the network. See t
 
 | Environment variable | Default and requirement | Handling |
 | --- | --- | --- |
-| `MARKWEAVE_WEBHOOKS_ENABLED` | `false` | Enables endpoint management, event queueing, and delivery; while it is `false`, no events are recorded for existing endpoints. Requires `MARKWEAVE_WEBHOOK_SECRET_KEY_PATH`. |
+| `MARKWEAVE_WEBHOOKS_ENABLED` | `false` | Enables endpoint management, event queueing, and delivery; while it is `false`, no events are recorded for existing endpoints. In the distributed profile, set the webhook variables on API and worker processes alike: workers record events, and only the API reads the key and CA and delivers. Requires `MARKWEAVE_WEBHOOK_SECRET_KEY_PATH`. |
 | `MARKWEAVE_WEBHOOK_SECRET_KEY_PATH` | Absolute path, required when enabled | External operator-managed key that seals endpoint URLs and signing secrets, absent from the image and database; regular, non-symlink file containing exactly 64 hexadecimal characters for 32 random bytes, with an optional final newline; owner-only `0600` is recommended, and group write/execute or any world permissions are rejected. Use a key distinct from the Composer key. |
 | `MARKWEAVE_WEBHOOK_ALLOWED_PORTS` | JSON array, `[443]` | Destination ports an endpoint URL may use. |
 | `MARKWEAVE_WEBHOOK_ALLOWED_HOSTS` | JSON array, empty | Optional allowlist of exact lowercase host names or `*.suffix` patterns. An empty list allows any public host name. IP literals are refused when the list is set. |
