@@ -2235,7 +2235,8 @@ e2e_phase_reverse_lifecycle() {
 use_oidc_runtime() {
   local issuer_url="$1"
   local local_login="${2:-all}"
-  podman rm --force --ignore "$router_name" "$application_name" >/dev/null
+  podman rm --force --ignore "$router_name" >/dev/null
+  podman rm --force --ignore "$application_name" >/dev/null
   created=("$router_name" "${created[@]}")
   start_frontend_if_stopped
   start_application \
