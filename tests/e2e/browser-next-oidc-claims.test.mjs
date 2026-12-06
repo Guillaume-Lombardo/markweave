@@ -38,13 +38,11 @@ test("the final backend accepts only ID tokens within the expected trust and ske
     for (const scenario of ["near-expiry", "expired", "invalid-signature", "invalid-audience", "invalid-issuer"]) {
       const page = await browser.newPage({ baseURL: origin, serviceWorkers: "block" });
       try {
-        await page.route("http://localhost:8181/authorize?*", async (route) => {
-          const url = new URL(route.request().url());
-          url.searchParams.set("case", scenario);
-          await route.continue({ url: url.toString() });
-        });
-        await page.goto("/login");
-        await page.getByRole("link", { name: "Sign in with SSO" }).click();
+        const start = await page.request.get("/api/v1/auth/oidc/login", { maxRedirects: 0 });
+        assert.equal(start.status(), 303);
+        const authorization = new URL(start.headers().location);
+        authorization.searchParams.set("case", scenario);
+        await page.goto(authorization.toString());
         if (scenario === "near-expiry") {
           await page.waitForURL(origin + "/convert");
           assert.equal((await sessionRequest(page, "/api/v1/session")).status, 200);

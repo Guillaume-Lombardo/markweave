@@ -80,13 +80,14 @@ test("Keycloak login, Link SSO, role removal, replay and local deactivation", as
       .headers().location, "/login?sso=failed");
 
     const invalid = await newPage();
-    await invalid.route(idp + "/realms/markweave-e2e/protocol/openid-connect/auth?*", async (route) => {
-      const url = new URL(route.request().url());
-      url.searchParams.set("nonce", "incorrect-test-nonce");
-      await route.continue({ url: url.toString() });
-    });
-    await openKeycloak(invalid);
+    const invalidStart = await invalid.request.get("/api/v1/auth/oidc/login", { maxRedirects: 0 });
+    assert.equal(invalidStart.status(), 303);
+    const authorization = new URL(invalidStart.headers().location);
+    authorization.searchParams.set("nonce", "incorrect-test-nonce");
+    await invalid.goto(authorization.toString());
+    const refused = invalid.waitForResponse((response) => new URL(response.url()).pathname === callback);
     await submitKeycloak(invalid);
+    assert.equal((await refused).headers().location, "/login?sso=failed");
     await invalid.getByText("Single sign-on failed.").waitFor();
     assert.equal((await sessionRequest(invalid, "/api/v1/session")).status, 401);
 
