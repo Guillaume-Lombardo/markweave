@@ -277,6 +277,15 @@ def test_open_tag_automaton_stays_linear_with_unicode_spaces() -> None:
     assert time.perf_counter() - started < 5
 
 
+def test_open_tag_automaton_stops_without_reading_the_rest() -> None:
+    # Revalidation asks once per math comparison, starting in the full text.
+    text = "<b+" + "x" * 10_000_000
+    started = time.perf_counter()
+
+    assert not any(html_policy._is_open_tag(text, 0) for _ in range(20_000))
+    assert time.perf_counter() - started < 2
+
+
 _MATH_ANGLE_PAYLOADS = {
     "comment": "a<<!---->!--x ",
     "processing-instruction": "a<<!---->?x ",

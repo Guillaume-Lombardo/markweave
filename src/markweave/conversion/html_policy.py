@@ -1110,8 +1110,9 @@ def _is_open_tag(text: str, start: int) -> bool:
     if head is None:
         return False
     states = _AFTER_VALUE
-    for character in text[head.end() :]:
-        states = _open_tag_step(states, _open_tag_kind(character))
+    # Index instead of slicing: an early stop must also bound the work.
+    for index in range(head.end(), len(text)):
+        states = _open_tag_step(states, _open_tag_kind(text[index]))
         if states & _CLOSED:
             return True
         if not states:
