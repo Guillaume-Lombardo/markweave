@@ -607,6 +607,7 @@ def test_cli_uses_fixed_arguments_environment_and_private_workspace(
                 "themeCSS",
                 "themeVariables",
                 "htmlLabels",
+                "dompurifyConfig",
                 "look",
                 "layout",
                 "elk",

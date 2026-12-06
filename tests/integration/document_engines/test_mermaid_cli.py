@@ -176,7 +176,7 @@ def test_real_mermaid_strips_configuration_and_downscales_to_d17_limits():
     reference = "flowchart LR\nA --> B --> C --> D\n"
     configured = (
         "\ufeff%%{init: { 'theme': 'dark', 'securityLevel': 'loose' }}%%\n"
-        "---\nconfig:\n  theme: dark\n---\n" + reference
+        "---\nconfig:\n  theme: dark\n  dompurifyConfig: {}\n---\n" + reference
     )
     limits = replace(IMAGE_LIMITS, max_width_pixels=40)
     warnings: list[str] = []

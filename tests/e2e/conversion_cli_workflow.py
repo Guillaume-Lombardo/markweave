@@ -306,7 +306,10 @@ def _exercise_local_images(  # noqa: PLR0911 - bounded E2E assertions
             [f"{project}/over-pixel-limit.md"],
             "Document image exceeds the hard decoding limit.",
         ),
-        ([f"{_LOCAL_IMAGES}/bypass-missing.zip"], _MISSING_IMAGE),
+        (
+            [f"{_LOCAL_IMAGES}/bypass-missing.zip"],
+            f"[markdown_image at 1:1] {_MISSING_IMAGE}",
+        ),
         ([f"{_LOCAL_IMAGES}/bypass-traversal.zip"], "Document archive is invalid."),
     ):
         submitted = _json_result(_run([*prefix, "--json", "convert", *arguments]))

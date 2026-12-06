@@ -721,11 +721,12 @@ def test_forward_template_approved_external_hyperlinks_only(  # noqa: PLR0913, P
         ('<w:drawing r:id="linked"/>', False),
         ('<w:drawing sr:id="linked"/>', False),
         ('<v:imagedata o:relid="linked"/>', False),
+        ('<v:imagedata o:relid="&#x9; LiNkEd &#xD;"/>', False),
         ('<w:drawing resource="linked"/>', False),
         ('<a:hlinkClick r:id="linked"/>', True),
         ('<a:hlinkClick r:id="linked" action="ppaction://hlinksldjump"/>', True),
         ('<a:hlinkHover sr:id="linked" action="ppaction://hlinkshowjump"/>', True),
-        ('<a:hlinkMouseOver r:id="linked"/>', False),
+        ('<a:hlinkMouseOver r:id="linked"/>', True),
     ],
 )
 @pytest.mark.parametrize(
@@ -803,6 +804,39 @@ def test_forward_template_validates_drawing_hyperlink_actions(
         validate_template(template, declaration, limits, font_policy)
     else:
         _assert_code(template, expected, limits, declaration, font_policy)
+
+
+@pytest.mark.parametrize("identifier", ["1linked", " linked", "a:b", "a\u00e9"])
+def test_forward_template_rejects_noncanonical_relationship_ids(
+    limits, declaration, font_policy, identifier
+):
+    relationships = _relationship("https://example.test", "hyperlink").replace(
+        b'Id="linked"', f'Id="{identifier}"'.encode()
+    )
+    _assert_code(
+        _docx({"word/_rels/document.xml.rels": relationships}),
+        TemplateValidationErrorCode.INVALID_PACKAGE,
+        limits,
+        declaration,
+        font_policy,
+    )
+
+
+def test_forward_template_rejects_relationship_ids_that_differ_only_in_case(
+    limits, declaration, font_policy
+):
+    relationships = _relationship("https://example.test", "hyperlink").replace(
+        b"</Relationships>",
+        f'<Relationship Id="LINKED" Type="{STYLE_REL}" Target="styles.xml"/>'
+        "</Relationships>".encode(),
+    )
+    _assert_code(
+        _docx({"word/_rels/document.xml.rels": relationships}),
+        TemplateValidationErrorCode.INVALID_PACKAGE,
+        limits,
+        declaration,
+        font_policy,
+    )
 
 
 @pytest.mark.parametrize(

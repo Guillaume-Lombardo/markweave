@@ -71,6 +71,7 @@ _SECURE_KEYS = (
     "themeCSS",
     "themeVariables",
     "htmlLabels",
+    "dompurifyConfig",
     "look",
     "layout",
     "elk",

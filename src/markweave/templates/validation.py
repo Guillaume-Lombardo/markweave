@@ -58,6 +58,7 @@ _HYPERLINK_REL_TYPES = frozenset(
     {f"{_OFFICE_REL_NS}/hyperlink", f"{_STRICT_OFFICE_REL_NS}/hyperlink"}
 )
 _ATTACHED_TEMPLATE_REL = f"{_OFFICE_REL_NS}/attachedTemplate"
+_RELATIONSHIP_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 _REL_ID = f"{{{_OFFICE_REL_NS}}}id"
 _HYPERLINK_IDS = frozenset({_REL_ID, f"{{{_STRICT_OFFICE_REL_NS}}}id"})
 _DRAWING_NAMESPACES = (_DRAWING_NS, "http://purl.oclc.org/ooxml/drawingml/main")
@@ -65,12 +66,9 @@ _DRAWING_HYPERLINK_ELEMENTS = frozenset(
     {
         f"{{{namespace}}}{name}"
         for namespace in _DRAWING_NAMESPACES
-        for name in ("hlinkClick", "hlinkHover")
+        for name in ("hlinkClick", "hlinkHover", "hlinkMouseOver")
     }
 )
-_DRAWING_ACTION_ELEMENTS = _DRAWING_HYPERLINK_ELEMENTS | {
-    f"{{{namespace}}}hlinkMouseOver" for namespace in _DRAWING_NAMESPACES
-}
 _HYPERLINK_ELEMENTS = _DRAWING_HYPERLINK_ELEMENTS | {
     f"{{{_WORD_NS}}}hyperlink",
     "{http://purl.oclc.org/ooxml/wordprocessingml/main}hyperlink",
@@ -562,7 +560,7 @@ def _inspect_package_relationships(
             and _part_key(source.as_posix()) not in part_keys
         ):
             _invalid_package()
-        identifiers: set[str] = set()
+        identifiers: dict[str, str] = {}
         source_name = source.as_posix()
         nodes = root.iter(f"{{{_REL_NS}}}Relationship")
         if forward and any(
@@ -571,16 +569,18 @@ def _inspect_package_relationships(
             _invalid_package()
         for node in nodes:
             identifier = node.get("Id", "")
+            identifier_key = identifier.casefold() if forward else identifier
             relationship_type = node.get("Type", "")
             target = node.get("Target", "")
             if (
                 not identifier
-                or identifier in identifiers
+                or identifier_key in identifiers
+                or (forward and not _RELATIONSHIP_ID.fullmatch(identifier))
                 or not relationship_type
                 or not target
             ):
                 _invalid_package()
-            identifiers.add(identifier)
+            identifiers[identifier_key] = identifier
             if _allow_forward_relationship(
                 node, part_name, source_name, relationships, forward
             ):
@@ -593,7 +593,7 @@ def _inspect_package_relationships(
                 and relationship_type == _OFFICE_DOCUMENT_REL
             ):
                 office_targets.append(_part_key(resolved) if forward else resolved)
-        relationships.identifiers[source_name] = frozenset(identifiers)
+        relationships.identifiers[source_name] = frozenset(identifiers.values())
     if office_targets != [main_part]:
         _invalid_package()
     return relationships
@@ -628,7 +628,9 @@ def _allow_forward_relationship(
             and relationship_type in _HYPERLINK_REL_TYPES
             and _safe_template_hyperlink(node.get("Target", ""))
         ):
-            relationships.hyperlinks.setdefault(source, set()).add(identifier)
+            relationships.hyperlinks.setdefault(source, set()).add(
+                identifier.casefold()
+            )
             return True
         _error(
             TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
@@ -673,7 +675,7 @@ def _inspect_relationship_references(
         for node in root.iter():
             action = (
                 node.get("action")
-                if relationships is not None and node.tag in _DRAWING_ACTION_ELEMENTS
+                if relationships is not None and node.tag in _DRAWING_HYPERLINK_ELEMENTS
                 else None
             )
             show_jump = action is not None and _SLIDE_SHOW_JUMP.fullmatch(action)
@@ -689,9 +691,13 @@ def _inspect_relationship_references(
             for attribute, value in node.attrib.items():
                 if show_jump and attribute in _HYPERLINK_IDS and not value:
                     continue
-                if value in links and (
-                    attribute not in _HYPERLINK_IDS
-                    or node.tag not in _HYPERLINK_ELEMENTS
+                if (
+                    links
+                    and value.strip(" \t\r\n").casefold() in links
+                    and (
+                        attribute not in _HYPERLINK_IDS
+                        or node.tag not in _HYPERLINK_ELEMENTS
+                    )
                 ):
                     _error(
                         TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
