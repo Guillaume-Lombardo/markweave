@@ -216,3 +216,9 @@ def test_trailing_nested_break_does_not_leave_an_empty_quoted_slide():
     assert result.titles == ("One", "Untitled slide")
     assert "> Retained" in result.document.markdown
     assert not result.document.markdown.rstrip().endswith(">")
+
+
+def test_empty_slide_break_in_indented_quote_does_not_emit_a_code_block():
+    result = plan("# One\n\n- List\n  - > ::: {.page-break}\n    > :::\n")
+    assert result.titles == ("One",)
+    assert result.document.markdown.rstrip().endswith("---")

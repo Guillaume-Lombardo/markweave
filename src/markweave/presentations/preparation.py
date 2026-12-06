@@ -439,20 +439,24 @@ def _div_edits(
 def _remove_empty_quote_wrappers(
     lines: list[str], source_lines: list[int], tokens: list[Token], synthetic: set[int]
 ) -> bool:
-    """Remove inserted quote markers only if their assembled block has no content."""
-    changed = False
+    """Keep inserted continuation markers only inside a quote with real content."""
     if not synthetic:
-        return changed
+        return False
+    retained: set[int] = set()
     for token in tokens:
-        if token.type != "blockquote_open" or token.level != 0 or token.map is None:
+        if token.type != "blockquote_open" or token.map is None:
             continue
         indices = range(*token.map)
         if any(lines[index].strip(" \t\r\n>") for index in indices):
-            continue
-        for index in indices:
-            if source_lines[index] in synthetic:
-                lines[index] = "\n"
-                changed = True
+            retained.update(
+                index for index in indices if source_lines[index] in synthetic
+            )
+
+    changed = False
+    for index, line in enumerate(source_lines):
+        if line in synthetic and index not in retained:
+            lines[index] = "\n"
+            changed = True
     return changed
 
 
