@@ -93,3 +93,35 @@ The standalone and distributed final-image E2E suites repeat that primary ZIP/SV
 asynchronous HTTP workflow, require exactly one normalized PNG in the resulting OpenXML, and verify
 stable failed jobs with no published result for corrupt ZIP data, encrypted member metadata, and
 invalid image bytes.
+
+## Citations and bibliographies
+
+For DOCX and PDF, place one UTF-8 BibTeX (`.bib`) or CSL-JSON (`.json`) bibliography
+inside the ZIP. Select it with a relative path from the Markdown entrypoint. Select a
+specific CSL style version in the same YAML front matter.
+
+```markdown
+---
+bibliography: sources/references.bib
+csl: harvard-cite-them-right@1
+---
+
+Prior work [@river, p. 12] measured flow. Compare [@river; -@chen].
+```
+
+Citations use bracketed keys, with optional plain-text prefixes, page locators, and
+semicolon-separated groups. A leading minus sign suppresses the author. Keys beginning
+with `fig:`, `tbl:`, and `eq:` are reserved for document cross-references. Place a
+citation in a code span or escape the opening bracket to print it literally.
+
+The built-in style versions are `harvard-cite-them-right@1` and `ieee@1`. Their
+[licence and attribution](../src/markweave/conversion/csl/NOTICE.md) travel with the
+installed product. To use a style added by an administrator, copy its selector from
+**Templates**. It consists of the template UUID followed by a slash and the version
+UUID. Local CLI conversion supports the bundled styles.
+
+Use unique keys and keep the bibliography within 2 MiB and 2,000 entries. Markweave
+validates references locally, applies the selected style, and appends the bibliography.
+Missing keys appear in the job warnings, including in strict mode. Bibliography URL
+fields can provide hyperlinks under the normal link policy. The conversion never
+fetches the URLs or loads a bibliography, style, or abbreviation list from the network.

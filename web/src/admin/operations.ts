@@ -6,6 +6,11 @@ const PPTX_MEDIA_TYPE =
   "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 const DOCX_MEDIA_TYPE =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const TEMPLATE_SUFFIX = new Map([
+  [DOCX_MEDIA_TYPE, ".docx"],
+  [PPTX_MEDIA_TYPE, ".pptx"],
+  ["application/vnd.citationstyles.style+xml", ".csl"],
+]);
 
 export interface TemplateDownload {
   blob: Blob;
@@ -99,19 +104,16 @@ export async function readTemplateDownload(
     ?.split(";", 1)[0]
     ?.trim()
     .toLowerCase();
+  const suffix = TEMPLATE_SUFFIX.get(mediaType ?? "");
   if (
-    ![DOCX_MEDIA_TYPE, PPTX_MEDIA_TYPE].includes(mediaType ?? "") ||
+    !suffix ||
     response.headers.get("cache-control")?.toLowerCase() !==
       "private, no-store" ||
     response.headers.get("x-content-type-options")?.toLowerCase() !== "nosniff"
   )
     throw new TypeError("Unexpected template download response.");
   const filename = downloadFilename(response);
-  if (
-    !filename
-      ?.toLowerCase()
-      .endsWith(mediaType === PPTX_MEDIA_TYPE ? ".pptx" : ".docx")
-  )
+  if (!filename?.toLowerCase().endsWith(suffix))
     throw new TypeError("Unexpected template download filename.");
   return { blob: await response.blob(), filename };
 }

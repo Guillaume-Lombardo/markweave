@@ -181,6 +181,7 @@ class JobSubmission:
     document_options: DocumentOptions | None = None
     size_override: tuple[SizeLimit, ...] = ()
     strict: bool = False
+    citation_style: tuple[UUID, UUID] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "created_at", _utc(self.created_at))
@@ -245,6 +246,7 @@ class ConversionJob:
     composer_archive: bool = False
     warnings: tuple[str, ...] = ()
     strict: bool = False
+    citation_style_version_id: UUID | None = None
 
     def __post_init__(self) -> None:
         correlation_id = self.correlation_id or str(self.id)
@@ -396,6 +398,7 @@ class JobRequest:
     document_options: DocumentOptions | None = None
     size_override: tuple[SizeLimit, ...] = ()
     strict: bool = False
+    citation_style: tuple[UUID, UUID] | None = None
 
     def __post_init__(self) -> None:
         if self.correlation_id:

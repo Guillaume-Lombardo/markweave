@@ -75,9 +75,11 @@ class BoundedRequestBody:
             await self._app(scope, receive, send)
             return
         method, path = scope["method"], scope["path"]
-        template_upload = (method == "POST" and path == "/api/v1/templates") or (
+        template_collection = ("/api/v1/templates", "/api/v1/citation-styles")
+        template_member = ("/api/v1/templates/", "/api/v1/citation-styles/")
+        template_upload = (method == "POST" and path in template_collection) or (
             method == "PUT"
-            and path.startswith("/api/v1/templates/")
+            and path.startswith(template_member)
             and path.endswith("/content")
         )
         if method == "POST" and path == "/api/v1/reversions":
@@ -91,7 +93,7 @@ class BoundedRequestBody:
             maximum_bytes = self._template_maximum_bytes
             error_code = "TEMPLATE_REQUEST_TOO_LARGE"
             error_message = "The template request is too large."
-        elif method == "PATCH" and path.startswith("/api/v1/templates/"):
+        elif method == "PATCH" and path.startswith(template_member):
             maximum_bytes = self._template_metadata_maximum_bytes
             error_code = "TEMPLATE_REQUEST_TOO_LARGE"
             error_message = "The template request is too large."

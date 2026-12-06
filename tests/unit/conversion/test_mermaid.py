@@ -14,6 +14,7 @@ import pytest
 from PIL import Image
 
 from markweave.conversion.archive import ApprovedResource
+from markweave.conversion.citations import CitationInputs
 from markweave.conversion.engine_launcher import isolated_engine_command
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.conversion.images import ImageLimits, NormalizedImage, normalize_image
@@ -58,7 +59,8 @@ def test_supported_fence_is_replaced_with_bounded_approved_png(mocker) -> None:
     renderer = mocker.Mock()
     renderer.render.return_value = RAW_OUTPUT
     markdown = ApprovedMarkdown(
-        "# Before\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nAfter\n"
+        "# Before\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nAfter\n",
+        citations=CitationInputs(b"[]", False, b"style"),
     )
 
     rendered = render_mermaid(markdown, renderer, LIMITS, IMAGE_LIMITS)
@@ -73,6 +75,7 @@ def test_supported_fence_is_replaced_with_bounded_approved_png(mocker) -> None:
         ApprovedResource(PurePosixPath(".md-converter-mermaid/0001.png"), png),
     )
     assert rendered.image_limits is IMAGE_LIMITS
+    assert rendered.citations == markdown.citations
     renderer.render.assert_called_once_with("flowchart LR\nA-->B\n", 100_000)
 
 

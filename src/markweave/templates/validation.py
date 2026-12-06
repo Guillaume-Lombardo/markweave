@@ -27,7 +27,7 @@ from markweave.templates.errors import (
     TemplateValidationError,
     TemplateValidationErrorCode,
 )
-from markweave.templates.models import TemplateKind
+from markweave.templates.models import TemplateAssetKind, TemplateKind
 
 _CONTENT_TYPES = "[Content_Types].xml"
 _ROOT_RELS = "_rels/.rels"
@@ -296,7 +296,7 @@ class ValidatedTemplate:
     declared_fonts: tuple[str, ...]
     referenced_fonts: tuple[str, ...]
     resolved_fonts: tuple[tuple[str, str], ...]
-    kind: TemplateKind = TemplateKind.DOCX
+    kind: TemplateAssetKind = TemplateKind.DOCX
     engine_content: bytes | None = field(default=None, repr=False)
     warnings: tuple[str, ...] = ()
 

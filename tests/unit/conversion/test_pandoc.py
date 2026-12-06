@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import subprocess
 import zipfile
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
+from uuid import UUID
 
 import pytest
 from PIL import Image
 
 from markweave.conversion.archive import ApprovedResource
+from markweave.conversion.citations import CitationInputs
 from markweave.conversion.document_options import DocumentOptions
 from markweave.conversion.engine_launcher import (
     ENGINE_UNAVAILABLE_EXIT_STATUS,
@@ -27,19 +31,132 @@ EMPTY_PANDOC_AST = b'{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[]}'
 IMAGE_LIMITS = ImageLimits(100_000, 256, 256, 65_536, 1_000, 64)
 
 
-def _mock_pandoc(mocker, start, *, ast: bytes = EMPTY_PANDOC_AST):
+def _mock_pandoc(
+    mocker, start, *, ast: bytes | Callable[[list[str]], bytes] = EMPTY_PANDOC_AST
+):
     def launch(arguments, **options):
         process = start(arguments, **options)
         if options["stdout"] == subprocess.PIPE:
             read_end, write_end = os.pipe()
             with os.fdopen(write_end, "wb") as stream:
-                stream.write(ast)
+                stream.write(ast if isinstance(ast, bytes) else ast(arguments))
             process.stdout = os.fdopen(read_end, "rb")
         return process
 
     return mocker.patch(
         "markweave.conversion.pandoc.subprocess.Popen", side_effect=launch
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bibtex", [True, False])
+@pytest.mark.parametrize("unsafe_output", [True, False])
+def test_citeproc_receives_only_local_inputs_and_writer_rechecks_its_ast(
+    tmp_path: Path, mocker, bibtex: bool, unsafe_output: bool
+) -> None:
+    marker = UUID(int=1)
+    mocker.patch("markweave.conversion.citations.uuid4", return_value=marker)
+    parsed = {
+        "pandoc-api-version": [1, 23, 1],
+        "meta": {
+            "title": {"t": "MetaString", "c": "Saved title"},
+            "csl": {"t": "MetaString", "c": "user selector"},
+            "citation-abbreviations": {"t": "MetaString", "c": "https://example.test/"},
+        },
+        "blocks": [
+            {
+                "t": "Para",
+                "c": [
+                    {
+                        "t": "Span",
+                        "c": [[f"mw-cite-{marker.hex}-0", [], []], [{"t": "Space"}]],
+                    }
+                ],
+            }
+        ],
+    }
+    references = b'[{"id":"other","type":"book","title":"Other study"}]'
+    checked = {
+        **parsed,
+        "meta": {},
+        "blocks": [
+            {
+                "t": "Para",
+                "c": [
+                    {"t": "RawInline", "c": ["openxml", "<active/>"]}
+                    if unsafe_output
+                    else {"t": "Str", "c": "(missing?)"}
+                ],
+            }
+        ],
+    }
+    result = minimal_docx()
+    process = mocker.Mock()
+    process.wait.return_value = 0
+
+    def ast(arguments):
+        if "--to=csljson" in arguments:
+            return references
+        return json.dumps(checked if "--citeproc" in arguments else parsed).encode()
+
+    def start(arguments, **options):
+        workspace = options["cwd"]
+        if "--to=csljson" in arguments:
+            assert arguments[-7:] == [
+                "+RTS",
+                "-M128m",
+                "-RTS",
+                "--from=bibtex",
+                "--to=csljson",
+                "--sandbox",
+                "references.bib",
+            ]
+        if "--citeproc" in arguments:
+            assert arguments[-7:] == [
+                "--from=json",
+                "--to=json",
+                "--sandbox",
+                "--citeproc",
+                "--bibliography=references.json",
+                "--csl=style.csl",
+                "document.json",
+            ]
+            assert (workspace / "style.csl").read_bytes() == b"approved style"
+            assert json.loads(
+                (workspace / "references.json").read_bytes()
+            ) == json.loads(references)
+            citeproc_input = json.loads((workspace / "document.json").read_bytes())
+            assert citeproc_input["meta"] == {}
+            assert citeproc_input["blocks"][0]["c"][0]["t"] == "Cite"
+        if "--to=docx" in arguments:
+            assert not unsafe_output
+            assert "--citeproc" not in arguments
+            rendered = json.loads((workspace / "cited.json").read_bytes())
+            assert rendered["meta"]["title"]["c"] == "Saved title"
+            assert "csl" not in rendered["meta"]
+            assert "citation-abbreviations" not in rendered["meta"]
+            (workspace / "output.docx").write_bytes(result)
+        return process
+
+    _mock_pandoc(mocker, start, ast=ast)
+    approved = ApprovedMarkdown(
+        "Text [@missing].",
+        citations=CitationInputs(
+            b"@book{other,title={Other study}}" if bibtex else references,
+            bibtex,
+            b"approved style",
+        ),
+    )
+    warnings: list[str] = []
+    if unsafe_output:
+        with pytest.raises(ConversionError, match="HTML"):
+            converter(tmp_path).convert(approved, None, warnings=warnings)
+        assert warnings == []
+    else:
+        assert converter(tmp_path).convert(approved, None, warnings=warnings) == result
+        assert len(warnings) == 1
+        assert warnings[0].startswith("[citations_missing]")
+    assert not list(tmp_path.iterdir())
 
 
 def minimal_docx() -> bytes:

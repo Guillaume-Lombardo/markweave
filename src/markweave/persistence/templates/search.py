@@ -53,7 +53,9 @@ class _TemplateSearchRepository(_SqlTemplateStore):
                 )
             )
         if query.kind is not None:
-            conditions.append(TemplateRow.kind == query.kind.value)
+            conditions.append(TemplateRow.kind == str(query.kind))
+        else:
+            conditions.append(TemplateRow.kind != "csl")
         if query.owner_id is not None:
             conditions.append(TemplateRow.owner_id == str(query.owner_id))
         if query.status is not None:

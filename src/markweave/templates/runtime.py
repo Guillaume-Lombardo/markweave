@@ -10,6 +10,7 @@ from markweave.conversion.local_settings import LocalConversionSettings
 from markweave.templates.engines import (
     TemplateActivationContext,
     TemplateEngineConfig,
+    validate_csl_for_activation,
     validate_template_for_activation,
 )
 from markweave.templates.validation import (
@@ -36,13 +37,9 @@ def template_limits(settings: Settings | LocalConversionSettings) -> TemplateLim
     )
 
 
-def build_template_validator(
-    settings: Settings,
-) -> Callable[[bytes, TemplateFontDeclaration], ValidatedTemplate]:
-    """Build static, Pandoc, and LibreOffice validation with caller-set bounds."""
-    limits = template_limits(settings)
-    context = TemplateActivationContext(
-        limits=limits,
+def _activation_context(settings: Settings) -> TemplateActivationContext:
+    return TemplateActivationContext(
+        limits=template_limits(settings),
         policy=APPROVED_FONT_POLICY,
         engines=TemplateEngineConfig(
             pandoc_executable=settings.template_pandoc_executable,
@@ -54,9 +51,26 @@ def build_template_validator(
         host_environment=os.environ,
     )
 
+
+def build_template_validator(
+    settings: Settings,
+) -> Callable[[bytes, TemplateFontDeclaration], ValidatedTemplate]:
+    """Build static, Pandoc, and LibreOffice validation with caller-set bounds."""
+    context = _activation_context(settings)
+
     def validate(
         content: bytes, declaration: TemplateFontDeclaration
     ) -> ValidatedTemplate:
         return validate_template_for_activation(content, declaration, context)
+
+    return validate
+
+
+def build_csl_validator(settings: Settings) -> Callable[[bytes], ValidatedTemplate]:
+    """Build static CSL and isolated citeproc validation."""
+    context = _activation_context(settings)
+
+    def validate(content: bytes) -> ValidatedTemplate:
+        return validate_csl_for_activation(content, context)
 
     return validate

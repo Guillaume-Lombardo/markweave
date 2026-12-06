@@ -23,6 +23,7 @@ from markdown_it.token import Token
 
 from markweave.conversion import image_references as _references
 from markweave.conversion.archive import ApprovedDocument, ApprovedResource
+from markweave.conversion.citations import CitationInputs
 from markweave.conversion.document_options import DocumentOptions
 from markweave.conversion.errors import ConversionError, validation_error
 from markweave.conversion.html_policy import RAW_HTML, HtmlPolicy, sanitize_html
@@ -91,6 +92,7 @@ class ApprovedMarkdown:
     document_options: DocumentOptions | None = None
     source_lines: tuple[int, ...] = ()
     warnings: tuple[str, ...] = ()
+    citations: CitationInputs | None = None
 
 
 def _is_raw_attribute(value: str, *, complete: bool) -> bool:

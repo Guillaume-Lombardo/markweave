@@ -2,7 +2,7 @@
 ticket: T113
 linear_id: G1L-637
 linear_url: https://linear.app/g1lom/issue/G1L-637/t113-add-citations-and-bibliography
-status: Backlog
+status: In Progress
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -35,6 +35,15 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
   Not started.
+
+- 2026-12-06: Started implementation after confirming T89, T90, and T91 are Done.
+  The baseline includes T171 archive handling.
+
+- 2026-12-07: Implemented archive bibliography selection, isolated citeproc rendering,
+  and a backward-compatible CSL catalogue. Accepted jobs retain their selected style
+  version until expiry. Verified pinned DOCX/PDF goldens, the archive and authorization
+  regressions, and the affected CLI and web paths. Both final-image profiles run the
+  new service scenario. Hosted qualification and integration remain pending.
 
 ## Synchronization
 

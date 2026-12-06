@@ -6,6 +6,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
 from markweave.conversion.document_options import DocumentOptions
@@ -18,6 +19,9 @@ class TemplateKind(StrEnum):
 
     DOCX = "docx"
     PPTX = "pptx"
+
+
+TemplateAssetKind = TemplateKind | Literal["csl"]
 
 
 class TemplateStatus(StrEnum):
@@ -59,7 +63,7 @@ class TemplateIdentity:
     status: TemplateStatus
     revision: int = 1
     current_version_id: UUID | None = None
-    kind: TemplateKind = TemplateKind.DOCX
+    kind: TemplateAssetKind = TemplateKind.DOCX
     document_options: DocumentOptions | None = None
 
     def __post_init__(self) -> None:
@@ -87,7 +91,7 @@ class TemplateCreate:
     name: str
     description: str
     status: TemplateStatus = TemplateStatus.ACTIVE
-    kind: TemplateKind = TemplateKind.DOCX
+    kind: TemplateAssetKind = TemplateKind.DOCX
     document_options: DocumentOptions | None = None
 
 
@@ -101,7 +105,7 @@ class TemplateSearch:
     status: TemplateStatus | None = None
     offset: int = 0
     limit: int = 20
-    kind: TemplateKind | None = None
+    kind: TemplateAssetKind | None = None
 
     def __post_init__(self) -> None:
         if self.offset < 0:

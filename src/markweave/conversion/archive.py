@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import json
 import math
 import stat
 import struct
@@ -15,8 +14,10 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Literal
+from uuid import UUID
 
 from markweave.config import ConversionLimitSettings
+from markweave.conversion.bibliography import read_bibliography
 from markweave.conversion.errors import ConversionError, validation_error
 from markweave.conversion.image_references import (
     image_destinations,
@@ -164,6 +165,8 @@ class ApprovedDocument:
     warnings: tuple[str, ...] = ()
     source_lines: tuple[int, ...] = ()
     bibliographies: tuple[tuple[PurePosixPath, bytes], ...] = ()
+    citations_allowed: bool = False
+    citation_style_version_id: UUID | None = None
 
 
 ImageNormalizer = Callable[[PurePosixPath, bytes, ImageLimits], bytes]
@@ -502,6 +505,38 @@ def _archive_payloads(data: bytes, limits: ArchiveLimits) -> Iterator[bytes]:
         return
 
 
+def _read_markdown_member(
+    archive: zipfile.ZipFile,
+    members: tuple[_Member, ...],
+    limits: ArchiveLimits,
+    *,
+    forward: bool,
+) -> tuple[PurePosixPath, str, int]:
+    entrypoint = _select_entrypoint(
+        tuple(member for member in members if not member.info.is_dir()),
+        forward=forward,
+    )
+    source = next(member for member in members if member.path == entrypoint)
+    if source.info.file_size > limits.max_markdown_bytes:
+        _archive_limit()
+    data, total_read = _read_member_bounded(archive, source, limits, 0)
+    try:
+        markdown = decode_markdown(data) if forward else data.decode("utf-8")
+    except UnicodeError:
+        raise validation_error(INVALID_ENCODING) from None
+    return entrypoint, markdown, total_read
+
+
+def read_archive_markdown(data: bytes, limits: ArchiveLimits) -> str:
+    """Read only the bounded forward entrypoint of an already scanned upload."""
+    try:
+        with _open_bounded_archive(data, limits.max_entries) as archive:
+            members = _preflight(archive, limits, forward=True)
+            return _read_markdown_member(archive, members, limits, forward=True)[1]
+    except OSError, zipfile.BadZipFile, UnicodeError, NotImplementedError:
+        raise validation_error("Document archive is invalid.") from None
+
+
 def prepare_archive(  # noqa: PLR0913 - explicit archive and image policy
     data: bytes,
     limits: ArchiveLimits,
@@ -524,18 +559,9 @@ def prepare_archive(  # noqa: PLR0913 - explicit archive and image policy
         _invalid_archive()
     with archive:
         members = _preflight(archive, limits, forward=forward)
-        entrypoint = _select_entrypoint(
-            tuple(member for member in members if not member.info.is_dir()),
-            forward=forward,
+        entrypoint, markdown, total_read = _read_markdown_member(
+            archive, members, limits, forward=forward
         )
-        source = next(member for member in members if member.path == entrypoint)
-        if source.info.file_size > limits.max_markdown_bytes:
-            _archive_limit()
-        data, total_read = _read_member_bounded(archive, source, limits, 0)
-        try:
-            markdown = decode_markdown(data) if forward else data.decode("utf-8")
-        except UnicodeError:
-            raise validation_error(INVALID_ENCODING) from None
         return _prepare_members(
             archive,
             members,
@@ -621,6 +647,7 @@ def _prepare_members(  # noqa: PLR0913 - explicit archive and image boundaries
         image_limits,
         tuple(warnings),
         bibliographies=tuple(bibliographies),
+        citations_allowed=forward,
     )
 
 
@@ -640,12 +667,7 @@ def _is_bibliography(suffix: str, data: bytes) -> bool:
     if suffix == ".bib":
         return True
     try:
-        records = json.loads(data)
-    except ValueError, UnicodeError, RecursionError:
+        read_bibliography(data)
+    except ConversionError:
         return False
-    return isinstance(records, list) and all(
-        isinstance(record, dict)
-        and isinstance(record.get("id"), str | int)
-        and isinstance(record.get("type"), str)
-        for record in records
-    )
+    return True

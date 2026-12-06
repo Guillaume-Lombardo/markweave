@@ -1122,3 +1122,42 @@ test("a parent rerender does not abort or restart account loading", async () => 
   expect(api.users).toHaveBeenCalledOnce();
   expect(usersSignal?.aborted).toBe(false);
 });
+
+test("administrators select CSL uploads and users can copy the immutable selector", async () => {
+  const style = {
+    ...preferred,
+    kind: "csl" as const,
+    name: "House citations",
+  };
+  const api = templateApi({ allTemplates: vi.fn().mockResolvedValue([style]) });
+  const { rerender } = render(
+    <TemplatesWorkspace
+      api={api as unknown as AdministrationApi}
+      expire={vi.fn()}
+      user={alice}
+    />,
+  );
+  expect(
+    await screen.findByText(`${style.id}/${style.current_version_id}`),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("option", { name: "Citation style (CSL)" }),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "Make preferred" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
+
+  rerender(
+    <TemplatesWorkspace
+      api={api as unknown as AdministrationApi}
+      expire={vi.fn()}
+      user={admin}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Template format"), {
+    target: { value: "csl" },
+  });
+  expect(screen.getByLabelText("CSL file")).toHaveAttribute("accept", ".csl");
+  expect(
+    screen.queryByLabelText("Expected fonts (comma separated)"),
+  ).toBeNull();
+});
