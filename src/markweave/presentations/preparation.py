@@ -34,7 +34,6 @@ _METADATA = frozenset(
 _DIRECTIVE = re.compile(r"^_?([A-Za-z][\w-]*)\s*:")
 _FENCE = re.compile(r"(:{3,})[ \t]*(.*?)[ \t]*$")
 _BARE_CLASS = re.compile(r"[^\s]+")
-_LIST_PREFIX = re.compile(r"(?:^|[> \t])(?:[-+*]|[0-9]{1,9}[.)])[ \t]+$")
 _SPACES = re.compile(r"[ \t]*")
 _ATTRIBUTE = re.compile(
     r'(?:(?P<class_name>\.[\w-]+)|#[\w.:_-]+|[^\s={}<>]+=(?:"[^"]*"|[^\s=<>`}{\'"]+))'
@@ -336,28 +335,42 @@ def _marker_line(token: Token) -> int:
     return token.map[0]
 
 
-def _page_break_edit(lines: list[str], div: _Div, prefix: str) -> tuple[int, str]:
+def _page_break_edit(
+    lines: list[str], div: _Div, prefix: str, item_end: int | None
+) -> tuple[int, str]:
     start = _marker_line(div.opener) + 1
-    marker_end = start
     replacement = "\n---\n\n"
     if not prefix.strip():
-        return marker_end, replacement
+        return start, replacement
+    closing = _marker_line(div.closer) if div.closer is not None else -1
+    limit = item_end if item_end is not None else div.end
     first_content = next(
-        (index for index in range(start, div.end) if lines[index].strip(" \t\r\n>")),
+        (
+            index
+            for index in range(start, limit)
+            if index != closing and lines[index].strip(" \t\r\n>")
+        ),
         None,
     )
-    if first_content is not None:
-        if _LIST_PREFIX.search(prefix):
-            marker_end = first_content
-        replacement += prefix + "\n"
-    return marker_end, replacement
+    if first_content is None:
+        return start, replacement
+    # A div can open a list item whose first content is either inside
+    # the div or after its closing fence. Keep that content in the item.
+    end = first_content if item_end is not None else start
+    return end, replacement + prefix + "\n"
 
 
 def _div_edits(
     lines: list[str], source_lines: list[int], warnings: list[str]
 ) -> list[tuple[int, int, str]]:
     edits: list[tuple[int, int, str]] = []
-    for div in _divs(_PARSER.parse("".join(lines)), len(lines)):
+    tokens = _PARSER.parse("".join(lines))
+    item_ends = {
+        token.map[0]: token.map[1]
+        for token in tokens
+        if token.type == "list_item_open" and token.map is not None
+    }
+    for div in _divs(tokens, len(lines)):
         token = div.opener
         if _ALLOWED_DIV.fullmatch(token.info):
             continue
@@ -367,7 +380,9 @@ def _div_edits(
         end = index + 1
         replacement = prefix + "\n"
         if {"page-break", ".page-break"} & token.meta["classes"]:
-            end, replacement = _page_break_edit(lines, div, prefix)
+            end, replacement = _page_break_edit(
+                lines, div, prefix, item_ends.get(index)
+            )
         else:
             warnings.append(
                 diagnostic(
@@ -377,8 +392,7 @@ def _div_edits(
                 )
             )
         edits.append((index, end, replacement))
-        if div.closer is not None:
-            index = _marker_line(div.closer)
+        if div.closer is not None and (index := _marker_line(div.closer)) >= end:
             column = div.closer.meta["column"]
             edits.append((index, index + 1, lines[index][: column - 1] + "\n"))
     return edits

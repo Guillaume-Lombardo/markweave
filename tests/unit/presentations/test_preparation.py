@@ -164,3 +164,9 @@ def test_empty_page_break_inside_a_list_does_not_create_an_empty_list():
     assert not any(
         line.strip() == "-" for line in result.document.markdown.splitlines()
     )
+
+
+def test_page_break_at_start_of_list_item_keeps_content_after_the_div():
+    result = plan("# One\n\n- ::: {.page-break}\n  :::\n\n  Still a bullet\n")
+    assert result.titles == ("One", "Untitled slide")
+    assert "\n---\n\n- \n  Still a bullet\n" in result.document.markdown
