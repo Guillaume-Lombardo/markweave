@@ -34,6 +34,7 @@ _METADATA = frozenset(
 _DIRECTIVE = re.compile(r"^_?([A-Za-z][\w-]*)\s*:")
 _FENCE = re.compile(r"(:{3,})[ \t]*(.*?)[ \t]*$")
 _BARE_CLASS = re.compile(r"[^\s]+")
+_LIST_PREFIX = re.compile(r"(?:^|[> \t])(?:[-+*]|[0-9]{1,9}[.)])[ \t]+$")
 _SPACES = re.compile(r"[ \t]*")
 _ATTRIBUTE = re.compile(
     r'(?:(?P<class_name>\.[\w-]+)|#[\w.:_-]+|[^\s={}<>]+=(?:"[^"]*"|[^\s=<>`}{\'"]+))'
@@ -63,11 +64,15 @@ def _div_marker(state: StateBlock, start: int, _end: int, silent: bool) -> bool:
     return True
 
 
+def _bare_class(attributes: str) -> frozenset[str] | None:
+    return frozenset({attributes}) if _BARE_CLASS.fullmatch(attributes) else None
+
+
 def _div_classes(attributes: str) -> frozenset[str] | None:
     if not attributes:
         return frozenset()
-    if not attributes.startswith("{") and _BARE_CLASS.fullmatch(attributes):
-        return frozenset({attributes})
+    if not attributes.startswith("{"):
+        return _bare_class(attributes)
     offset = 0
     classes: set[str] = set()
     while offset < len(attributes) and attributes[offset] == "{":
@@ -81,17 +86,19 @@ def _div_classes(attributes: str) -> frozenset[str] | None:
                 offset += 1
                 break
             match = _ATTRIBUTE.match(attributes, offset)
-            if match is None:
-                return None
+            if match is None or (
+                match.end() < len(attributes) and attributes[match.end()] not in " \t}"
+            ):
+                return _bare_class(attributes)
             if name := match["class_name"]:
                 classes.add(name[1:])
             offset = match.end()
             values += 1
         else:
-            return None
+            return _bare_class(attributes)
     if offset == len(attributes):
         return frozenset(classes)
-    return frozenset({attributes}) if _BARE_CLASS.fullmatch(attributes) else None
+    return _bare_class(attributes)
 
 
 _PARSER.block.ruler.before(
@@ -329,6 +336,23 @@ def _marker_line(token: Token) -> int:
     return token.map[0]
 
 
+def _page_break_edit(lines: list[str], div: _Div, prefix: str) -> tuple[int, str]:
+    start = _marker_line(div.opener) + 1
+    marker_end = start
+    replacement = "\n---\n\n"
+    if not prefix.strip():
+        return marker_end, replacement
+    first_content = next(
+        (index for index in range(start, div.end) if lines[index].strip(" \t\r\n>")),
+        None,
+    )
+    if first_content is not None:
+        if _LIST_PREFIX.search(prefix):
+            marker_end = first_content
+        replacement += prefix + "\n"
+    return marker_end, replacement
+
+
 def _div_edits(
     lines: list[str], source_lines: list[int], warnings: list[str]
 ) -> list[tuple[int, int, str]]:
@@ -340,9 +364,10 @@ def _div_edits(
         index = _marker_line(token)
         column = token.meta["column"]
         prefix = lines[index][: column - 1]
+        end = index + 1
         replacement = prefix + "\n"
         if {"page-break", ".page-break"} & token.meta["classes"]:
-            replacement = "\n---\n\n" + (replacement if prefix.strip() else "")
+            end, replacement = _page_break_edit(lines, div, prefix)
         else:
             warnings.append(
                 diagnostic(
@@ -351,7 +376,7 @@ def _div_edits(
                     (source_lines[index], column),
                 )
             )
-        edits.append((index, index + 1, replacement))
+        edits.append((index, end, replacement))
         if div.closer is not None:
             index = _marker_line(div.closer)
             column = div.closer.meta["column"]

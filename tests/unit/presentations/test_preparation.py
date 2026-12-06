@@ -139,10 +139,12 @@ def test_empty_explicit_slide_segments_are_not_listed():
 def test_page_break_requires_a_class_and_preserves_a_list_marker():
     result = plan(
         "# One\n\n::: {#section.page-break}\nOrdinary block\n:::\n\n"
-        "- ::: {.page-break}\n  Still a bullet\n  :::\n"
+        "::: {.page-break.extra}\nAlso retained\n:::\n\n"
+        "- ::: {.page-break}\n\n  Still a bullet\n  :::\n"
     )
     assert result.document.markdown.count("---") == 1
     assert "Ordinary block" in result.document.markdown
+    assert "Also retained" in result.document.markdown
     assert "\n---\n\n- \n  Still a bullet\n" in result.document.markdown
     assert result.titles == ("One", "Untitled slide")
 
@@ -154,3 +156,11 @@ def test_presentation_outline_keeps_note_only_and_column_slides():
         "\n# Last\n\nText\n"
     )
     assert result.titles == ("First", "Untitled slide", "Untitled slide", "Last")
+
+
+def test_empty_page_break_inside_a_list_does_not_create_an_empty_list():
+    result = plan("# One\n\n- ::: {.page-break}\n  :::\n")
+    assert result.titles == ("One",)
+    assert not any(
+        line.strip() == "-" for line in result.document.markdown.splitlines()
+    )

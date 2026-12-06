@@ -353,6 +353,13 @@ def _sanitize_diagram(  # noqa: PLR0912 - directive and front matter locations
                 location=(location[0] + first + 1, len(indent) + 1),
             )
         body = lines[first + 1 : closing]
+        # A delimiter can be indented independently of its YAML body. Only
+        # remove a common prefix, preserving indentation inside block scalars.
+        if any(
+            line.strip(_MERMAID_WHITESPACE) and not line.startswith(indent)
+            for line in body
+        ):
+            indent = ""
         yaml_opening = location[0] + first + 1
         try:
             mapping = yaml_mapping(
