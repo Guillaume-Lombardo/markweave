@@ -857,6 +857,55 @@ restart_backend_and_router() {
   start_production_router "$backend_container"
 }
 
+# Stop both distributed workers with SIGTERM and require a graceful exit within
+# the 15-second harness grace (T149). A worker that needs SIGKILL is a product
+# defect, so a stalled worker first dumps its Python thread stacks through
+# PYTHONFAULTHANDLER, then the run fails. Scenarios that need an abrupt stop use
+# an explicit `podman kill --signal KILL` instead.
+stop_distributed_workers() {
+  local worker state timed_out=false
+  local -a running=() stalled=()
+  for worker in "$worker_one_name" "$worker_two_name"; do
+    state="$(podman inspect "$worker" --format '{{.State.Running}}')" || return 1
+    if [[ "$state" == true ]]; then
+      running+=("$worker")
+    fi
+  done
+  if ((${#running[@]} == 0)); then
+    return 0
+  fi
+  podman kill --signal TERM "${running[@]}" >/dev/null
+  # One shared grace period, measured from the signal, covers every worker.
+  if ! timeout 15 podman wait "${running[@]}" >/dev/null; then
+    # Missing the grace period fails even when the worker exits just after it.
+    timed_out=true
+    echo "Distributed workers did not all stop within 15 seconds of SIGTERM." >&2
+    for worker in "${running[@]}"; do
+      state="$(podman inspect "$worker" --format '{{.State.Running}}')" || return 1
+      if [[ "$state" != false ]]; then
+        stalled+=("$worker")
+      fi
+    done
+  fi
+  for worker in "${stalled[@]}"; do
+    echo "Worker $worker did not stop within 15 seconds of SIGTERM." >&2
+    podman kill --signal ABRT "$worker" >/dev/null || true
+    timeout 10 podman wait "$worker" >/dev/null \
+      || podman kill --signal KILL "$worker" >/dev/null
+    podman logs --tail 200 "$worker" >&2 || true
+  done
+  if [[ "$timed_out" == true ]]; then
+    return 1
+  fi
+  for worker in "${running[@]}"; do
+    if [[ "$(podman inspect "$worker" --format '{{.State.ExitCode}}')" != 0 ]]; then
+      echo "Worker $worker did not exit cleanly after SIGTERM." >&2
+      podman logs --tail 200 "$worker" >&2 || true
+      return 1
+    fi
+  done
+}
+
 restore_composer_snapshot() {
   # Snapshot only after the browser has created real Composer records. Clear the
   # test profile and restore its full database/object set while the app is stopped.
@@ -867,7 +916,7 @@ restore_composer_snapshot() {
   podman unshare cp -a -- "$composer_key_file" \
     "$temporary_directory/composer-key-backup"
   if [[ "$profile" == distributed ]]; then
-    podman stop --time 15 "$worker_one_name" "$worker_two_name" >/dev/null
+    stop_distributed_workers
     podman exec "$postgres_name" pg_dump --username postgres \
       --dbname md_converter_e2e --format=custom \
       --file=/tmp/md-converter-composer-e2e.dump
@@ -914,7 +963,7 @@ prove_composer_key_loss_continuity() {
   podman rm --force "$router_name" >/dev/null
   podman stop --time 15 "$application_name" >/dev/null
   if [[ "$profile" == distributed ]]; then
-    podman stop --time 15 "$worker_one_name" "$worker_two_name" >/dev/null
+    stop_distributed_workers
   fi
   podman unshare sh -c \
     'chmod 0600 "$1"; openssl rand -hex 32 > "$1"; chmod 0400 "$1"' \
@@ -934,7 +983,7 @@ prove_composer_key_loss_continuity() {
   podman rm --force "$router_name" >/dev/null
   podman stop --time 15 "$application_name" >/dev/null
   if [[ "$profile" == distributed ]]; then
-    podman stop --time 15 "$worker_one_name" "$worker_two_name" >/dev/null
+    stop_distributed_workers
   fi
   podman unshare chmod 0600 "$composer_key_file"
   podman unshare cp -a -- "$temporary_directory/composer-key-backup" \
@@ -1268,7 +1317,7 @@ use_held_runtime() {
   podman rm --force --ignore "$router_name" >/dev/null
   podman rm --force --ignore "$application_name" >/dev/null
   if [[ "$profile" == distributed ]]; then
-    podman stop --time 15 "$worker_one_name" "$worker_two_name" >/dev/null
+    stop_distributed_workers
   fi
   created=("$router_name" "${created[@]}")
   start_frontend_if_stopped
@@ -1828,7 +1877,7 @@ if [[ "$profile" == distributed ]]; then
       podman run --detach --name "$worker" --network "$network_name" \
       "${scanner_host_mapping[@]}" \
       --publish 127.0.0.1::9464 "${hardened_runtime[@]}" "${E2E_SETTINGS[@]}" \
-      "${worker_reverse_runtime[@]}" \
+      "${worker_reverse_runtime[@]}" --env PYTHONFAULTHANDLER=1 \
       "$image" worker >/dev/null
   done
 fi
@@ -2061,7 +2110,7 @@ e2e_phase_service() {
   # the private temporary directory and are never retained as failure artifacts.
   podman stop --time 15 "$application_name" >/dev/null
   if [[ "$profile" == distributed ]]; then
-    podman stop --time 15 "$worker_one_name" "$worker_two_name" >/dev/null
+    stop_distributed_workers
     podman exec "$postgres_name" pg_dump --username postgres --dbname md_converter_e2e \
       --format=custom --file=/tmp/md-converter-e2e.dump
     podman cp "$postgres_name:/tmp/md-converter-e2e.dump" \

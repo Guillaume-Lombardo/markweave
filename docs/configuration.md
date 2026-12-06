@@ -293,6 +293,7 @@ the memory and ephemeral-storage configuration exactly to the worker container l
 | `MARKWEAVE_TEMPLATE_MIN_RETAINED_VERSIONS` | `10`, minimum 10 | Both |
 | `MARKWEAVE_AUDIT_RETENTION_SECONDS` | `31536000` | Both |
 | `MARKWEAVE_READINESS_TIMEOUT_SECONDS` | Required positive finite number | API modes in both profiles |
+| `MARKWEAVE_DATABASE_CONNECT_TIMEOUT_SECONDS` | `5`, integer of at least 2 | Distributed; bounds each PostgreSQL connection attempt |
 | `MARKWEAVE_TEMPLATE_ENGINE_WORKSPACE_ROOT` | Optional path | Both; bounded workspace parent |
 | `MARKWEAVE_MALWARE_SCANNING_MODE` | `clamav` | Both; `clamav` or `trusted-upstream` |
 | `MARKWEAVE_CLAMAV_HOST` | `127.0.0.1` | Both; set service host explicitly in deployment |

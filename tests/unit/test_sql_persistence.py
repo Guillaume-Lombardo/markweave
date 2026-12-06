@@ -450,6 +450,37 @@ def test_database_engine_applies_profile_bounded_timeouts(
 
 
 @pytest.mark.unit
+def test_database_engine_bounds_only_postgresql_connection_establishment(
+    mocker: MockerFixture,
+    request: pytest.FixtureRequest,
+) -> None:
+    created = mocker.patch("markweave.persistence.sql.create_engine")
+    listen = mocker.patch("markweave.persistence.sql.event.listen")
+
+    postgres_engine = create_database_engine(
+        "postgresql://database/app", connect_timeout_seconds=5
+    )
+    request.addfinalizer(postgres_engine.dispose)
+    assert created.call_args.args[0].drivername == "postgresql+psycopg"
+    assert created.call_args.kwargs["connect_args"] == {"connect_timeout": 5}
+    assert "pool_timeout" not in created.call_args.kwargs
+    listen.assert_not_called()
+
+    sqlite_engine = create_database_engine(
+        "sqlite+pysqlite:///:memory:", connect_timeout_seconds=5
+    )
+    request.addfinalizer(sqlite_engine.dispose)
+    assert created.call_args.kwargs["connect_args"] == {"check_same_thread": False}
+
+    for invalid in (1, True, 2.5):
+        with pytest.raises(ValueError, match="connect timeout"):
+            create_database_engine(
+                "postgresql://database/app",
+                connect_timeout_seconds=invalid,  # ty: ignore[invalid-argument-type]
+            )
+
+
+@pytest.mark.unit
 def test_managed_database_engine_disposes_after_success_and_failure(
     mocker: MockerFixture,
 ) -> None:
