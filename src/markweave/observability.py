@@ -15,7 +15,7 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from io import BufferedIOBase
+from io import BufferedIOBase, BytesIO
 from socket import SHUT_RDWR, socket
 from threading import BoundedSemaphore, Event, Lock, Thread
 from time import monotonic
@@ -818,6 +818,21 @@ def _validate_numeric_log_value(name: str, value: object) -> int | float:
     return value
 
 
+class _BufferedMetricsHandler(BaseHTTPRequestHandler):
+    """Prepare one complete response for the server to send after admission release."""
+
+    response: bytes
+
+    def setup(self) -> None:
+        super().setup()
+        self._response_buffer = BytesIO()
+        self.wfile = self._response_buffer
+
+    def finish(self) -> None:
+        self.response = self._response_buffer.getvalue()
+        super().finish()
+
+
 class MetricsHttpServer:
     """Lifecycle-owned scrape surface for one external worker process."""
 
@@ -874,6 +889,7 @@ class MetricsHttpServer:
                     max_connections=self._max_connections,
                     accept_queue_size=self._accept_queue_size,
                     request_timeout_seconds=self._request_timeout_seconds,
+                    stopping=self._stopping,
                 )
             except OSError:
                 raise MetricsServerError("Metrics listener failed to start") from None
@@ -913,14 +929,14 @@ class MetricsHttpServer:
             host, port = self._server.server_address[:2]
             return str(host), int(port)
 
-    def _handler(self) -> type[BaseHTTPRequestHandler]:
+    def _handler(self) -> type[_BufferedMetricsHandler]:
         metrics = self._metrics
         queue = self._queue
         observations = BoundedSemaphore(self._observation_limit)
         request_timeout_seconds = self._request_timeout_seconds
         stopping = self._stopping
 
-        class Handler(BaseHTTPRequestHandler):
+        class Handler(_BufferedMetricsHandler):
             protocol_version = "HTTP/1.0"
 
             def setup(self) -> None:
@@ -1015,19 +1031,22 @@ class _DeadlineReader(BufferedIOBase):
 
 
 class _BoundedMetricsHttpServer(HTTPServer):
-    """HTTP server with fixed request concurrency and no executor backlog."""
+    """Bound request preparation and keep socket writes on the fixed worker pool."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - explicit bind and request lifecycle settings
         self,
         server_address: tuple[str, int],
-        handler: type[BaseHTTPRequestHandler],
+        handler: type[_BufferedMetricsHandler],
         *,
         max_connections: int,
         accept_queue_size: int,
         request_timeout_seconds: float,
+        stopping: Event,
     ) -> None:
         self.request_queue_size = accept_queue_size
         self._request_timeout_seconds = request_timeout_seconds
+        self._handler_class = handler
+        self._stopping = stopping
         self._admission = BoundedSemaphore(max_connections)
         self._executor = ThreadPoolExecutor(
             max_workers=max_connections,
@@ -1048,19 +1067,32 @@ class _BoundedMetricsHttpServer(HTTPServer):
 
     def server_close(self) -> None:
         super().server_close()
-        self._executor.shutdown(wait=True, cancel_futures=True)
+        # A queued admission still owns a socket. Let it run its cleanup.
+        self._executor.shutdown(wait=True)
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         del request, client_address
 
-    def _process_admitted(self, request: socket, client_address: object) -> None:
+    def _process_admitted(
+        self, request: socket, client_address: tuple[str, int]
+    ) -> None:
         try:
-            self.finish_request(request, client_address)
+            response = b""
+            try:
+                if not self._stopping.is_set():
+                    response = self._handler_class(
+                        request, client_address, self
+                    ).response
+            finally:
+                # The client can finish as soon as it reads Content-Length bytes.
+                # Release before sending any bytes, and before EOF on read failures.
+                self._admission.release()
+            if response:
+                request.sendall(response)
         except Exception:
             self.handle_error(request, client_address)
         finally:
             self.shutdown_request(request)
-            self._admission.release()
 
     def _reject_saturated(self, request: socket) -> None:
         try:

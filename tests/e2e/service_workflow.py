@@ -1556,11 +1556,12 @@ def exercise(arguments: argparse.Namespace) -> None:  # noqa: PLR0912, PLR0915
         forbidden=(source_marker, alice_name, bob_name, alice_job_id, admin_id),
     )
     for worker_metrics_url in arguments.worker_metrics_url or ():
-        scrape_metrics(
-            worker_metrics_url,
-            role="worker",
-            forbidden=(source_marker, alice_name, bob_name, alice_job_id, admin_id),
-        )
+        for _ in range(2):
+            scrape_metrics(
+                worker_metrics_url,
+                role="worker",
+                forbidden=(source_marker, alice_name, bob_name, alice_job_id, admin_id),
+            )
     if arguments.state_file:
         write_state(
             arguments.state_file,

@@ -2,7 +2,7 @@
 ticket: T145
 linear_id: G1L-698
 linear_url: https://linear.app/g1lom/issue/G1L-698/t145-audit-the-release-after-close-slot-pattern-in-the-metrics-server
-status: Backlog
+status: In Progress
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -38,6 +38,20 @@ seen at the same time was removed from main by T107; it is out of scope.
 - 2026-10-13: Created from the out-of-scope observation recorded during T141.
 - 2026-11-25: Scope narrowed by owner decision (T161): the Kubernetes attester transport was
   removed from main by T107 (#340), so only the metrics server remains.
+
+- 2026-12-06: Started the metrics listener audit and added a loopback release-barrier regression.
+- 2026-12-06: The old listener sent the complete HTTP response and shut down the socket before
+  releasing admission. With a one-connection limit, the loopback test holds that release and
+  immediately reconnects after reading the advertised response length. The listener now prepares
+  the response inside the admission limit and releases the slot before sending it. The fixed pool
+  still bounds socket I/O, and the admission limit bounds work queued behind a response write.
+  The distributed final-image service workflow now reconnects immediately to each worker's
+  metrics listener and checks both responses.
+- 2026-12-06: The loopback regression returned HTTP 503 on the unchanged listener. The 75 targeted
+  metrics integration and observability unit cases passed with the fix.
+- 2026-12-06: Closed queued sockets as soon as shutdown begins so they cannot delay shutdown with
+  a new request read. The loopback test observed a second queue query before this follow-up and
+  only the original query after it. All 76 targeted cases passed.
 
 ## Synchronization
 
