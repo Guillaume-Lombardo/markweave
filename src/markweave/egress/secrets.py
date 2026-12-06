@@ -35,10 +35,10 @@ class SecretError(Exception):
 class SecretScope:
     """Domain separation and safe wording for one family of sealed secrets.
 
-    ``domain`` prefixes the associated data of every ciphertext, and
-    ``key_identity_domain`` prefixes the key fingerprint. Changing either makes
-    existing ciphertexts or key identities unreadable. Every feature uses its own
-    domains; sharing one would let that feature open the other's ciphertexts.
+    ``domain`` prefixes the associated data, isolating ciphertexts under one key;
+    changing it makes existing ciphertexts unreadable. ``key_identity_domain``
+    separates key fingerprints; changing it invalidates stored key identities.
+    Each feature uses its own ``domain``, or it could open another's ciphertexts.
     """
 
     label: str
