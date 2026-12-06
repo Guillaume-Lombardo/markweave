@@ -36,7 +36,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 
 - D9 in specification section 3.7 defines forward-conversion events. Reverse-conversion events
   and behavior-preserving Composer transport and cipher extraction require an owner decision
-  under D15/D16. If approved, complete the extraction before T116.
+  under D15/D16. If approved, perform the extraction after T115 and T117 and before T116.
 - Endpoint registration for automation relies on T114 tokens.
 
 ## Progress

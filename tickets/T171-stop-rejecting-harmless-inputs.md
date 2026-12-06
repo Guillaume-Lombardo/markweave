@@ -19,9 +19,9 @@ Implement D18 and D19 for forward conversion while preserving the existing secur
   service never fetches them. Validate `mailto:` and `tel:` links in source and the PDF URI
   audit, neutralize relative file links where required, and strip local image queries and
   fragments. Give an actionable error for missing or unapproved image references.
-- Apply D19's ZIP entrypoint precedence and discard rules. Count and scan ignored entries
-  without extracting them. Normalize only referenced images and preserve traversal, symlink,
-  encryption, compression-ratio, and hard-limit enforcement.
+- Apply D19's ZIP entrypoint precedence and discard rules, retaining approved D6 bibliographies.
+  Count and scan ignored entries without extracting them. Normalize only referenced images
+  and preserve traversal, symlink, encryption, compression-ratio, and hard-limit enforcement.
 - Preserve the first frame of animated GIF and WebP within existing decode limits. Support the
   approved SVG units and harmless DOCTYPE handling, and downscale oversized SVG under D17.
 - Strip a UTF-8 BOM, transcode BOM-marked UTF-16, reject other encodings with a clear message,

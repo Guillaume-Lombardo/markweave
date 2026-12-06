@@ -805,14 +805,14 @@ the [delivery history](delivery-history.md). The council review requested by the
     an owner decision under D15/D16.
 
   Deliver T114 first, including its shared authorization foundation and CLI support. T115 and
-  T117 can then run in parallel. The proposed Composer extraction precedes T116 and remains
-  subject to the owner decision above. T121 (local mode) is independent.
+  T117 can then run in parallel. If the owner approves Composer extraction, complete T115 and
+  T117 before the extraction and the extraction before T116. T121 (local mode) is independent.
 
 - **D11 – Additional outputs (T122).** Self-contained HTML without remote resources and ODT are
   approved. EPUB is deferred.
 - **D12 – Lua filter catalogue (T124).** Rejected. Pandoc's `--sandbox` does not restrict Lua
   filters, so an administrator-supplied filter would be arbitrary code on the worker. Only the
-  internal filters of D5 and T111 are allowed. T124 is cancelled.
+  internal filters of D3, D5, and T111 are allowed. T124 is cancelled.
 - **D13 – Interface languages (T126).** Deferred. The English-only user-interface rule in AGENTS.md
   remains in force. T126 is cancelled; resuming interface languages needs a new owner decision.
 - **D14 – Linux/ARM64 images (T127).** Deferred. Linux/AMD64 remains the only supported image
@@ -862,9 +862,10 @@ ticket (such as T107) may delete the tests that belong only to the code it remov
 
 - **D19 – Archives, images, SVG, and encoding (T171, 2026-12-06).**
   - Accept a benign leading `./` in ZIP members. Ignore `__MACOSX/`, `._*`, `.DS_Store`,
-    `Thumbs.db`, and `desktop.ini` silently, and other non-Markdown, non-image members with a
-    warning. Include ignored members in scan and entry, size, and ratio limits and never extract
-    them. Keep archive traversal, symlink, encryption, bomb, and hard-limit checks.
+    `Thumbs.db`, and `desktop.ini` silently. Warn when ignoring other members outside the
+    approved Markdown, image, and D6 bibliography inputs. Scan every member and apply entry,
+    size, and ratio limits. Never extract ignored members. Keep archive traversal, symlink,
+    encryption, bomb, and hard-limit checks.
   - Select root `document.md`, otherwise the sole root candidate among `README.md` and
     `index.md`. Reject a missing or ambiguous entrypoint with a message naming the expected file.
     Normalize only referenced images and drop unreferenced images with a warning.
@@ -1007,8 +1008,9 @@ owner-scoped drafts/conversation/proposals/revisions/artifacts, author records, 
 library search/citations, and structured edit operations. Documented routes enforce server-side
 authorization, CSRF for browser mutations, `ETag`/`If-Match` for revision changes, idempotency,
 bounded pagination and payloads, safe errors, and private no-store downloads. The installed CLI
-receives corresponding supported operations. Secrets are write-only and never appear in OpenAPI
-examples, response bodies, logs, or generated client fixtures.
+receives corresponding supported operations. Keep secrets out of OpenAPI examples, logs, and
+generated client fixtures. Keep them out of response bodies except for the one-time D7 token
+secret in the creation response to the authorized session.
 
 Section 3.7 adds session-only token management and scoped Bearer authorization, including
 `GET /api/v1/whoami` (D7), OIDC login (D8), and owner-only webhook registration (D9). Expose
