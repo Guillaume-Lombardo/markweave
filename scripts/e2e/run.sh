@@ -1828,7 +1828,7 @@ if [[ "$profile" == distributed ]]; then
       podman run --detach --name "$worker" --network "$network_name" \
       "${scanner_host_mapping[@]}" \
       --publish 127.0.0.1::9464 "${hardened_runtime[@]}" "${E2E_SETTINGS[@]}" \
-      "${worker_reverse_runtime[@]}" \
+      "${worker_reverse_runtime[@]}" --env PYTHONFAULTHANDLER=1 \
       "$image" worker >/dev/null
   done
 fi
@@ -1942,6 +1942,29 @@ e2e_phase_reverse_api() {
 
 # Service, CLI, recovery, readiness-failure, checkpoint, and snapshot-restore
 # workflows on the initial runtime.
+# T149 temporary diagnostic: capture what a worker does when SIGTERM is ignored.
+t149_stop_workers() {
+  local worker started
+  for worker in "$worker_one_name" "$worker_two_name"; do
+    podman exec "$worker" sh -c 'grep -E "^(State|Threads|SigCgt)" /proc/1/status' \
+      | sed "s/^/T149 $worker before: /" >&2 || true
+  done
+  started="$(date +%s)"
+  podman kill --signal TERM "$worker_one_name" "$worker_two_name" >/dev/null
+  for worker in "$worker_one_name" "$worker_two_name"; do
+    if timeout 15 podman wait "$worker" >/dev/null; then
+      echo "T149: $worker stopped $(( $(date +%s) - started )) s after SIGTERM" >&2
+      continue
+    fi
+    echo "T149: $worker did not stop within 15 s after SIGTERM" >&2
+    podman exec "$worker" sh -c 'grep -E "^(State|Threads|Sig)" /proc/1/status; for t in /proc/1/task/*; do echo "$t $(cat $t/comm) wchan=$(cat $t/wchan) syscall=$(cut -d" " -f1-3 $t/syscall)"; done; cat /proc/net/tcp /proc/net/udp' >&2 || true
+    podman kill --signal ABRT "$worker" >/dev/null || true
+    timeout 10 podman wait "$worker" >/dev/null \
+      || podman kill --signal KILL "$worker" >/dev/null
+    podman logs --timestamps --tail 200 "$worker" >&2 || true
+  done
+}
+
 e2e_phase_service() {
   use_api_runtime
 
@@ -2061,7 +2084,7 @@ e2e_phase_service() {
   # the private temporary directory and are never retained as failure artifacts.
   podman stop --time 15 "$application_name" >/dev/null
   if [[ "$profile" == distributed ]]; then
-    podman stop --time 15 "$worker_one_name" "$worker_two_name" >/dev/null
+    t149_stop_workers
     podman exec "$postgres_name" pg_dump --username postgres --dbname md_converter_e2e \
       --format=custom --file=/tmp/md-converter-e2e.dump
     podman cp "$postgres_name:/tmp/md-converter-e2e.dump" \
