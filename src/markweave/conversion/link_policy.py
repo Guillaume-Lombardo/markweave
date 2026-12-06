@@ -25,6 +25,7 @@ _PHONE = re.compile(r"\+?[0-9](?:[0-9.-]|\([0-9]+\))*")
 _BAD_ESCAPE = re.compile(r"%(?![0-9a-f]{2})", re.IGNORECASE)
 _UNSAFE_CHARACTER = re.compile(r"[\x00-\x1f\x7f-\x9f\\]")
 _FILE_SHARE = re.compile(r"^file://(?:[^/]|//)", re.IGNORECASE)
+_SLASH_EQUIVALENTS = str.maketrans("\uff0f\uff3c", "/\\")
 
 
 def is_http_url(value: str) -> bool:
@@ -77,9 +78,10 @@ def link_action(value: str) -> Literal["keep", "plain", "reject"]:
     variants = decoded_destination_variants(value)
     if value.startswith("#") and not any(_UNSAFE_CHARACTER.search(v) for v in variants):
         return "keep"
-    if any(variant.startswith("//") for variant in variants):
+    normalized = tuple(variant.translate(_SLASH_EQUIVALENTS) for variant in variants)
+    if any(variant.startswith("//") for variant in normalized):
         return "reject"
-    paths = (variant.replace("\\", "/") for variant in variants)
+    paths = (variant.replace("\\", "/") for variant in normalized)
     if any(path.startswith("//") or _FILE_SHARE.match(path) for path in paths):
         return "plain"
     if is_remote_destination(value):

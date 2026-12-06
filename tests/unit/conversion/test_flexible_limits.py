@@ -347,7 +347,8 @@ def test_hierarchical_jpeg_is_rejected_before_open(mocker) -> None:
 
 
 @pytest.mark.parametrize("size", [(30, 10), (2500, 1000)])
-def test_animated_gif_keeps_its_first_frame_under_resize_policy(size) -> None:
+@pytest.mark.parametrize("folder", ["", "reports/" * 150])
+def test_animated_gif_keeps_its_first_frame_under_resize_policy(size, folder) -> None:
     source = io.BytesIO()
     frame = Image.new("RGB", size, "blue")
     frame.save(
@@ -358,15 +359,27 @@ def test_animated_gif_keeps_its_first_frame_under_resize_policy(size) -> None:
         duration=100,
     )
     result = normalize_conversion_image(
-        PurePosixPath("animation.gif"), source.getvalue(), IMAGE_LIMITS, "resize"
+        PurePosixPath(f"{folder}animation.gif"),
+        source.getvalue(),
+        IMAGE_LIMITS,
+        "resize",
     )
-    assert result.animation_warning == (
-        "[image_first_frame] Image 'animation.gif' is animated. Only its first frame was kept."
+    assert result.animation_warning is not None
+    assert result.animation_warning.startswith("[image_first_frame] Image '")
+    assert result.animation_warning.endswith(
+        "is animated. Only its first frame was kept."
     )
+    if folder:
+        assert "reports/" in result.animation_warning
+        assert "…'" in result.animation_warning
+        assert len(result.animation_warning) < 200
+    else:
+        assert "'animation.gif'" in result.animation_warning
     if size[0] > IMAGE_LIMITS.max_width_pixels:
         assert result.warning is not None and result.warning.startswith(
             "[image_resize]"
         )
+        assert len(result.warning) < 200
     else:
         assert result.warning is None
     with Image.open(io.BytesIO(result.content)) as embedded:

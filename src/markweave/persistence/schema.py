@@ -20,6 +20,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from markweave.auth.models import USERNAME_MAX_LENGTH
+from markweave.jobs.models import MAX_JOB_ERROR_MESSAGE_CHARACTERS
 
 
 class Base(DeclarativeBase):
@@ -466,7 +467,9 @@ class ConversionJobRow(Base):
     strict: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     warnings: Mapped[str] = mapped_column(String, nullable=False, default="[]")
     error_code: Mapped[str | None] = mapped_column(String(128))
-    error_message: Mapped[str | None] = mapped_column(String(1024))
+    error_message: Mapped[str | None] = mapped_column(
+        String(MAX_JOB_ERROR_MESSAGE_CHARACTERS)
+    )
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cleanup_completed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False

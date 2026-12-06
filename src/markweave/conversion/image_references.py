@@ -22,7 +22,7 @@ from mdit_py_plugins.footnote import footnote_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
-from markweave.conversion.errors import validation_error
+from markweave.conversion.errors import reference_preview, validation_error
 from markweave.conversion.markdown_html import linear_html_plugin
 
 INVALID_IMAGE_PATH = "Markdown image path is invalid."
@@ -179,7 +179,7 @@ def strip_image_suffix(resource: str) -> str:
 
 
 def missing_image_message(resource: str) -> str:
-    return f"{MISSING_IMAGE} Reference: {resource!r}. {IMAGE_ATTACHMENT_HELP}"
+    return f"{MISSING_IMAGE} Reference: {reference_preview(resource)!r}. {IMAGE_ATTACHMENT_HELP}"
 
 
 def decoded_local_path(resource: str) -> PurePosixPath:

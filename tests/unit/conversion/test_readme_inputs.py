@@ -23,6 +23,7 @@ pytestmark = pytest.mark.unit
     (
         r"[Shared folder](\\\\files.example.test\docs)",
         "[Shared folder](file://files.example.test/docs)",
+        "[Shared folder](file:%2F%2Ffiles.example.test/docs)",
         r"[Shared folder](/\files.example.test/docs)",
         "[Shared folder](%2f%5cfiles.example.test/docs)",
         r'<a href="\\files.example.test\docs">Shared folder</a>',
@@ -216,6 +217,7 @@ def test_markdown_filename_extensions(name: str) -> None:
     (
         "[Guide](//files.example.test/docs)",
         "[Guide](%2F%2Ffiles.example.test/docs)",
+        "[Guide](\uff0f\uff0ffiles.example.test/docs)",
         '<a href="//files.example.test/docs">Guide</a>',
         "[Guide][target]\n\n[target]: //files.example.test/docs",
     ),

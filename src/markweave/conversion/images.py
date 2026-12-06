@@ -26,7 +26,12 @@ from tinycss2.ast import (
     URLToken,
 )
 
-from markweave.conversion.errors import ConversionError, diagnostic, validation_error
+from markweave.conversion.errors import (
+    ConversionError,
+    diagnostic,
+    reference_preview,
+    validation_error,
+)
 from markweave.conversion.raster_headers import (
     gif_canvas,
     jpeg_canvas,
@@ -543,7 +548,7 @@ def _resize_raster(
             _reject_image("Animated images are not supported.")
         animation = diagnostic(
             "image_first_frame",
-            f"Image {path.as_posix()!r} is animated. Only its first frame was kept.",
+            f"Image {reference_preview(path.as_posix())!r} is animated. Only its first frame was kept.",
         )
     image_format = image.format
     if image_format is None:
@@ -583,7 +588,7 @@ def _resize_warning(
     new_width, new_height = target
     return diagnostic(
         "image_resize",
-        f"Image {path.as_posix()!r} resized from {width}\u00d7{height} to {new_width}\u00d7{new_height}.",
+        f"Image {reference_preview(path.as_posix())!r} resized from {width}\u00d7{height} to {new_width}\u00d7{new_height}.",
     )
 
 

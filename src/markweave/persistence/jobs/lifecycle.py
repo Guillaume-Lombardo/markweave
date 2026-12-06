@@ -15,6 +15,7 @@ from markweave.jobs.errors import (
     JobRepositoryError,
 )
 from markweave.jobs.models import (
+    MAX_JOB_ERROR_MESSAGE_CHARACTERS,
     ConversionJob,
     JobFailure,
     JobState,
@@ -128,7 +129,7 @@ class _JobTerminalRepository(_SqlJobStore):
         values = {
             "state": JobState.FAILED.value,
             "error_code": failure.code,
-            "error_message": failure.message,
+            "error_message": failure.message[:MAX_JOB_ERROR_MESSAGE_CHARACTERS],
             "updated_at": failure.now,
             "expires_at": failure.expires_at,
             **self._cleared_lease(),
