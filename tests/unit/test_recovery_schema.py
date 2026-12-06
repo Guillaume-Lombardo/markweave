@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from alembic.util.exc import CommandError
-from sqlalchemy import func, select
+from sqlalchemy import create_engine, func, select
 from sqlalchemy import inspect as sqlalchemy_inspect
 
 from markweave import recovery_schema
@@ -257,7 +257,8 @@ def test_standalone_restore_requires_the_migrated_head(tmp_path: Path, mocker) -
 
 def _distributed_fakes(tmp_path: Path, mocker, *, target_revision: str | None = None):
     source_engine = create_database_engine(standalone_database_url(tmp_path / "s"))
-    target_engine = create_database_engine(standalone_database_url(tmp_path / "t"))
+    # The PostgreSQL stand-in needs SQLite's batch DDL without cascades.
+    target_engine = create_engine(standalone_database_url(tmp_path / "t"))
     upgrade_database_to(source_engine, PRE_FILL_PLAN_REVISION)
     records = populate_older_schema(source_engine)
     if target_revision is not None:
@@ -326,6 +327,7 @@ def test_distributed_adapter_restores_earlier_schema_payload_to_head(
         _restore(adapter, backup, payload, frozenset())
     assert _restore(adapter, backup, payload, frozenset(records.objects))
     with target.connect() as connection:
+        assert connection.exec_driver_sql("PRAGMA foreign_key_check").first() is None
         assert (
             sqlalchemy_inspect(connection)
             .get_table_names()

@@ -845,9 +845,10 @@ def test_postgresql_migrations_take_a_transaction_advisory_lock(
     mocker: MockerFixture,
 ) -> None:
     engine = mocker.MagicMock()
-    connection = engine.begin.return_value.__enter__.return_value
+    connection = engine.connect.return_value.__enter__.return_value
     connection.dialect.name = "postgresql"
     command = mocker.patch("markweave.persistence.migrations.command.upgrade")
     upgrade_database(engine)
+    connection.begin.assert_called_once_with()
     assert connection.execute.call_args.args[1] == {"lock_id": POSTGRES_MIGRATION_LOCK}
     command.assert_called_once()
