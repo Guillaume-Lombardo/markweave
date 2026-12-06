@@ -485,10 +485,11 @@ def test_invalid_yaml_diagnostic_contains_location_and_repair_but_no_input():
     ("source", "location"),
     [
         ("First paragraph line\nHere <b>HTML</b>\n", (2, 6)),
+        ("`[sample](file:///invalid)`\nHere [bad [label]](file:///invalid)\n", (2, 6)),
         ("First paragraph line\nHere ![alt](https://example.test/a.png)\n", (2, 6)),
         (
             "First paragraph line\nHere ![alt][img]\n\n[img]: https://example.test/a.png\n",
-            (1, None),
+            (2, 6),
         ),
     ],
 )

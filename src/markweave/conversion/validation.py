@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
+from markdown_it.rules_inline import (
+    StateInline,
+    autolink,
+    backtick,
+    html_inline,
+    image,
+    link,
+)
 from markdown_it.token import Token
 
 from markweave.conversion import image_references as _references
@@ -38,6 +47,33 @@ _ALLOWED_EXTERNAL_LINK_SCHEMES = frozenset({"http", "https"})
 _ASCII_CONTROL_END = 32
 _ASCII_DELETE = 127
 _MAX_URL_PORT = 65_535
+
+
+def _track_inline_source(
+    rule: Callable[[StateInline, bool], bool], token_type: str
+) -> Callable[[StateInline, bool], bool]:
+    def tracked(state: StateInline, silent: bool) -> bool:
+        start = state.pos
+        before = len(state.tokens)
+        matched = rule(state, silent)
+        if matched and not silent:
+            for token in state.tokens[before:]:
+                if token.type == token_type:
+                    token.meta["source_span"] = (state.src, start, state.pos)
+                    break
+        return matched
+
+    return tracked
+
+
+for _rule_name, _rule, _token_type in (
+    ("link", link, "link_open"),
+    ("autolink", autolink, "link_open"),
+    ("image", image, "image"),
+    ("html_inline", html_inline, "html_inline"),
+    ("backticks", backtick, "code_inline"),
+):
+    _MARKDOWN.inline.ruler.at(_rule_name, _track_inline_source(_rule, _token_type))
 
 
 @dataclass(frozen=True)
@@ -128,44 +164,40 @@ def _package_paths_are_distinct(paths: tuple[PurePosixPath, ...]) -> bool:
     return True
 
 
-def _inline_location(
+def _inline_location(  # noqa: PLR0913 - exact markdown location and optional fallback
     block: Token,
-    literal: str,
+    token: Token,
     lines: list[str] | None,
     source_lines: tuple[int, ...],
     fallback: tuple[int, int | None] | None,
+    *,
+    after_token: bool = False,
 ) -> tuple[int, int | None] | None:
     if block.map is None or lines is None or fallback is None:
         return fallback
-    if literal:
-        start, end = block.map
-        first_line = literal.split("\n", 1)[0]
-        matches = [
-            (index, lines[index].find(first_line))
-            for index in range(start, min(end, len(lines)))
-            if first_line in lines[index]
-        ]
-        if len(matches) == 1:
-            index, column = matches[0]
-            if lines[index].find(first_line, column + 1) == -1:
-                return (source_lines[index] if source_lines else index + 1, column + 1)
-    return fallback[0], None
-
-
-def _inline_literal(token: Token, block: Token) -> str:
-    if token.type == "html_inline":
-        return token.content
-    target = token.attrGet("src") if token.type == "image" else token.attrGet("href")
-    if not isinstance(target, str):
-        return ""
-    marker = "!" if token.type == "image" else ""
-    if not marker and f"<{target}>" in block.content:
-        return f"<{target}>"
-    when_inline = re.search(
-        rf"{marker}\[[^\n\]]*\]\(<?{re.escape(target)}(?=[>)\s])",
-        block.content,
+    span = token.meta.get("source_span")
+    if span is None or span[0] is not block.content:
+        return fallback[0], None
+    content, start, end = span
+    position = end if after_token else start
+    row = block.map[0] + content.count("\n", 0, position)
+    if row >= len(lines):
+        return fallback[0], None
+    line_number = source_lines[row] if source_lines else row + 1
+    line_start = content.rfind("\n", 0, position) + 1
+    line_end = content.find("\n", position)
+    original = lines[row]
+    inline_text = (
+        content[line_start:line_end] if line_end != -1 else content[line_start:]
     )
-    return when_inline[0] if when_inline else ""
+    column_offset = original.find(inline_text)
+    if (
+        not inline_text
+        or column_offset == -1
+        or original.find(inline_text, column_offset + 1) != -1
+    ):
+        return line_number, None
+    return line_number, column_offset + position - line_start + 1
 
 
 def _validate_tokens(  # noqa: PLR0913 - source positions are optional for metadata
@@ -211,10 +243,11 @@ def _validate_tokens(  # noqa: PLR0913 - source positions are optional for metad
                     category="markdown_raw_attribute",
                     location=_inline_location(
                         block,
-                        following.content.split("}", 1)[0] + "}",
+                        current,
                         lines,
                         source_lines,
                         location,
+                        after_token=True,
                     ),
                 )
         for token in _walk([block]):
@@ -225,7 +258,7 @@ def _validate_tokens(  # noqa: PLR0913 - source positions are optional for metad
                     raise
                 diagnostic_location = _inline_location(
                     block,
-                    _inline_literal(token, block),
+                    token,
                     lines,
                     source_lines,
                     location,

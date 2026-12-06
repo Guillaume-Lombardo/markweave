@@ -102,3 +102,50 @@ def test_real_worker_generates_without_any_template(tmp_path, output, archive_in
                 assert any(name.startswith("ppt/media/") for name in slides.namelist())
             assert b"Editable text" in slides.read("ppt/slides/slide1.xml")
             assert b"A bullet" in slides.read("ppt/slides/slide2.xml")
+
+
+@pytest.mark.integration
+@pytest.mark.requires_pandoc
+def test_real_pandoc_keeps_note_only_and_column_slides(tmp_path):
+    source = (
+        b"# First\n\n---\n\n::: notes\n## Hidden\n:::\n\n---\n\n"
+        b":::: columns\n::: column\n## Left\n:::\n::: column\nRight\n:::\n::::\n"
+        b"\n# Last\n\nText\n"
+    )
+    files = {"source": ("slides.md", source)}
+    with client_for(tmp_path, pandoc="pandoc") as client:
+        headers = authenticate(client)
+        components = client.app.state.components
+        worker = components.build_conversion_worker(
+            worker_id="pptx-block-integration",
+            processor=build_production_processor(
+                settings_for(tmp_path, pandoc="pandoc"), components.object_store
+            ),
+        )
+        preview = client.post("/api/v1/presentation-plan", headers=headers, files=files)
+        assert preview.status_code == 200
+        assert preview.json()["titles"] == [
+            "First",
+            "Untitled slide",
+            "Untitled slide",
+            "Last",
+        ]
+        created = client.post(
+            "/api/v1/conversions", headers=headers, files=files, data={"output": "pptx"}
+        )
+        assert created.status_code == 202
+        assert worker.run_once()
+        result = client.get(f"/api/v1/conversions/{created.json()['id']}/result")
+        assert result.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(result.content)) as slides:
+        assert (
+            len(
+                [
+                    name
+                    for name in slides.namelist()
+                    if name.startswith("ppt/slides/slide")
+                ]
+            )
+            == 4
+        )
+        assert b"Last" in slides.read("ppt/slides/slide4.xml")

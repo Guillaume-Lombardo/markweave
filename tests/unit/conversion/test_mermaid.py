@@ -233,7 +233,7 @@ def test_empty_mermaid_fence_warns_and_skips_renderer(mocker) -> None:
         ('%%{init: {"securityLevel": "loose"}}%%\n', "", "mermaid_directive"),
         ("%% { initialize: { theme: 'dark' } } %%\n", "", "mermaid_directive"),
         (
-            "\u00a0---\u00a0\n  title: Diagram\n  config:\n    securityLevel: loose\n\u00a0---\u00a0\n",
+            "\u00a0---\u00a0\n\u00a0title: Diagram\n\u00a0config:\n\u00a0  securityLevel: loose\n\u00a0---\u00a0\n",
             '---\ntitle: "Diagram"\n---\n',
             "mermaid_metadata",
         ),

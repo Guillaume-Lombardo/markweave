@@ -321,7 +321,7 @@ def _first_content_line(lines: list[str]) -> int:
     )
 
 
-def _sanitize_diagram(
+def _sanitize_diagram(  # noqa: PLR0912 - directive and front matter locations
     source: str, index: int, location: tuple[int, int], warnings: list[str]
 ) -> str:
     lines = markdown_lines(source)
@@ -352,15 +352,27 @@ def _sanitize_diagram(
                 category="mermaid_syntax",
                 location=(location[0] + first + 1, len(indent) + 1),
             )
+        body = lines[first + 1 : closing]
+        yaml_opening = location[0] + first + 1
         try:
             mapping = yaml_mapping(
-                "".join(lines[first + 1 : closing]), location[0] + first + 1
+                "".join(line.removeprefix(indent) for line in body), yaml_opening
             )
         except ConversionError as error:
+            yaml_location = error.location
+            if yaml_location is not None:
+                line, column = yaml_location
+                row = line - yaml_opening - 1
+                if (
+                    column is not None
+                    and 0 <= row < len(body)
+                    and body[row].startswith(indent)
+                ):
+                    yaml_location = (line, column + len(indent))
             raise validation_error(
                 f"Mermaid diagram {index} has invalid YAML front matter. Use key: value pairs and check indentation and quotes.",
                 category="mermaid_syntax",
-                location=error.location,
+                location=yaml_location,
             ) from None
         lines = lines[closing + 1 :]
         ignored = False

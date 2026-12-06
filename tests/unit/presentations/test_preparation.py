@@ -134,3 +134,23 @@ def test_empty_explicit_slide_segments_are_not_listed():
     result = plan(div + "# A\n\nContents\n\n" + div * 2)
     assert result.explicit_breaks
     assert result.titles == ("A",)
+
+
+def test_page_break_requires_a_class_and_preserves_a_list_marker():
+    result = plan(
+        "# One\n\n::: {#section.page-break}\nOrdinary block\n:::\n\n"
+        "- ::: {.page-break}\n  Still a bullet\n  :::\n"
+    )
+    assert result.document.markdown.count("---") == 1
+    assert "Ordinary block" in result.document.markdown
+    assert "\n---\n\n- \n  Still a bullet\n" in result.document.markdown
+    assert result.titles == ("One", "Untitled slide")
+
+
+def test_presentation_outline_keeps_note_only_and_column_slides():
+    result = plan(
+        "# First\n\n---\n\n::: notes\n## Hidden\n:::\n\n---\n\n"
+        ":::: columns\n::: column\n## Left\n:::\n::: column\nRight\n:::\n::::\n"
+        "\n# Last\n\nText\n"
+    )
+    assert result.titles == ("First", "Untitled slide", "Untitled slide", "Last")
