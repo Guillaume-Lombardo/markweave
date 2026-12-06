@@ -68,8 +68,9 @@ OpenShift and Compose use a termination grace period.
 - 2026-12-06: Harness. The E2E worker stops now send SIGTERM, give both workers one shared 15 s
   grace, and fail the run if it expires or a worker exits nonzero, after dumping the stalled
   worker's Python stacks. No step needs an abrupt stop, so no explicit kill remains.
-- 2026-12-06: Pending: three consecutive full hosted runs without SIGKILL (the PR run and the next
-  main runs), to be recorded here.
+- 2026-12-06: Hosted run 1 of 3 without SIGKILL: PR #393 run 47662504229 (head `5d5411f`), all
+  four E2E shards green, no `resorting to SIGKILL` and no stalled-worker message in the logs.
+  Pending: runs 2 and 3, the following full main runs, to be recorded here.
 
 ## Synchronization
 
