@@ -24,14 +24,15 @@ def test_root_help_snapshot(capsys: pytest.CaptureFixture[str]) -> None:
     assert raised.value.code == 0
     assert capsys.readouterr().out == (
         "usage: markweave [-h] [--version] [--json] [--non-interactive]\n"
-        "                 [--timeout SECONDS]\n"
+        "                 [--timeout SECONDS] [--token-file PATH]\n"
         "                 COMMAND ...\n\n"
         "Command-line interface for Markweave.\n\n"
         "positional arguments:\n"
         "  COMMAND\n"
         "    login               Sign in to a remote service.\n"
         "    logout              Sign out of a remote service.\n"
-        "    whoami              Show the active remote session.\n"
+        "    whoami              Show the active remote identity.\n"
+        "    profile             Configure remote connections.\n"
         "    password            Manage the current account password.\n"
         "    conversion-options  Show authoritative conversion options.\n"
         "    convert             Submit a conversion.\n"
@@ -54,6 +55,7 @@ def test_root_help_snapshot(capsys: pytest.CaptureFixture[str]) -> None:
         "  --json                Write machine-readable output.\n"
         "  --non-interactive     Fail instead of prompting for input.\n"
         "  --timeout SECONDS     Bound this command's network or operational wait.\n"
+        "  --token-file PATH     Read an API token from a file.\n"
     )
 
 

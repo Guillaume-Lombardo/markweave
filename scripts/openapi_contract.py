@@ -379,13 +379,27 @@ def _parameter_key(parameter: object) -> tuple[str, str] | None:
 
 
 def _operation_changes(  # noqa: PLR0912 - mirrors OpenAPI operation sections
-    baseline: Mapping[str, Any], current: Mapping[str, Any], location: str
+    baseline: Mapping[str, Any],
+    current: Mapping[str, Any],
+    location: str,
+    *,
+    old_default_security: Any,
+    new_default_security: Any,
 ) -> list[Change]:
     changes: list[Change] = []
-    if baseline.get("security") != current.get("security"):
+    old_security = baseline.get("security", old_default_security) or [{}]
+    new_security = current.get("security", new_default_security) or [{}]
+    if old_security != new_security:
+        # Keep every existing credential alternative and retain the anonymous boundary.
+        additive = all(
+            requirement in new_security for requirement in old_security
+        ) and (({} in old_security) == ({} in new_security))
         changes.append(
             Change(
-                "incompatible", "security", location, "security requirements changed"
+                "compatible" if additive else "incompatible",
+                "security",
+                location,
+                "security requirements changed",
             )
         )
 
@@ -662,6 +676,8 @@ def classify_changes(  # noqa: PLR0912 - mirrors OpenAPI compatibility sections
                     _mapping(old_path[method]),
                     _mapping(new_path[method]),
                     f"{method.upper()} {path}",
+                    old_default_security=baseline.get("security"),
+                    new_default_security=current.get("security"),
                 )
             )
 

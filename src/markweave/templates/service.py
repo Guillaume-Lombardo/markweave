@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from functools import partial
 from uuid import UUID, uuid4
 
 from markweave.auth.models import Role, User
@@ -132,6 +133,8 @@ class TemplateService:
         request: TemplateCreate,
         content: bytes,
         expected_fonts: tuple[str, ...],
+        *,
+        recheck_actor: Callable[[], User] | None = None,
     ) -> tuple[TemplateIdentity, TemplateVersion]:
         """Validate and atomically publish the initial immutable content version."""
         objects, validator = self._runtime()
@@ -150,6 +153,8 @@ class TemplateService:
         validated = validator(content, TemplateFontDeclaration(expected_fonts))
         if validated.kind is not template.kind:
             raise TemplateRequestError("Template content must match its immutable type")
+        if recheck_actor is not None:
+            actor = recheck_actor()
         version = self._new_version(
             actor,
             template,
@@ -162,6 +167,8 @@ class TemplateService:
         self._catalog.reserve_create(template, version)
         try:
             self._put(objects, key, content)
+            if recheck_actor is not None:
+                actor = recheck_actor()
             persisted = self._catalog.finalize_version(
                 template.id,
                 expected_revision=1,
@@ -212,7 +219,7 @@ class TemplateService:
             ),
         )
 
-    def replace(
+    def replace(  # noqa: PLR0913 - explicit publication inputs
         self,
         actor: User,
         template_id: UUID,
@@ -220,6 +227,7 @@ class TemplateService:
         expected_revision: int,
         content: bytes,
         expected_fonts: tuple[str, ...],
+        recheck_actor: Callable[[], User] | None = None,
     ) -> tuple[TemplateIdentity, TemplateVersion]:
         objects, validator = self._runtime()
         template = self.get_visible(actor, template_id)
@@ -229,6 +237,13 @@ class TemplateService:
         validated = validator(content, TemplateFontDeclaration(expected_fonts))
         if validated.kind is not template.kind:
             raise TemplateRequestError("Template content must match its immutable type")
+
+        def authorize_publication(recheck: Callable[[], User]) -> None:
+            self.authorize_mutation(recheck(), template_id)
+
+        if recheck_actor is not None:
+            actor = recheck_actor()
+            authorization = self.authorize_mutation(actor, template_id)
         version = self._new_version(
             actor,
             template,
@@ -248,6 +263,11 @@ class TemplateService:
             expected_revision,
             self._audit_from_authorization(
                 authorization, TemplateOperation.REPLACE, version.id
+            ),
+            before_finalize=(
+                partial(authorize_publication, recheck_actor)
+                if recheck_actor is not None
+                else None
             ),
         )
 
@@ -538,10 +558,14 @@ class TemplateService:
         content: bytes,
         expected_revision: int,
         audit: TemplateAuditRecord,
+        *,
+        before_finalize: Callable[[], None] | None = None,
     ) -> tuple[TemplateIdentity, TemplateVersion]:
         key = self._key(version)
         try:
             self._put(objects, key, content)
+            if before_finalize is not None:
+                before_finalize()
             updated = self._catalog.finalize_version(
                 template.id,
                 expected_revision=expected_revision,

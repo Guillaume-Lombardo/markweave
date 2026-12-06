@@ -124,6 +124,66 @@
     "response_class": "JSONResponse"
   },
   {
+    "path": "/api/v1/whoami",
+    "methods": [
+      "GET"
+    ],
+    "name": "whoami",
+    "include_in_schema": true,
+    "status_code": null,
+    "response_class": "JSONResponse"
+  },
+  {
+    "path": "/api/v1/tokens",
+    "methods": [
+      "GET"
+    ],
+    "name": "list_api_tokens",
+    "include_in_schema": true,
+    "status_code": null,
+    "response_class": "JSONResponse"
+  },
+  {
+    "path": "/api/v1/tokens",
+    "methods": [
+      "POST"
+    ],
+    "name": "create_api_token",
+    "include_in_schema": true,
+    "status_code": 201,
+    "response_class": "JSONResponse"
+  },
+  {
+    "path": "/api/v1/tokens",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "revoke_all_api_tokens",
+    "include_in_schema": true,
+    "status_code": 204,
+    "response_class": "JSONResponse"
+  },
+  {
+    "path": "/api/v1/tokens/{token_id}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "revoke_api_token",
+    "include_in_schema": true,
+    "status_code": 204,
+    "response_class": "JSONResponse"
+  },
+  {
+    "path": "/api/v1/admin/api-token-policy",
+    "methods": [
+      "PUT"
+    ],
+    "name": "set_api_token_policy",
+    "include_in_schema": true,
+    "status_code": null,
+    "response_class": "JSONResponse"
+  },
+  {
     "path": "/api/v1/admin/composer-policy",
     "methods": [
       "GET"

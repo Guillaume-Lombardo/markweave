@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from markweave.api_token_format import API_TOKEN_RE
+from markweave.cli.credentials import validate_api_token
 from markweave.cli.errors import CliError
 from markweave.cli.types import ConnectionProfile
 
@@ -43,6 +45,7 @@ def validate_service_url(value: str, *, verify_tls: bool) -> str:
     if (
         not value
         or len(value) > _MAX_URL_LENGTH
+        or API_TOKEN_RE.search(value) is not None
         or any(
             ord(character) <= _ASCII_CONTROL_MAX or ord(character) == _ASCII_DELETE
             for character in value
@@ -258,7 +261,6 @@ def _check_profile_metadata(metadata: os.stat_result) -> None:
 
 def _encode_profile(profile: ConnectionProfile) -> str:
     service_url = validate_service_url(profile.service_url, verify_tls=True)
-    _validate_profile_state(profile.session_state, profile.csrf_state)
     data = {
         "csrf_state": profile.csrf_state,
         "name": validate_profile_name(profile.name),
@@ -266,6 +268,18 @@ def _encode_profile(profile: ConnectionProfile) -> str:
         "session_state": profile.session_state,
         "version": _SCHEMA_VERSION,
     }
+    if profile.api_token is not None or (
+        profile.session_state is None and profile.csrf_state is None
+    ):
+        if profile.session_state is not None or profile.csrf_state is not None:
+            raise CliError("profile_invalid", "The connection profile is invalid.")
+        data["api_token"] = (
+            validate_api_token(profile.api_token)
+            if profile.api_token is not None
+            else None
+        )
+    else:
+        _validate_profile_state(profile.session_state, profile.csrf_state)
     return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
 
@@ -276,29 +290,40 @@ def _decode_profile(content: str, expected_name: str) -> ConnectionProfile:
         raise CliError(
             "profile_invalid", "The selected connection profile is invalid."
         ) from error
-    if not isinstance(data, dict) or set(data) != {
-        "csrf_state",
-        "name",
-        "service_url",
-        "session_state",
-        "version",
-    }:
+    required = {"csrf_state", "name", "service_url", "session_state", "version"}
+    if not isinstance(data, dict) or set(data) not in (
+        required,
+        required | {"api_token"},
+    ):
         raise CliError("profile_invalid", "The selected connection profile is invalid.")
     if data.get("version") != _SCHEMA_VERSION or data.get("name") != expected_name:
         raise CliError("profile_invalid", "The selected connection profile is invalid.")
     session = data.get("session_state")
     csrf = data.get("csrf_state")
     service_url = data.get("service_url")
-    if not all(isinstance(value, str) for value in (session, csrf, service_url)):
+    if not isinstance(service_url, str):
         raise CliError("profile_invalid", "The selected connection profile is invalid.")
+    token = data.get("api_token")
     try:
-        _validate_profile_state(session, csrf)
+        if "api_token" in data:
+            if (
+                session is not None
+                or csrf is not None
+                or (token is not None and not isinstance(token, str))
+            ):
+                raise CliError(
+                    "profile_invalid", "The selected connection profile is invalid."
+                )
+            if token is not None:
+                validate_api_token(token)
+        else:
+            _validate_profile_state(session, csrf)
         normalized_url = validate_service_url(service_url, verify_tls=True)
     except CliError as error:
         raise CliError(
             "profile_invalid", "The selected connection profile is invalid."
         ) from error
-    return ConnectionProfile(expected_name, normalized_url, session, csrf)
+    return ConnectionProfile(expected_name, normalized_url, session, csrf, token)
 
 
 def _validate_profile_state(session: str | None, csrf: str | None) -> None:

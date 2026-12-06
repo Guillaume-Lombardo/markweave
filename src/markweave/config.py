@@ -139,6 +139,9 @@ class Settings(ConversionLimitSettings):
     session_idle_seconds: int = Field(default=30 * 60, ge=1)
     session_absolute_seconds: int = Field(default=8 * 60 * 60, ge=1)
     session_cookie_name: str = Field(default="md_converter_session", min_length=1)
+    api_tokens_enabled: bool = True
+    api_token_max_lifetime_days: int = Field(default=365, ge=1, le=365)
+    api_token_requests_per_minute: int = Field(default=120, ge=1)
     public_origin: AnyHttpUrl | None = None
     insecure_evaluation_mode: bool = False
     conversion_request_max_bytes: int = Field(gt=0)

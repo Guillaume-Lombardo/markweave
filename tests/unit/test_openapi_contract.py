@@ -57,14 +57,14 @@ def test_artifact_covers_cross_cutting_http_contracts() -> None:
     paths = contract["paths"]
     schemas = contract["components"]["schemas"]
 
-    assert contract["components"]["securitySchemes"] == {
-        "SessionCookie": {
-            "description": "Opaque authenticated Markweave session cookie.",
-            "in": "cookie",
-            "name": "md_converter_session",
-            "type": "apiKey",
-        }
+    security_schemes = contract["components"]["securitySchemes"]
+    assert security_schemes["SessionCookie"] == {
+        "description": "Opaque authenticated Markweave session cookie.",
+        "in": "cookie",
+        "name": "md_converter_session",
+        "type": "apiKey",
     }
+    assert security_schemes["ApiToken"]["scheme"] == "bearer"
     assert contract["security"] == [{"SessionCookie": []}]
     public_operations = {
         ("post", "/api/v1/login"),
@@ -76,7 +76,18 @@ def test_artifact_covers_cross_cutting_http_contracts() -> None:
         paths[path][method]["security"] == [] for method, path in public_operations
     )
     assert "security" not in paths["/api/v1/session"]["get"]
-    assert "security" not in paths["/api/v1/admin/users"]["get"]
+    assert paths["/api/v1/admin/users"]["get"]["security"] == [
+        {"SessionCookie": []},
+        {"ApiToken": []},
+    ]
+    assert paths["/api/v1/admin/users"]["get"]["x-api-token-scopes"] == ["admin"]
+    assert paths["/api/v1/whoami"]["get"]["x-api-token-scopes"] == []
+    for path in (
+        "/api/v1/tokens",
+        "/api/v1/reversions/capabilities",
+        "/api/v1/composer/capabilities",
+    ):
+        assert "security" not in paths[path]["get"]
 
     conversion_body = schemas["Body_create_conversion_api_v1_conversions_post"]
     assert set(conversion_body["required"]) == {"source", "output"}

@@ -236,6 +236,29 @@ prompts for the current password, new password, and confirmation, verifies the
 current password through a fresh restricted session, sends the CSRF-protected
 renewal request, removes the local profile, and requires a fresh login.
 
+### Token authentication for scripts
+
+Create a scoped token in the browser's **API tokens** page. Set up a profile for the HTTPS
+service URL, then use an environment secret or a file containing the credential.
+
+```text
+markweave profile set --url https://converter.example --profile work
+markweave --token-file /run/secrets/markweave-token whoami --profile work
+markweave --token-file /run/secrets/markweave-token jobs list --profile work
+```
+
+The CLI checks `MARKWEAVE_API_TOKEN` first, then the global `--token-file` option, then the
+profile. A token file must be a regular file owned by the account running the CLI, with no
+group or other permissions. Use mode `0600`, or `0400` for a read-only file. An invalid
+higher-priority credential causes a failure. The selected token is sent only in the Bearer
+header. Keep the token itself out of command arguments.
+
+To save the resolved token, pass `--save-token` to `profile set`. This explicitly replaces
+any session stored in the same profile. The profile is owner-only and written atomically with
+mode `0600`. `logout` removes a local token profile. Revoke the credential in **API tokens**
+to invalidate it on the server. Use a cookie session for password, idle policy, reverse
+conversion, and Composer commands.
+
 ## Templates, versions, and preferences
 
 Template commands use the authenticated HTTP API associated with `--profile`;

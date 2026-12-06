@@ -1,13 +1,25 @@
 """Template catalog, version, download, and preference routes."""
 
+from functools import partial
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Form, Header, Query, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Header,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from starlette.concurrency import run_in_threadpool
 
 from markweave.auth.models import User
 from markweave.conversion.document_options import MAX_TOC_DEPTH, DocumentOptions
+from markweave.http.api_token_auth import token_principal
 from markweave.http.dependencies import HttpDependencies
 from markweave.http.errors import error_responses
 from markweave.http.responses import (
@@ -117,6 +129,7 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
         responses=error_responses(401, 403, 413, 422, 503),
     )
     async def create_template(  # noqa: PLR0913, PLR0917 - explicit multipart contract
+        request: Request,
         response: Response,
         actor: Annotated[User, Depends(dependencies.mutation_actor)],
         name: Annotated[str, Form()],
@@ -168,6 +181,11 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
                 ),
                 data,
                 _expected_fonts_from_form(expected_fonts),
+                recheck_actor=(
+                    partial(dependencies.recheck_token_actor, request)
+                    if token_principal(request) is not None
+                    else None
+                ),
             )
         except ValueError:
             raise TemplateRequestError from None
@@ -234,6 +252,7 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
         responses=error_responses(401, 403, 404, 412, 413, 422, 428, 503),
     )
     async def replace_template(  # noqa: PLR0913, PLR0917 - explicit multipart contract
+        request: Request,
         template_id: UUID,
         response: Response,
         actor: Annotated[User, Depends(dependencies.mutation_actor)],
@@ -263,6 +282,11 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
             expected_revision=expected_revision(template_id, if_match),
             content=data,
             expected_fonts=_expected_fonts_from_form(expected_fonts),
+            recheck_actor=(
+                partial(dependencies.recheck_token_actor, request)
+                if token_principal(request) is not None
+                else None
+            ),
         )
         response.headers["ETag"] = template_etag(template)
         return TemplateVersionResponse.model_validate(version)

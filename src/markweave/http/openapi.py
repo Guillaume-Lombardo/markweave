@@ -4,7 +4,10 @@ from fastapi import FastAPI
 
 from markweave.observability import CORRELATION_HEADER
 
+from .api_token_auth import TOKEN_OPERATIONS
+
 SESSION_COOKIE_SECURITY_SCHEME = "SessionCookie"
+TOKEN_SECURITY_SCHEME = "ApiToken"  # noqa: S105 - OpenAPI scheme name
 PUBLIC_OPERATIONS = frozenset(
     {
         ("/api/v1/login", "post"),
@@ -27,6 +30,47 @@ def document_openapi_contract(app: FastAPI, *, session_cookie_name: str) -> None
         "name": session_cookie_name,
         "description": "Opaque authenticated Markweave session cookie.",
     }
+    schema["components"]["securitySchemes"][TOKEN_SECURITY_SCHEME] = {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "mwk_<id>_<secret>",
+        "description": "Use Bearer alone. Combining it with a session cookie returns 401.",
+    }
+    for (path, method), required in TOKEN_OPERATIONS.items():
+        operation = schema["paths"][path][method.lower()]
+        operation["security"] = [
+            {SESSION_COOKIE_SECURITY_SCHEME: []},
+            {TOKEN_SECURITY_SCHEME: []},
+        ]
+        operation["x-api-token-scopes"] = (
+            [required.value] if required is not None else []
+        )
+        if required is not None:
+            operation["responses"].setdefault(
+                "403",
+                {
+                    "description": "The caller lacks the required scope or permission.",
+                    "content": {
+                        "application/json": {
+                            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+                        }
+                    },
+                },
+            )
+        operation["responses"].setdefault(
+            "429",
+            {
+                "description": "API token rate limit reached.",
+                "content": {
+                    "application/json": {
+                        "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+                    }
+                },
+            },
+        ).setdefault("headers", {})["Retry-After"] = {
+            "description": "Seconds until another request may be sent.",
+            "schema": {"type": "string"},
+        }
     schema["security"] = [{SESSION_COOKIE_SECURITY_SCHEME: []}]
     for path, method in PUBLIC_OPERATIONS:
         schema["paths"][path][method]["security"] = []

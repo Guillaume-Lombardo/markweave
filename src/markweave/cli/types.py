@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class ExitCode(IntEnum):
@@ -29,6 +33,7 @@ class CommandContext:
     output_format: OutputFormat
     non_interactive: bool
     timeout_seconds: float | None
+    token_file: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -39,3 +44,4 @@ class ConnectionProfile:
     service_url: str
     session_state: str | None = field(default=None, repr=False)
     csrf_state: str | None = field(default=None, repr=False)
+    api_token: str | None = field(default=None, repr=False)

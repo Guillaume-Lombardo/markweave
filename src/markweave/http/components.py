@@ -55,6 +55,7 @@ from markweave.observability import (
     QueueObserver,
     log_event,
 )
+from markweave.persistence.api_tokens import SqlApiTokens
 from markweave.persistence.composer import (
     SqlComposerAuditRepository,
     SqlComposerModelStepRepository,
@@ -145,6 +146,7 @@ class AppComponents:
     metrics: OperationalMetrics = field(default_factory=OperationalMetrics)
     queue_observer: QueueObserver | None = None
     audit_reader: AuditReader | None = None
+    api_tokens: SqlApiTokens | None = None
     worker_metrics_bind_host: str = "127.0.0.1"
     worker_metrics_port: int = 9464
     worker_metrics_max_connections: int = 4
@@ -669,6 +671,7 @@ def build_components(  # noqa: PLR0912, PLR0915 - explicit resource ownership co
         )
         components = AppComponents(
             authentication=authentication,
+            api_tokens=SqlApiTokens(engine, settings, authentication.clock),
             readiness=ProfileReadinessProbe(
                 DatabaseReadinessProbe(readiness_engine), object_readiness
             ),

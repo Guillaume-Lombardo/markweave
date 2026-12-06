@@ -1847,3 +1847,59 @@ class ComposerLibraryCleanupRow(Base):
 
 
 Index("ix_composer_library_cleanups_due", ComposerLibraryCleanupRow.not_before)
+
+
+class ApiTokenRow(Base):
+    """Digest-only API credentials and a shared per-token rate window."""
+
+    __tablename__ = "api_tokens"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    scopes: Mapped[str] = mapped_column(String(128), nullable=False)
+    secret_digest: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    window_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    window_requests: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class ApiTokenPolicyRow(Base):
+    __tablename__ = "api_token_policy"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+
+
+class ApiTokenAuditRow(Base):
+    """Immutable token audit with public identifiers and fixed request metadata."""
+
+    __tablename__ = "api_token_audit"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    actor_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    owner_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    target_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    operation: Mapped[str] = mapped_column(String(40), nullable=False)
+    administrator_intervention: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    request_id: Mapped[str | None] = mapped_column(String(36))
+    route: Mapped[str | None] = mapped_column(String(180))
+    status: Mapped[int | None] = mapped_column(Integer)
+
+
+Index("ix_api_token_audit_retention", ApiTokenAuditRow.created_at, ApiTokenAuditRow.id)

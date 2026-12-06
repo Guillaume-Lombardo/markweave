@@ -215,3 +215,20 @@ Unit, functional ASGI, real Argon2id integration, and hardened final-image E2E c
 - role-specific policy defaults, inclusive bounds, strict whole-minute HTTP validation, stale
   writes, restart and backup/restore persistence, immediate tightening and role changes, and
   non-revival after expiry or revocation.
+
+## API tokens
+
+Open **API tokens** from the signed-in navigation. Choose a preset or individual scopes,
+enter a name and lifetime, and create the token. Copy the credential before dismissing the
+dialog or leaving the page. The token list shows metadata only. Revoke a single token or all
+your tokens from the same page. An administrator can revoke another user's token by public ID
+through the API and disable token authentication from this page.
+
+Tokens normally expire after 90 days. An installation can lower the maximum lifetime, with a
+ceiling of 365 days overall and 90 days for the `admin` scope. Each user may hold 25 active
+tokens. A token stops working when it is revoked, expires, or its owner is deactivated.
+An administrator password reset revokes the owner's tokens. Self-service password renewal
+preserves them. Until required renewal is complete, the owner cannot use API tokens.
+
+See the [HTTP API guide](api-guide.md#scoped-api-tokens) for the token format, scanner expression,
+scope rules, rate limits, and audit behavior.

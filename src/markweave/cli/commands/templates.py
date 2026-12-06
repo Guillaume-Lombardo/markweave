@@ -29,6 +29,7 @@ from markweave.cli.commands.document_options import (
     selected_options,
     supplied_fields,
 )
+from markweave.cli.credentials import credential_headers, resolve_credentials
 from markweave.cli.errors import CliError
 from markweave.cli.output import OutputWriter
 from markweave.cli.profiles import ProfileStore, validate_profile_name
@@ -301,7 +302,7 @@ def _download_options(parser: argparse.ArgumentParser) -> None:
 
 def _run(context: CommandContext, writer: OutputWriter, command: _Command) -> None:
     profile_name = validate_profile_name(str(command.values["profile"]))
-    profile = ProfileStore().load(profile_name)
+    profile = resolve_credentials(ProfileStore().load(profile_name), context.token_file)
     transport = _TemplateTransport(profile, context.timeout_seconds)
     handlers = {
         "context": _context,
@@ -610,9 +611,7 @@ class _TemplateTransport:
     ) -> _Response:
         request_headers = {"Accept": "application/json"}
         request_headers.update(headers or {})
-        request_headers["Cookie"] = self._profile.session_state or ""
-        if csrf:
-            request_headers["X-CSRF-Token"] = self._profile.csrf_state or ""
+        request_headers.update(credential_headers(self._profile, csrf=csrf))
         data: bytes | None = None
         if json_body is not None:
             data = json.dumps(json_body, separators=(",", ":")).encode()

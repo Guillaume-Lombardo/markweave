@@ -665,7 +665,8 @@ gated; this specification does not invent production values.
 These owner decisions amend the sections they name and authorize only the referenced tickets;
 each ticket still owns its implementation, tests, and documentation. Their dates are recorded in
 the [delivery history](delivery-history.md). The council review requested by the owner on
-2026-12-06 amended D3 and D7–D10 and added D18–D20 under T170.
+2026-12-06 amended D3 and D7–D10 and added D18–D20 under T170. The owner added D21 the same
+day.
 
 - **D1 – Local conversion command (T106).** `markweave convert` gains an explicit local mode that
   runs the same validation, archive, image, Mermaid, Pandoc, and LibreOffice adapters and limits
@@ -747,8 +748,8 @@ the [delivery history](delivery-history.md). The council review requested by the
     and return `429` with `Retry-After`.
   - Resolve CLI tokens in order from `MARKWEAVE_API_TOKEN`, a token file, and a `0600` profile.
     Never accept a token in process arguments or require a keyring. The browser UI uses sessions.
-  - Token access to reverse conversion, including a `reversions` scope, and extraction of
-    Composer egress and secret-handling code require an owner decision under D15/D16.
+  - Reverse conversion stays session-only: no `reversions` scope (owner decision 2026-12-06,
+    D21). Adding one later requires a new owner decision.
 - **D8 – Single sign-on (T115, amended 2026-12-06).**
   - Use OIDC authorization code flow. Validate the pinned issuer, audience, and nonce with
     asymmetric signing algorithms and 60 seconds of clock skew. Keep state, nonce, and PKCE
@@ -785,8 +786,9 @@ the [delivery history](delivery-history.md). The council review requested by the
     10-second timeout per attempt. Cap and discard response bodies. Auto-disable the endpoint
     after three days of failures. Provide a test ping and manual redelivery. Document engines
     remain network-isolated.
-  - Reverse-conversion events and behavior-preserving extraction of Composer's pinned transport
-    and secret cipher for reuse by the dispatcher require an owner decision under D15/D16.
+  - Events cover forward conversions only; no reverse-conversion events (D21). The dispatcher
+    reuses Composer's pinned transport and secret cipher through the behavior-preserving
+    extraction approved by D21.
 - **D10 – MCP (T117, amended 2026-12-06).**
   - Package `markweave mcp` in the `markweave[mcp]` extra, with stdio transport and JSON-RPC
     only on stdout. Load D7 tokens from the environment, token file, or profile. Keep tokens out
@@ -801,12 +803,11 @@ the [delivery history](delivery-history.md). The council review requested by the
   - Confine file I/O to the working directory or a directory set by `--allow-dir`. Use
     `O_NOFOLLOW` and require `overwrite=true` to replace an existing file. Honor server-advertised
     limits, expose the D17 confirmation flag, and use an idempotency key per call.
-  - Reverse-conversion tools and extraction of Composer egress and secret-handling code require
-    an owner decision under D15/D16.
+  - No reverse-conversion tools (D21).
 
   Deliver T114 first, including its shared authorization foundation and CLI support. T115 and
-  T117 can then run in parallel. If the owner approves Composer extraction, complete T115 and
-  T117 before the extraction and the extraction before T116. T121 (local mode) is independent.
+  T117 can then run in parallel. Complete the D21 Composer extraction before T116. T121
+  (local mode) is independent.
 
 - **D11 – Additional outputs (T122).** Self-contained HTML without remote resources and ODT are
   approved. EPUB is deferred.
@@ -895,6 +896,14 @@ ticket (such as T107) may delete the tests that belong only to the code it remov
     the missing style, font, or layout in template validation errors.
   - Give every validation error and warning a content-free category and `line:column` when
     known. Reject invalid YAML front matter with a line-located, actionable message.
+- **D21 – Automation access and Composer egress extraction (owner decision 2026-12-06).**
+  - Reverse conversion stays reachable only through browser sessions: D7 tokens have no
+    `reversions` scope, D9 emits no reverse-conversion events, and D10 exposes no
+    reverse-conversion tools. Reopening this requires a new owner decision.
+  - As a scoped exception to the D16 freeze, extract Composer's pinned egress transport and
+    secret cipher into a shared module without changing Composer behavior, so that the D9
+    dispatcher reuses them. Composer gains no capability; its tests must pass unchanged.
+    Track it as its own ticket, delivered before T116.
 
 Report warnings from D3 and D18–D20 through D17 in the job API, browser, and CLI. Keep
 malware-scanning, engine-isolation, and PDF active-content checks fail-closed.
@@ -1313,9 +1322,8 @@ Only one ticket edits this specification at a time.
 - T69 also owns the measured CPU-time, wall-time, peak-memory, thread-count, and concurrency
   evidence used to define the low-compute operating envelope. T71 keeps those production budgets
   configurable and prevents reverse jobs from starving forward conversions.
-- Reverse-conversion access through D7 tokens, D9 events, or D10 tools and the extraction of
-  Composer egress and secret-handling code await an owner decision under D15/D16. OIDC device
-  authorization (D8) and remote HTTP MCP (D10) remain deferred.
+- Reverse conversion is not reachable through D7 tokens, D9 events, or D10 tools (D21). OIDC
+  device authorization (D8) and remote HTTP MCP (D10) remain deferred.
 - OCR and Firecrawl's hosted Parse fallback are excluded from T69-T73. Adding either requires a
   separate product, privacy, security, cost, egress, retention, and operations decision.
 

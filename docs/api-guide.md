@@ -30,6 +30,50 @@ Errors use the stable envelope:
 Responses include a correlation identifier. Preserve it in client diagnostics. Never infer
 authorization from an HTTP status alone; clients should use both the status and stable error code.
 
+## Scoped API tokens
+
+Send the one-time credential in the `Authorization: Bearer` header. Omit the session cookie and
+CSRF header. An invalid Bearer credential or a request that combines Bearer with a session cookie
+returns `401`. A valid token with insufficient scope returns `403`. The usual ownership and
+visibility checks apply. `GET /api/v1/whoami` reports the authentication method, public token
+ID, and effective role and scopes. Any valid token can use it.
+
+The scanner regex is `mwk_[0-9a-f]{32}_[A-Za-z0-9_-]{43}`. The first component is a public lookup
+ID. The second component encodes 32 random bytes with unpadded Base64url. The store holds only
+its SHA-256 digest and checks it with a constant-time comparison. Protect token creation output,
+and exclude Authorization headers and token creation response bodies from proxy and client logs.
+
+| Scope | Authorized operations |
+| --- | --- |
+| `conversions` | Forward conversion jobs, options, and presentation plan/reference |
+| `templates:read` | Template metadata, versions, content, and selection context |
+| `templates:write` | Template writes and preferences, plus all template reads |
+| `webhooks` | Reserved for webhook operations |
+| `admin` | Account listing, creation and activation, audit reads, and administrator privileges on other explicitly scoped operations |
+
+Scopes intersect the owner's current role and account state. An administrator who issues a token
+without `admin` uses standard-user permissions with that token. Reverse conversion, Composer,
+token management, password and session operations, and the idle policy require cookie sessions.
+
+With a session and the usual CSRF protection for mutations:
+
+- `POST /api/v1/tokens` creates a token from `name`, `scopes`, and optional
+  `expires_in_days`. The response contains the credential once and is marked `no-store`.
+- `GET /api/v1/tokens` lists your tokens with `offset` and `limit`.
+- `DELETE /api/v1/tokens/{token_id}` revokes a token by public ID. Administrators may revoke any
+  token. `DELETE /api/v1/tokens` revokes all your tokens.
+- `PUT /api/v1/admin/api-token-policy` with `{"enabled":false}` disables issuance and
+  authentication across replicas. Listing and revocation remain available. Re-enabling accepts
+  existing unexpired and unrevoked tokens again if the operator setting also allows tokens.
+
+The default limit is 120 requests per minute per token, shared across replicas. `429` includes
+`Retry-After` in seconds. Markweave updates `last_used_at` at most once every five minutes.
+The durable audit captures lifecycle events, mutations, administrator reads, and refused uses
+whose token secret matches a stored digest. Refusals with an unverified credential produce
+structured logs without credential values. Repeated rate-limit refusals produce one durable
+entry per token per minute window. Standard token reads produce structured log events with public
+identifiers and request correlation.
+
 ## Conversions
 
 `POST /api/v1/conversions` accepts multipart form data:

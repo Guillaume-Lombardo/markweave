@@ -16,6 +16,7 @@ from urllib.request import (
     build_opener,
 )
 
+from markweave.cli.credentials import credential_headers
 from markweave.cli.errors import CliError
 from markweave.cli.profiles import validate_service_url
 from markweave.cli.types import ConnectionProfile
@@ -85,6 +86,9 @@ class HttpTransport:
     def session(self, profile: ConnectionProfile) -> ApiResponse:
         return self._request("GET", "/api/v1/session", profile=profile)
 
+    def whoami(self, profile: ConnectionProfile) -> ApiResponse:
+        return self._request("GET", "/api/v1/whoami", profile=profile)
+
     def logout(self, profile: ConnectionProfile) -> ApiResponse:
         return self._request("POST", "/api/v1/logout", profile=profile, csrf=True)
 
@@ -110,9 +114,7 @@ class HttpTransport:
     ) -> ApiResponse:
         headers = {"Accept": "application/json"}
         if profile is not None:
-            headers["Cookie"] = profile.session_state or ""
-        if csrf and profile is not None:
-            headers["X-CSRF-Token"] = profile.csrf_state or ""
+            headers.update(credential_headers(profile, csrf=csrf))
         payload = None
         if body is not None:
             payload = json.dumps(body, separators=(",", ":")).encode("utf-8")

@@ -12,6 +12,13 @@ export const vActiveUpdateRequest = v.object({
 });
 
 /**
+ * ApiTokenPolicyResponse
+ */
+export const vApiTokenPolicyResponse = v.strictObject({
+    enabled: v.boolean()
+});
+
+/**
  * AuditRecordResponse
  *
  * Administrator-visible content-free immutable audit evidence.
@@ -27,7 +34,10 @@ export const vAuditRecordResponse = v.object({
     old_user_idle_minutes: v.nullish(v.pipe(v.number(), v.integer())),
     operation: v.string(),
     owner_id: v.pipe(v.string(), v.uuid()),
+    request_id: v.nullish(v.pipe(v.string(), v.uuid())),
+    route: v.nullish(v.string()),
     sizes: v.optional(v.array(v.object({})), []),
+    status: v.nullish(v.pipe(v.number(), v.integer())),
     target_id: v.pipe(v.string(), v.uuid()),
     target_type: v.string(),
     target_version: v.nullable(v.string()),
@@ -1595,6 +1605,66 @@ export const vTemplateVersionResponse = v.object({
 });
 
 /**
+ * TokenScope
+ *
+ * Scopes issued by Markweave.
+ */
+export const vTokenScope = v.picklist([
+    'conversions',
+    'templates:read',
+    'templates:write',
+    'webhooks',
+    'admin'
+]);
+
+/**
+ * ApiTokenResponse
+ */
+export const vApiTokenResponse = v.object({
+    created_at: v.pipe(v.string(), v.isoTimestamp()),
+    expires_at: v.pipe(v.string(), v.isoTimestamp()),
+    id: v.string(),
+    last_used_at: v.nullable(v.pipe(v.string(), v.isoTimestamp())),
+    name: v.string(),
+    owner_id: v.pipe(v.string(), v.uuid()),
+    revoked_at: v.nullable(v.pipe(v.string(), v.isoTimestamp())),
+    scopes: v.array(vTokenScope)
+});
+
+/**
+ * ApiTokenListResponse
+ */
+export const vApiTokenListResponse = v.object({
+    enabled: v.boolean(),
+    maximum_lifetime_days: v.pipe(v.number(), v.integer()),
+    tokens: v.array(vApiTokenResponse)
+});
+
+/**
+ * CreateApiTokenRequest
+ */
+export const vCreateApiTokenRequest = v.strictObject({
+    expires_in_days: v.nullish(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(365))),
+    name: v.pipe(v.string(), v.minLength(1), v.maxLength(100)),
+    scopes: v.pipe(v.array(vTokenScope), v.minLength(1), v.maxLength(5))
+});
+
+/**
+ * CreatedApiTokenResponse
+ */
+export const vCreatedApiTokenResponse = v.object({
+    created_at: v.pipe(v.string(), v.isoTimestamp()),
+    expires_at: v.pipe(v.string(), v.isoTimestamp()),
+    id: v.string(),
+    last_used_at: v.nullable(v.pipe(v.string(), v.isoTimestamp())),
+    name: v.string(),
+    owner_id: v.pipe(v.string(), v.uuid()),
+    revoked_at: v.nullable(v.pipe(v.string(), v.isoTimestamp())),
+    scopes: v.array(vTokenScope),
+    token: v.string()
+});
+
+/**
  * TypedTemplateResponse
  */
 export const vTypedTemplateResponse = v.object({
@@ -1749,6 +1819,19 @@ export const vAuthorWriteRequest = v.strictObject({
 });
 
 /**
+ * WhoAmIResponse
+ */
+export const vWhoAmIResponse = v.object({
+    authentication: v.picklist(['session', 'token']),
+    id: v.pipe(v.string(), v.uuid()),
+    password_change_required: v.boolean(),
+    role: vRole,
+    scopes: v.array(vTokenScope),
+    token_id: v.nullable(v.string()),
+    username: v.string()
+});
+
+/**
  * CredentialWriteRequest
  */
 export const vCredentialWriteRequestWritable = v.object({
@@ -1758,6 +1841,17 @@ export const vCredentialWriteRequestWritable = v.object({
     internal_ca: v.nullish(v.string()),
     revoke: v.optional(v.boolean(), false)
 });
+
+export const vSetApiTokenPolicyApiV1AdminApiTokenPolicyPutBody = vApiTokenPolicyResponse;
+
+export const vSetApiTokenPolicyApiV1AdminApiTokenPolicyPutHeaders = v.object({
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+/**
+ * Successful Response
+ */
+export const vSetApiTokenPolicyApiV1AdminApiTokenPolicyPutResponse = vApiTokenPolicyResponse;
 
 /**
  * Successful Response
@@ -3389,6 +3483,54 @@ export const vRestoreTemplateVersionApiV1TemplatesTemplateIdVersionsVersionIdRes
  * Successful Response
  */
 export const vRestoreTemplateVersionApiV1TemplatesTemplateIdVersionsVersionIdRestorePostResponse = vTemplateVersionResponse;
+
+export const vRevokeAllApiTokensApiV1TokensDeleteHeaders = v.object({
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+/**
+ * Successful Response
+ */
+export const vRevokeAllApiTokensApiV1TokensDeleteResponse = v.void();
+
+export const vListApiTokensApiV1TokensGetQuery = v.object({
+    offset: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0)), 0),
+    limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100)), 50)
+});
+
+/**
+ * Successful Response
+ */
+export const vListApiTokensApiV1TokensGetResponse = vApiTokenListResponse;
+
+export const vCreateApiTokenApiV1TokensPostBody = vCreateApiTokenRequest;
+
+export const vCreateApiTokenApiV1TokensPostHeaders = v.object({
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+/**
+ * Successful Response
+ */
+export const vCreateApiTokenApiV1TokensPostResponse = vCreatedApiTokenResponse;
+
+export const vRevokeApiTokenApiV1TokensTokenIdDeleteHeaders = v.object({
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+export const vRevokeApiTokenApiV1TokensTokenIdDeletePath = v.object({
+    token_id: v.pipe(v.string(), v.regex(/^[0-9a-f]{32}$/))
+});
+
+/**
+ * Successful Response
+ */
+export const vRevokeApiTokenApiV1TokensTokenIdDeleteResponse = v.void();
+
+/**
+ * Successful Response
+ */
+export const vWhoamiApiV1WhoamiGetResponse = vWhoAmIResponse;
 
 /**
  * Response Live Health Live Get

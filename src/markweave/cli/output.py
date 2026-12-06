@@ -7,6 +7,7 @@ import sys
 from collections.abc import Mapping
 from typing import Any, TextIO
 
+from markweave.api_token_format import API_TOKEN_RE
 from markweave.cli.errors import CliError
 from markweave.cli.types import OutputFormat
 
@@ -30,12 +31,12 @@ class OutputWriter:
         if self._output_format is OutputFormat.JSON:
             self._write_json(self._stdout, payload if payload is not None else {})
         else:
-            self._stdout.write(f"{human}\n")
+            self._stdout.write(API_TOKEN_RE.sub("[redacted]", f"{human}\n"))
 
     def warning(self, message: str) -> None:
         """Write one human warning to stderr; JSON results carry warnings inline."""
         if self._output_format is OutputFormat.HUMAN:
-            self._stderr.write(f"warning: {message}\n")
+            self._stderr.write(API_TOKEN_RE.sub("[redacted]", f"warning: {message}\n"))
 
     def error(self, error: CliError) -> None:
         """Write one safe error envelope without a traceback or error details."""
@@ -46,8 +47,9 @@ class OutputWriter:
                 self._stderr, {"error": {"code": code, "message": message}}
             )
         else:
-            self._stderr.write(f"error: {message}\n")
+            self._stderr.write(API_TOKEN_RE.sub("[redacted]", f"error: {message}\n"))
 
     @staticmethod
     def _write_json(stream: TextIO, payload: Mapping[str, Any]) -> None:
-        stream.write(json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n")
+        content = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        stream.write(API_TOKEN_RE.sub("[redacted]", content) + "\n")

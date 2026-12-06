@@ -24,6 +24,7 @@ from urllib.request import (
 from uuid import UUID, uuid4
 
 from markweave.cli.commands.document_options import supplied_fields
+from markweave.cli.credentials import credential_headers
 from markweave.cli.errors import CliError
 from markweave.cli.profiles import validate_service_url
 from markweave.cli.types import ConnectionProfile
@@ -274,11 +275,9 @@ class ConversionHttpClient:
             raise CliError("invalid_request", "The API request path is invalid.")
         request_headers = {
             "Accept": "application/json",
-            "Cookie": self._profile.session_state or "",
             **(headers or {}),
+            **credential_headers(self._profile, csrf=csrf),
         }
-        if csrf:
-            request_headers["X-CSRF-Token"] = self._profile.csrf_state or ""
         request = Request(  # noqa: S310 - profile URL is validated above
             f"{self._service_url}{path}",
             data=body,

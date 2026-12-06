@@ -351,6 +351,11 @@ class AuditRecordResponse(BaseModel):
     version_id: UUID | None
     administrator_intervention: bool
     created_at: datetime
+    request_id: UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    route: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    status: int | None = Field(default=None, exclude_if=lambda value: value is None)
     sizes: tuple[dict[str, str | int], ...] = Field(
         default=(), exclude_if=lambda value: not value
     )

@@ -2,7 +2,7 @@
 ticket: T114
 linear_id: G1L-639
 linear_url: https://linear.app/g1lom/issue/G1L-639/t114-add-scoped-revocable-api-tokens
-status: Backlog
+status: In Progress
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -42,7 +42,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 ## Blocking points
 
 - D7 in specification section 3.7 authorizes scopes for forward conversion, templates,
-  webhooks, and administration. Reverse-conversion access requires the D15/D16 owner decision.
+  webhooks, and administration. Reverse conversion stays session-only under owner decision D21.
 - Deliver the shared authorization and CLI support before T115 and T117.
 
 ## Progress
@@ -50,6 +50,13 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
   Not started.
 - 2026-12-06: Aligned acceptance and sequencing with amended D7 under T170.
+- 2026-12-06: Started implementation. Reverse conversion remains session-only under D15/D16.
+- 2026-12-06: Added token management, scoped Bearer authorization, storage and audit, web
+  settings, and CLI credentials. Verified the SQLite and PostgreSQL token contracts and
+  registered the browser, API, and installed CLI scenario in the two-profile final-image matrix.
+- 2026-12-06: Applied the security review. Unverified credentials produce structured logs,
+  verified refusals retain token and owner IDs, rate-limit evidence is recorded once per
+  token window, and CLI token files require private permissions and current-user ownership.
 
 ## Synchronization
 

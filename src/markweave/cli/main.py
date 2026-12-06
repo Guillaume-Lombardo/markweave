@@ -6,7 +6,10 @@ import argparse
 import math
 import sys
 from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Never, cast
 
+from markweave.api_token_format import API_TOKEN_RE
 from markweave.cli.commands import (
     administration,
     authentication,
@@ -25,9 +28,14 @@ from markweave.version import VERSION
 CommandHandler = Callable[[CommandContext, OutputWriter, str], None]
 
 
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> Never:
+        super().error(API_TOKEN_RE.sub("[redacted]", message))
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the immutable root registry without importing application backends."""
-    parser = argparse.ArgumentParser(
+    parser = _ArgumentParser(
         prog="markweave",
         description="Command-line interface for Markweave.",
     )
@@ -51,7 +59,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="SECONDS",
         help="Bound this command's network or operational wait.",
     )
-    subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
+    parser.add_argument(
+        "--token-file", type=Path, metavar="PATH", help="Read an API token from a file."
+    )
+    subparsers = cast(
+        "argparse._SubParsersAction[argparse.ArgumentParser]",
+        parser.add_subparsers(dest="command", metavar="COMMAND"),
+    )
     authentication.register(subparsers)
     conversions.register(subparsers)
     # D1 adds the explicit serverless mode to the registered convert command.
@@ -77,6 +91,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         output_format=output_format,
         non_interactive=namespace.non_interactive,
         timeout_seconds=namespace.timeout,
+        token_file=namespace.token_file,
     )
     handler: CommandHandler = namespace.command_handler
     try:

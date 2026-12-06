@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import Header, Request
 
+from markweave.auth.api_tokens import Principal, invalid_token
 from markweave.auth.errors import LOGIN_ORIGIN_INVALID
 from markweave.auth.models import User
 from markweave.auth.service import AuthenticationService
@@ -13,6 +14,7 @@ from markweave.reversion_jobs.errors import ReversionServiceUnavailableError
 from markweave.reversion_jobs.service import ReversionService
 from markweave.templates.service import TemplateService
 
+from .api_token_auth import require_scope, token_principal
 from .components import AppComponents
 
 
@@ -34,7 +36,12 @@ class HttpDependencies:
         )
 
     def current_user(self, request: Request) -> User:
-        return self.authentication.authenticate(self.session_token(request))
+        return self.principal(request).user
+
+    def principal(self, request: Request) -> Principal:
+        return token_principal(request) or Principal(
+            self.authentication.authenticate(self.session_token(request))
+        )
 
     def enforce_login_origin(self, request: Request) -> None:
         if self.settings.insecure_evaluation_mode:
@@ -51,10 +58,29 @@ class HttpDependencies:
         request: Request,
         csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
     ) -> User:
+        principal = token_principal(request)
+        if principal is not None:
+            return principal.user
         token = self.session_token(request)
         user = self.authentication.authenticate(token)
         self.authentication.validate_csrf(token, csrf_token)
         return user
+
+    def recheck_mutation_actor(self, request: Request, csrf_token: str | None) -> User:
+        principal = token_principal(request)
+        if principal is None:
+            return self.mutation_actor(request, csrf_token)
+        return self.recheck_token_actor(request)
+
+    def recheck_token_actor(self, request: Request) -> User:
+        store = self.components.api_tokens
+        if store is None:
+            raise invalid_token()
+        principal = store.authenticate(
+            request.headers["authorization"].split()[1], recheck=True
+        )
+        require_scope(principal, request.state.api_token_scope)
+        return principal.user
 
     def password_change_actor(
         self,
