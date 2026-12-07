@@ -16,6 +16,9 @@ from markweave.conversion.errors import ConversionError, ConversionErrorDetail
 from markweave.conversion.html_policy import sanitize_html
 from markweave.conversion.image_references import image_destinations
 from markweave.conversion.markdown_blockquote import (
+    DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
+    DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
+    blockquote_limits,
     blockquote_max_line_visits,
     bounded_blockquote_plugin,
 )
@@ -144,11 +147,98 @@ def test_quote_scan_budget_accounts_for_long_lines(mocker: MockerFixture) -> Non
 
     mocker.patch.object(markdown_blockquote, "blockquote", probe_line)
     guarded = MarkdownIt().use(bounded_blockquote_plugin)
-    source = "> Quotation\n\n" * 64 + "Ordinary prose. " * 3_000 + "\n"
+    source = "> Quotation\n\n" * 64 + "Ordinary prose. " * 10_000 + "\n"
     with pytest.raises(ConversionError) as raised:
         guarded.parse(source)
     assert completed_visits == 32
     assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+
+
+@pytest.mark.parametrize(
+    ("parse", "paragraph", "size"),
+    [
+        (
+            validate_markdown,
+            "> A quotation from the meeting notes.\n> It continues.\n\n",
+            44_000,
+        ),
+        (validate_markdown, "> The formula is $x < y$.\n\n", 48_000),
+        (sanitize_html, "> A <em>short citation</em> in a quotation.\n\n", 120_000),
+        (validate_markdown, "> A paragraph quoted from the report.\n\n", 1_000_000),
+        (validate_markdown, "> A paragraph quoted from the report.\n\n", 4_000_000),
+    ],
+)
+def test_service_parsers_report_expired_default_time_budget(
+    mocker: MockerFixture, parse: Callable[[str], object], paragraph: str, size: int
+) -> None:
+    mocker.patch.object(
+        markdown_blockquote,
+        "perf_counter",
+        side_effect=[0, DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS],
+    )
+    source = paragraph * (size // len(paragraph))
+    started = perf_counter()
+    with pytest.raises(ConversionError) as raised:
+        parse(source)
+    assert perf_counter() - started < 5
+    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    assert raised.value.location == (1, None)
+
+
+def test_quote_deadline_is_checked_during_a_scan(mocker: MockerFixture) -> None:
+    mocker.patch.object(
+        markdown_blockquote,
+        "perf_counter",
+        side_effect=[
+            0,
+            DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
+            DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
+        ],
+    )
+    guarded = MarkdownIt().use(bounded_blockquote_plugin)
+    with pytest.raises(ConversionError) as raised:
+        guarded.parse("> A line from the discussion.\n" * 800)
+    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    assert raised.value.location == (256, None)
+
+
+def test_time_budget_carries_across_parses_and_resets(mocker: MockerFixture) -> None:
+    mocker.patch.object(
+        markdown_blockquote, "perf_counter", side_effect=[10, 12, 100, 102, 200, 202]
+    )
+    guarded = MarkdownIt().use(bounded_blockquote_plugin)
+    source = "> A quotation.\n"
+    with blockquote_limits(DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS, 3):
+        guarded.parse(source)
+        with pytest.raises(ConversionError) as raised:
+            guarded.parse(source)
+    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    assert guarded.parse(source)[0].type == "blockquote_open"
+
+
+def test_quote_scan_budget_charges_short_lines(mocker: MockerFixture) -> None:
+    mocker.patch.object(markdown_blockquote, "_MIN_SCAN_BUDGET", 0)
+    mocker.patch.object(markdown_blockquote, "_MAX_SCAN_FACTOR", 1)
+    guarded = MarkdownIt().use(bounded_blockquote_plugin)
+    with pytest.raises(ConversionError) as raised:
+        guarded.parse("> Hi\n")
+    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    assert raised.value.location == (1, None)
+
+
+def test_small_document_can_afford_repeat_visits(mocker: MockerFixture) -> None:
+    def probe_line(state: StateBlock, start: int, end: int, silent: bool) -> bool:
+        if silent:
+            return False
+        _ = state.eMarks[end - 1]
+        state.line = start + 1
+        return True
+
+    mocker.patch.object(markdown_blockquote, "blockquote", probe_line)
+    guarded = MarkdownIt().use(bounded_blockquote_plugin)
+    quote = "> Quotation\n\n"
+    # Simulate multiple scans of the same line in a small document.
+    guarded.parse(quote * 300 + "A line of prose " * 120 + "\n")
 
 
 def test_many_ordinary_quotes_keep_converting() -> None:

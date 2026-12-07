@@ -1829,6 +1829,7 @@ reverse_worker_runtime=(
 )
 
 e2e_runtime_settings
+blockquote_line_visits=""
 if [[ "$profile" == standalone ]]; then
   E2E_SETTINGS+=(
     --env MARKWEAVE_STORAGE_PROFILE=standalone
@@ -1867,7 +1868,9 @@ else
   MARKWEAVE_TEST_S3_REGION=us-east-1 \
   MARKWEAVE_TEST_S3_SECRET_ACCESS_KEY=e2esecret \
     uv run python -m scripts.ci.prepare_s3_test_bucket
+  blockquote_line_visits=16
   E2E_SETTINGS+=(
+    --env "MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS=$blockquote_line_visits"
     --env MARKWEAVE_STORAGE_PROFILE=distributed
     --env MARKWEAVE_DISTRIBUTED_DATABASE_URL=postgresql+psycopg://postgres:e2e-postgres-password@postgres:5432/md_converter_e2e
     --env MARKWEAVE_S3_BUCKET=md-converter-t21
@@ -2103,7 +2106,8 @@ e2e_phase_service() {
     --artifact-dir "$temporary_directory/browser-artifacts" \
     --api-metrics-url "$base_url/metrics" "${worker_metrics[@]}"
 
-  MARKWEAVE_E2E_CONVERSION_URL="$base_url" uv run pytest --no-cov \
+  MARKWEAVE_E2E_CONVERSION_URL="$base_url" \
+    MARKWEAVE_E2E_BLOCKQUOTE_LINE_VISITS="$blockquote_line_visits" uv run pytest --no-cov \
     tests/e2e/test_flexible_conversion_limits.py
 
   uv run python -m tests.e2e.cli_workflow --container "$application_name" --profile "$profile"

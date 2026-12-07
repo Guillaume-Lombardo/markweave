@@ -277,10 +277,13 @@ def test_final_image_refuses_protocol_relative_links() -> None:
     expect(client.request("GET", location + "/result"), 409, "refuse unsafe URI result")
 
 
-def test_final_image_bounds_blockquote_previews_and_jobs() -> None:
+def test_final_image_applies_blockquote_limits_to_previews_and_jobs() -> None:
     client = ServiceClient(os.environ["MARKWEAVE_E2E_CONVERSION_URL"])
     client.login("e2e-admin", "e2e-admin-password")
-    # Ordinary nested quotations exceed the reduced test deployment budget.
+
+    # The standalone image uses parser defaults. The distributed deployment
+    # sets a smaller limit to exercise both API and worker diagnostics.
+    reduced_limit = bool(os.environ.get("MARKWEAVE_E2E_BLOCKQUOTE_LINE_VISITS"))
     text = b"## Example\n\n" + b"> " * 18 + b"<em>Private quotation</em>\n"
     body, media_type = multipart([], [("source", "example.md", text)])
     started = monotonic()
@@ -292,20 +295,27 @@ def test_final_image_bounds_blockquote_previews_and_jobs() -> None:
         mutate=True,
     )
     assert monotonic() - started < 10
-    expect(response, 422, "bound blockquote presentation preview")
-    error = error_payload(response)
-    assert error["code"] == "CONVERSION_VALIDATION"
-    assert error["message"].startswith("[markdown_blockquote_complexity at ")
-    assert "Private quotation" not in error["message"]
+    if reduced_limit:
+        expect(response, 422, "bound blockquote presentation preview")
+        error = error_payload(response)
+        assert error["code"] == "CONVERSION_VALIDATION"
+        assert error["message"].startswith("[markdown_blockquote_complexity at ")
+        assert "Private quotation" not in error["message"]
+
+        _, location = submit_conversion(client, None, "docx", text)
+        failed = wait_for_job(client, location, timeout_seconds=15)
+        assert failed["state"] == "failed", failed
+        assert failed["error_code"] == "validation"
+        assert failed["error_detail"] == "markdown_blockquote_complexity"
+        assert "Private quotation" not in failed["error_message"]
+
+        text = b"> An ordinary quotation.\n"
+    else:
+        expect(response, 200, "plan nested quotation with default parser limits")
+        plan = decode_object(response, "read the quotation presentation plan")
+        assert plan["titles"] == ["Example"]
 
     _, location = submit_conversion(client, None, "docx", text)
-    failed = wait_for_job(client, location, timeout_seconds=15)
-    assert failed["state"] == "failed", failed
-    assert failed["error_code"] == "validation"
-    assert failed["error_detail"] == "markdown_blockquote_complexity"
-    assert "Private quotation" not in failed["error_message"]
-
-    _, location = submit_conversion(client, None, "docx", b"> An ordinary quotation.\n")
     converted = wait_for_job(client, location, timeout_seconds=30)
     assert converted["state"] == "succeeded", converted.get("error_message")
     expect(client.request("GET", location + "/result"), 200, "download quoted DOCX")

@@ -2,7 +2,7 @@
 ticket: T198
 linear_id: G1L-970
 linear_url: https://linear.app/g1lom/issue/G1L-970/t198-bound-quadratic-markdown-it-py-blockquote-parsing-in-the-service
-status: Backlog
+status: In Progress
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -65,6 +65,16 @@ upstream, coordinate any upstream report with T182's private advisory channel; d
     outline rendering also makes an inline-only pass, which does not tokenize blockquotes.
   - Added bounded regression tests under reduced limits with ordinary quotations, plus large
     accepted documents, real Pandoc conversion, and final-image API and job tests.
+
+- 2026-12-08: Followed up on independent review with a cooperative three-second wall-clock budget
+  shared across blockquote scans in a forward request or worker job. Operators can lower it with
+  `MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS`. The time limit uses the same content-free
+  diagnostic as the work limit. Scan accounting now charges a fixed minimum per line, and the
+  default budget includes a work allowance for small documents with repeated visits.
+  Added controlled-clock regression tests for default limits, including both upload sizes,
+  validation, HTML sanitization, and real Pandoc conversion. The standalone image exercises the
+  default limits; the distributed image exercises rejection and recovery with a reduced visit
+  limit.
 
 ## Synchronization
 

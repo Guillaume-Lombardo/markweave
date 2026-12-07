@@ -10,6 +10,7 @@ import pytest
 from defusedxml.ElementTree import fromstring
 from PIL import Image
 
+from markweave.conversion import markdown_blockquote
 from markweave.conversion.archive import (
     ApprovedDocument,
     ApprovedResource,
@@ -18,7 +19,7 @@ from markweave.conversion.archive import (
 )
 from markweave.conversion.errors import ConversionError, ConversionErrorDetail
 from markweave.conversion.images import ImageLimits, normalize_image
-from markweave.conversion.markdown_blockquote import blockquote_max_line_visits
+from markweave.conversion.markdown_blockquote import DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS
 from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter
 from markweave.conversion.service import DocxConversionService
 from markweave.conversion.validation import validate_markdown
@@ -70,12 +71,18 @@ def test_html_docx_golden(tmp_path: Path) -> None:
     ]
 
 
-def test_blockquote_budget_and_pandoc_conversion(tmp_path: Path) -> None:
+def test_blockquote_budget_and_pandoc_conversion(tmp_path: Path, mocker) -> None:
     service = _service(tmp_path)
     source = "> > <strong>Quoted example</strong>\n>\n> A second paragraph.\n"
     started = perf_counter()
-    with blockquote_max_line_visits.set(1), pytest.raises(ConversionError) as raised:
+    clock = mocker.patch.object(
+        markdown_blockquote,
+        "perf_counter",
+        side_effect=[0, DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS],
+    )
+    with pytest.raises(ConversionError) as raised:
         service.convert(source, None)
+    mocker.stop(clock)
     assert perf_counter() - started < 3
     assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
     assert not list(tmp_path.iterdir())

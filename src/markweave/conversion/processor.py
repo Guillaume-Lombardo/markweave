@@ -30,7 +30,8 @@ from markweave.conversion.libreoffice import (
 from markweave.conversion.local_settings import LocalConversionSettings
 from markweave.conversion.markdown_blockquote import (
     DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
-    blockquote_max_line_visits,
+    DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
+    blockquote_limits,
 )
 from markweave.conversion.mermaid import (
     MermaidCliRenderer,
@@ -143,6 +144,7 @@ class ProductionTemplateAwareProcessor:
         raster_policy: Literal["resize", "reject"] | None = None,
         html: DocxConversionService | None = None,
         blockquote_line_visits: int = DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
+        blockquote_timeout_seconds: float = DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
     ) -> None:
         self._objects = objects
         self._docx = docx
@@ -155,6 +157,7 @@ class ProductionTemplateAwareProcessor:
         self._reference_limits = reference_limits
         self._raster_policy = raster_policy
         self._blockquote_line_visits = blockquote_line_visits
+        self._blockquote_timeout_seconds = blockquote_timeout_seconds
 
     def process_with_template(  # noqa: PLR0913 - explicit worker boundary
         self,
@@ -183,7 +186,9 @@ class ProductionTemplateAwareProcessor:
                 ) from None
             template_content = validated.engine_content or template_content
             warnings = validated.warnings
-        with blockquote_max_line_visits.set(self._blockquote_line_visits):
+        with blockquote_limits(
+            self._blockquote_line_visits, self._blockquote_timeout_seconds
+        ):
             result = self._process(
                 job,
                 template,
@@ -202,7 +207,9 @@ class ProductionTemplateAwareProcessor:
         deadline_monotonic: float | None,
         progress: Callable[[JobStep, int], None],
     ) -> JobProcessResult:
-        with blockquote_max_line_visits.set(self._blockquote_line_visits):
+        with blockquote_limits(
+            self._blockquote_line_visits, self._blockquote_timeout_seconds
+        ):
             return self._process(
                 job,
                 None,
@@ -698,6 +705,7 @@ def build_production_processor(
         image_limits=engines.image_limits,
         raster_policy=settings.conversion_image_oversize_policy,
         blockquote_line_visits=settings.conversion_blockquote_max_line_visits,
+        blockquote_timeout_seconds=settings.conversion_blockquote_timeout_seconds,
         traceability=ProcessorTraceability(
             application_version=VERSION,
             conversion_contract_version=CONVERSION_CONTRACT_VERSION,

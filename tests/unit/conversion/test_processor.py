@@ -14,9 +14,14 @@ from uuid import uuid4
 import pytest
 
 from markweave.config import ConfigurationError, Settings
+from markweave.conversion import markdown_blockquote
 from markweave.conversion.archive import ArchiveLimits
 from markweave.conversion.document_options import DocumentOptions
-from markweave.conversion.errors import ConversionError, ConversionErrorCode
+from markweave.conversion.errors import (
+    ConversionError,
+    ConversionErrorCode,
+    ConversionErrorDetail,
+)
 from markweave.conversion.images import ImageLimits
 from markweave.conversion.libreoffice import (
     PdfArtifact,
@@ -28,6 +33,7 @@ from markweave.conversion.processor import (
     ProductionTemplateAwareProcessor,
     build_production_processor,
 )
+from markweave.conversion.validation import validate_markdown
 from markweave.jobs.errors import JobProcessingCancelled
 from markweave.jobs.models import (
     ConversionJob,
@@ -138,7 +144,11 @@ def _manifest() -> PdfTraceabilityManifest:
 
 
 def _processor(
-    mocker, source: bytes, *, reference_limits: TemplateLimits | None = None
+    mocker,
+    source: bytes,
+    *,
+    reference_limits: TemplateLimits | None = None,
+    blockquote_timeout_seconds: float = markdown_blockquote.DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
 ):
     objects = mocker.Mock()
     objects.get.return_value = source
@@ -152,6 +162,7 @@ def _processor(
         docx=docx,
         pdf=pdf,
         reference_limits=reference_limits,
+        blockquote_timeout_seconds=blockquote_timeout_seconds,
         archive_limits=ArchiveLimits(1000, 10, 1000, 2000, 100, 1000, 3),
         image_limits=ImageLimits(1000, 100, 100, 10_000, 100, 10),
         traceability=ProcessorTraceability("0.1.0", "1", "commonmark_x", "5" * 64),
@@ -300,6 +311,28 @@ def test_template_failure_job_message_contains_no_template_content(
     assert font not in message
     assert error.value.code is ConversionErrorCode.TEMPLATE_INTEGRITY
     assert error.value.detail is None
+
+
+def test_processor_uses_configured_blockquote_time_budget(mocker) -> None:
+    source = b"> A quotation from the report.\n"
+    job = replace(
+        _job(JobOutput.DOCX, source), template_id=None, template_version_id=None
+    )
+    processor, _objects, docx, pdf = _processor(
+        mocker, source, blockquote_timeout_seconds=0.5
+    )
+    docx.convert.side_effect = lambda text, *_args, **_kwargs: validate_markdown(text)
+    mocker.patch.object(markdown_blockquote, "perf_counter", side_effect=[10, 11])
+
+    with pytest.raises(ConversionError) as raised:
+        processor.process_without_template(
+            job,
+            cancelled=_Cancellation(),
+            deadline_monotonic=None,
+            progress=mocker.Mock(),
+        )
+    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    pdf.convert.assert_not_called()
 
 
 def test_processor_uses_pandoc_default_and_nullable_traceability(mocker) -> None:

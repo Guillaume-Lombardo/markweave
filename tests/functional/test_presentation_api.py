@@ -4,6 +4,7 @@ import io
 import json
 import os
 import zipfile
+from itertools import count
 from pathlib import Path
 from time import perf_counter
 
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from markweave.app import create_app
 from markweave.config import Settings
+from markweave.conversion import markdown_blockquote
 from markweave.conversion.processor import build_production_processor
 from markweave.malware import TrustingUploadScanner
 from tests.http_client import fastapi_app
@@ -302,10 +304,16 @@ def test_presentation_plan_uses_upload_confirmation_and_safe_reason(tmp_path):
         assert "private" not in error["message"]
 
 
-def test_blockquote_limit_reaches_admission_and_preview_threads(tmp_path):
-    settings = settings_for(tmp_path).model_copy(
-        update={"conversion_blockquote_max_line_visits": 1}
-    )
+@pytest.mark.parametrize("limit", ["line_visits", "timeout"])
+def test_blockquote_limit_reaches_admission_and_preview_threads(
+    tmp_path, mocker, limit
+):
+    if limit == "timeout":
+        mocker.patch.object(markdown_blockquote, "perf_counter", side_effect=count())
+        overrides = {"conversion_blockquote_timeout_seconds": 0.5}
+    else:
+        overrides = {"conversion_blockquote_max_line_visits": 1}
+    settings = settings_for(tmp_path).model_copy(update=overrides)
     content = b"---\ntitle: Notes\n---\n\n> > Private quotation\n"
     package = io.BytesIO()
     with zipfile.ZipFile(package, "w") as archive:

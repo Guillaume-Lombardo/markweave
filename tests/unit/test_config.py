@@ -72,6 +72,7 @@ def test_security_defaults_and_secret_redaction() -> None:
     assert settings.conversion_upload_max_in_flight == 4
     assert settings.conversion_upload_body_timeout_seconds == 120
     assert settings.conversion_blockquote_max_line_visits == 256
+    assert settings.conversion_blockquote_timeout_seconds == 3
     assert settings.reversion_upload_max_bytes is None
     assert settings.reversion_request_max_bytes is None
     assert settings.reversion_retry_after_seconds is None
@@ -439,6 +440,9 @@ def test_public_origin_rejects_non_origin_urls(public_origin: str) -> None:
         {"conversion_upload_body_timeout_seconds": float("inf")},
         {"conversion_blockquote_max_line_visits": 0},
         {"conversion_blockquote_max_line_visits": 257},
+        {"conversion_blockquote_timeout_seconds": 0},
+        {"conversion_blockquote_timeout_seconds": 3.1},
+        {"conversion_blockquote_timeout_seconds": float("inf")},
         {"conversion_request_max_bytes": 1_000_000},
         {"conversion_retry_after_seconds": 0},
         {"conversion_mermaid_max_total_source_bytes": 99_999},

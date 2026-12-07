@@ -39,7 +39,7 @@ from markweave.conversion.document_options import (
     PdfProfile,
 )
 from markweave.conversion.errors import ConversionError, ConversionErrorDetail
-from markweave.conversion.markdown_blockquote import blockquote_max_line_visits
+from markweave.conversion.markdown_blockquote import blockquote_limits
 from markweave.conversion.runtime_manifest import COMPONENT_VERSIONS
 from markweave.conversion.size_policy import (
     ConversionSizeError,
@@ -145,8 +145,10 @@ def upload_route(dependencies: HttpDependencies) -> type[APIRoute]:
 
                 bounded_request = Request(request.scope, receive)
                 try:
-                    with blockquote_max_line_visits.set(
-                        dependencies.settings.conversion_blockquote_max_line_visits
+                    settings = dependencies.settings
+                    with blockquote_limits(
+                        settings.conversion_blockquote_max_line_visits,
+                        settings.conversion_blockquote_timeout_seconds,
                     ):
                         return await handler(bounded_request)
                 finally:

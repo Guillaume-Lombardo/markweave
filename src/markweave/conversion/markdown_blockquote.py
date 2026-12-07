@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import SupportsIndex, cast, overload
+from dataclasses import dataclass
+from time import perf_counter
+from typing import Never, SupportsIndex, cast, overload
 
 from markdown_it import MarkdownIt
 from markdown_it.parser_block import ParserBlock
@@ -14,10 +18,34 @@ from markdown_it.utils import EnvType
 from markweave.conversion.errors import ConversionErrorDetail, validation_error
 
 DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS = 256
+DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS = 3.0
 _MAX_SCAN_FACTOR = 32
+_MIN_SCAN_BUDGET = 4_000_000
+_MIN_LINE_COST = 16
+_CLOCK_CHECK_INTERVAL = 256
 blockquote_max_line_visits = ContextVar(
     "blockquote_max_line_visits", default=DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS
 )
+
+
+@dataclass(slots=True)
+class _TimeBudget:
+    remaining: float = DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS
+
+
+_blockquote_time_budget: ContextVar[_TimeBudget | None] = ContextVar(
+    "blockquote_time_budget", default=None
+)
+
+
+@contextmanager
+def blockquote_limits(line_visits: int, timeout_seconds: float) -> Generator[None]:
+    """Share the time spent in blockquote rules across one upload or job."""
+    with (
+        blockquote_max_line_visits.set(line_visits),
+        _blockquote_time_budget.set(_TimeBudget(timeout_seconds)),
+    ):
+        yield
 
 
 class _LineEnds(list[int]):
@@ -31,7 +59,15 @@ class _LineEnds(list[int]):
         self.scan = 0
         self.scan_count = 0
         self.limit = blockquote_max_line_visits.get()
-        self.remaining = _MAX_SCAN_FACTOR * (len(state.src) + 1)
+        self.remaining = max(_MIN_SCAN_BUDGET, _MAX_SCAN_FACTOR * len(state.src))
+        # Allow a minimum amount of work with the default visit limit. An
+        # operator's stricter limit applies immediately.
+        self.line_limit_threshold = self.remaining
+        if self.limit == DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS:
+            self.line_limit_threshold -= _MIN_SCAN_BUDGET
+        self.time_budget = _blockquote_time_budget.get() or _TimeBudget()
+        self.deadline = 0.0
+        self.visits_until_clock_check = _CLOCK_CHECK_INTERVAL
         self.report_line = state.report_line
 
     def start_scan(self) -> int:
@@ -39,6 +75,23 @@ class _LineEnds(list[int]):
         self.scan_count += 1
         self.scan = self.scan_count
         return previous
+
+    def start_timing(self) -> float:
+        started = perf_counter()
+        self.deadline = started + self.time_budget.remaining
+        return started
+
+    def stop_timing(self, started: float) -> None:
+        self.time_budget.remaining -= perf_counter() - started
+
+    def exhausted(self, line: int) -> Never:
+        raise validation_error(
+            "Markdown blockquote parsing exceeded the complexity limit. "
+            "Split the surrounding quotation into separate blocks or simplify its nesting.",
+            category="markdown_blockquote_complexity",
+            location=(line + 1, None) if self.report_line else None,
+            detail=ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY,
+        )
 
     @overload
     def __getitem__(self, index: SupportsIndex, /) -> int: ...
@@ -61,15 +114,17 @@ class _LineEnds(list[int]):
         self.visits[line] += 1
         # Line ends are immutable even while the parser strips container prefixes.
         previous_end = self.original[line - 1] if line else -1
-        self.remaining -= max(1, end - previous_end)
-        if self.visits[line] > self.limit or self.remaining < 0:
-            raise validation_error(
-                "Markdown blockquote parsing exceeded the complexity limit. "
-                "Split the surrounding quotation into separate blocks or simplify its nesting.",
-                category="markdown_blockquote_complexity",
-                location=(line + 1, None) if self.report_line else None,
-                detail=ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY,
-            )
+        self.remaining -= max(_MIN_LINE_COST, end - previous_end)
+        if self.remaining < 0 or (
+            self.visits[line] > self.limit
+            and self.remaining < self.line_limit_threshold
+        ):
+            self.exhausted(line)
+        self.visits_until_clock_check -= 1
+        if self.visits_until_clock_check == 0:
+            self.visits_until_clock_check = _CLOCK_CHECK_INTERVAL
+            if perf_counter() >= self.deadline:
+                self.exhausted(line)
         return end
 
 
@@ -122,12 +177,19 @@ def _bounded_blockquote(state: StateBlock, start: int, end: int, silent: bool) -
         quote_state.quote_line_ends = _LineEnds(quote_state)
     ends = quote_state.quote_line_ends
     previous_scan = ends.start_scan()
+    # Nested calls run inside this interval, including during quote tokenization.
+    started = ends.start_timing() if previous_scan == 0 else None
     state.eMarks = ends
     try:
-        return blockquote(state, start, end, silent)
+        matched = blockquote(state, start, end, silent)
     finally:
         ends.scan = previous_scan
         state.eMarks = original
+        if started is not None:
+            ends.stop_timing(started)
+    if ends.time_budget.remaining <= 0:
+        ends.exhausted(start)
+    return matched
 
 
 def bounded_blockquote_plugin(md: MarkdownIt, *, report_line: bool = True) -> None:
