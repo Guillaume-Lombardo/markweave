@@ -326,3 +326,55 @@ def test_html_code_does_not_warn_for_literal_inner_tags_in_strict_mode(
     assert _service(tmp_path).convert(
         "<code>Sample <span> syntax</code>", None, strict=True
     )
+
+
+@pytest.mark.parametrize(
+    ("source", "equation"),
+    [
+        ("Compare $a<c+ <!-- note -->onx$.", "a<c+onx"),
+        ("Compare $$a<<!-- note -->b $$.", "a<b"),
+        ("> Compare $$a<<!-- note -->b\n> $$.", "a<b"),
+        ("Compare $x<input+1$.", "x<input+1"),
+    ],
+)
+def test_math_comparisons_render_without_escaping(
+    tmp_path: Path, source: str, equation: str
+) -> None:
+    warnings: list[str] = []
+    content = _service(tmp_path).convert(source, None, strict=True, warnings=warnings)
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        root = fromstring(archive.read("word/document.xml"))
+    math = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+    assert [
+        "".join(node.text or "" for node in found.iter(math + "t"))
+        for found in root.iter(math + "oMath")
+    ] == [equation]
+    assert not warnings
+
+
+def test_html_link_continued_on_a_blockquote_line_renders(tmp_path: Path) -> None:
+    content = _service(tmp_path).convert(
+        '> > Read <a href="https://example.com/quoted"\n'
+        '> > title="Quoted guide">the quoted\n> > guide</a>.',
+        None,
+        strict=True,
+    )
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        xml = archive.read("word/document.xml")
+        relationships = archive.read("word/_rels/document.xml.rels")
+    assert b"<w:hyperlink" in xml
+    assert b"https://example.com/quoted" in relationships
+    assert b"title=" not in xml
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '> <img src="figure.png"\n> onerror="sample">',
+        '> <a\n> href="javascript:sample">link</a>',
+        "$a<c+ <img src=x onerror=sample>$",
+    ],
+)
+def test_unsafe_quoted_or_math_markup_is_rejected(tmp_path: Path, source: str) -> None:
+    with pytest.raises(ConversionError, match="html_active_attribute"):
+        _service(tmp_path).convert(source, None)

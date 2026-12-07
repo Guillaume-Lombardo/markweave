@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     false,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -604,7 +605,9 @@ class ReversionJobRow(Base):
     result_size: Mapped[int | None] = mapped_column(BigInteger)
     trace_metadata: Mapped[str | None] = mapped_column(String())
     error_code: Mapped[str | None] = mapped_column(String(128))
-    error_message: Mapped[str | None] = mapped_column(String(1024))
+    error_message: Mapped[str | None] = mapped_column(
+        String(MAX_JOB_ERROR_MESSAGE_CHARACTERS)
+    )
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cleanup_completed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
@@ -2024,10 +2027,35 @@ class WebhookDeliveryRow(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+# Unfinished deliveries in each endpoint's due order: a claim reads one head per
+# endpoint from it instead of the whole backlog.
+WEBHOOK_ACTIVE_STATES = "state IN ('pending', 'delivering')"
+WEBHOOK_LEASED_STATE = "state = 'delivering'"
+WEBHOOK_PENDING_STATE = "state = 'pending'"
 Index(
-    "ix_webhook_deliveries_due",
-    WebhookDeliveryRow.state,
+    "ix_webhook_deliveries_active",
+    WebhookDeliveryRow.endpoint_id,
     WebhookDeliveryRow.next_attempt_at,
+    WebhookDeliveryRow.id,
+    sqlite_where=text(WEBHOOK_ACTIVE_STATES),
+    postgresql_where=text(WEBHOOK_ACTIVE_STATES),
+)
+# Leased attempts: the in-flight probe per endpoint, and the few rows each
+# owner's fairness turn counts.
+Index(
+    "ix_webhook_deliveries_leased",
+    WebhookDeliveryRow.endpoint_id,
+    WebhookDeliveryRow.lease_expires_at,
+    sqlite_where=text(WEBHOOK_LEASED_STATE),
+    postgresql_where=text(WEBHOOK_LEASED_STATE),
+)
+# Pending deliveries by age, for bounded expiry batches.
+Index(
+    "ix_webhook_deliveries_pending_age",
+    WebhookDeliveryRow.created_at,
+    WebhookDeliveryRow.id,
+    sqlite_where=text(WEBHOOK_PENDING_STATE),
+    postgresql_where=text(WEBHOOK_PENDING_STATE),
 )
 Index(
     "ix_webhook_deliveries_endpoint",

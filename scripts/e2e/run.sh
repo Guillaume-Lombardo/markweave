@@ -2452,7 +2452,9 @@ e2e_phase_browser_oidc() {
   run_browser_test "$application_name" /e2e/browser-next-oidc-claims.test.mjs \
     --env MARKWEAVE_E2E_PROFILE="$profile"
   reject_oidc_query_in_logs
-  podman rm --force "$oidc_claims_name" >/dev/null
+  MARKWEAVE_E2E_OIDC_CLAIMS_CONTAINER="$oidc_claims_name" uv run pytest --no-cov \
+    tests/e2e/oidc_claims_shutdown.py
+  podman rm "$oidc_claims_name" >/dev/null
 }
 
 # Conversion, reversion, presentation, local-image, and workspace journeys, then

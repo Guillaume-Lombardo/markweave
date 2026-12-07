@@ -20,6 +20,7 @@ from markweave.broker.reconciliation_protocol import (
     ReconciliationResponse,
     ReconciliationTombstone,
 )
+from markweave.jobs.models import MAX_JOB_ERROR_MESSAGE_CHARACTERS
 from markweave.persistence.reversion_jobs import SqlReversionJobRepository
 from markweave.persistence.reversion_jobs.common import _trace, _trace_json, _versions
 from markweave.persistence.schema import (
@@ -1316,7 +1317,8 @@ def test_reversion_failure_rejects_unsafe_text_and_normalizes_timestamps() -> No
     assert normalized.expires_at == RETENTION_END
     assert len(failure(worker_id="w" * 255).worker_id) == 255
     assert len(failure(code="c" * 128).code) == 128
-    assert len(failure(message="m" * 1024).message) == 1024
+    long_message = "m" * (MAX_JOB_ERROR_MESSAGE_CHARACTERS + 1)
+    assert failure(message=long_message).message == long_message
 
     with pytest.raises(ValueError, match="worker identity is invalid"):
         failure(worker_id=" \t")
@@ -1332,8 +1334,6 @@ def test_reversion_failure_rejects_unsafe_text_and_normalizes_timestamps() -> No
         replace(normalized, code=1)
     with pytest.raises(ValueError, match="details are invalid"):
         failure(message=" \t")
-    with pytest.raises(ValueError, match="details are invalid"):
-        failure(message="m" * 1025)
     with pytest.raises(ValueError, match="details are invalid"):
         replace(normalized, message=1)
     with pytest.raises(ValueError, match="timestamps must include a timezone"):

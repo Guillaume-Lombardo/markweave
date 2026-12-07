@@ -21,6 +21,9 @@ Use /opt/service/stacks/<stack>/settings for Option<T>. Check that a <b and c > 
 <kbd>Key text</kbd> and <code>Code text</code>.
 <mark>Highlighted text</mark> and <mark><strong>Nested mark</strong></mark>.
 
+> <b>Quoted bold</b> and <a href="https://example.com/quoted"
+> title="Quoted guide">quoted link</a>.
+
 <a id="new-anchor" name="old-anchor"></a> <a href="https://example.com/guide" title="Guide">Open the guide</a>.
 
 <hr>
