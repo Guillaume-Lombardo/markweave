@@ -186,6 +186,7 @@ def package_markdown(  # noqa: PLR0913 - explicit batch boundary hooks
     observe_assets: Callable[[list[PurePosixPath]], None] | None = None,
     check_asset: AssetCheck | None = None,
     scope: AssetScope | None = None,
+    discover: Callable[[str], tuple[str, ...]] | None = None,
 ) -> MarkdownPackage | None:
     """Package Markdown and referenced local images, or return ``None``.
 
@@ -204,6 +205,9 @@ def package_markdown(  # noqa: PLR0913 - explicit batch boundary hooks
     images are read below that ancestor, opened from the batch root. Paths passed to ``observe_assets`` and
     ``check_asset`` are then relative to the batch root instead of
     ``directory``.
+
+    ``discover`` replaces the default image discovery, such as for a
+    presentation that reads images from speaker notes.
     """
 
     try:
@@ -215,7 +219,7 @@ def package_markdown(  # noqa: PLR0913 - explicit batch boundary hooks
         if _may_reference_images(text):
             raise PackageError(PACKAGING_UNAVAILABLE, PACKAGING_UNAVAILABLE_CODE)
         return None
-    layout = _layout(references, text, scope)
+    layout = _layout(references, text, scope, discover)
     paths = layout.images
     bibliography = _selected_bibliography(text) if observe_assets is not None else None
     if bibliography is not None:
@@ -256,11 +260,16 @@ def package_markdown(  # noqa: PLR0913 - explicit batch boundary hooks
     return MarkdownPackage(content, len(paths))
 
 
-def _layout(references: ModuleType, text: str, scope: AssetScope | None) -> _Layout:
+def _layout(
+    references: ModuleType,
+    text: str,
+    scope: AssetScope | None,
+    discover: Callable[[str], tuple[str, ...]] | None = None,
+) -> _Layout:
     """Place the Markdown so that every image reference stays inside the package."""
 
     entrypoint = PurePosixPath(ENTRYPOINT)
-    destinations = _local_destinations(references, text)
+    destinations = _local_destinations(references, text, discover)
     if scope is None:
         paths = _referenced_paths(references, destinations, entrypoint)
         return _Layout(entrypoint, list(paths))
@@ -292,13 +301,19 @@ def _layout(references: ModuleType, text: str, scope: AssetScope | None) -> _Lay
     )
 
 
-def _local_destinations(references: ModuleType, text: str) -> list[str]:
+def _local_destinations(
+    references: ModuleType,
+    text: str,
+    discover: Callable[[str], tuple[str, ...]] | None = None,
+) -> list[str]:
     from markweave.conversion.errors import ConversionError  # noqa: PLC0415
 
     try:
         return [
             destination
-            for destination in references.image_destinations(text)
+            for destination in dict.fromkeys(
+                (discover or references.image_destinations)(text)
+            )
             if not references.is_remote_destination(destination)
         ]
     except ConversionError as error:

@@ -65,6 +65,15 @@ invocation path.
 ## Progress
 
 - 2026-12-07: Created in Linear (G1L-968) from owner decision D22 (T190). Not started.
+- 2026-12-07: Implemented on `feat/t196-local-pptx`. `convert --local --to pptx` (alone,
+  combined, and in batch) reuses the service's `PresentationProcessor` planning and rendering
+  through the shared document engines. `--presentation-dialect` and `--slide-level` are honored,
+  and a single `--template` is dispatched by validated kind: a PowerPoint template applies to
+  PPTX-only runs, and a Word template is refused for PPTX with an actionable error. The manifest
+  records the template kind and the presentation settings. The Action's `formats` input accepts
+  `pptx` and probes the pinned image's `convert --help` before converting; the published-image
+  pin is unchanged, so T121 closes at release adoption. Unit, real-Pandoc integration, and
+  final-image E2E coverage (local PPTX and the Action's PPTX path, with failure cases) added.
 
 ## Synchronization
 

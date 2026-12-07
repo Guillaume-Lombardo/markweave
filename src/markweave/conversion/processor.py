@@ -515,6 +515,7 @@ class DocumentEngines:
     renderer: MermaidCliRenderer
     mermaid_limits: MermaidLimits
     html: DocxConversionService
+    presentations: PresentationProcessor
 
 
 def build_document_engines(
@@ -647,6 +648,16 @@ def build_document_engines(
             html_policy=settings.conversion_html_policy,
             resolve_csl_style=resolve_csl_style,
         ),
+        presentations=PresentationProcessor(
+            pandoc_config=pandoc_config,
+            environment=environment,
+            renderer=renderer,
+            mermaid_limits=mermaid_limits,
+            archive_limits=archive_limits,
+            image_limits=image_limits,
+            raster_policy=settings.conversion_image_oversize_policy,
+            html_policy=settings.conversion_html_policy,
+        ),
     )
 
 
@@ -670,16 +681,7 @@ def build_production_processor(
     )
     return ProductionTemplateAwareProcessor(
         objects=objects,
-        presentations=PresentationProcessor(
-            pandoc_config=engines.pandoc,
-            environment=os.environ,
-            renderer=engines.renderer,
-            mermaid_limits=engines.mermaid_limits,
-            archive_limits=engines.archive_limits,
-            image_limits=engines.image_limits,
-            raster_policy=settings.conversion_image_oversize_policy,
-            html_policy=settings.conversion_html_policy,
-        ),
+        presentations=engines.presentations,
         docx=engines.docx,
         html=engines.html,
         reference_limits=template_limits(settings),

@@ -254,6 +254,7 @@ def test_pdf_with_template_records_actual_versions_and_local_template(
     manifest = json.loads(result.manifest)
     assert manifest["template"] == {
         "mode": "local-file",
+        "kind": "docx",
         "sha256": hashlib.sha256(TEMPLATE).hexdigest(),
     }
     assert manifest["engines_pinned"] is False
@@ -437,10 +438,10 @@ def test_local_conversion_uses_sanitized_reference_but_records_original_digest(
     assert json.loads(result.manifest)["template"]["sha256"] == digest
 
 
-def test_powerpoint_template_is_refused(pipeline, mocker) -> None:
-    validated = mocker.Mock(kind=mocker.sentinel.pptx, sha256="0" * 64)
+def test_template_of_another_kind_is_refused(pipeline, mocker) -> None:
+    validated = mocker.Mock(kind=mocker.sentinel.csl, sha256="0" * 64)
     mocker.patch.object(local_module, "validate_template", return_value=validated)
-    with pytest.raises(LocalConversionError, match="must be a Word document"):
+    with pytest.raises(LocalConversionError, match="must be a Word or PowerPoint"):
         LocalConverter(local_conversion_settings(), {}, probe=FakeProbe()).convert(
             request(template=TEMPLATE)
         )

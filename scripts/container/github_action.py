@@ -23,6 +23,8 @@ ARTIFACT_PATH_FORBIDDEN = frozenset('"\\:<>|*?\r\n')
 CLEANUP_ERRORS = (OSError, ValueError, subprocess.CalledProcessError)
 MOUNT_PATH_DELIMITERS = ":\r\n"
 GIT_POINTER_MAX_BYTES = 4096
+ACTION_FORMATS = frozenset({"docx", "pdf", "pptx"})
+LOCAL_FORMATS_HELP = "Comma-separated local outputs:"
 # Ask Podman to shadow the directory without copying its existing contents.
 EMPTY_TMPFS = ("ro", "nosuid", "nodev", "noexec", "tmpfs-size=64k", "notmpcopyup")
 
@@ -271,6 +273,37 @@ def require_complete_batch(stdout: str, masked_paths: set[Path]) -> None:
         raise ValueError("The batch did not convert every selected document.")
 
 
+def output_formats(value: str) -> str:
+    """Accept each supported format once, in any order."""
+    selected = value.split(",")
+    if len(set(selected)) != len(selected) or not set(selected) <= ACTION_FORMATS:
+        raise ValueError(
+            "Formats must be a comma-separated list of docx, pdf, and pptx, "
+            "each at most once."
+        )
+    return value
+
+
+def local_formats(help_text: str) -> str:
+    """Return the image's documented local ``--to`` formats, if any."""
+    normalized = " ".join(help_text.split())
+    _, marker, formats = normalized.partition(LOCAL_FORMATS_HELP)
+    return formats.partition("(default")[0] if marker else ""
+
+
+def check_image_capabilities(help_text: str, *, batch: bool, pptx: bool) -> None:
+    if batch and "--batch" not in help_text:
+        raise ValueError(
+            "The pinned image supports single files. Batch requires a newer published image."
+        )
+    formats = {value.strip() for value in local_formats(help_text).split(",")}
+    if pptx and "pptx" not in formats:
+        raise ValueError(
+            "The pinned image does not convert PPTX locally. PPTX requires a newer "
+            "published image."
+        )
+
+
 def check_artifact_filenames(output: Path) -> None:
     for path in output.rglob("*"):
         if ARTIFACT_PATH_FORBIDDEN.intersection(path.name):
@@ -280,9 +313,8 @@ def check_artifact_filenames(output: Path) -> None:
 
 
 def run() -> None:
-    formats = os.environ["MARKWEAVE_ACTION_FORMATS"]
-    if formats not in {"docx", "pdf", "docx,pdf", "pdf,docx"}:
-        raise ValueError("Formats must be docx, pdf, or docx,pdf.")
+    formats = output_formats(os.environ["MARKWEAVE_ACTION_FORMATS"])
+    pptx = "pptx" in formats.split(",")
     image = os.environ["MARKWEAVE_ACTION_IMAGE"]
     output = Path(tempfile.mkdtemp(prefix="markweave-", dir=os.environ["RUNNER_TEMP"]))
     try:
@@ -302,14 +334,12 @@ def run() -> None:
         masks = input_masks(workspace, root, base)
         command = podman_arguments(root, output, image, masks)
         options = ["--local", "--to", formats, "--require-pinned", "-o", OUTPUT]
-        if batch:
+        if batch or pptx:
             help_text = subprocess.check_output(  # noqa: S603
                 [*command, "convert", "--help"], text=True
             )
-            if "--batch" not in help_text:
-                raise ValueError(
-                    "The pinned image supports single files. Batch requires a newer published image."
-                )
+            check_image_capabilities(help_text, batch=batch, pptx=pptx)
+        if batch:
             options.append("--batch")
         conversion = subprocess.run(  # noqa: S603
             [

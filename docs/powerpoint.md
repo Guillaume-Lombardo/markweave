@@ -71,6 +71,18 @@ Authenticated preview and starter-reference endpoints are
 The CLI supports `convert --output pptx --presentation-dialect marp` and template
 creation with `templates create --kind pptx`. See command help for required arguments.
 
+## Local conversion without a server
+
+`markweave convert deck.md --local --to pptx` builds the same editable presentation on your own
+host or in the final image, without the HTTP API, an account, or malware scanning (decision D22).
+It runs the presentation pipeline described above, with the same validation, Marp subset, limits,
+Mermaid rendering, HTML, and link and image rules. `--slide-level` and `--presentation-dialect`
+apply, and `--template brand.pptx` selects a local PowerPoint reference that passes the same
+layout and font checks as a **PowerPoint (PPTX)** template. A Word template is refused for PPTX
+output. The [GitHub Action](github-action-pre-commit.md) accepts `pptx` in its `formats` input.
+Local outputs, traceability, and engine pins are described in
+[Convert locally without a server](conversion-cli.md#editable-presentations-pptx).
+
 
 ## API compatibility in 0.7.0
 

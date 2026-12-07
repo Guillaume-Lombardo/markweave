@@ -110,7 +110,7 @@ def test_help_documents_the_local_group_without_changing_remote_options() -> Non
     for option in (
         "--local",
         "--to FORMATS",
-        "--template DOCX",
+        "--template FILE",
         "-o, --output-dir",
         "--require-pinned",
         "--overwrite",
@@ -258,7 +258,7 @@ def test_default_output_directory_is_the_current_directory(
             ("--local", "--idempotency-key", "k"),
             "--idempotency-key is not supported with --local.",
         ),
-        (("--local", "--to", "pptx"), "--to accepts a comma-separated list"),
+        (("--local", "--to", "ppt"), "--to accepts a comma-separated list"),
         (("--local", "--to", "docx,,pdf"), "--to accepts a comma-separated list"),
     ],
 )
