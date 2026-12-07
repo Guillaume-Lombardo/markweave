@@ -66,6 +66,22 @@ function DefaultPresentationLink({ className }: { className: string }) {
   );
 }
 
+function CslSelector({ children }: { children: string }) {
+  return (
+    <p className="font-mono text-[13px] break-all text-muted">
+      CSL selector <code>{children}</code>
+    </p>
+  );
+}
+
+function canViewCslSelector(template: CatalogueTemplate): boolean {
+  return (
+    template.kind === "csl" &&
+    template.status === "active" &&
+    Boolean(template.current_version_id)
+  );
+}
+
 export function TemplatesWorkspace({
   api = defaultAdministrationApi,
   expire,
@@ -86,6 +102,10 @@ export function TemplatesWorkspace({
   const [context, setContext] =
     useState<TemplateAdministrationContextResponse>();
   const [managed, setManaged] = useState<ManagedTemplate>();
+  const [viewedSelector, setViewedSelector] = useState<{
+    templateName: string;
+    value: string;
+  }>();
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const [createKind, setCreateKind] = useState<TemplateKind | "csl">("docx");
@@ -634,6 +654,7 @@ export function TemplatesWorkspace({
                   }
                   menu={
                     (canManageTemplate(template) ||
+                      canViewCslSelector(template) ||
                       (template.status === "active" &&
                         (template.kind ?? "docx") === "docx")) && (
                       <RowMenu label={`More actions for ${template.name}`}>
@@ -670,6 +691,21 @@ export function TemplatesWorkspace({
                             </Button>
                           </>
                         )}
+                        {!canManageTemplate(template) &&
+                          canViewCslSelector(template) && (
+                            <Button
+                              onClick={() =>
+                                setViewedSelector({
+                                  templateName: template.name,
+                                  value: `${template.id}/${template.current_version_id}`,
+                                })
+                              }
+                              size="sm"
+                              variant="ghost"
+                            >
+                              View CSL selector
+                            </Button>
+                          )}
                         {template.status === "active" &&
                           (template.kind ?? "docx") === "docx" && (
                             <>
@@ -835,12 +871,7 @@ export function TemplatesWorkspace({
                   }
                   meta={
                     managed.template.kind === "csl" && (
-                      <p className="font-mono text-[13px] break-all text-muted">
-                        CSL selector{" "}
-                        <code>
-                          {managed.template.id}/{version.id}
-                        </code>
-                      </p>
+                      <CslSelector>{`${managed.template.id}/${version.id}`}</CslSelector>
                     )
                   }
                   actions={
@@ -886,6 +917,18 @@ export function TemplatesWorkspace({
             </ItemList>
           </div>
         )}
+      </Dialog>
+      <Dialog
+        onClose={() => setViewedSelector(undefined)}
+        open={viewedSelector !== undefined}
+        title={
+          viewedSelector
+            ? `CSL selector for ${viewedSelector.templateName}`
+            : "CSL selector"
+        }
+        wide
+      >
+        {viewedSelector && <CslSelector>{viewedSelector.value}</CslSelector>}
       </Dialog>
       <Dialog
         closeDisabled={pending}

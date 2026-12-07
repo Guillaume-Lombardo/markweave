@@ -286,7 +286,9 @@ test("operator destination ceiling is visible but cannot be edited", async () =>
       expire={vi.fn()}
     />,
   );
-  expect(await screen.findByText(/managed by the operator/)).toBeVisible();
+  expect(
+    await screen.findByText("The operator manages destination policy."),
+  ).toBeVisible();
   expect(
     screen.queryByRole("textbox", { name: "OpenAI-compatible endpoint URL" }),
   ).toBeNull();

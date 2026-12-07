@@ -1193,9 +1193,21 @@ test("the shared catalogue manages CSL styles with an administrator and exposes 
   expect(
     screen.queryByText(`${style.id}/${style.current_version_id}`),
   ).toBeNull();
+  const selectorMenu = screen.getByLabelText(
+    "More actions for House citations",
+  );
+  fireEvent.click(selectorMenu);
+  expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "View CSL selector" }));
+  const viewSelector = within(
+    screen.getByRole("dialog", { name: "CSL selector for House citations" }),
+  );
   expect(
-    screen.queryByLabelText("More actions for House citations"),
-  ).toBeNull();
+    viewSelector.getByText(`${style.id}/${style.current_version_id}`),
+  ).toBeVisible();
+  expect(api.template).not.toHaveBeenCalled();
+  fireEvent.click(viewSelector.getByRole("button", { name: "Close" }));
+  expect(selectorMenu).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "New template" }));
   const create = within(screen.getByRole("dialog", { name: "New template" }));
   expect(

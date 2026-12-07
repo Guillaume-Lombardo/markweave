@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Button, Alert, FilePick } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import type { EffectiveUser } from "../auth/controller";
@@ -351,6 +357,7 @@ export function FillTemplatesWorkspace({
   const [hasMore, setHasMore] = useState(false);
   const [selected, setSelected] = useState<FillTemplate | null>(null);
   const [creating, setCreating] = useState(false);
+  const restoreNewFocus = useRef(false);
   const [activeVersion, setActiveVersion] =
     useState<FillTemplateVersion | null>(null);
   const [versions, setVersions] = useState<FillTemplateVersion[]>([]);
@@ -538,7 +545,17 @@ export function FillTemplatesWorkspace({
       >
         <h2>Authorized typed templates</h2>
         {!creating && (
-          <Button size="sm" disabled={busy} onClick={newTemplate} type="button">
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={newTemplate}
+            ref={(button) => {
+              if (!button || !restoreNewFocus.current) return;
+              restoreNewFocus.current = false;
+              button.focus();
+            }}
+            type="button"
+          >
             New typed template
           </Button>
         )}
@@ -686,6 +703,20 @@ export function FillTemplatesWorkspace({
                   showFilename
                 />
 
+                {creating && (
+                  <Button
+                    disabled={busy}
+                    onClick={() => {
+                      restoreNewFocus.current = true;
+                      setError("");
+                      setCreating(false);
+                    }}
+                    type="button"
+                    variant="ghost"
+                  >
+                    Cancel
+                  </Button>
+                )}
                 <Button
                   disabled={busy}
                   type="submit"

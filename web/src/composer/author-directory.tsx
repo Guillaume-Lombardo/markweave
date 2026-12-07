@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Button, Alert } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import type { EffectiveUser } from "../auth/controller";
@@ -72,6 +78,7 @@ export function AuthorDirectory({
   const [hasMore, setHasMore] = useState(false);
   const [selected, setSelected] = useState<AuthorEntry | null>(null);
   const [creating, setCreating] = useState(false);
+  const restoreNewFocus = useRef(false);
   const [etag, setEtag] = useState("");
   const [name, setName] = useState("");
   const [fields, setFields] = useState<FieldRow[]>([blankField()]);
@@ -247,7 +254,17 @@ export function AuthorDirectory({
       >
         <h2>Authorized authors</h2>
         {!creating && (
-          <Button size="sm" disabled={busy} onClick={newEntry} type="button">
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={newEntry}
+            ref={(button) => {
+              if (!button || !restoreNewFocus.current) return;
+              restoreNewFocus.current = false;
+              button.focus();
+            }}
+            type="button"
+          >
             New author
           </Button>
         )}
@@ -443,6 +460,21 @@ export function AuthorDirectory({
                 >
                   Add field
                 </Button>
+                {creating && (
+                  <Button
+                    disabled={busy}
+                    onClick={() => {
+                      restoreNewFocus.current = true;
+                      setError("");
+                      setCreating(false);
+                    }}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    Cancel
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   disabled={busy}

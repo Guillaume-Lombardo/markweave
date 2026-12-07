@@ -123,6 +123,11 @@ test("author creation preserves unknown facts and rejects duplicate field names 
   fireEvent.click(screen.getByRole("button", { name: "New author" }));
   expect(screen.getByLabelText("Author name")).toHaveFocus();
   expect(screen.queryByRole("button", { name: "New author" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("heading", { name: "Create author" })).toBeNull();
+  const newAuthor = screen.getByRole("button", { name: "New author" });
+  expect(newAuthor).toHaveFocus();
+  fireEvent.click(newAuthor);
   expect(screen.getByRole("button", { name: "Create author" })).toHaveAttribute(
     "data-variant",
     "primary",

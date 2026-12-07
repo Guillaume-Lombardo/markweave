@@ -256,6 +256,49 @@ test.each(["fulfills", "rejects"] as const)(
   },
 );
 
+test("Recent keeps the selected result distinct if its first detail request fails", async () => {
+  const details = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new ApiError(503, "UNAVAILABLE", "Details are temporarily unavailable."),
+    )
+    .mockResolvedValue({ ...conversionJob, warnings: ["Details recovered."] });
+  const json = vi.fn(async (path: string) => {
+    if (path === accepted.location) return details();
+    if (path.startsWith("/api/v1/conversion-options")) {
+      return {
+        conversion_upload_max_bytes: 1_000_000,
+        resolved_template: null,
+        selection_source: "pandoc_default",
+        template_version_id: null,
+      };
+    }
+    const items = path.startsWith("/api/v1/conversions?")
+      ? [conversionJob]
+      : [];
+    return { items, total: items.length, offset: 0, limit: 10 };
+  });
+  renderWorkspace({ json });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^report\.md · succeeded/ }),
+  );
+  await screen.findByText(/Polling will continue/);
+  expect(
+    screen.getByRole("heading", { name: "Selected conversion" }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Convert current source" }),
+  ).toHaveAttribute("data-variant", "secondary");
+  expect(
+    await screen.findByText("Details recovered.", undefined, {
+      timeout: 4_000,
+    }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("heading", { name: "Selected conversion" }),
+  ).toBeVisible();
+});
+
 test("template search displays text safely and supports selection and reset", async () => {
   const selected = {
     current_version_id: "00000000-0000-4000-8000-000000000102",

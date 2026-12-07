@@ -138,7 +138,10 @@ export function ConversionWorkspace({
   const [reading, setReading] = useState(false);
   const [readAttempt, setReadAttempt] = useState(0);
   const [storageError, setStorageError] = useState(false);
-  const [recentSelection, setRecentSelection] = useState<{ jobId: string }>();
+  const [recentSelection, setRecentSelection] = useState<{
+    jobId: string;
+    detailsLoaded: boolean;
+  }>();
   const selectedConversion =
     !state.submitting &&
     recentSelection !== undefined &&
@@ -176,7 +179,7 @@ export function ConversionWorkspace({
 
   useEffect(() => {
     if (
-      recentSelection &&
+      recentSelection?.detailsLoaded &&
       controller.snapshot().active?.id === recentSelection.jobId
     )
       scrollMobile(jobPanel.current);
@@ -346,8 +349,10 @@ export function ConversionWorkspace({
 
   async function openRecent(jobId: string) {
     const request = ++recentRequest.current;
+    setRecentSelection({ jobId, detailsLoaded: false });
     const job = await controller.openJob(jobId);
-    if (job && request === recentRequest.current) setRecentSelection({ jobId });
+    if (job && request === recentRequest.current)
+      setRecentSelection({ jobId, detailsLoaded: true });
   }
 
   const changed =

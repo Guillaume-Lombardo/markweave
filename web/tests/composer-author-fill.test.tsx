@@ -264,6 +264,15 @@ test("typed template authoring keeps named fields and repeat bounds in its multi
   expect(
     screen.queryByRole("button", { name: "New typed template" }),
   ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(
+    screen.queryByRole("heading", { name: "Create typed template" }),
+  ).toBeNull();
+  const newTemplate = screen.getByRole("button", {
+    name: "New typed template",
+  });
+  expect(newTemplate).toHaveFocus();
+  fireEvent.click(newTemplate);
   expect(
     screen.getByRole("button", { name: "Create typed template" }),
   ).toHaveAttribute("data-variant", "primary");

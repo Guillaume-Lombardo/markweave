@@ -56,7 +56,7 @@ function policyApi(overrides: Record<string, unknown> = {}) {
   };
 }
 
-test("administrator sees authoritative effective values and all metadata", async () => {
+test("administrator sees authoritative effective values and policy limits", async () => {
   const api = policyApi();
   render(
     <SessionPolicyWorkspace
@@ -67,7 +67,7 @@ test("administrator sees authoritative effective values and all metadata", async
   );
   expect(await screen.findByDisplayValue("27")).toBeVisible();
   expect(screen.getByDisplayValue("13")).toBeVisible();
-  expect(screen.getByText("7")).toBeVisible();
+  expect(screen.queryByText(/Current revision/)).toBeNull();
   expect(screen.getByText("100 min")).toBeVisible();
   expect(screen.getByText("2 min")).toBeVisible();
   expect(screen.getByText("5–100 min · default 29")).toBeVisible();
@@ -132,7 +132,7 @@ test("atomic save is duplicate-safe and publishes only the authoritative follow-
     ...policy,
     admin_idle_minutes: 15,
     revision: 8,
-    user_idle_minutes: 29,
+    user_idle_minutes: 31,
   };
   const api = policyApi({
     sessionPolicy: vi
@@ -172,7 +172,12 @@ test("atomic save is duplicate-safe and publishes only the authoritative follow-
     finish({ data: { ...policy, revision: 999 }, etag: '"ignored"' });
   });
   expect(await screen.findByText("Session policy updated.")).toBeVisible();
-  expect(screen.getByText("8")).toBeVisible();
+  expect(
+    screen.getByRole("spinbutton", { name: "User inactivity" }),
+  ).toHaveValue(31);
+  expect(
+    screen.getByRole("spinbutton", { name: "Administrator inactivity" }),
+  ).toHaveValue(15);
   expect(api.sessionPolicy).toHaveBeenCalledTimes(2);
 });
 
