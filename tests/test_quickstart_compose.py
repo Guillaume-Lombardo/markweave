@@ -893,10 +893,12 @@ def test_generated_frontend_keys_persist_per_project(tmp_path: Path) -> None:
     environment = os.environ.copy()
     environment.pop("MARKWEAVE_FRONTEND_KEY", None)
     script = r"""
+        readonly state_directory="$1"
+        readonly project="$2"
         fail() { printf '%s\n' "$1" >&2; exit 1; }
         validate_private_file() { [[ -f "$1" && ! -L "$1" && -O "$1" ]]; }
         source scripts/quickstart-frontend-key.sh
-        prepare_frontend_key "$1" "$2"
+        prepare_frontend_key "$state_directory" "$project"
         printenv MARKWEAVE_FRONTEND_KEY >"$3"
     """
 

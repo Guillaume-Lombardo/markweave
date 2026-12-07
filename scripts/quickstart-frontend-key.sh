@@ -5,12 +5,12 @@ prepare_frontend_key() {
     return 0
   fi
 
-  local state_directory="$1"
-  local project="$2"
-  local key_file="$state_directory/frontend-$project.env"
+  local key_state_directory="$1"
+  local project_name="$2"
+  local key_file="$key_state_directory/frontend-$project_name.env"
   local temporary key_definition
   if [[ ! -e "$key_file" && ! -L "$key_file" ]]; then
-    temporary="$(mktemp "$state_directory/frontend-key.XXXXXX")"
+    temporary="$(mktemp "$key_state_directory/frontend-key.XXXXXX")"
     if ! openssl rand -base64 32 | sed 's/^/MARKWEAVE_FRONTEND_KEY=/' >"$temporary"; then
       rm -f -- "$temporary"
       fail "Could not generate the quickstart frontend key."
