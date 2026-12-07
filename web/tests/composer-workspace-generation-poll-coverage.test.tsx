@@ -70,6 +70,8 @@ const generation = {
   source_revision_id: revision.id,
   job_id: "00000000-0000-4000-8000-000000000801",
   status: "succeeded",
+  error_code: null as string | null,
+  error_message: null as string | null,
   output: "docx" as const,
   template_id: null,
   template_version_id: null,
@@ -370,26 +372,51 @@ test("a generation poll reaching publishable success protects the old revision o
   expect(api.startGeneration).not.toHaveBeenCalled();
 });
 
-test("a failed generation poll exposes a safe status and keeps the previous revision", async () => {
-  vi.useFakeTimers();
-  const api = setup({
-    savedGeneration: generation.id,
-    generationResponses: [
-      queuedGeneration,
-      { ...queuedGeneration, status: "failed" },
-    ],
-  });
-  await settleInitial();
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(2000);
-  });
-  expect(screen.getByText(/Generation · DOCX · failed/)).toBeVisible();
-  expect(
-    screen.getByRole("textbox", { name: "Editable Markdown" }),
-  ).toHaveValue(draft.content);
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
-  expect(api.publishGeneration).not.toHaveBeenCalled();
-});
+test.each([
+  [
+    "validation",
+    "Markdown input contains raw HTML. [html_active_markup at 3:1]",
+    "Remove the HTML or put literal angle-bracket text in a code span.",
+  ],
+  [
+    "validation",
+    "Markdown is empty.",
+    "Review the Markdown and generate again.",
+  ],
+  ["pandoc_failed", "Pandoc could not convert the document.", null],
+  [null, null, null],
+])(
+  "a failed generation (%s) shows its reason and keeps the previous revision",
+  async (code, message, guidance) => {
+    vi.useFakeTimers();
+    const api = setup({
+      savedGeneration: generation.id,
+      generationResponses: [
+        queuedGeneration,
+        {
+          ...queuedGeneration,
+          status: "failed",
+          error_code: code,
+          error_message: message,
+        },
+      ],
+    });
+    await settleInitial();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.getByText(/Generation · DOCX · failed/)).toBeVisible();
+    const alert = screen.getByRole("alert");
+    expect(alert).toBeVisible();
+    expect(alert).toHaveTextContent(message ?? "Generation failed.");
+    if (guidance) expect(alert).toHaveTextContent(guidance);
+    expect(
+      screen.getByRole("textbox", { name: "Editable Markdown" }),
+    ).toHaveValue(draft.content);
+    expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+    expect(api.publishGeneration).not.toHaveBeenCalled();
+  },
+);
 
 test("a successful generation poll publishes and opens only its exact committed revision", async () => {
   vi.useFakeTimers();

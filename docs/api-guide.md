@@ -456,8 +456,10 @@ remain available. This fence needs no database migration.
 
 `GET /api/v1/composer/drafts/{id}/generations?limit=20&offset=0` returns newest-first
 `{ "generations": [...], "limit": 20, "offset": 0 }` for refresh or lost-response recovery.
-`GET .../generations/{generation_id}` reads current job status; `DELETE` cancels the linked
-job. A succeeded generation reports `publishable` only while its approved source revision and
+`GET .../generations/{generation_id}` reads current job status. `DELETE` cancels the linked
+job. Generation responses include the conversion job's stable `error_code` and user-safe
+`error_message` for failed jobs. Both fields are nullable and visible only to the generation
+owner. A succeeded generation reports `publishable` only while its approved source revision and
 draft version remain current. `POST .../generations/{generation_id}/publish` requires fresh
 `If-Match` and `Idempotency-Key`, verifies the successful owner-bound job and exact result, and
 copies its result bytes into a new native revision. Matching `download` and `preview` artifacts

@@ -1050,6 +1050,14 @@ export type ComposerGenerationResponse = {
      */
     draft_id: string;
     /**
+     * Error Code
+     */
+    error_code?: string | null;
+    /**
+     * Error Message
+     */
+    error_message?: string | null;
+    /**
      * Id
      */
     id: string;

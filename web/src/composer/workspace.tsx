@@ -2761,6 +2761,21 @@ function ComposerWorkspaceInner({
                 >
                   {busy ? "Preparing…" : `Generate ${output.toUpperCase()}`}
                 </Button>
+                {generation?.draft_id === draft.id &&
+                  generation.status === "failed" && (
+                    <Alert tone="danger">
+                      <p>{generation.error_message ?? "Generation failed."}</p>
+                      {generation.error_code === "validation" && (
+                        <p>
+                          {generation.error_message?.startsWith(
+                            "Markdown input contains raw HTML.",
+                          )
+                            ? "Remove the HTML or put literal angle-bracket text in a code span."
+                            : "Review the Markdown and generate again."}
+                        </p>
+                      )}
+                    </Alert>
+                  )}
                 {generation && generation.draft_id === draft.id && (
                   <details
                     className="rounded-card border border-line bg-surface p-3"

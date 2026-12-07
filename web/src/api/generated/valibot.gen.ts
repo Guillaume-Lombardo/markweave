@@ -1255,6 +1255,8 @@ export const vComposerGenerationCreateRequest = v.object({
 export const vComposerGenerationResponse = v.object({
     created_at: v.pipe(v.string(), v.isoTimestamp()),
     draft_id: v.pipe(v.string(), v.uuid()),
+    error_code: v.nullish(v.string()),
+    error_message: v.nullish(v.string()),
     id: v.pipe(v.string(), v.uuid()),
     job_id: v.nullable(v.pipe(v.string(), v.uuid())),
     output: v.picklist([
