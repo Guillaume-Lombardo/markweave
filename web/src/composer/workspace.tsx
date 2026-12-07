@@ -48,6 +48,7 @@ const authorDirectoryApi = new AuthorDirectoryApi();
 const settled = new Set(["completed", "failed", "cancelled"]);
 const generationSettled = new Set([
   "succeeded",
+  "published",
   "failed",
   "cancelled",
   "expired",
@@ -744,8 +745,17 @@ function ComposerWorkspaceInner({
           void (
             savedGenerationId
               ? api.generation(id, savedGenerationId).then(
-                  (restored) =>
-                    restored.status === "failed" ? restoreRecent() : restored,
+                  (restored) => {
+                    if (restored.status !== "failed") return restored;
+                    return restoreRecent().catch((failure) => {
+                      if (
+                        failure instanceof ApiError &&
+                        (failure.status === 0 || failure.status >= 500)
+                      )
+                        return restored;
+                      throw failure;
+                    });
+                  },
                   (failure) => {
                     if (expireIfUnauthorized(failure)) return null;
                     removeLocal(`composer:generation:${ownerId}:${id}`);

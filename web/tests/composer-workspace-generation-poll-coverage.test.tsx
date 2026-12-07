@@ -453,6 +453,35 @@ test.each([false, true])(
   },
 );
 
+test.each([503, 401])(
+  "a recovered failure stays visible only when the generation list error is transient (%i)",
+  async (status) => {
+    const message = "Markdown input contains raw HTML.";
+    setup({
+      savedGeneration: generation.id,
+      generationResponse: {
+        ...queuedGeneration,
+        status: "failed",
+        error_code: "validation",
+        error_message: message,
+      },
+      generationListError: new ApiError(
+        status,
+        "UNAVAILABLE",
+        "List unavailable.",
+      ),
+    });
+    await settleInitial();
+    if (status === 503) {
+      expect(screen.getByText(message)).toBeVisible();
+      expect(screen.getByText(/put literal angle-bracket text/)).toBeVisible();
+    } else {
+      expect(screen.queryByText(message)).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Composer" })).toBeNull();
+    }
+  },
+);
+
 test("a successful generation poll publishes and opens only its exact committed revision", async () => {
   vi.useFakeTimers();
   const api = setup({
@@ -619,6 +648,7 @@ test("a delayed exact result fetch cannot displace a draft selected while it was
     savedGeneration: generation.id,
     generationResponse: {
       ...generation,
+      status: "published",
       publishable: false,
       result_revision_id: generatedRevision.id,
     },
@@ -628,6 +658,7 @@ test("a delayed exact result fetch cannot displace a draft selected while it was
   await settleInitial();
   expect(api.revision).toHaveBeenCalledWith(draft.id, generatedRevision.id);
   expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(screen.queryByText("Generating DOCX…")).toBeNull();
   fireEvent.change(screen.getByRole("combobox", { name: "Saved drafts" }), {
     target: { value: secondDraft.id },
   });
