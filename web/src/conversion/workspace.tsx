@@ -482,12 +482,20 @@ export function ConversionWorkspace({
                 </ul>
               </section>
               {!presentation && (
-                <DocumentOptionFields
-                  disabled={state.submitting}
-                  inheritLabel="Use template default"
-                  onChange={(options) => controller.setDocumentOptions(options)}
-                  options={documentOptions}
-                />
+                <details className="space-y-3">
+                  <summary className="cursor-pointer font-semibold">
+                    Advanced
+                  </summary>
+                  <DocumentOptionFields
+                    disabled={state.submitting}
+                    inheritLabel="Use template default"
+                    onChange={(options) =>
+                      controller.setDocumentOptions(options)
+                    }
+                    options={documentOptions}
+                    showPdfProfile={output !== "docx"}
+                  />
+                </details>
               )}
               <label className="flex items-center gap-2">
                 <input

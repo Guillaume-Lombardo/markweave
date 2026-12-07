@@ -340,6 +340,10 @@ export type BodyCreateConversionApiV1ConversionsPost = {
      */
     number_sections?: boolean | null;
     output: JobOutput;
+    /**
+     * PDF export profile. Omit to inherit.
+     */
+    pdf_profile?: PdfProfile | null;
     presentation_dialect?: PresentationDialect | null;
     /**
      * Slide Level
@@ -450,6 +454,10 @@ export type BodyCreateTemplateApiV1CitationStylesPost = {
      */
     number_sections?: boolean | null;
     /**
+     * Default export profile for PDF jobs.
+     */
+    pdf_profile?: PdfProfile | null;
+    /**
      * Toc
      */
     toc?: boolean | null;
@@ -502,6 +510,10 @@ export type BodyCreateTemplateApiV1TemplatesPost = {
      * Number Sections
      */
     number_sections?: boolean | null;
+    /**
+     * Default export profile for PDF jobs.
+     */
+    pdf_profile?: PdfProfile | null;
     /**
      * Toc
      */
@@ -2410,13 +2422,14 @@ export type DisabledReason = 'owner' | 'failures';
 /**
  * DocumentOptions
  *
- * Optional Word document settings, with unset fields inherited at submission.
+ * Document settings, with unset fields inherited at submission.
  */
 export type DocumentOptions = {
     /**
      * Number Sections
      */
     number_sections?: boolean | null;
+    pdf_profile?: PdfProfile | null;
     /**
      * Toc
      */
@@ -2437,6 +2450,7 @@ export type DocumentOptionsRequest = {
      * Number Sections
      */
     number_sections?: boolean | null;
+    pdf_profile?: PdfProfile | null;
     /**
      * Toc
      */
@@ -3095,6 +3109,13 @@ export type PasswordResetRequest = {
      */
     password_change_required?: boolean;
 };
+
+/**
+ * PdfProfile
+ *
+ * Supported PDF export profiles.
+ */
+export type PdfProfile = 'standard' | 'pdf-a-2b' | 'tagged';
 
 /**
  * PersonalPermissionListResponse

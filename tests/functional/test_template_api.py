@@ -232,6 +232,7 @@ def test_document_defaults_freeze_on_submission_and_replay(tmp_path: Path) -> No
                 "toc": "true",
                 "toc_depth": "2",
                 "number_sections": "true",
+                "pdf_profile": "pdf-a-2b",
             },
             files={"content": ("reference.docx", _docx())},
         )
@@ -241,9 +242,10 @@ def test_document_defaults_freeze_on_submission_and_replay(tmp_path: Path) -> No
             "toc": True,
             "toc_depth": 2,
             "number_sections": True,
+            "pdf_profile": "pdf-a-2b",
         }
         form = {
-            "output": "docx",
+            "output": "both",
             "template_id": template["id"],
             "template_version_id": template["current_version_id"],
             "number_sections": "false",
@@ -263,13 +265,14 @@ def test_document_defaults_freeze_on_submission_and_replay(tmp_path: Path) -> No
             "toc": True,
             "toc_depth": 2,
             "number_sections": False,
+            "pdf_profile": "pdf-a-2b",
         }
         response = client.patch(
             f"/api/v1/templates/{template['id']}",
             json={
                 "name": "Report",
                 "description": "Changed defaults",
-                "document_options": {},
+                "document_options": {"pdf_profile": "tagged"},
             },
             headers={**headers, "If-Match": created.headers["etag"]},
         )
@@ -283,12 +286,27 @@ def test_document_defaults_freeze_on_submission_and_replay(tmp_path: Path) -> No
             submit({**form, "number_sections": "true"}, "original").status_code == 409
         )
         assert submit({**form, "toc_depth": "7"}, "invalid-depth").status_code == 422
+        assert (
+            submit({**form, "pdf_profile": "pdf-ua"}, "invalid-profile").status_code
+            == 422
+        )
+        assert (
+            submit({**form, "pdf_profile": "standard"}, "original").status_code == 409
+        )
+        overridden = submit({**form, "pdf_profile": "standard"}, "override")
+        assert overridden.status_code == 202
+        assert overridden.json()["document_options"]["pdf_profile"] == "standard"
+        assert (
+            client.delete(overridden.headers["location"], headers=headers).status_code
+            == 200
+        )
         fresh = submit(form, "new")
         assert fresh.status_code == 202
         assert fresh.json()["document_options"] == {
             "toc": False,
             "toc_depth": 3,
             "number_sections": False,
+            "pdf_profile": "tagged",
         }
 
 

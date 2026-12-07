@@ -121,6 +121,8 @@ def test_cli_conversion_lifecycle_idempotency_capacity_authorization_and_downloa
         "2",
         "--number-sections",
         "false",
+        "--pdf-profile",
+        "tagged",
         "--idempotency-key",
         "cli-stable-request",
     )
@@ -135,6 +137,7 @@ def test_cli_conversion_lifecycle_idempotency_capacity_authorization_and_downloa
         "toc": True,
         "toc_depth": 2,
         "number_sections": False,
+        "pdf_profile": "tagged",
     }
     assert first["poll_after_seconds"] == 1
 

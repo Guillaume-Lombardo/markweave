@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 import pytest
 from pytest_mock import MockerFixture
 
-from markweave.conversion.document_options import DocumentOptions
+from markweave.conversion.document_options import DocumentOptions, PdfProfile
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.jobs.errors import JobLeaseLostError, JobProcessingCancelled
 from markweave.jobs.models import (
@@ -342,6 +342,29 @@ def test_structure_manifest_matches_effective_job_options(output: JobOutput) -> 
     invalid = replace(job, document_options=DocumentOptions(False, 2, False))
     with pytest.raises(RuntimeError, match="traceability manifest"):
         _validated_manifest(invalid, versioned_result(b"result", manifest))
+
+
+@pytest.mark.parametrize(
+    ("schema", "applied", "accepted"),
+    [(3, None, False), (4, True, True), (4, False, True), (4, "true", False)],
+)
+def test_pdf_profile_manifest_requires_an_explicit_export_outcome(
+    schema: int, applied: object, accepted: bool
+) -> None:
+    options = DocumentOptions(pdf_profile=PdfProfile.PDF_A_2B)
+    job = replace(running_job(), output=JobOutput.PDF, document_options=options)
+    decoded = json.loads(traceability_manifest_v2("versioned"))
+    decoded["schema_version"] = schema
+    decoded["document_options"] = options.as_dict()
+    if applied is not None:
+        decoded["pdf_profile_applied"] = applied
+    manifest = json.dumps(decoded, sort_keys=True, separators=(",", ":")).encode()
+    result = versioned_result(b"result", manifest)
+    if accepted:
+        assert _validated_manifest(job, result) == manifest
+    else:
+        with pytest.raises(RuntimeError, match="traceability manifest"):
+            _validated_manifest(job, result)
 
 
 @pytest.mark.parametrize(
