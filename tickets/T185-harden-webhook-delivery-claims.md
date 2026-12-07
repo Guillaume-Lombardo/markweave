@@ -72,7 +72,8 @@ Source: #397 re-check LOW findings and the "D9 special-address blocklist in T116
   `(endpoint_id, lease_expires_at)` and reads only leased rows, so a large pending backlog is
   never scanned. The ranked selection reads each head's due time through the same index probe
   instead of joining the delivery table. Expiry, bulk discard, and the purge's terminal batch
-  skip locked rows, so maintenance never waits on a claim or an endpoint deletion.
+  skip locked delivery rows instead of waiting for a claim or an endpoint deletion that holds
+  them. A disabled endpoint's backlog is discarded in one statement, whatever its size.
 
 ## Synchronization
 

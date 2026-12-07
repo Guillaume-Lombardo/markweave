@@ -1127,8 +1127,19 @@ def discarded_candidates_contract(client: TestClient) -> None:
         f"/api/v1/webhooks/{disabled}", headers=users["a"], json={"enabled": False}
     )
     assert turned_off.status_code == 200
-    (claimed,) = store.claim("slots", limit=1, lease_seconds=60)
+    backlog = {row.id for row in deliveries(engine, disabled)}
+    batch: list[Any] = []
+    statements = _captured(
+        engine,
+        lambda: batch.extend(store.claim("slots", limit=1, lease_seconds=60)),
+    )
+    (claimed,) = batch
     assert (claimed.endpoint_id, claimed.id) == (live, wanted)
+    # The backlog is discarded in one statement, never one parameter per row:
+    # at most the ranked head's ID is ever bound.
+    for _, parameters in statements:
+        values = parameters.values() if isinstance(parameters, dict) else parameters
+        assert len(backlog.intersection(values)) <= 1
     (expired,) = deliveries(engine, stale)
     assert (expired.state, expired.last_error) == ("discarded", "expired")
     # Every due delivery of the disabled endpoint goes in that same claim.

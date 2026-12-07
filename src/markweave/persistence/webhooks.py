@@ -866,14 +866,15 @@ def _discard_due(database: Session, endpoint_id: str, now: datetime) -> None:
     not waited for, and discarded by a later claim.
     """
 
-    identifiers = database.scalars(
+    # One statement, however long the backlog: no bound parameter per row.
+    due = (
         select(WebhookDeliveryRow.id)
         .where(WebhookDeliveryRow.endpoint_id == endpoint_id, _ACTIVE, _due(now))
         .with_for_update(skip_locked=True)
-    ).all()
+    )
     database.execute(
         update(WebhookDeliveryRow)
-        .where(WebhookDeliveryRow.id.in_(identifiers))
+        .where(WebhookDeliveryRow.id.in_(due))
         .values(
             state=DeliveryState.DISCARDED.value,
             completed_at=now,
