@@ -8,6 +8,7 @@ import MarkdownIt, {
 } from "markdown-it";
 import footnote from "markdown-it-footnote";
 import { isAlias, isMap, isScalar, isSeq, parseDocument } from "yaml";
+import { linearHtml } from "./markdown-html";
 
 /**
  * Client-side packaging of a Markdown file with its referenced local images
@@ -19,7 +20,8 @@ import { isAlias, isMap, isScalar, isSeq, parseDocument } from "yaml";
  * Image references are found with markdown-it, the original of the service's
  * markdown-it-py parser, configured like the service: the CommonMark preset with
  * HTML tokens, every link destination tokenized, footnotes, and the service's
- * front-matter rule. YAML metadata scalars are parsed as Markdown like the
+ * front-matter rule. Raw HTML tags are matched in linear time (T197), with the
+ * same tokens as markdown-it. YAML metadata scalars are parsed as Markdown like the
  * service does. Intentional difference: the browser's YAML 1.2
  * parser is stricter than the service's PyYAML (for example an unquoted value
  * starting with "![" is an unseparated tag). When it reports errors, image
@@ -173,7 +175,9 @@ type HtmlSourceState = {
 };
 
 function resourceParser(): Parser {
-  const parser = new MarkdownIt("commonmark", { html: true }).use(footnote);
+  const parser = new MarkdownIt("commonmark", { html: true })
+    .use(footnote)
+    .use(linearHtml);
   // Tokenize every destination so validation, not the parser, decides policy.
   parser.validateLink = () => true;
   return parser;

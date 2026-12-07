@@ -158,6 +158,17 @@ MARKDOWN_CASES = (
     "<https://example.com/a.png>",
     "![a](https://example.com/remote.png)",
     "| a |\n| - |\n| ![t](table.png) |",
+    # Tags with no-break and ideographic spaces (T197).
+    "<span\u00a0title=x>![a](nbsp-inline.png)</span>",
+    "<span title=x\u3000y>![a](ideographic-inline.png)</span>",
+    '<img\u00a0src="nbsp-tag.png">',
+    '<img src="ideographic-tag.png"\u3000width="10">',
+    "t <b a=x\u00a0y a=x\u00a0y zz=foo=bar> ![a](after-nbsp.png)",
+    "t <b a=x\u3000y a=x\u3000y zz=foo=bar> ![a](after-ideographic.png)",
+    "<b a=x\u00a0y\u00a0>\n![a](nbsp-block.png)\n\n![b](after-nbsp-block.png)",
+    "<b a=x\u3000y=\n![a](ideographic-paragraph.png)",
+    "[<b a=x\u00a0y zz=foo=bar>](u) ![a](nbsp-label.png)",
+    "---\nlogo: '<b a=x\u3000y zz=foo=bar> ![m](ideographic-meta.png)'\n---\n",
     # Front matter scalars are validated as Markdown too.
     "---\nimage: ![x](meta.png)\n---\n# t",
     "---\nnested:\n    deep: ![x](deep.png)\n---\n",
