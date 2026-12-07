@@ -58,46 +58,44 @@ def _absolute_path(cwd: Path, filename: str | Path) -> Path:
     return Path("/", *path.parts[1:])
 
 
-def _home_directories() -> list[Path]:
-    """Return the account home from ``HOME`` and from the password database."""
-    homes: list[Path] = []
-    # An empty or relative HOME names no directory. Treat it as unset rather
-    # than resolving it against the working directory.
-    home = Path(os.environ.get("HOME", ""))
-    if home.is_absolute():
-        homes.append(home)
-    try:
-        import pwd  # noqa: PLC0415 - POSIX-only module
-
-        account_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
-    except ImportError, KeyError:
-        return homes
-    if account_home.is_absolute():
-        homes.append(account_home)
-    return homes
-
-
-def _is_broad_root(cwd: Path) -> bool:
-    for home in _home_directories():
-        for candidate in (_absolute_path(cwd, home), home.resolve()):
-            if candidate.is_relative_to(cwd):
-                return True
-            # A differently spelled directory on a case-insensitive volume
-            # can still be the user's home or one of its ancestors.
-            for ancestor in (candidate, *candidate.parents):
-                try:
-                    if cwd.samefile(ancestor):
-                        return True
-                except FileNotFoundError:
-                    continue
-    return False
-
-
 def _root_check_failed() -> CliError:
     return CliError(
         "allow_dir_required",
         "The working directory could not be checked. Pass --allow-dir <project dir> to grant file access.",
     )
+
+
+def _home_directories() -> list[Path]:
+    """Return the account home from ``HOME`` and from the password database."""
+    try:
+        import pwd  # noqa: PLC0415 - POSIX-only module
+
+        account_home = pwd.getpwuid(os.getuid()).pw_dir
+    except ImportError, KeyError:
+        account_home = ""
+    # An empty value names no directory and is treated as unset.
+    homes = [Path(home) for home in (os.environ.get("HOME", ""), account_home) if home]
+    # A relative home has no fixed location, and without any home the check
+    # cannot tell whether the working directory contains it. Fail closed.
+    if not homes or not all(home.is_absolute() for home in homes):
+        raise _root_check_failed()
+    return homes
+
+
+def _is_broad_root(cwd: Path) -> bool:
+    for home in _home_directories():
+        resolved = home.resolve()
+        if resolved.is_relative_to(cwd):
+            return True
+        # A differently spelled directory on a case-insensitive volume can
+        # still be the user's home or one of its ancestors.
+        for ancestor in (resolved, *resolved.parents):
+            try:
+                if cwd.samefile(ancestor):
+                    return True
+            except FileNotFoundError:
+                continue
+    return False
 
 
 class ToolFiles:
