@@ -27,7 +27,6 @@ MAX_SOURCE_STEM_CHARACTERS = 255
 MAX_COMPONENT_VALUE_CHARACTERS = 255
 MAX_WORKER_ID_CHARACTERS = 255
 MAX_FAILURE_CODE_CHARACTERS = 128
-MAX_FAILURE_MESSAGE_CHARACTERS = 1024
 FIRST_CONTROL_CODEPOINT = 32
 DELETE_CODEPOINT = 127
 ANYDOC_COMPONENT = ("firecrawl-anydoc", ANYDOC_VERSION)
@@ -532,7 +531,6 @@ class ReversionFailure:
             or len(self.code) > MAX_FAILURE_CODE_CHARACTERS
             or type(self.message) is not str
             or not self.message.strip()
-            or len(self.message) > MAX_FAILURE_MESSAGE_CHARACTERS
         ):
             raise ValueError("Reverse failure details are invalid")
         object.__setattr__(self, "now", _utc(self.now))

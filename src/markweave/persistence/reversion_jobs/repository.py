@@ -15,6 +15,7 @@ from markweave.broker.models import (
     EvidenceDigest,
     TerminationProof,
 )
+from markweave.jobs.models import MAX_JOB_ERROR_MESSAGE_CHARACTERS
 from markweave.persistence.job_admission import (
     ACTIVE_JOB_STATES,
     lock_reverse_claim,
@@ -734,7 +735,7 @@ class SqlReversionJobRepository(
             {
                 "state": ReversionJobState.FAILED.value,
                 "error_code": failure.code,
-                "error_message": failure.message,
+                "error_message": failure.message[:MAX_JOB_ERROR_MESSAGE_CHARACTERS],
             },
             require_proof=False,
             cancellation_wins=True,

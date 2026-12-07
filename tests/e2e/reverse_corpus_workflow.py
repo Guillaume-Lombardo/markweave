@@ -16,6 +16,7 @@ from typing import Any
 
 from PIL import Image
 
+from markweave.jobs.models import MAX_JOB_ERROR_MESSAGE_CHARACTERS
 from scripts.container.api_workflow_smoke import multipart
 from tests.e2e.service_workflow import (
     ServiceClient,
@@ -582,7 +583,11 @@ def validate_failure(
         "result_size": None,
     }
     _require_fields(label, "terminal field", job, expected_job)
-    if not isinstance(job.get("error_message"), str) or not job["error_message"]:
+    message = job.get("error_message")
+    if (
+        not isinstance(message, str)
+        or not 1 <= len(message) <= MAX_JOB_ERROR_MESSAGE_CHARACTERS
+    ):
         raise WorkflowFailure(f"reverse {label} terminal field error_message differs")
     job_id = job.get("id")
     if not isinstance(job_id, str) or not job_id:
