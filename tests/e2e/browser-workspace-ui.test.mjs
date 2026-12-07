@@ -270,8 +270,17 @@ test(
           });
           await page.reload();
           const history = page.getByTitle(job.id, { exact: true });
-          await history.waitFor();
-          assert.ok((await history.getAttribute("aria-label")).startsWith(`${name} · succeeded · `));
+          const statusName = `${name} · succeeded`;
+          await history
+            .and(
+              page.getByRole("button", {
+                name: reverseRoute
+                  ? statusName
+                  : new RegExp(`^${RegExp.escape(statusName)} · .+$`),
+                exact: true,
+              }),
+            )
+            .waitFor();
           await history.click();
           if (!ready) {
             const progress = page.getByRole("progressbar");
