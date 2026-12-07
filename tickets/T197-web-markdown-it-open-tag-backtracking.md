@@ -60,8 +60,7 @@ T182.
   `open_tag` pattern, link levels, disabled HTML, and the rule chains; it fails when the installed
   markdown-it version, `open_tag`, `close_tag`, block names, or the HTML rule sources differ from
   the verified 15.0.3 literals. Time-bounded tests run `imageReferences` on the inline, block,
-  link-label, and metadata payloads at n=26 with U+00A0 and U+3000; before the fix each took 11-36 s
-  under Vitest, after it each stays under the 1 s bound. The service-generated parity fixture gained
+  link-label, and metadata payloads at n=26 with U+00A0 and U+3000; each stays under the 1 s bound. The service-generated parity fixture gained
   ten tags with no-break and ideographic spaces. The final-image local-images browser E2E packages
   and converts a Markdown file with n=28 payloads and an image within 15 s.
 

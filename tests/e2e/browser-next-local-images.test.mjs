@@ -132,8 +132,8 @@ test(
         .waitFor();
       await convertAndDownload(page, "report.docx", "word/media/");
 
-      // Tag-like text with no-break and ideographic spaces, which took
-      // markdown-it 15.0.3 seconds per line, is packaged promptly (T197).
+      // Tag-like text with no-break and ideographic spaces, which was slow
+      // before T197, is packaged promptly.
       const tagLike = ["\u00a0", "\u3000"]
         .map((space) => ` a=x${space}y`.repeat(28))
         .map((unit) => `t <b${unit} zz=foo=bar>\n\n<b${unit}=\n`)

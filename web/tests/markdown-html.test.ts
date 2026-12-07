@@ -336,7 +336,7 @@ describe("packaging with open-tag backtracking payloads", () => {
     for (const [name, markdown] of Object.entries(payloads(space)))
       it(`finds images quickly after the ${name} payload with U+${space.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`, () => {
         let references: ReturnType<typeof imageReferences> | undefined;
-        // markdown-it 15.0.3 takes seconds on these payloads.
+        // These payloads were slow before T197.
         expect(
           elapsed(() => {
             references = imageReferences(markdown);
