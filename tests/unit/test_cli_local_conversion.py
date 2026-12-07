@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import signal
@@ -11,6 +12,7 @@ from typing import Any, ClassVar
 
 import pytest
 
+from markweave.cli import batch, watch
 from markweave.cli.commands import conversions, local_conversion
 from markweave.cli.commands.local_conversion import LocalInvocation
 from markweave.cli.main import build_parser, main
@@ -656,7 +658,7 @@ def test_signal_handlers_are_not_installed_off_the_main_thread(mocker) -> None:
     mocker.patch.object(
         local_conversion.threading, "current_thread", return_value=object()
     )
-    install = mocker.patch.object(local_conversion.signal, "signal")
+    install = mocker.patch.object(batch.signal, "signal")
     with local_conversion._Cancellation() as cancelled:
         assert not cancelled.is_set()
     install.assert_not_called()
@@ -754,3 +756,614 @@ def test_local_options_accept_their_own_unambiguous_prefixes() -> None:
     local = namespace.command_name.namespace
     assert (local.local_output_dir, local.local_require_pinned) == ("out", True)
     assert local.local_overwrite is True
+
+
+def test_local_batch_reports_collisions_and_invalid_sources_and_continues(
+    local: Path, capsys, mocker
+) -> None:
+    mocker.patch.object(
+        LocalConversionSettings, "load", return_value=local_conversion_settings()
+    )
+    (local / "duplicate.md").write_text("# First", encoding="utf-8")
+    (local / "Duplicate.markdown").write_text("# Second", encoding="utf-8")
+    (local / "empty.md").touch()
+    (local / "link.md").symlink_to(local / "doc.md")
+    (local / "nested").mkdir()
+    (local / "nested" / "asset.mkd").write_text("![Image](photo.png)", encoding="utf-8")
+    (local / "nested" / "photo.png").write_bytes(b"image")
+    (local / "skip.txt").write_text("ignored", encoding="utf-8")
+
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local / "**" / "*"),
+        "--batch",
+        "--local",
+        "--concurrency",
+        "2",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (1, "")
+    report = json.loads(stdout)
+    assert (report["mode"], report["succeeded"], report["failed"]) == ("local", 2, 3)
+    failures = {
+        item["source"]: item["error"]["code"]
+        for item in report["items"]
+        if "error" in item
+    }
+    assert failures == {
+        "Duplicate.markdown": "batch_output_collision",
+        "duplicate.md": "batch_output_collision",
+        "empty.md": "source_empty",
+    }
+    assert report["warnings"] == [
+        {"path": "link.md", "message": "skipped: symbolic link"}
+    ]
+    assert {item.requests[0].source_kind for item in FakeConverter.instances} == {
+        SourceKind.MARKDOWN,
+        SourceKind.ARCHIVE,
+    }
+    assert (local / "out" / "asset.docx").read_bytes() == b"docx-bytes"
+
+
+def test_local_batch_never_replaces_its_template(local: Path, capsys) -> None:
+    reports = local / "reports"
+    reports.mkdir()
+    (local / "doc.md").rename(reports / "doc.md")
+    template = local / "out" / "doc.docx"
+    template.write_bytes(b"template")
+    status, stdout, _ = run(
+        capsys,
+        "--json",
+        "convert",
+        str(reports),
+        "--local",
+        "--batch",
+        "--template",
+        str(template),
+        "--overwrite",
+        "-o",
+        str(template.parent),
+    )
+
+    assert status == 1
+    assert json.loads(stdout)["items"][0]["error"]["code"] == "output_input_conflict"
+    assert template.read_bytes() == b"template"
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        (("--concurrency", "2"), ("invalid_request", 2)),
+        (("--batch",), ("batch_empty", 1)),
+        (("--batch", "-o", "missing"), ("output_directory_invalid", 1)),
+        (("--watch",), ("invalid_request", 2)),
+        (
+            ("--watch", "-o", "sibling", "--template", "missing/external.docx"),
+            ("template_unavailable", 1),
+        ),
+    ],
+)
+def test_local_batch_option_and_selection_errors(
+    local: Path,
+    capsys,
+    monkeypatch,
+    arguments: tuple[str, ...],
+    expected: tuple[str, int],
+) -> None:
+    monkeypatch.chdir(local)
+    (local / "inputs").mkdir()
+    (local / "sibling").mkdir()
+    status, stdout, err = run(
+        capsys, "--json", "convert", "inputs", "--local", *arguments
+    )
+
+    assert (json.loads(err)["error"]["code"], status) == expected
+    assert stdout == ""
+
+
+def test_watch_invocation_packages_a_bibliography_and_reloads_template(
+    local: Path, capsys, mocker
+) -> None:
+    mocker.patch.object(
+        LocalConversionSettings, "load", return_value=local_conversion_settings()
+    )
+    FakeConverter.outcome = LocalConversionResult(
+        {LocalOutput.DOCX: b"docx-bytes"},
+        b'{"application_version":"fixture","mode":"local"}',
+        (PANDOC,),
+    )
+    root = local / "drafts"
+    root.mkdir()
+    source = root / "report.md"
+    source.write_text(
+        "---\nbibliography: references.bib\n---\n\nSee [@note].", encoding="utf-8"
+    )
+    (root / "references.bib").write_text("@book{note,title={Sample}}", encoding="utf-8")
+    template = local / "external-style.docx"
+    template.write_bytes(b"first template")
+    current = 0.0
+    mocker.patch.object(watch.time, "monotonic", side_effect=lambda: current)
+    original_wait = local_conversion.threading.Event.wait
+
+    def advance(event, seconds=None):
+        nonlocal current
+        if seconds != watch._POLL_SECONDS:
+            return original_wait(event, seconds)
+        current += 0.25
+        if current == 0.75:
+            template.write_bytes(b"second template")
+        if current == 1.5:
+            event.set()
+        return event.is_set()
+
+    mocker.patch.object(local_conversion.threading.Event, "wait", new=advance)
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(source),
+        "--local",
+        "--watch",
+        "--template",
+        str(template),
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (0, "")
+    assert len(stdout.splitlines()) == 2
+    assert [item.requests[0].template for item in FakeConverter.instances] == [
+        b"first template",
+        b"second template",
+    ]
+    assert all(
+        item.requests[0].source_kind is SourceKind.ARCHIVE
+        for item in FakeConverter.instances
+    )
+    assert (local / "out" / "report.docx").read_bytes() == b"docx-bytes"
+
+
+def test_local_batch_rejects_in_tree_overwrite_before_touching_bibliography(
+    local: Path, capsys, mocker
+) -> None:
+    bibliography = local / "doc.traceability.json"
+    original = b'[{"id":"test","type":"book","title":"Test"}]'
+    bibliography.write_bytes(original)
+    (local / "references.md").write_text(
+        "---\nbibliography: doc.traceability.json\n---\n\nSee [@test].",
+        encoding="utf-8",
+    )
+    read = mocker.spy(local_conversion, "_local_source")
+
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local),
+        "--local",
+        "--batch",
+        "--overwrite",
+        "-o",
+        str(local),
+    )
+
+    assert (status, stdout) == (2, "")
+    assert json.loads(err)["error"]["code"] == "invalid_request"
+    assert bibliography.read_bytes() == original
+    assert not (local / "doc.docx").exists()
+    read.assert_not_called()
+
+
+def test_watch_rejects_double_slash_alias_of_output_directory(
+    local: Path, capsys
+) -> None:
+    template = local / "doc.docx"
+    template.write_bytes(b"input template")
+    status, out, err = run(
+        capsys,
+        "--json",
+        "convert",
+        f"/{local}",
+        "--local",
+        "--watch",
+        "--template",
+        str(template),
+        "-o",
+        str(local),
+    )
+
+    assert (status, out) == (2, "")
+    assert json.loads(err)["error"]["code"] == "invalid_request"
+    assert template.read_bytes() == b"input template"
+
+
+def test_local_batch_cancellation_stops_reading_new_sources(
+    local: Path, capsys, mocker
+) -> None:
+    (local / "next.md").write_text("# Later document", encoding="utf-8")
+    read = mocker.spy(local_conversion, "_local_source")
+
+    def interrupt(_request, _options):
+        os.kill(os.getpid(), signal.SIGINT)
+        return LocalConversionResult({LocalOutput.DOCX: b"d"}, b"{}", (PANDOC,))
+
+    FakeConverter.outcome = interrupt
+    status, out, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (1, "")
+    assert [item["error"]["code"] for item in json.loads(out)["items"]] == [
+        "conversion_cancelled",
+        "conversion_cancelled",
+    ]
+    assert read.call_count == 1
+    assert list((local / "out").iterdir()) == []
+
+
+def test_local_batch_cancellation_while_loading_settings_prevents_source_read(
+    local: Path, capsys, mocker
+) -> None:
+    cancellation = batch.Cancellation()
+    mocker.patch.object(local_conversion, "_Cancellation", return_value=cancellation)
+    read = mocker.spy(local_conversion, "_local_source")
+
+    def interrupt():
+        os.kill(os.getpid(), signal.SIGINT)
+        assert cancellation.event.wait(3)
+        return local_conversion_settings()
+
+    mocker.patch.object(local_conversion, "_load_local_settings", side_effect=interrupt)
+    status, stdout, _ = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert status == 1
+    assert json.loads(stdout)["items"][0]["error"]["code"] == "conversion_cancelled"
+    read.assert_not_called()
+
+
+def test_local_batch_skips_same_device_bind_mount_and_accepts_it_as_root(
+    local: Path, mocker, capsys
+) -> None:
+    mounted = local / "mounted"
+    mounted.mkdir()
+    (mounted / "external.md").write_text("# Mounted document", encoding="utf-8")
+    (mounted / "nested").mkdir()
+    (mounted / "nested" / "hidden.md").touch()
+
+    def mount_id(descriptor: int) -> str:
+        opened = Path(os.readlink(f"/proc/self/fd/{descriptor}"))
+        return "nested-mount" if opened.is_relative_to(mounted) else "root-mount"
+
+    mocker.patch.object(batch, "_mount_id", side_effect=mount_id)
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (0, "")
+    report = json.loads(stdout)
+    assert (report["succeeded"], report["failed"]) == (1, 0)
+    assert report["skipped_mounts"] == [
+        {
+            "path": "mounted",
+            "message": "skipped: separate filesystem; run a batch with it as its own root",
+        }
+    ]
+    assert not (local / "out" / "external.docx").exists()
+
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(mounted / "*.md"),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+    assert (status, err) == (0, "")
+    assert json.loads(stdout)["items"][0]["source"] == "external.md"
+    assert (local / "out" / "external.docx").is_file()
+
+
+def test_mount_warning_alone_succeeds_and_is_reported_once(
+    local: Path, mocker, capsys
+) -> None:
+    (local / "doc.md").unlink()
+    mount = local / "mounted"
+    mount.mkdir()
+    (mount / "foreign.md").touch()
+    mocker.patch.object(
+        batch,
+        "_mount_id",
+        side_effect=lambda fd: (
+            "mounted" if Path(os.readlink(f"/proc/self/fd/{fd}")) == mount else "root"
+        ),
+    )
+
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (0, "")
+    report = json.loads(stdout)
+    assert (report["succeeded"], report["failed"], report["items"]) == (0, 0, [])
+    assert [warning["path"] for warning in report["skipped_mounts"]] == ["mounted"]
+
+
+def test_local_batch_preserves_template_after_its_directory_is_replaced(
+    local: Path, mocker, capsys
+) -> None:
+    root = local / "input"
+    root.mkdir()
+    (local / "doc.md").rename(root / "doc.md")
+    output = local / "out"
+    template = output / "doc.docx"
+    template.write_bytes(b"input model")
+    previous = local / "moved"
+    read_file = local_conversion._read_file
+
+    def replace_parent(path, limit, kind, **kwargs):
+        data = read_file(path, limit, kind, **kwargs)
+        if kind == "template":
+            output.rename(previous)
+            output.mkdir()
+        return data
+
+    mocker.patch.object(local_conversion, "_read_file", side_effect=replace_parent)
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(root),
+        "--local",
+        "--batch",
+        "--overwrite",
+        "--template",
+        str(template),
+        "-o",
+        str(output),
+    )
+
+    assert (status, err) == (1, "")
+    assert json.loads(stdout)["items"][0]["error"]["code"] == "output_input_conflict"
+    assert (previous / template.name).read_bytes() == b"input model"
+    assert not template.exists()
+
+
+def test_markdown_assets_cannot_cross_the_mount_boundary(
+    local: Path, mocker, capsys
+) -> None:
+    mount = local / "assets"
+    mount.mkdir()
+    (mount / "pixel.png").write_bytes(b"belongs to another filesystem")
+    (local / "uses-mount.md").write_text("![Image](assets/pixel.png)", encoding="utf-8")
+    mocker.patch.object(
+        batch,
+        "_mount_id",
+        side_effect=lambda fd: (
+            "mounted"
+            if Path(os.readlink(f"/proc/self/fd/{fd}")).is_relative_to(mount)
+            else "root"
+        ),
+    )
+
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local / "*.md"),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (1, "")
+    report = json.loads(stdout)
+    assert (report["succeeded"], report["failed"]) == (1, 1)
+    assert [warning["path"] for warning in report["skipped_mounts"]] == ["assets"]
+    assert report["items"][1]["error"]["code"] == "validation"
+    assert (local / "out" / "doc.docx").is_file()
+
+
+def test_local_source_becoming_a_mount_after_discovery_is_skipped(
+    local: Path, mocker, capsys
+) -> None:
+    other = local / "other.md"
+    other.write_text("# Other", encoding="utf-8")
+    opened_source = False
+
+    def mount_id(descriptor: int) -> str:
+        nonlocal opened_source
+        if Path(os.readlink(f"/proc/self/fd/{descriptor}")).name == "doc.md":
+            if opened_source:
+                return "new-mount"
+            opened_source = True
+        return "root"
+
+    mocker.patch.object(batch, "_mount_id", side_effect=mount_id)
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (0, "")
+    report = json.loads(stdout)
+    assert (report["succeeded"], report["failed"]) == (1, 0)
+    assert report["items"][0] == {"source": "doc.md", "status": "skipped"}
+    assert [warning["path"] for warning in report["skipped_mounts"]] == ["doc.md"]
+    assert not (local / "out" / "doc.docx").exists()
+    assert (local / "out" / "other.docx").is_file()
+
+
+def test_local_batch_detects_an_output_alias_below_a_nonrecursive_glob(
+    local: Path, mocker, capsys
+) -> None:
+    inputs = local / "input"
+    team = inputs / "team"
+    team.mkdir(parents=True)
+    (local / "doc.md").rename(inputs / "doc.md")
+    bibliography = team / "doc.traceability.json"
+    bibliography.write_bytes(b"[]")
+    output = local / "out"
+    real_fstat = os.fstat
+
+    def aliased_fstat(descriptor: int):
+        if Path(os.readlink(f"/proc/self/fd/{descriptor}")) == output:
+            return team.stat()
+        return real_fstat(descriptor)
+
+    mocker.patch.object(batch.os, "fstat", side_effect=aliased_fstat)
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(inputs / "*.md"),
+        "--local",
+        "--batch",
+        "--overwrite",
+        "-o",
+        str(output),
+    )
+
+    assert (status, stdout) == (2, "")
+    assert json.loads(err)["error"]["code"] == "output_input_conflict"
+    assert bibliography.read_bytes() == b"[]"
+    assert list(output.iterdir()) == []
+
+
+def test_local_batch_refuses_replacements_if_alias_scan_is_incomplete(
+    local: Path, mocker, capsys
+) -> None:
+    inputs = local / "input"
+    inputs.mkdir()
+    (local / "doc.md").rename(inputs / "doc.md")
+    (inputs / "uninspected").mkdir()
+    real_open = os.open
+
+    def exhausted(path, flags, *args, **kwargs):
+        if path == "uninspected":
+            raise OSError(errno.EMFILE, "file descriptor limit")
+        return real_open(path, flags, *args, **kwargs)
+
+    mocker.patch.object(batch.os, "open", side_effect=exhausted)
+    source_read = mocker.spy(local_conversion, "_local_source")
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(inputs),
+        "--local",
+        "--batch",
+        "--overwrite",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert status == 1
+    assert json.loads(stdout)["warnings"] == [
+        {"path": "uninspected", "message": "skipped: unreadable directory"},
+    ]
+    assert json.loads(err)["error"]["code"] == "output_input_boundary_unavailable"
+    source_read.assert_not_called()
+    assert list((local / "out").iterdir()) == []
+
+
+def test_unreadable_source_becoming_a_mount_after_discovery_is_skipped(
+    local: Path, mocker, capsys
+) -> None:
+    real_open = os.open
+    mounted = False
+
+    def deny_read(path, flags, *args, **kwargs):
+        nonlocal mounted
+        if path == "doc.md" and not flags & os.O_PATH:
+            mounted = True
+            raise PermissionError(errno.EACCES, "cannot read mounted source")
+        return real_open(path, flags, *args, **kwargs)
+
+    def mount_id(descriptor: int) -> str:
+        opened = Path(os.readlink(f"/proc/self/fd/{descriptor}"))
+        return "late-mount" if mounted and opened.name == "doc.md" else "root"
+
+    mocker.patch.object(batch.os, "open", side_effect=deny_read)
+    mocker.patch.object(batch, "_mount_id", side_effect=mount_id)
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (0, "")
+    report = json.loads(stdout)
+    assert (report["succeeded"], report["failed"]) == (0, 0)
+    assert report["items"] == [{"source": "doc.md", "status": "skipped"}]
+    assert [warning["path"] for warning in report["skipped_mounts"]] == ["doc.md"]
+
+
+def test_batch_resolves_symlinked_parent_and_output(local: Path, capsys) -> None:
+    root = local / "documents"
+    root.mkdir()
+    (local / "doc.md").rename(root / "doc.md")
+    alias = local / "documents-alias"
+    alias.symlink_to(root, target_is_directory=True)
+    output = local / "output-alias"
+    output.symlink_to(local / "out", target_is_directory=True)
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(alias / "*.md"),
+        "--local",
+        "--batch",
+        "-o",
+        str(output),
+    )
+    assert (status, err) == (0, "")
+    assert json.loads(stdout)["items"][0]["source"] == "doc.md"
+    assert (local / "out" / "doc.docx").is_file()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import signal
 from email.message import Message
 from pathlib import Path
 from typing import BinaryIO, cast
@@ -13,6 +14,7 @@ from uuid import UUID
 
 import pytest
 
+from markweave.cli import batch
 from markweave.cli.commands import conversion_http, conversions
 from markweave.cli.commands.conversion_http import (
     ConversionHttpClient,
@@ -1089,3 +1091,209 @@ def test_confirmed_multipart_and_job_resize_warning(mocker, capsys) -> None:
         allow_large_archive=True,
     )
     assert b'name="allow_large_archive"\r\n\r\ntrue\r\n' in body
+
+
+def _batch_client(mocker):
+    client = mocker.Mock()
+    client.options.return_value = _response(
+        payload={
+            "conversion_upload_max_bytes": 2048,
+            "resolved_template": None,
+            "template_version_id": None,
+            "selection_source": "pandoc_default",
+        }
+    )
+    mocker.patch.object(conversions, "_client", return_value=client)
+    return client
+
+
+def test_http_batch_reports_completed_and_failed_jobs_and_keys(
+    tmp_path: Path, mocker, capsys
+) -> None:
+    (tmp_path / "ok.markdown").write_text("![Image](pixel.png)", encoding="utf-8")
+    (tmp_path / "pixel.png").write_bytes(b"image")
+    (tmp_path / "bad.md").write_text("# Fails in worker", encoding="utf-8")
+    (tmp_path / "large.md").write_bytes(b"x" * 2049)
+    (tmp_path / "empty.zip").touch()
+    client = _batch_client(mocker)
+    mocker.patch.object(conversions.time, "sleep")
+    bad_job = "99999999-9999-4999-8999-999999999999"
+    client.submit.side_effect = [
+        _response(202, {**_job(), "id": bad_job}, headers={"retry-after": "1"}),
+        _response(202, _job(), headers={"retry-after": "1"}),
+    ]
+    client.get_job.side_effect = [
+        _response(
+            payload={
+                **_job("failed"),
+                "id": bad_job,
+                "error_code": "validation",
+                "error_message": "Invalid source.",
+            }
+        ),
+        _response(payload=_job("succeeded", progress=100)),
+    ]
+
+    assert (
+        main(
+            (
+                "--json",
+                "--timeout",
+                "6",
+                "convert",
+                str(tmp_path),
+                "--batch",
+                "--idempotency-key",
+                "run",
+            )
+        )
+        == 1
+    )
+    output = capsys.readouterr()
+    assert output.err == ""
+    report = json.loads(output.out)
+    assert (report["mode"], report["succeeded"], report["failed"]) == ("http", 1, 3)
+    bad, empty, large, success = report["items"]
+    assert bad["job_id"] == bad_job and bad["error"]["code"] == "validation"
+    assert empty["error"]["code"] == "source_empty"
+    assert large["error"]["code"] == "conversion_request_invalid"
+    assert success["result"]["id"] == JOB_ID
+    first, second = client.submit.call_args_list
+    assert first.kwargs["idempotency_key"] != second.kwargs["idempotency_key"]
+    assert second.kwargs["source_kind"] == "zip"
+
+
+def test_http_batch_reports_wait_timeout_with_job_identity(
+    tmp_path: Path, mocker, capsys
+) -> None:
+    (tmp_path / "one.md").write_text("# queued", encoding="utf-8")
+    client = _batch_client(mocker)
+    client.submit.return_value = _response(202, _job(), headers={"retry-after": "5"})
+
+    assert main(("--json", "--timeout", "2", "convert", str(tmp_path), "--batch")) == 1
+    entry = json.loads(capsys.readouterr().out)["items"][0]
+    assert entry["error"]["code"] == "wait_timeout" and entry["job_id"] == JOB_ID
+    client.get_job.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("options", "error", "status"),
+    [
+        (("--concurrency", "2"), "invalid_request", 2),
+        (("--batch",), "wait_timeout_required", 2),
+        (("--batch", "--watch"), "local_mode_required", 2),
+    ],
+)
+def test_http_batch_validates_options(options, error, status, capsys) -> None:
+    assert main(("--json", "convert", "one.md", *options)) == status
+    assert json.loads(capsys.readouterr().err)["error"]["code"] == error
+
+
+def test_http_batch_resolves_explicit_symlink_root_and_reports_mounts(
+    tmp_path: Path, mocker, capsys
+) -> None:
+    command = ("--json", "--timeout", "4", "convert")
+    assert main((*command, str(tmp_path / "*.md"), "--batch")) == 1
+    assert json.loads(capsys.readouterr().err)["error"]["code"] == "batch_empty"
+    outside = tmp_path / "notes [draft]"
+    outside.mkdir()
+    (outside / "doc.md").write_text("# Real source", encoding="utf-8")
+    (outside / "link.md").symlink_to(outside / "doc.md")
+    mounted = outside / "mounted"
+    mounted.mkdir()
+    (mounted / "external.md").touch()
+    alias = tmp_path / "link"
+    alias.symlink_to(outside, target_is_directory=True)
+    client = _batch_client(mocker)
+    client.submit.return_value = _response(
+        202, _job("succeeded", progress=100), headers={"retry-after": "1"}
+    )
+    mocker.patch.object(
+        batch,
+        "_mount_id",
+        side_effect=lambda fd: (
+            "mount"
+            if Path(os.readlink(f"/proc/self/fd/{fd}")).is_relative_to(mounted)
+            else "root"
+        ),
+    )
+
+    assert main((*command, str(alias), "--batch")) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert [item["source"] for item in report["items"]] == ["doc.md"]
+    assert report["skipped_mounts"][0]["path"] == "mounted"
+    assert report["warnings"] == [
+        {"path": "link.md", "message": "skipped: symbolic link"}
+    ]
+    assert client.submit.call_count == 1
+
+
+def test_http_batch_cancellation_prevents_rate_limit_retry_and_new_requests(
+    tmp_path: Path, mocker, capsys
+) -> None:
+    for name in ("first.md", "next.md"):
+        (tmp_path / name).write_text("# Batch", encoding="utf-8")
+    client = _batch_client(mocker)
+
+    def limit_and_interrupt(*args, **kwargs):
+        os.kill(os.getpid(), signal.SIGINT)
+        return _response(429, headers={"retry-after": "5"})
+
+    client.submit.side_effect = limit_and_interrupt
+    assert main(("--json", "--timeout", "8", "convert", str(tmp_path), "--batch")) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert [item["error"]["code"] for item in report["items"]] == [
+        "conversion_cancelled",
+        "conversion_cancelled",
+    ]
+    assert client.submit.call_count == 1
+    assert client.options.call_count == 1
+
+
+def test_http_batch_cancellation_during_profile_load_prevents_http_request(
+    tmp_path: Path, mocker, capsys
+) -> None:
+    (tmp_path / "doc.md").write_text("# Batch", encoding="utf-8")
+    cancellation = batch.Cancellation()
+    mocker.patch.object(batch, "Cancellation", return_value=cancellation)
+    client = mocker.Mock()
+
+    def interrupt(*args, **kwargs):
+        os.kill(os.getpid(), signal.SIGINT)
+        assert cancellation.event.wait(3)
+        return client
+
+    mocker.patch.object(conversions, "_client", side_effect=interrupt)
+    assert main(("--json", "--timeout", "8", "convert", str(tmp_path), "--batch")) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["items"][0]["error"]["code"] == "conversion_cancelled"
+    client.options.assert_not_called()
+    client.submit.assert_not_called()
+
+
+def test_cancellation_during_multipart_build_prevents_transport(mocker) -> None:
+    cancelled = batch.threading.Event()
+    multipart = conversion_http._multipart_body
+    opener = mocker.patch.object(conversion_http, "build_opener").return_value
+
+    def interrupt(*args, **kwargs):
+        body = multipart(*args, **kwargs)
+        cancelled.set()
+        return body
+
+    mocker.patch.object(conversion_http, "_multipart_body", side_effect=interrupt)
+    profile = ConnectionProfile("default", "http://127.0.0.1:8080")
+    client = ConversionHttpClient(
+        profile, timeout=1, before_send=lambda: batch.checkpoint(cancelled)
+    )
+    with pytest.raises(CliError, match="was cancelled"):
+        client.submit(
+            b"# Local",
+            source_kind="md",
+            output="docx",
+            template_id=None,
+            template_version_id=None,
+            idempotency_key=None,
+        )
+
+    opener.open.assert_not_called()
