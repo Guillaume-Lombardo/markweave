@@ -26,6 +26,18 @@ fi
 podman run --rm --network none --user 1001:0 --cap-drop all \
   --security-opt no-new-privileges "$image" sh -ec '
   test -s .next/BUILD_ID
+  test ! -e .next/cache
+  test "$(readlink .next/server/preview-props.json)" = /tmp/markweave-next-preview-props.json
+  test ! -e .next/server/preview-props.json
+  test -s .next/prerender-manifest.json
+  test -s .next/server/server-reference-manifest.json
+  test -s .next/server/server-reference-manifest.js
+  if grep -q previewMode .next/prerender-manifest.json ||
+    grep -q encryptionKey .next/server/server-reference-manifest.json ||
+    grep -q encryptionKey .next/server/server-reference-manifest.js; then
+    echo "Unexpected key in a Next.js build manifest" >&2
+    exit 1
+  fi
   invalid="$(find /opt/markweave-web /opt/pyproject.toml \
     \( ! -uid 0 -o ! -gid 0 \
        -o -type d ! -perm -0050 \
@@ -44,6 +56,45 @@ podman run --rm --network none --user 1001:0 --cap-drop all \
     exit 1
   fi
 '
+
+# Exercise the exact image's runtime keys and the pinned Next.js crypto loader.
+# Only a fingerprint of ephemeral test keys is returned to the calling shell.
+runtime_key_fingerprint() {
+  podman run --rm --interactive --network none --user 10073:0 --read-only \
+    --cap-drop all --security-opt no-new-privileges \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m "$image" node --input-type=module - <<'JS'
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
+import { initializeNextKeys } from "./src/runtime/next-keys.mjs";
+import encryption from "next/dist/server/app-render/encryption-utils.js";
+import manifests from "next/dist/server/app-render/manifests-singleton.js";
+
+await initializeNextKeys(process.cwd());
+manifests.setManifestsSingleton({
+  page: "/",
+  serverActionsManifest: JSON.parse(await readFile(".next/server/server-reference-manifest.json")),
+});
+const key = await encryption.getActionEncryptionKey();
+const iv = randomBytes(16);
+const message = Buffer.from("frontend smoke action");
+const encrypted = await encryption.encrypt(key, iv, message);
+assert.ok(Buffer.from(await encryption.decrypt(key, iv, encrypted)).equals(message));
+const preview = ".next/server/preview-props.json";
+assert.equal((await stat(preview)).mode & 0o777, 0o600);
+const fingerprint = (bytes) => createHash("sha256").update(bytes).digest("hex");
+process.stdout.write([
+  fingerprint(Buffer.from(await crypto.subtle.exportKey("raw", key))),
+  fingerprint(await readFile(preview)),
+].join(":"));
+JS
+}
+first_keys="$(runtime_key_fingerprint)"
+second_keys="$(runtime_key_fingerprint)"
+test -n "$first_keys"
+test -n "$second_keys"
+test "${first_keys%%:*}" != "${second_keys%%:*}"
+test "${first_keys#*:}" != "${second_keys#*:}"
 
 podman network create "$network_name" >/dev/null
 podman run --detach --name "$name" --network "$network_name" \

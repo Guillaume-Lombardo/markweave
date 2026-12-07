@@ -187,6 +187,7 @@ services:
       - frontend
     environment:
       HOSTNAME: 0.0.0.0
+      MARKWEAVE_FRONTEND_KEY:
     read_only: true
     user: "1001:0"
     cap_drop:

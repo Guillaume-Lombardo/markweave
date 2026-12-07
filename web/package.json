@@ -17,7 +17,7 @@
     "start": "NODE_ENV=production node server.mjs",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "test:production": "node --test tests/production.test.mjs",
+    "test:production": "node --test tests/production.test.mjs tests/production-next-keys.test.mjs",
     "test:structure": "node --test tests/structure.test.mjs",
     "typegen": "next typegen",
     "typecheck": "tsc --noEmit"

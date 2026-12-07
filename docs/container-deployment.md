@@ -215,6 +215,45 @@ receives no backend service credentials. The standalone profile adds one fronten
 the distributed profile may scale frontend replicas independently. Both keep browser pages and
 FastAPI behind one TLS origin.
 
+Set `MARKWEAVE_FRONTEND_KEY` to a deployment-specific secret containing 32 random bytes encoded
+in standard Base64. The Kubernetes deployment requires the `key` entry in the
+`md-converter-frontend` Secret. Select the deployment namespace and create the Secret before
+applying the frontend manifests. When upgrading an existing deployment, create the Secret
+before applying the updated manifests.
+
+```bash
+kubectl create secret generic md-converter-frontend --from-literal=key="$(openssl rand -base64 32)"
+```
+
+The literal form puts the value in `kubectl`'s process arguments. On a shared administration
+host, generate the key in a private temporary file and pass its path instead.
+
+```bash
+(
+  umask 077
+  key_file="$(mktemp)" || exit
+  trap 'rm -f -- "$key_file"' EXIT
+  key_value="$(openssl rand -base64 32)" || exit
+  printf '%s' "$key_value" >"$key_file" || exit
+  kubectl create secret generic md-converter-frontend --from-file="key=$key_file"
+)
+```
+
+If you provision the Secret with `--from-file`, ensure the file has no trailing newline.
+Kubernetes preserves it in the value, and the frontend rejects the key on startup, causing
+the pods to crash-loop. See [Managing Secrets using kubectl](https://kubernetes.io/docs/tasks/configmap-secret/managing-secret-using-kubectl/).
+
+All frontend replicas share the deployment key. Generate a separate key for each deployment.
+The frontend derives the Next.js Server Actions key and separate Draft Mode values at startup.
+The preview manifest is private to the frontend process UID and lives on its memory-backed
+`/tmp`. A single frontend container launched directly without a configured key generates its
+own keys on every start.
+
+To rotate the key, replace the Secret's `key` value and restart all frontend replicas. During
+the restart, replicas with different keys cannot accept each other's Server Action forms or
+Draft Mode cookies. Once rotation completes, previously rendered forms and cookies are invalid.
+Users can reload the page for a fresh form.
+
 The public `/health/live` and `/health/ready` paths continue to reach FastAPI. Platform probes reach
 the frontend's non-public `/_frontend/health/live` and `/_frontend/health/ready` paths on the
 Service-only probe port 3001; the public router reaches page port 3000 only. The public router must

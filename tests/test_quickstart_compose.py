@@ -373,7 +373,8 @@ def test_base_compose_includes_the_two_image_rootless_browser_tier() -> None:
         assert service["networks"] == ["frontend"]
         assert "volumes" not in service
     assert frontend["environment"] == {
-        "HOSTNAME": "0.0.0.0"  # noqa: S104 - rendered container binding
+        "HOSTNAME": "0.0.0.0",  # noqa: S104 - rendered container binding
+        "MARKWEAVE_FRONTEND_KEY": None,
     }
     assert "ports" not in frontend
     assert "/_frontend/health/ready" in frontend["healthcheck"]["test"][-1]
@@ -386,6 +387,8 @@ def test_base_compose_includes_the_two_image_rootless_browser_tier() -> None:
     )
     assert router["environment"]["ROUTER_UPSTREAM_TIMEOUT_MS"] == "30000"
     assert "MARKWEAVE_INITIAL_ADMIN_PASSWORD" not in router["environment"]
+    assert "MARKWEAVE_FRONTEND_KEY" not in router["environment"]
+    assert "MARKWEAVE_FRONTEND_KEY" not in services["markweave"]["environment"]
     assert "MARKWEAVE_STANDALONE_DATA_DIRECTORY" not in router["environment"]
 
 
@@ -886,6 +889,77 @@ def test_quickstart_password_is_create_once_and_rejects_symlinks(
     )
     assert rejected.returncode != 0
     assert target.read_text(encoding="utf-8") == "unchanged"
+
+
+@pytest.mark.requires_linux
+def test_generated_frontend_keys_persist_per_project(tmp_path: Path) -> None:
+    environment = os.environ | {"LC_ALL": "en_US.UTF-8"}
+    environment.pop("MARKWEAVE_FRONTEND_KEY", None)
+    script = r"""
+        readonly state_directory="$1"
+        readonly project="$2"
+        fail() { printf '%s\n' "$1" >&2; exit 1; }
+        validate_private_file() { [[ -f "$1" && ! -L "$1" && -O "$1" ]]; }
+        source scripts/quickstart-frontend-key.sh
+        prepare_frontend_key "$state_directory" "$project"
+        printenv MARKWEAVE_FRONTEND_KEY >"$3"
+    """
+
+    def run_helper(
+        project: str, output: Path, env: dict[str, str]
+    ) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(
+            ["bash", "-eu", "-c", script, "--", str(tmp_path), project, str(output)],
+            check=False,
+            capture_output=True,
+            env=env,
+        )
+
+    def generate(project: str, output: Path, env: dict[str, str]) -> bytes:
+        run_helper(project, output, env).check_returncode()
+        return output.read_bytes().strip()
+
+    first = generate("first", tmp_path / "first-compose", environment)
+    restarted = generate("first", tmp_path / "restarted-compose", environment)
+    other = generate("second", tmp_path / "second-compose", environment)
+    assert len(base64.b64decode(first)) == 32
+    assert first == restarted
+    assert first != other
+    assert stat.S_IMODE((tmp_path / "frontend-first.env").stat().st_mode) == 0o600
+
+    supplied_key = base64.b64encode(bytes(range(32))).decode("ascii")
+    override = generate(
+        "override",
+        tmp_path / "override-compose",
+        environment | {"MARKWEAVE_FRONTEND_KEY": supplied_key},
+    )
+    assert override == supplied_key.encode("ascii")
+    assert not (tmp_path / "frontend-override.env").exists()
+
+    for invalid_key in (
+        "",
+        "fixture",
+        supplied_key[:-2] + "B=",
+        supplied_key + "\n",
+        "é" + supplied_key[1:],
+    ):
+        output = tmp_path / "rejected-override-compose"
+        rejected = run_helper(
+            "override", output, environment | {"MARKWEAVE_FRONTEND_KEY": invalid_key}
+        )
+        assert rejected.returncode == 1
+        assert b"MARKWEAVE_FRONTEND_KEY must be 32 bytes" in rejected.stderr
+        assert not output.exists()
+        assert not (tmp_path / "frontend-override.env").exists()
+
+    key_file = tmp_path / "frontend-first.env"
+    key_file.write_text("invalid\n", encoding="utf-8")
+    rejected = run_helper("first", tmp_path / "rejected-compose", environment)
+    assert rejected.returncode == 1
+    assert b"remove frontend-first.env" in rejected.stderr
+    key_file.unlink()
+    rotated = generate("first", tmp_path / "rotated-compose", environment)
+    assert rotated != first
 
 
 @pytest.mark.requires_linux

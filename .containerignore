@@ -1,4 +1,5 @@
 .git
+.agent-tmp
 .venv
 .pytest_cache
 .ruff_cache

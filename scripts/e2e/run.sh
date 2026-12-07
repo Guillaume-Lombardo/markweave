@@ -718,6 +718,11 @@ start_frontend() {
     if e2e_podman exec "$frontend_name" node -e \
       'fetch("http://127.0.0.1:3001/_frontend/health/ready",{signal:AbortSignal.timeout(1000)}).then(r => process.exit(r.status === 200 ? 0 : 1)).catch(() => process.exit(1))' \
       >/dev/null 2>&1; then
+      e2e_podman exec "$frontend_name" sh -ec '
+        test ! -e .next/cache
+        test -L .next/server/preview-props.json
+        test "$(stat -Lc %a .next/server/preview-props.json)" = 600
+      '
       return 0
     fi
     if [[ "$(podman inspect "$frontend_name" --format '{{.State.Running}}' 2>/dev/null)" != true ]]; then
@@ -1607,6 +1612,17 @@ if [[ "$backend_runtime_version" != "$frontend_runtime_version" || \
   echo "Final E2E image contents do not carry one matching package version." >&2
   exit 1
 fi
+
+# Build and submit a test-only Server Action using the staged rootless image.
+e2e_run_in_harness_directory \
+  "$temporary_directory" "$temporary_directory_identity" \
+  podman run --rm --network none --read-only --cap-drop all \
+  --security-opt no-new-privileges --user "$runtime_uid:0" \
+  --pids-limit 64 --memory 512m --cpus 1 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m \
+  --env MARKWEAVE_NEXT_KEYS_TEST_DIR=/tmp \
+  --volume "$repository/web/tests/production-next-keys.test.mjs:/opt/markweave-web/tests/production-next-keys.test.mjs:ro" \
+  --volume "$repository/web/scripts/prepare-runtime-build.mjs:/opt/markweave-web/scripts/prepare-runtime-build.mjs:ro" \
+  "$frontend_image" node --test tests/production-next-keys.test.mjs
 
 podman network create "$network_name" >/dev/null
 created+=("network:$network_name")

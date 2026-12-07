@@ -4,6 +4,8 @@ umask 0077
 
 repository="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly repository
+# shellcheck source=scripts/quickstart-frontend-key.sh
+source "$repository/scripts/quickstart-frontend-key.sh"
 readonly state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
 readonly state_directory="$state_home/markweave-quickstart-simple"
 readonly password_file="$state_directory/password.env"
@@ -590,6 +592,7 @@ start() {
   select_runtime
   prepare_password
   prepare_template
+  prepare_frontend_key "$state_directory" "$project"
   write_runtime_env
   compose config --quiet
   if [[ "$composer_setup" == true ]]; then
