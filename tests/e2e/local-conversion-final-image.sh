@@ -12,6 +12,7 @@ readonly seccomp_profile="$repository/toolchain/document-engines/chrome-seccomp.
 readonly env_file="$repository/examples/local-conversion.env"
 readonly cancel_name="markweave-t106-local-cancel-$$"
 readonly watch_name="markweave-t120-local-watch-$$"
+readonly shared_watch_name="markweave-t187-shared-watch-$$"
 readonly locked_name="markweave-t106-local-locked-$$"
 readonly first_name="markweave-t106-local-first-$$"
 readonly second_name="markweave-t106-local-second-$$"
@@ -22,7 +23,7 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/markweave-t106-local.XXXXXX")"
 readonly work
 cleanup() {
   podman rm --force --ignore "$cancel_name" "$locked_name" "$first_name" \
-    "$second_name" "$watch_name" >/dev/null 2>&1 || true
+    "$second_name" "$watch_name" "$shared_watch_name" >/dev/null 2>&1 || true
   if [[ -n "$lock_holder" ]]; then
     kill "$lock_holder" >/dev/null 2>&1 || true
     wait "$lock_holder" 2>/dev/null || true
@@ -642,8 +643,58 @@ report = json.loads(Path(sys.argv[1]).read_bytes())
 assert [(item["source"], item["status"]) for item in report["items"]] == [
     ("report[1].md", "succeeded")
 ]
+assert report["warnings"] == [{
+    "path": "report[1].md",
+    "message": "pattern matched an existing path literally; it was not expanded as a glob",
+}]
 with zipfile.ZipFile(Path(sys.argv[2]) / "report[1].docx") as document:
     assert b"Literal batch document" in document.read("word/document.xml")
+PY
+
+# Batch documents share assets anywhere inside the batch root, never outside it.
+mkdir -p "$work/input/shared-batch/docs/a" "$work/input/shared-batch/docs/shared" \
+  "$work/input/shared-batch/docs/links"
+uv run python -c 'import sys; from PIL import Image; Image.new("RGB", (4, 4), "red").save(sys.argv[1])' \
+  "$work/input/shared-batch/docs/shared/pixel.png"
+cp "$work/input/shared-batch/docs/shared/pixel.png" "$work/input/shared-outside.png"
+printf '# Shared asset\n\n![Pixel](../shared/pixel.png)\n' \
+  >"$work/input/shared-batch/docs/a/report.md"
+printf '![Outside](../shared-outside.png)\n' >"$work/input/shared-batch/escape.md"
+ln -s ../../../shared-outside.png "$work/input/shared-batch/docs/links/pixel.png"
+printf '![Link](../links/pixel.png)\n' >"$work/input/shared-batch/docs/a/link.md"
+shared_output="$(new_output shared)"
+shared_status=0
+local_run "$shared_output" "$image" --json convert /work/input/shared-batch \
+  --local --batch --require-pinned -o /work/output \
+  >"$work/shared.out" 2>"$work/shared.err" || shared_status=$?
+test "$shared_status" = 1 || fail "shared-asset batch did not report mixed outcomes"
+test ! -s "$work/shared.err" || fail "shared-asset batch emitted an unexpected error"
+reclaim "$shared_output"
+uv run python - "$work/shared.out" "$shared_output" <<'PY'
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+report = json.loads(Path(sys.argv[1]).read_bytes())
+assert (report["succeeded"], report["failed"]) == (1, 2), report
+items = {item["source"]: item for item in report["items"]}
+assert items["docs/a/report.md"]["status"] == "succeeded"
+assert items["escape.md"]["error"] == {
+    "code": "validation",
+    "message": "Referenced asset '../shared-outside.png' is outside the batch root. "
+    "Move it inside the batch root or select a batch root that contains it.",
+}
+assert items["docs/a/link.md"]["error"] == {
+    "code": "validation",
+    "message": "Referenced asset '../links/pixel.png' reaches a symbolic link, "
+    "which batch conversion does not follow.",
+}
+with zipfile.ZipFile(Path(sys.argv[2]) / "report.docx") as document:
+    assert b"Shared asset" in document.read("word/document.xml")
+    assert any(name.startswith("word/media/") for name in document.namelist())
+assert not (Path(sys.argv[2]) / "escape.docx").exists()
+assert not (Path(sys.argv[2]) / "link.docx").exists()
 PY
 
 # HTTP batch discovery also skips a mounted subtree before contacting the service.
@@ -752,6 +803,66 @@ assert first["source"]["sha256"] != second["source"]["sha256"]
 with zipfile.ZipFile(output / "document.docx") as document:
     assert b"Edited text" in document.read("word/document.xml")
 assert (work / "input/external.png").read_text() == "Outside the watched input tree\n"
+PY
+
+# Watch regenerates a document when a shared asset outside its directory changes.
+mkdir -p "$work/input/shared-watch/docs" "$work/input/shared-watch/shared"
+write_shared_image() {
+  uv run python - "$work/input/shared-watch/shared/pixel.png" "$1" <<'PY'
+import sys
+from pathlib import Path
+
+from PIL import Image
+
+path = Path(sys.argv[1])
+temporary = path.with_suffix(".tmp")
+Image.new("RGB", (8, 8), sys.argv[2]).save(temporary, format="PNG")
+temporary.replace(path)
+PY
+}
+write_shared_image green
+printf '# Shared watch\n\n![Pixel](../shared/pixel.png)\n' \
+  >"$work/input/shared-watch/docs/document.md"
+shared_watch_output="$(new_output shared-watch)"
+local_run "$shared_watch_output" --name "$shared_watch_name" "$image" --json convert \
+  /work/input/shared-watch --local --watch --require-pinned -o /work/output \
+  >"$work/shared-watch.out" 2>"$work/shared-watch.err" &
+watch_pid=$!
+wait_shared_watch_results() {
+  local expected="$1"
+  for _ in $(seq 1 200); do
+    if [[ "$(wc -l <"$work/shared-watch.out")" -ge "$expected" ]]; then
+      return
+    fi
+    kill -0 "$watch_pid" || fail "shared-asset watch stopped before reporting"
+    sleep 0.1
+  done
+  fail "shared-asset watch did not emit $expected reports"
+}
+wait_shared_watch_results 1
+podman unshare cat "$shared_watch_output/document.traceability.json" \
+  >"$work/shared-watch-first.json"
+write_shared_image purple
+wait_shared_watch_results 2
+podman kill --signal TERM "$shared_watch_name" >/dev/null
+watch_status=0
+wait "$watch_pid" || watch_status=$?
+test "$watch_status" = 0 || fail "shared-asset watch reported a failure"
+test ! -s "$work/shared-watch.err" || fail "shared-asset watch emitted an unexpected error"
+reclaim "$shared_watch_output"
+uv run python - "$work" "$shared_watch_output" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+work, output = map(Path, sys.argv[1:])
+waves = [
+    json.loads(line) for line in (work / "shared-watch.out").read_text().splitlines()
+]
+assert [(wave["succeeded"], wave["failed"]) for wave in waves] == [(1, 0), (1, 0)]
+first = json.loads((work / "shared-watch-first.json").read_bytes())
+second = json.loads((output / "document.traceability.json").read_bytes())
+assert first["source"]["sha256"] != second["source"]["sha256"]
 PY
 
 echo "Final-image local conversion, batch, and watch E2E passed for $image."
