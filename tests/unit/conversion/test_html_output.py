@@ -59,6 +59,7 @@ def test_validator_accepts_representative_pandoc_output() -> None:
         '<ul class="task-list"><li><label><input type="checkbox" checked="" '
         "disabled />done</label></li></ul>",
         '<div data-custom-style="Sound" data-wrapper="1"><p>x</p></div>',
+        '<h1 lang="en-US" dir="ltr">Heading</h1><span lang="fr" dir="auto">x</span>',
         '<table><colgroup><col style="width: 50%" /></colgroup>'
         '<tr><td colspan="2" style="text-align: left;">1</td></tr></table>',
         '<ol start="3" type="a" reversed><li value="3">x</li></ol>',
@@ -223,6 +224,13 @@ def test_html_adapter_uses_inert_template_and_final_attribute_filter(
         HTML_ATTRIBUTES_WARNING,
     ]
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.unit
+def test_html_template_uses_a_fixed_table_of_contents_id() -> None:
+    template = html_output._TEMPLATE.read_text(encoding="utf-8")
+    assert '<nav id="TOC" role="doc-toc">' in template
+    assert "$idprefix$" not in template
 
 
 @pytest.mark.unit

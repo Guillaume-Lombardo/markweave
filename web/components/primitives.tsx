@@ -69,7 +69,7 @@ export function Wordmark({ version = false }: { version?: boolean }) {
         {version && (
           <sub
             aria-label={`Version ${process.env.NEXT_PUBLIC_MARKWEAVE_VERSION}`}
-            className="ml-0.5 font-mono text-[11px] font-normal text-muted sm:ml-1"
+            className="font-mono text-[11px] font-normal text-muted max-sm:static max-sm:block max-sm:leading-3 sm:ml-1"
           >
             v{process.env.NEXT_PUBLIC_MARKWEAVE_VERSION}
           </sub>

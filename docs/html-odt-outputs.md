@@ -20,10 +20,11 @@ remote resource:
   from a web server.
 - Links stay as ordinary navigation to the external destinations that input validation accepts
   for every output, and to in-document anchors.
-- Element attributes from Markdown attribute syntax are reduced to a small allowlist (image
-  dimensions, code-block start lines, and Pandoc custom-style and wrapper data). Event handlers,
-  inline styles, and other attributes are removed, and the conversion reports one
-  `[html_attributes_removed]` warning instead of failing.
+- Markdown element attributes keep validated language tags, text direction (`ltr`, `rtl`, or
+  `auto`), image dimensions, code-block start lines, and Pandoc custom-style and wrapper data.
+  The same language and direction checks apply to YAML front matter. The table of contents uses
+  a fixed ID. Unsupported attributes and template metadata are removed with one
+  `[html_attributes_removed]` warning. Strict conversion treats the warning as an error.
 - Before publication, a fail-closed validator parses the whole file against an element, attribute,
   URL, and stylesheet allowlist. Output outside that policy fails with `invalid_html`; it is never
   delivered.
@@ -33,7 +34,8 @@ to HTML: when a template is selected, its document options are used, its styles 
 conversion reports a `[template_not_applied]` warning.
 
 The HTML size is bounded by `MARKWEAVE_CONVERSION_HTML_MAX_BYTES`, which defaults to
-`MARKWEAVE_CONVERSION_PDF_MAX_BYTES`. A larger output fails with `html_limit_exceeded`.
+`MARKWEAVE_CONVERSION_PDF_MAX_BYTES`. Base64 encoding adds about 33% to the size of embedded
+image data. A larger output fails with `html_limit_exceeded`.
 
 ## ODT
 
@@ -49,8 +51,9 @@ fallback, so no SVG markup reaches the ODT file, and the conversion reports one
 Before publication the ODT package is validated: the `mimetype` member must come first, be stored
 uncompressed, and declare an OpenDocument text document; the archive must respect the DOCX entry,
 size, and compression limits derived from `MARKWEAVE_CONVERSION_MAX_DECOMPRESSED_BYTES`; it must not
-contain Basic or script libraries, scripts, event listeners, OLE objects, or SVG pictures; and every
-image must point to a member inside the package. A violation fails with `invalid_odt`. Engine
+contain Basic or script libraries, scripts, event listeners, macro or DDE elements, OLE objects, or
+SVG pictures; and every image must point to a member inside the package. The validator checks every
+XML member, including embedded documents. A violation fails with `invalid_odt`. Engine
 failures use `odt_failure`, `odt_timeout`, `odt_cancelled`, and `odt_limit_exceeded`.
 
 ## Downloads and traceability

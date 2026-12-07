@@ -51,16 +51,22 @@ _ODT_MIMETYPE = b"application/vnd.oasis.opendocument.text"
 _REQUIRED_ODT_PARTS = frozenset(
     {"mimetype", "content.xml", "styles.xml", "META-INF/manifest.xml"}
 )
-_ODF_XML_PARTS = ("content.xml", "styles.xml")
 _XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
+_XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 _ODF_TEXT = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
 _ODF_DRAW = "{urn:oasis:names:tc:opendocument:xmlns:drawing:1.0}"
 _ODF_OFFICE = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
+_ODF_TABLE = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+_ODF_META_TEMPLATE = "{urn:oasis:names:tc:opendocument:xmlns:meta:1.0}template"
 _ODF_LINK_ELEMENTS = frozenset({f"{_ODF_TEXT}a", f"{_ODF_DRAW}a"})
 _ODF_ACTIVE_ELEMENTS = frozenset(
     {
         f"{_ODF_OFFICE}script",
         f"{_ODF_OFFICE}event-listeners",
+        f"{_ODF_OFFICE}dde-source",
+        f"{_ODF_TEXT}execute-macro",
+        f"{_ODF_TEXT}dde-connection-decl",
+        f"{_ODF_TABLE}dde-link",
         f"{_ODF_DRAW}applet",
         f"{_ODF_DRAW}floating-frame",
         f"{_ODF_DRAW}object-ole",
@@ -484,7 +490,7 @@ def _odf_reference_exists(reference: str, names: set[str]) -> bool:
 def _check_odf_part(archive: zipfile.ZipFile, part: str, names: set[str]) -> None:
     with archive.open(part) as content:
         for _, node in iterparse(content, forbid_dtd=True):
-            if node.tag in _ODF_ACTIVE_ELEMENTS:
+            if node.tag in _ODF_ACTIVE_ELEMENTS or _XML_BASE in node.attrib:
                 raise ValueError
             reference = node.get(_XLINK_HREF)
             if reference is not None and not (
@@ -492,6 +498,8 @@ def _check_odf_part(archive: zipfile.ZipFile, part: str, names: set[str]) -> Non
                     node.tag in _ODF_LINK_ELEMENTS
                     and (reference.startswith("#") or is_safe_external_link(reference))
                 )
+                # Writer records the absence of a linked template as an empty href.
+                or (node.tag == _ODF_META_TEMPLATE and reference == "")
                 or _odf_reference_exists(reference, names)
             ):
                 raise ValueError
@@ -558,8 +566,9 @@ def _validate_odt(data: bytes, limits: PdfLimits) -> None:
                 archive.read("mimetype") != _ODT_MIMETYPE
             ):
                 raise ValueError
-            for part in _ODF_XML_PARTS:
-                _check_odf_part(archive, part, names)
+            for member in members:
+                if member.filename.casefold().endswith(".xml"):
+                    _check_odf_part(archive, member.filename, names)
     except (
         DefusedXmlException,
         OSError,

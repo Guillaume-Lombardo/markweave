@@ -8,6 +8,7 @@ import json
 import os
 import re
 import zipfile
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -114,18 +115,97 @@ def test_real_pandoc_html_is_self_contained_and_neutralizes_attributes(
 
 
 @pytest.mark.requires_pandoc
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("lang", 'en" data-test="x'),
+        ("lang", 'en" unsupported="x'),
+        ("lang", "en--US"),
+        ("lang", "englangxx"),
+        ("lang", "en-examplexx"),
+        ("dir", 'ltr" tabindex="1'),
+        ("dir", "left"),
+        ("idprefix", 'doc" data-test="x'),
+        ("idprefix", "doc-"),
+    ],
+)
+def test_real_pandoc_html_drops_unsafe_template_metadata(
+    tmp_path: Path, key: str, value: str
+) -> None:
+    markdown = f"---\n{key}: '{value}'\n---\n\n# Overview\n"
+    warnings: list[str] = []
+    content = _html_converter(_workspace(tmp_path)).convert(
+        ApprovedMarkdown(markdown, document_options=DocumentOptions(True, 2, False)),
+        None,
+        warnings=warnings,
+    )
+
+    assert_self_contained_html(content)
+    root_tag = re.search(rb"<html[^>]*>", content)
+    assert root_tag is not None
+    assert root_tag[0] in {b"<html>", b'<html lang="en">'}
+    assert b'<nav id="TOC" role="doc-toc">' in content
+    assert b'href="#overview"' in content
+    assert b'id="overview"' in content
+    assert b"data-test" not in content
+    assert warnings == [HTML_ATTRIBUTES_WARNING]
+
+
+@pytest.mark.requires_pandoc
+def test_real_pandoc_html_preserves_safe_language_direction_and_dimensions(
+    tmp_path: Path,
+) -> None:
+    path = PurePosixPath("pixel.png")
+    source = ApprovedMarkdown(
+        "---\nlang: zh-Hant-TW\ndir: rtl\n---\n\n"
+        "# Overview {lang=en-US dir=ltr}\n\n"
+        "[Bonjour]{lang=fr dir=auto} [Hello]{lang=9en dir=up}\n\n"
+        "![Pixel](pixel.png){width=1inch height=2in}\n",
+        resources=(
+            ApprovedResource(path, normalize_image(path, _png(), IMAGE_LIMITS)),
+        ),
+        image_limits=IMAGE_LIMITS,
+    )
+    warnings: list[str] = []
+    converter = _html_converter(_workspace(tmp_path))
+
+    content = converter.convert(source, None, warnings=warnings)
+
+    assert_self_contained_html(content)
+    assert b'<html lang="zh-Hant-TW" dir="rtl">' in content
+    assert re.search(rb'<h1[^>]*lang="en-US"[^>]*>Overview</h1>', content)
+    assert re.search(rb'<h1[^>]*dir="ltr"[^>]*>Overview</h1>', content)
+    assert b'<span lang="fr" dir="auto">Bonjour</span>' in content or (
+        b'<span dir="auto" lang="fr">Bonjour</span>' in content
+    )
+    assert b'lang="9en"' not in content
+    assert b'dir="up"' not in content
+    assert b'style="width:1in;height:2in"' in content
+    assert warnings == [HTML_ATTRIBUTES_WARNING]
+
+    warnings.clear()
+    clean_source = replace(
+        source, text=source.text.replace(" [Hello]{lang=9en dir=up}", "")
+    )
+    converter.convert(clean_source, None, warnings=warnings)
+    assert warnings == []
+
+
+@pytest.mark.requires_pandoc
 def test_real_pandoc_html_ignores_highlighting_css_metadata(tmp_path: Path) -> None:
     markdown = (
         "---\nhighlighting-css: \"p { background: image-set('https://x.test/a.png' 1x) }\"\n"
         "---\n\n# Code\n\n```python\nprint(1)\n```\n"
     )
+    warnings: list[str] = []
     content = _html_converter(_workspace(tmp_path)).convert(
-        ApprovedMarkdown(markdown), None
+        ApprovedMarkdown(markdown), None, warnings=warnings
     )
 
     assert_self_contained_html(content)
     assert b"x.test" not in content
     assert b"image-set" not in content
+    assert warnings == [HTML_ATTRIBUTES_WARNING]
 
 
 @pytest.mark.requires_pandoc
@@ -178,6 +258,26 @@ def test_real_libreoffice_odt_keeps_template_styles_and_populates_indexes(
     entries = odt_table_of_contents_entries(parts)
     assert any(entry.startswith("Overview") for entry in entries)
     assert any(entry.startswith("Details") for entry in entries)
+    assert list(workspace.iterdir()) == []
+
+
+@pytest.mark.requires_pandoc
+@pytest.mark.requires_libreoffice
+def test_real_libreoffice_odt_accepts_embedded_equations(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+    docx = PandocDocxConverter(
+        PandocConfig("pandoc", 30.0, 2.0, workspace), os.environ
+    ).convert(ApprovedMarkdown("An inline equation $x^2$.\n\n$$y = x^2$$\n"), None)
+
+    parts = odt_parts(_converter(workspace).convert_odt(docx))
+
+    equations = [
+        xml
+        for name, xml in parts.items()
+        if name.startswith("Object ") and name.endswith("/content.xml")
+    ]
+    assert len(equations) == 2
+    assert all(b"http://www.w3.org/1998/Math/MathML" in xml for xml in equations)
     assert list(workspace.iterdir()) == []
 
 

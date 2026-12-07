@@ -4,7 +4,7 @@
 local removed = false
 
 local units = {
-  [""] = true, px = true, cm = true, mm = true, ["in"] = true, em = true, ["%"] = true,
+  [""] = true, px = true, cm = true, mm = true, ["in"] = true, inch = true, em = true, ["%"] = true,
 }
 
 local function digits(value)
@@ -20,8 +20,33 @@ local function inert(_value)
   return true
 end
 
--- The writer prefixes these non-HTML names with "data-".
-local shared = { ["custom-style"] = inert, wrapper = inert }
+local function language(value)
+  local primary, suffix = value:match("^([A-Za-z]+)([-A-Za-z0-9]*)$")
+  if not primary or #primary > 8 then
+    return false
+  end
+  if suffix ~= "" and suffix:sub(1, 1) ~= "-" then
+    return false
+  end
+  for subtag in suffix:gmatch("%-([A-Za-z0-9]*)") do
+    if #subtag == 0 or #subtag > 8 then
+      return false
+    end
+  end
+  return true
+end
+
+local function direction(value)
+  return value == "ltr" or value == "rtl" or value == "auto"
+end
+
+local shared = {
+  lang = language,
+  dir = direction,
+  -- The writer prefixes these non-HTML names with "data-".
+  ["custom-style"] = inert,
+  wrapper = inert,
+}
 local allowed = {
   Image = { width = dimension, height = dimension },
   CodeBlock = { startFrom = digits },
@@ -85,10 +110,35 @@ local function clean_table(table)
   return table
 end
 
+local function clean_metadata(meta)
+  -- Only the writer supplies highlighting CSS. The template owns the TOC ID
+  -- and Pandoc must use matching, unprefixed section IDs and links.
+  for _, key in ipairs({ "highlighting-css", "idprefix" }) do
+    if meta[key] ~= nil then
+      meta[key] = nil
+      removed = true
+    end
+  end
+  -- Template attribute slots do not escape quotes in metadata. Retain only
+  -- validated plain text, including when Pandoc parsed a YAML scalar as an inline.
+  for key, check in pairs({ lang = language, dir = direction }) do
+    local value = meta[key]
+    if value ~= nil then
+      if pandoc.utils.type(value) == "Inlines" and #value == 1 and value[1].tag == "Str" then
+        value = value[1].text
+      end
+      if type(value) == "string" and check(value) then
+        meta[key] = value
+      else
+        meta[key] = nil
+        removed = true
+      end
+    end
+  end
+end
+
 function Pandoc(document)
-  -- The internal template inserts this variable verbatim into its stylesheet;
-  -- only Pandoc's own highlighting styles may fill it, never document metadata.
-  document.meta["highlighting-css"] = nil
+  clean_metadata(document.meta)
   document = document:walk({
     Code = clean,
     CodeBlock = clean,

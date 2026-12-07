@@ -62,7 +62,7 @@ $endif$
 </header>
 $endif$
 $if(toc)$
-<nav id="$idprefix$TOC" role="doc-toc">
+<nav id="TOC" role="doc-toc">
 $table-of-contents$
 </nav>
 $endif$

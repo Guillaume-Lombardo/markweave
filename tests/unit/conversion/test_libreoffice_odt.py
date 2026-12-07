@@ -27,13 +27,17 @@ pytestmark = pytest.mark.unit
 _OFFICE = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
 _TEXT = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
 _DRAW = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+_TABLE = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+_META = "urn:oasis:names:tc:opendocument:xmlns:meta:1.0"
 _XLINK = "http://www.w3.org/1999/xlink"
 
 
 def _content(body: str = "<text:p>safe</text:p>") -> str:
     return (
         f'<office:document-content xmlns:office="{_OFFICE}" xmlns:text="{_TEXT}" '
-        f'xmlns:draw="{_DRAW}" xmlns:xlink="{_XLINK}"><office:body><office:text>'
+        f'xmlns:draw="{_DRAW}" xmlns:table="{_TABLE}" xmlns:xlink="{_XLINK}" '
+        f'xmlns:meta="{_META}">'
+        "<office:body><office:text>"
         f"{body}</office:text></office:body></office:document-content>"
     )
 
@@ -238,6 +242,11 @@ def test_odt_validator_accepts_internal_and_safe_navigation(body: str) -> None:
     libreoffice._validate_odt(_odt(body), LIMITS)
 
 
+def test_odt_validator_accepts_libreoffice_empty_template_reference() -> None:
+    xml = _content('<meta:template xlink:href=""/>')
+    libreoffice._validate_odt(_odt(extra={"meta.xml": xml.encode()}), LIMITS)
+
+
 @pytest.mark.parametrize(
     ("odt", "limits"),
     [
@@ -285,6 +294,32 @@ def test_odt_validator_rejects_unsafe_or_unbounded_packages(
         libreoffice._validate_odt(odt, limits)
     assert captured.value.code is ConversionErrorCode.INVALID_ODT
     assert str(captured.value) == "LibreOffice produced an invalid ODT."
+
+
+@pytest.mark.parametrize(
+    ("part", "xml"),
+    [
+        ("meta.xml", _content("<text:execute-macro/>")),
+        ("settings.xml", _content("<text:dde-connection-decl/>")),
+        ("Object 1/content.xml", _content("<table:dde-link/>")),
+        ("Object 1/styles.xml", _content("<office:dde-source/>")),
+        ("META-INF/manifest.xml", _content("<office:event-listeners/>")),
+        ("Object 1/content.XML", _content("<office:script/>")),
+        ("settings.xml", "<unclosed>"),
+        ("meta.xml", "<!DOCTYPE x><x/>"),
+        ("meta.xml", _content('<meta:template xlink:href="https://example.com/"/>')),
+        ("meta.xml", '<root xml:base="https://example.com/"/>'),
+        (
+            "Object 1/content.xml",
+            _content('<draw:image xlink:href="https://example.com/image.png"/>'),
+        ),
+    ],
+)
+def test_odt_validator_checks_every_xml_part(part: str, xml: str) -> None:
+    with pytest.raises(ConversionError) as captured:
+        libreoffice._validate_odt(_odt(extra={part: xml.encode()}), LIMITS)
+
+    assert captured.value.code is ConversionErrorCode.INVALID_ODT
 
 
 _SVG_EXTENSION = (
