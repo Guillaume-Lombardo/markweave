@@ -209,7 +209,8 @@ Keep status, scope, acceptance criteria, dependencies, and progress aligned with
 | 2 | 7.0 | 8.3 | 7.7 |
 | 3 | 8.0 | 8.8 | 8.6 |
 | 4 | 8.7 | 9.1 | 9.2 |
-| 5 | Pending | Pending | Pending |
+| 5 | 9.1 | 9.3 | 9.6 |
+| 6 | Pending | Pending | Pending |
 
 - Stack management rows on mobile with wrapping text and a stable trailing action grid. Keep
   Download, Reset password, and Revoke visible. Put other actions in a keyboard-accessible menu.
@@ -261,3 +262,19 @@ Keep status, scope, acceptance criteria, dependencies, and progress aligned with
 - Capture the complete round 5 matrix, including a 320 px mobile header and settled ReDoc.
 - Integrate T118's PDF profile controls into the shared Advanced section and template form.
   Show the conversion override when the selected output includes PDF.
+
+## Design council round 5 follow-up
+
+- Enforce the 18/24 section heading scale and give form dialogs and side sheets 20 px of body
+  top padding. Keep the two-field password reset compact on mobile.
+- Place search above the Local accounts list card, keep mobile row actions together, and show
+  renewal status beside the role.
+- Show Preferred and System fallback in the template picker and its accessible name. Apply
+  the conversion action state at every width, wrap long job filenames on mobile, and use
+  44 px-high history controls. Align the slide outline with the card.
+- Use short mobile navigation labels and preserve the complete workspace selector at 320,
+  375, and 390 px. Lead with New template in the mobile Templates header.
+- Match Authors, Library, typed templates, Composer notices, and LLM settings to the shared
+  card, form, and list styles. Keep existing routes, capabilities, and the production CSP.
+- Capture the full round 6 matrix with neutral pointer positions, short fixture names, a
+  375 px header, and both template provenance states.

@@ -270,7 +270,16 @@ test(
         .waitFor();
       const usersViewport = adminPage.viewportSize();
       await adminPage.setViewportSize({ width: 390, height: 844 });
-      await adminPage.getByRole("list", { name: "Local accounts" }).waitFor();
+      const accountList = adminPage.getByRole("list", { name: "Local accounts" });
+      await accountList.waitFor();
+      assert.equal(
+        await adminPage.locator('input[name="user-search"]').evaluate(
+          (element) => element.closest(".ui-card") === null,
+        ),
+        true,
+      );
+      assert.equal(await accountList.evaluate((list) => list.classList.contains("ui-card")), true);
+      await adminPage.getByRole("button", { name: "Open menu, Admin", exact: true }).waitFor();
       assert.equal(
         await adminPage.evaluate(
           () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -542,6 +551,8 @@ test(
       await adminPage
         .getByRole("searchbox", { name: "Search users", exact: true })
         .fill(alice.username);
+      const resetViewport = adminPage.viewportSize();
+      await adminPage.setViewportSize({ width: 390, height: 844 });
       await userCard(adminPage, alice.username).waitFor();
       assert.equal(await userCard(adminPage, bob.username).count(), 0);
       assert.equal(
@@ -989,6 +1000,9 @@ test(
         name: `Reset password for ${alice.username}`,
         exact: true,
       });
+      assert.ok(await resetDialog.evaluate((dialog) =>
+        dialog.getBoundingClientRect().height < innerHeight,
+      ), "The two-field reset form fits in a compact dialog");
       await resetDialog
         .getByLabel("New temporary password", { exact: true })
         .fill(`${alice.password}-reset`);
@@ -999,6 +1013,7 @@ test(
       await adminPage
         .getByText("Password reset and sessions revoked.")
         .waitFor();
+      if (resetViewport) await adminPage.setViewportSize(resetViewport);
       let expiredDownloads = 0;
       const countExpiredDownloads = (request) => {
         if (

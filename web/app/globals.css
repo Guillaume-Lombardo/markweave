@@ -300,18 +300,6 @@
     background: var(--danger-wash);
   }
 
-  @media (min-width: 1024px) {
-    .conversion-submit[data-variant="secondary"] {
-      border-color: transparent;
-      background: var(--accent);
-      color: var(--accent-text);
-    }
-
-    .conversion-submit[data-variant="secondary"]:hover:not(:disabled) {
-      background: var(--accent-hover);
-    }
-  }
-
   .ui-card {
     @apply rounded-card border border-line bg-surface;
     box-shadow: var(--shadow-card);
@@ -335,7 +323,7 @@
   }
 
   .ui-dialog:is([data-size="form"], [data-side-sheet]) > .dialog-body {
-    @apply pt-1;
+    @apply pt-5;
   }
 
   .ui-dialog[data-size="confirmation"]:not([data-side-sheet])
@@ -350,6 +338,18 @@
 
   .dialog-group {
     @apply text-xs font-medium tracking-wide text-muted uppercase;
+  }
+
+  .policy-facts {
+    @apply grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-4 gap-y-2 sm:grid-cols-[12rem_minmax(0,1fr)];
+  }
+
+  .policy-facts dt {
+    @apply text-sm font-medium text-ink;
+  }
+
+  .policy-facts dd {
+    @apply wrap-anywhere tabular-nums;
   }
 
   .ui-dialog[open] {
@@ -509,7 +509,9 @@ dialog.ui-dialog {
 }
 
 @media (max-width: 639px) {
-  dialog.ui-dialog:is([data-size="form"], [data-side-sheet]) {
+  dialog.ui-dialog:is([data-size="form"], [data-side-sheet]):not(
+      [data-compact]
+    ) {
     @apply h-dvh max-h-[100dvh] w-full max-w-none rounded-none;
   }
 }
@@ -554,6 +556,14 @@ details[open] > summary .disclosure-chevron {
 
   .frozen-workspace h1 + p {
     @apply mt-1 mb-6 max-w-prose text-muted;
+  }
+
+  .frozen-workspace h2 + p {
+    @apply mt-1 max-w-prose text-sm text-muted;
+  }
+
+  .frozen-workspace :is(.ui-card, .rounded-card).grid > .ui-button {
+    @apply justify-self-start;
   }
 }
 

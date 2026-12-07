@@ -160,13 +160,14 @@ test("authentication keeps authority and secrets outside browser persistence", a
   );
 });
 
-test("application sources use shared border tokens and buttons", async () => {
+test("application sources use the shared type scale, border tokens and buttons", async () => {
   for (const root of ["app", "components", "src"]) {
     const files = await readdir(root, { recursive: true, withFileTypes: true });
     for (const file of files) {
       if (!file.isFile() || !/\.(?:css|[jt]sx?|mjs)$/.test(file.name)) continue;
       const path = join(file.parentPath, file.name);
       const source = await readFile(path, "utf8");
+      assert.doesNotMatch(source, /\btext-xl\b/, path);
       assert.doesNotMatch(source, /border-muted/, path);
       if (path === join("app", "composer-preview", "route.ts")) {
         // The isolated preview serves its own static HTML and CSS.

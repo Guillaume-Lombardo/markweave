@@ -277,7 +277,12 @@ test("template search displays text safely and supports selection and reset", as
     .mockResolvedValueOnce({ items: [], limit: 10, offset: 0, total: 0 })
     .mockResolvedValue({ items: [selected], limit: 20, offset: 0, total: 1 });
   const { container } = renderWorkspace({ json });
-  expect(await screen.findByText("Preferred template")).toBeInTheDocument();
+  const disclosure = await screen.findByLabelText(
+    "Preferred <script>, Preferred",
+  );
+  expect(
+    within(disclosure).getByText("Preferred", { exact: true }),
+  ).toBeVisible();
   fireEvent.click(screen.getByText("Preferred <script>"));
   fireEvent.change(
     screen.getByRole("searchbox", { name: "Search active templates" }),
@@ -290,6 +295,7 @@ test("template search displays text safely and supports selection and reset", as
   });
   fireEvent.click(result);
   expect(screen.getByText("Selected template")).toBeVisible();
+  expect(disclosure).not.toHaveAttribute("aria-label");
   expect(container.querySelector("script")).toBeNull();
   fireEvent.click(screen.getByText("Preferred <script>"));
   fireEvent.click(screen.getByRole("button", { name: "Use Pandoc default" }));

@@ -159,6 +159,25 @@ test("renewal and standard accounts retain navigation restrictions", () => {
   );
 });
 
+test.each([
+  ["Composer", "Drafts"],
+  ["Composer connections", "Connections"],
+  ["Composer templates", "Templates"],
+  ["Admin", "Admin"],
+  ["Users", "Admin"],
+  ["LLM settings", "Admin"],
+  ["API tokens", "Account"],
+] as const)("%s exposes its short mobile menu label", (current, label) => {
+  render(
+    <AppShell current={current} user={admin}>
+      Work
+    </AppShell>,
+  );
+  expect(
+    screen.getByRole("button", { name: `Open menu, ${label}` }),
+  ).toHaveTextContent(label);
+});
+
 test("form and status primitives retain accessible names", () => {
   render(
     <>

@@ -132,7 +132,7 @@ test("constrains a long filename and preserves its full value and download", () 
     />,
   );
   const source = screen.getByText(filename);
-  expect(source).toHaveClass("min-w-0", "truncate");
+  expect(source).toHaveClass("min-w-0", "max-lg:wrap-anywhere", "lg:truncate");
   expect(source).toHaveAttribute("title", filename);
   expect(source.closest("[aria-live]")).toHaveClass(
     "grid-cols-[minmax(0,1fr)]",

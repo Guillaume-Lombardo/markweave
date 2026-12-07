@@ -84,7 +84,7 @@ export function PresentationOutline({
   return (
     <section aria-live="polite" className="ui-card grid gap-2 p-4">
       <h2>Slide outline</h2>
-      <ol className="max-h-64 list-inside list-decimal divide-y divide-line overflow-auto rounded-card border border-line [&>li]:p-2">
+      <ol className="-mx-4 max-h-64 list-inside list-decimal divide-y divide-line overflow-auto border-y border-line tabular-nums marker:text-muted [&>li]:px-4 [&>li]:py-2">
         {plan.titles.map((title, index) => (
           <li className="wrap-anywhere" key={index}>
             {title}

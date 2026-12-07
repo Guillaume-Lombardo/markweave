@@ -167,13 +167,10 @@ export function ReversionWorkspace({
           <h1 className="text-3xl font-semibold">Revert to Markdown</h1>
           <span className="experimental-stamp">Experimental</span>
         </div>
-        <p>
-          Convert a supported document locally to Markdown using a CPU-only,
-          low-compute workflow.
-        </p>
-        <p className="text-sm text-muted">
-          OCR is not available. Scanned or image-only PDFs cannot be converted,
-          and no document is sent to a hosted fallback service.
+        <p className="max-w-prose text-muted">
+          This CPU-only workflow converts supported documents locally to
+          Markdown without OCR or hosted fallback, so scanned and image-only
+          PDFs are unsupported.
         </p>
       </header>
       {readError && (
@@ -220,9 +217,7 @@ export function ReversionWorkspace({
             aria-labelledby="new-reversion-heading"
             className="space-y-5"
           >
-            <h2 className="text-xl font-semibold" id="new-reversion-heading">
-              New conversion to Markdown
-            </h2>
+            <h2 id="new-reversion-heading">New conversion to Markdown</h2>
             <p>
               The server currently accepts {extensionHint}. Extensions are a
               selection hint; the server verifies the document content.
@@ -388,9 +383,7 @@ export function ReversionWorkspace({
           </section>
           <aside className="space-y-6">
             <section aria-labelledby="reversion-status" className="space-y-3">
-              <h2 className="text-xl font-semibold" id="reversion-status">
-                Conversion status
-              </h2>
+              <h2 id="reversion-status">Conversion status</h2>
               <p aria-live="polite">
                 {state.active
                   ? statusPresentation(state.active)
@@ -439,9 +432,7 @@ export function ReversionWorkspace({
               )}
             </section>
             <section aria-labelledby="recent-reversions">
-              <h2 className="text-xl font-semibold" id="recent-reversions">
-                Recent conversions
-              </h2>
+              <h2 id="recent-reversions">Recent conversions</h2>
               {state.recent.length === 0 ? (
                 <p>No recent document conversions.</p>
               ) : (

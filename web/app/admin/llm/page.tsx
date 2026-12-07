@@ -38,16 +38,12 @@ function AuthenticatedLlm() {
             expire={() => controller.expire()}
             onPolicyEnabled={setPolicyEnabled}
           />
-          {policyEnabled ? (
+          {policyEnabled && (
             <ComposerConnectionsWorkspace
               embedded
               expire={() => controller.expire()}
               user={state.user}
             />
-          ) : (
-            <p>
-              Enable an approved destination to configure and test a connection.
-            </p>
           )}
         </div>
       ) : (

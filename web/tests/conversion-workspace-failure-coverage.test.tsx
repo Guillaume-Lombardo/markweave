@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach } from "vitest";
 import { AuthProvider } from "../src/auth/context";
@@ -213,7 +214,12 @@ test("template fallback and unavailable search results are explained before sele
     return { items: [unavailable, fallback], limit: 20, offset: 0, total: 2 };
   });
   renderWorkspace({ json });
-  expect(await screen.findByText("System fallback template")).toBeVisible();
+  const disclosure = await screen.findByLabelText(
+    "System styles, System fallback",
+  );
+  expect(
+    within(disclosure).getByText("System fallback", { exact: true }),
+  ).toBeVisible();
   expect(screen.getByText("System styles")).toBeVisible();
 
   fireEvent.change(

@@ -1588,7 +1588,11 @@ function ComposerWorkspaceInner({
       {loading && <p aria-live="polite">Loading Composer…</p>}
       {error && <Alert tone="danger">{error}</Alert>}
       {connectionWarning && <Alert>{connectionWarning}</Alert>}
-      {notice && <p role="status">{notice}</p>}
+      {notice && (
+        <Alert role="status" tone="success">
+          {notice}
+        </Alert>
+      )}
       {capabilities && capabilities.status !== "ready" && (
         <Alert>
           {availability[capabilities.status] ??
@@ -1696,7 +1700,7 @@ function ComposerWorkspaceInner({
             aria-label="Composer conversation"
             className="min-w-0 space-y-5"
           >
-            <div className="rounded-card border border-line bg-surface p-4">
+            <div className="grid gap-4 rounded-card border border-line bg-surface p-4">
               <p className="text-sm text-muted">
                 Draft{" "}
                 <span className="font-mono text-xs wrap-anywhere text-muted">
@@ -1718,7 +1722,7 @@ function ComposerWorkspaceInner({
                   }}
                 />
               </label>
-              <label className="mt-3 grid gap-1">
+              <label className="grid gap-1">
                 {publishableMarkdown ? "Editable Markdown" : "Draft notes"}{" "}
                 <textarea
                   className="min-h-24"
@@ -1734,7 +1738,7 @@ function ComposerWorkspaceInner({
                 />
               </label>
               {!publishableMarkdown && (
-                <p className="mt-2 text-sm">
+                <p className="text-[13px]/[18px] text-muted">
                   Office source files and their revisions remain available to
                   preview and download. These notes do not edit the Office file;
                   <a className="text-accent underline" href="/revert">
@@ -1743,7 +1747,7 @@ function ComposerWorkspaceInner({
                   to convert it to Markdown before publishing edited content.
                 </p>
               )}
-              <div className="mt-2 flex flex-wrap items-end gap-2">
+              <div className="flex flex-wrap items-end gap-2">
                 <Button
                   size="sm"
                   type="button"
@@ -1793,7 +1797,7 @@ function ComposerWorkspaceInner({
               </div>
             </div>
             <div className="rounded-card border border-line bg-surface p-4">
-              <h2 className="text-xl font-semibold">Conversation</h2>
+              <h2>Conversation</h2>
               <ol
                 className="max-h-80 space-y-3 overflow-y-auto"
                 aria-label="Messages"
@@ -1867,7 +1871,7 @@ function ComposerWorkspaceInner({
               </div>
             </div>
             <div className="rounded-card border border-line bg-surface p-4">
-              <h2 className="text-xl font-semibold">Ask a model</h2>
+              <h2>Ask a model</h2>
               <p className="text-sm">
                 Only the text below is sent. Review the destination and model
                 first. Draft files are not attached.
@@ -2289,7 +2293,7 @@ function ComposerWorkspaceInner({
               )}
             </div>
             <section aria-label="Questions" className="space-y-3">
-              <h2 className="text-xl font-semibold">Missing information</h2>
+              <h2>Missing information</h2>
               {pages.questions.hasMore && (
                 <Button
                   size="sm"
@@ -2392,7 +2396,7 @@ function ComposerWorkspaceInner({
               ))}
             </section>
             <section aria-label="Proposals" className="space-y-3">
-              <h2 className="text-xl font-semibold">Proposals and questions</h2>
+              <h2>Proposals and questions</h2>
               {pages.proposals.hasMore && (
                 <Button
                   size="sm"
@@ -2618,7 +2622,7 @@ function ComposerWorkspaceInner({
               />
             )}
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-xl font-semibold">Revision preview</h2>
+              <h2>Revision preview</h2>
               <Button
                 size="sm"
                 type="button"

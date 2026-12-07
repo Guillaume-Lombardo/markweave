@@ -111,6 +111,9 @@ test("owners upload, search, read excerpts and manage a document", async () => {
   expect(
     screen.getByRole("button", { name: "Download version 1" }),
   ).toBeInTheDocument();
+  expect(screen.getByRole("list", { name: "Versions" })).toHaveTextContent(
+    "Version 1 · 1 excerpt · 42 B",
+  );
 
   fireEvent.change(screen.getByLabelText("Search terms"), {
     target: { value: "turbine" },

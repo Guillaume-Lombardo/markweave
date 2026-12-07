@@ -572,13 +572,17 @@ export function ComposerFillPanel({
       aria-label="Typed document filling"
       className="space-y-4 rounded-card border border-line bg-surface p-4"
     >
-      <h2 className="text-xl font-semibold">Fill a typed DOCX template</h2>
+      <h2>Fill a typed DOCX template</h2>
       <p>
         Choose an authorized template and author. Review named values and answer
         missing or ambiguous facts before publishing an immutable revision.
       </p>
       {error && <Alert tone="danger">{error}</Alert>}
-      {notice && <p role="status">{notice}</p>}
+      {notice && (
+        <Alert role="status" tone="success">
+          {notice}
+        </Alert>
+      )}
       {plans.length > 0 && (
         <label className="grid gap-1">
           Saved fill plans
@@ -676,9 +680,13 @@ export function ComposerFillPanel({
         </label>
       )}
       <fieldset className="space-y-2">
-        <legend>Authorized authors to include</legend>
+        <legend className="text-sm font-medium">
+          Authorized authors to include
+        </legend>
         {authors.length === 0 ? (
-          <p>No author selected. You can enter values manually.</p>
+          <p className="text-[13px]/[18px] text-muted">
+            No author selected. You can enter values manually.
+          </p>
         ) : (
           authors.map((author) => (
             <label className="block" key={author.id}>
@@ -872,8 +880,8 @@ export function ComposerFillPanel({
         </div>
       )}
       <div className="space-y-2 border-t border-line pt-3">
-        <h3>Deterministic regeneration</h3>
-        <p>
+        <h3 className="text-sm font-medium">Deterministic regeneration</h3>
+        <p className="text-[13px]/[18px] text-muted">
           Recreate a filled revision from its frozen template version and
           approved values without a model call.
         </p>

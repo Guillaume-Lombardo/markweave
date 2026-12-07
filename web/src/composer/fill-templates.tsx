@@ -188,8 +188,10 @@ function SchemaEditor({
   return (
     <div className="space-y-4">
       <div>
-        <h3>Named fields</h3>
-        <p>Names must match supported content controls in the DOCX file.</p>
+        <h3 className="text-sm font-medium">Named fields</h3>
+        <p className="text-[13px]/[18px] text-muted">
+          Names must match supported content controls in the DOCX file.
+        </p>
       </div>
       {schema.fields.map((field, index) => (
         <FieldEditor
@@ -222,8 +224,10 @@ function SchemaEditor({
         Add field
       </Button>
       <div>
-        <h3>Repeatable sections</h3>
-        <p>Each section has a bounded number of rows and named child fields.</p>
+        <h3 className="text-sm font-medium">Repeatable sections</h3>
+        <p className="text-[13px]/[18px] text-muted">
+          Each section has a bounded number of rows and named child fields.
+        </p>
       </div>
       {schema.repeats.map((repeat, repeatIndex) => (
         <fieldset
@@ -520,7 +524,11 @@ export function FillTemplatesWorkspace({
         </p>
       </div>
       {error && <Alert tone="danger">{error}</Alert>}
-      {notice && <p role="status">{notice}</p>}
+      {notice && (
+        <Alert role="status" tone="success">
+          {notice}
+        </Alert>
+      )}
       <section
         aria-label="Authorized typed templates"
         className="grid gap-4 rounded-card border border-line bg-surface p-4"
@@ -530,7 +538,9 @@ export function FillTemplatesWorkspace({
           New typed template
         </Button>
         {templates.length === 0 ? (
-          <p>No typed filling templates are available.</p>
+          <p className="text-[13px]/[18px] text-muted">
+            No typed filling templates are available.
+          </p>
         ) : (
           <ul className="space-y-2">
             {templates.map((template) => (
@@ -696,11 +706,16 @@ export function FillTemplatesWorkspace({
             Grant access
           </Button>
           {selected.shared_with.length === 0 ? (
-            <p>This template is private.</p>
+            <p className="text-[13px]/[18px] text-muted">
+              This template is private.
+            </p>
           ) : (
-            <ul>
+            <ul className="divide-y divide-line">
               {selected.shared_with.map((userId) => (
-                <li className="flex items-center gap-3" key={userId}>
+                <li
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
+                  key={userId}
+                >
                   <span className="font-mono text-xs wrap-anywhere text-muted">
                     {userId}
                   </span>

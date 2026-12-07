@@ -118,12 +118,19 @@ export function ConversionWorkspace({
   const jobPanelId = useId();
   const outlineId = useId();
   const sourceRequired = state.error === SOURCE_REQUIRED;
+  const templateName = selection?.name ?? "Pandoc default";
+  const templateProvenance =
+    selection?.source === "preferred"
+      ? "Preferred"
+      : selection?.source === "system_fallback"
+        ? "System fallback"
+        : undefined;
   const hasComposerResult =
     !state.submitting &&
     (!inputsChanged || !source) &&
     active?.state === "succeeded" &&
     ["docx", "pdf", "pptx"].includes(active.output);
-  const mobileActionSecondary =
+  const submitSecondary =
     active &&
     !inputsChanged &&
     ["queued", "running", "succeeded"].includes(active.state);
@@ -552,9 +559,7 @@ export function ConversionWorkspace({
               )}
             </fieldset>
             <section aria-labelledby="template-heading" className="grid gap-2">
-              <h2 className="text-sm font-semibold" id="template-heading">
-                Template
-              </h2>
+              <h2 id="template-heading">Template</h2>
               <details
                 data-template-picker
                 className="rounded-control border border-control-line bg-surface"
@@ -564,10 +569,22 @@ export function ConversionWorkspace({
                 }}
                 ref={templatePicker}
               >
-                <summary className="flex h-10 list-none items-center justify-between gap-2 px-3 text-sm/5 font-medium">
-                  <span className="truncate">
-                    {selection?.name ?? "Pandoc default"}
+                <summary
+                  aria-label={
+                    templateProvenance
+                      ? `${templateName}, ${templateProvenance}`
+                      : undefined
+                  }
+                  className="flex h-10 list-none items-center justify-between gap-2 px-3 text-sm/5 font-medium"
+                >
+                  <span className="min-w-0 flex-1 truncate">
+                    {templateName}
                   </span>
+                  {templateProvenance && (
+                    <span className="shrink-0 text-xs font-normal text-muted">
+                      {templateProvenance}
+                    </span>
+                  )}
                   <Chevron className="disclosure-chevron shrink-0" />
                 </summary>
                 <div
@@ -659,13 +676,11 @@ export function ConversionWorkspace({
                 </div>
               </details>
               <span className="sr-only" aria-live="polite">
-                {selection?.source === "preferred"
-                  ? "Preferred template"
-                  : selection?.source === "system_fallback"
-                    ? "System fallback template"
-                    : selection
-                      ? "Selected template"
-                      : ""}
+                {templateProvenance
+                  ? `${templateProvenance} template`
+                  : selection
+                    ? "Selected template"
+                    : ""}
               </span>
             </section>
             <details>
@@ -723,10 +738,10 @@ export function ConversionWorkspace({
                 ) : (
                   <Button
                     aria-controls={`${sourceId} ${jobPanelId}`}
-                    className="conversion-submit h-11 w-full lg:h-10 lg:w-auto"
+                    className="h-11 w-full lg:h-10 lg:w-auto"
                     disabled={state.submitting || state.packaging}
                     type="submit"
-                    variant={mobileActionSecondary ? "secondary" : "primary"}
+                    variant={submitSecondary ? "secondary" : "primary"}
                   >
                     {presentation ? "Create slides" : "Convert"}
                   </Button>
@@ -734,7 +749,7 @@ export function ConversionWorkspace({
               </div>
               {source && !hasComposerResult && (
                 <Button
-                  className="-ml-2.5 justify-self-start lg:ml-0"
+                  className="-ml-2.5 justify-self-start max-lg:mt-0 lg:ml-0"
                   disabled={state.composerPending || storageError || !restored}
                   onClick={() =>
                     void openComposer(() => controller.createComposerDraft())
@@ -801,12 +816,12 @@ export function ConversionWorkspace({
               <h2 id="recent-heading">Recent</h2>
               {recent.length ? (
                 <ItemList
-                  className="grid grid-cols-[minmax(0,1fr)_5rem_2.75rem] gap-x-2"
+                  className="grid grid-cols-[minmax(0,1fr)_5rem_2rem] gap-x-2 px-4"
                   label="Recent conversions"
                 >
                   {recent.map((job) => (
                     <li
-                      className="col-span-full grid min-h-12 grid-cols-subgrid items-center px-2 not-data-selected:focus-within:bg-subtle not-data-selected:hover:bg-subtle data-selected:bg-accent-wash data-selected:first:rounded-t-card data-selected:last:rounded-b-card"
+                      className="col-span-full -mx-4 grid min-h-12 grid-cols-subgrid items-center px-4 not-data-selected:focus-within:bg-subtle not-data-selected:hover:bg-subtle data-selected:bg-accent-wash data-selected:first:rounded-t-card data-selected:last:rounded-b-card"
                       data-selected={job.id === activeJobId ? "" : undefined}
                       key={job.id}
                     >
@@ -814,7 +829,7 @@ export function ConversionWorkspace({
                         aria-controls={jobPanelId}
                         aria-label={`${jobFilename(job)} · ${job.state} · ${formatRecent(job.created_at)}`}
                         aria-pressed={job.id === activeJobId}
-                        className="col-span-2 grid min-w-0 grid-cols-subgrid items-center px-0 text-left hover:bg-transparent"
+                        className="col-span-2 grid min-w-0 grid-cols-subgrid items-center px-0 text-left hover:bg-transparent max-lg:h-auto max-lg:min-h-11 max-lg:self-stretch"
                         onClick={() => void openRecent(job.id)}
                         size="sm"
                         title={job.id}
@@ -839,7 +854,7 @@ export function ConversionWorkspace({
                       {job.state === "succeeded" ? (
                         <Button
                           aria-label={`Download ${jobFilename(job)}`}
-                          className="self-center hover:bg-transparent"
+                          className="self-center px-0 hover:bg-transparent max-lg:h-auto max-lg:min-h-11 max-lg:self-stretch"
                           onClick={() => void download(job.id)}
                           size="sm"
                           variant="ghost"

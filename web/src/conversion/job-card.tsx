@@ -77,7 +77,7 @@ export function JobCard({
           className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2"
         >
           <span
-            className="min-w-0 truncate font-mono text-sm"
+            className="min-w-0 font-mono text-sm max-lg:wrap-anywhere lg:truncate"
             title={submittingFilename}
           >
             {submittingFilename}
@@ -100,7 +100,7 @@ export function JobCard({
           <>
             <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
               <span
-                className="min-w-0 truncate font-mono text-sm"
+                className="min-w-0 font-mono text-sm max-lg:wrap-anywhere lg:truncate"
                 title={jobFilename(job)}
               >
                 {jobFilename(job)}

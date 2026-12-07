@@ -411,7 +411,7 @@ export function TemplatesWorkspace({
     <section className="space-y-6" aria-labelledby="templates-title">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 id="templates-title">Templates</h1>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-sm:flex-row-reverse max-sm:justify-end">
           <a
             className="ui-button"
             data-size="sm"
@@ -1051,24 +1051,21 @@ function ReplacementForm({
           name="replacement-fonts"
         />
       )}
-      <FilePick
-        accept={`.${managed.template.kind ?? "docx"}`}
-        aria-label={`Replacement ${(managed.template.kind ?? "docx").toUpperCase()}`}
-        choose="Choose replacement file"
-        disabled={disabled}
-        name="replacement"
-        required
-        showFilename
-      />
-      <Button
-        className="justify-self-end"
-        disabled={disabled}
-        size="sm"
-        type="submit"
-        variant="secondary"
-      >
-        Replace content
-      </Button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <FilePick
+          accept={`.${managed.template.kind ?? "docx"}`}
+          aria-label={`Replacement ${(managed.template.kind ?? "docx").toUpperCase()}`}
+          choose="Choose replacement file"
+          disabled={disabled}
+          name="replacement"
+          required
+          showFilename
+          size="sm"
+        />
+        <Button disabled={disabled} size="sm" type="submit" variant="secondary">
+          Replace content
+        </Button>
+      </div>
     </form>
   );
 }

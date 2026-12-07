@@ -248,7 +248,7 @@ export function ApiTokensWorkspace({
               )}
             </Card>
           ) : (
-            <p className="text-muted">No API tokens.</p>
+            <p className="ui-card p-4 text-sm text-muted">No API tokens.</p>
           )}
           {(offset > 0 || catalog.tokens.length === pageSize) && (
             <div className="flex flex-wrap items-center gap-2">
@@ -299,6 +299,7 @@ export function ApiTokensWorkspace({
           <TextField name="name" label="Token name" required maxLength={100} />
           <TextField
             key={maxDays}
+            className="w-28 tabular-nums"
             name="days"
             label="Expires in days"
             type="number"

@@ -233,14 +233,23 @@ export function AuthorDirectory({
         </p>
       </div>
       {error && <Alert tone="danger">{error}</Alert>}
-      {notice && <p role="status">{notice}</p>}
-      <section aria-label="Authorized authors" className="space-y-3">
+      {notice && (
+        <Alert role="status" tone="success">
+          {notice}
+        </Alert>
+      )}
+      <section
+        aria-label="Authorized authors"
+        className="grid gap-4 rounded-card border border-line bg-surface p-4"
+      >
         <h2>Authorized authors</h2>
         <Button size="sm" disabled={busy} onClick={newEntry} type="button">
           New author
         </Button>
         {authors.length === 0 ? (
-          <p>No authorized author entries are available.</p>
+          <p className="text-[13px]/[18px] text-muted">
+            No authorized author entries are available.
+          </p>
         ) : (
           <ul className="space-y-2">
             {authors.map((author) => (
@@ -274,7 +283,10 @@ export function AuthorDirectory({
           </Button>
         )}
       </section>
-      <section aria-label="Author details" className="space-y-4">
+      <section
+        aria-label="Author details"
+        className="grid gap-4 rounded-card border border-line bg-surface p-4"
+      >
         <h2>{selected ? `Author: ${selected.name}` : "Create author"}</h2>
         {selected && (
           <p>
@@ -295,14 +307,14 @@ export function AuthorDirectory({
               onChange={(event) => setName(event.target.value)}
             />
           </label>
-          <h3>Named facts and provenance</h3>
+          <h3 className="text-sm font-medium">Named facts and provenance</h3>
           {fields.map((field, index) => (
             <fieldset
-              className="grid gap-2 rounded-card border border-line bg-surface p-3"
+              className="grid gap-2 border-0 p-0"
               disabled={!editable || busy}
               key={index}
             >
-              <legend>Field {index + 1}</legend>
+              <legend className="dialog-group">Field {index + 1}</legend>
               <label className="grid gap-1">
                 Field name
                 <input
@@ -395,6 +407,7 @@ export function AuthorDirectory({
               </label>
               {editable && fields.length > 1 && (
                 <Button
+                  className="justify-self-start"
                   size="sm"
                   onClick={() =>
                     setFields((previous) =>
@@ -428,7 +441,10 @@ export function AuthorDirectory({
         </form>
       </section>
       {selected && editable && (
-        <section aria-label="Author sharing" className="space-y-3">
+        <section
+          aria-label="Author sharing"
+          className="grid gap-4 rounded-card border border-line bg-surface p-4"
+        >
           <h2>Share with named accounts</h2>
           <label className="grid gap-1">
             Account ID
@@ -446,11 +462,16 @@ export function AuthorDirectory({
             Grant access
           </Button>
           {selected.shared_with.length === 0 ? (
-            <p>This entry is private.</p>
+            <p className="text-[13px]/[18px] text-muted">
+              This entry is private.
+            </p>
           ) : (
-            <ul>
+            <ul className="divide-y divide-line">
               {selected.shared_with.map((userId) => (
-                <li className="flex items-center gap-3" key={userId}>
+                <li
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
+                  key={userId}
+                >
                   <span className="font-mono text-xs wrap-anywhere text-muted">
                     {userId}
                   </span>

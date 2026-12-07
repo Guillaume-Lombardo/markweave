@@ -13,6 +13,7 @@ import {
   Button,
   Alert,
   Badge,
+  Card,
   LoadingStatus,
   TextField,
 } from "../../components/primitives";
@@ -199,7 +200,7 @@ export function ComposerConnectionsWorkspace({
         </p>
       </div>
       {error && <Alert tone="danger">{error}</Alert>}
-      {notice && <Alert>{notice}</Alert>}
+      {notice && <Alert tone="success">{notice}</Alert>}
       {capabilities && (
         <Alert>
           Composer status:{" "}
@@ -236,7 +237,9 @@ export function ComposerConnectionsWorkspace({
       )}
 
       {!connections.length ? (
-        <p>No authorized connections are visible to this account.</p>
+        <p className="text-[13px]/[18px] text-muted">
+          No authorized connections are visible to this account.
+        </p>
       ) : (
         <div className="space-y-4">
           {connections.map((connection) => (
@@ -281,64 +284,67 @@ function PersonalPermissions({
   onOffset: (offset: number) => void;
 }) {
   return (
-    <section
-      className="space-y-3 rounded-card border border-line bg-surface p-4"
-      aria-labelledby="personal-permissions-title"
-    >
+    <section className="space-y-2" aria-labelledby="personal-permissions-title">
       <h2 id="personal-permissions-title">Personal connection permissions</h2>
-      <p>
-        Grant or revoke the ability to create a private personal connection.
-      </p>
-      {!permissions.length ? (
-        <p>No users are available.</p>
-      ) : (
-        <ul className="space-y-2">
-          {permissions.map((permission) => (
-            <li
-              className="flex items-center justify-between gap-3"
-              key={permission.user_id}
-            >
-              <div className="grid min-w-0 gap-1">
-                <span className="wrap-anywhere">{permission.username}</span>
-                <span className="font-mono text-xs wrap-anywhere text-muted">
-                  {permission.user_id}
-                </span>
-                <Badge tone={permission.allowed ? "success" : "info"}>
-                  {permission.allowed ? "Allowed" : "Denied"}
-                </Badge>
-              </div>
-              <Button
-                size="sm"
-                disabled={pending}
-                onClick={() =>
-                  void mutate(
-                    async (signal) => {
-                      await api.updatePersonalPermission(
-                        permission.user_id,
-                        !permission.allowed,
-                        permission.etag,
-                        signal,
-                      );
-                    },
-                    permission.allowed
-                      ? "Personal connection permission revoked."
-                      : "Personal connection permission granted.",
-                  )
-                }
-                type="button"
+      <Card className="grid gap-4 p-4">
+        <p className="text-sm text-muted">
+          Grant or revoke the ability to create a private personal connection.
+        </p>
+        {!permissions.length ? (
+          <p className="text-[13px]/[18px] text-muted">
+            No users are available.
+          </p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {permissions.map((permission) => (
+              <li
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
+                key={permission.user_id}
               >
-                {permission.allowed ? "Revoke" : "Grant"}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <Pagination
-        label="Personal permission pages"
-        offset={offset}
-        onOffset={onOffset}
-        pageLength={permissions.length}
-      />
+                <div className="grid min-w-0 gap-1">
+                  <span className="font-medium wrap-anywhere">
+                    {permission.username}
+                  </span>
+                  <span className="font-mono text-xs wrap-anywhere text-muted">
+                    {permission.user_id}
+                  </span>
+                  <Badge tone={permission.allowed ? "success" : "info"}>
+                    {permission.allowed ? "Allowed" : "Denied"}
+                  </Badge>
+                </div>
+                <Button
+                  size="sm"
+                  disabled={pending}
+                  onClick={() =>
+                    void mutate(
+                      async (signal) => {
+                        await api.updatePersonalPermission(
+                          permission.user_id,
+                          !permission.allowed,
+                          permission.etag,
+                          signal,
+                        );
+                      },
+                      permission.allowed
+                        ? "Personal connection permission revoked."
+                        : "Personal connection permission granted.",
+                    )
+                  }
+                  type="button"
+                >
+                  {permission.allowed ? "Revoke" : "Grant"}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Pagination
+          label="Personal permission pages"
+          offset={offset}
+          onOffset={onOffset}
+          pageLength={permissions.length}
+        />
+      </Card>
     </section>
   );
 }
@@ -355,7 +361,7 @@ function Pagination({
   pageLength: number;
 }) {
   return (
-    <nav aria-label={label} className="flex items-center gap-3">
+    <nav aria-label={label} className="flex items-center justify-end gap-2">
       <Button
         size="sm"
         disabled={offset === 0}
@@ -364,7 +370,9 @@ function Pagination({
       >
         Previous
       </Button>
-      <span>Page {Math.floor(offset / pageSize) + 1}</span>
+      <span className="text-sm text-muted tabular-nums">
+        Page {Math.floor(offset / pageSize) + 1}
+      </span>
       <Button
         size="sm"
         disabled={pageLength < pageSize}
@@ -392,56 +400,60 @@ function ConnectionForm({
     canCreatePersonal ? "personal" : "instance",
   );
   return (
-    <form
-      className="grid gap-4 rounded-card border border-line bg-surface p-4"
-      onSubmit={onSubmit}
-    >
-      <h2>Add a connection</h2>
-      <label className="grid gap-2 font-medium">
-        Scope
-        <select
-          name="scope"
-          onChange={(event) =>
-            setScope(event.currentTarget.value as "instance" | "personal")
-          }
-          value={scope}
-        >
-          {canCreatePersonal && <option value="personal">Personal</option>}
-          {canCreateInstance && <option value="instance">Instance</option>}
-        </select>
-      </label>
-      <TextField label="Connection name" maxLength={128} name="name" required />
-      <TextField
-        label="Endpoint URL"
-        maxLength={2048}
-        name="endpoint"
-        required
-        type="url"
-      />
-      {scope === "instance" && (
+    <section aria-labelledby="create-connection-title" className="space-y-2">
+      <h2 id="create-connection-title">Add a connection</h2>
+      <form className="ui-card grid gap-4 p-4" onSubmit={onSubmit}>
         <label className="grid gap-2 font-medium">
-          Identity mode
-          <select name="identity_mode">
-            <option value="shared">Shared server identity</option>
-            <option value="individual">Individual user credentials</option>
+          Scope
+          <select
+            name="scope"
+            onChange={(event) =>
+              setScope(event.currentTarget.value as "instance" | "personal")
+            }
+            value={scope}
+          >
+            {canCreatePersonal && <option value="personal">Personal</option>}
+            {canCreateInstance && <option value="instance">Instance</option>}
           </select>
         </label>
-      )}
-      <TextField
-        label="Permitted models (comma separated)"
-        name="permitted_models"
-      />
-      {canCreateInstance && (
         <TextField
-          label="Allowed user IDs (comma separated)"
-          name="allowed_users"
+          label="Connection name"
+          maxLength={128}
+          name="name"
+          required
         />
-      )}
-      <SecretFields />
-      <Button size="sm" disabled={pending} type="submit">
-        {pending ? "Saving…" : "Create connection"}
-      </Button>
-    </form>
+        <TextField
+          label="Endpoint URL"
+          maxLength={2048}
+          name="endpoint"
+          required
+          type="url"
+        />
+        {scope === "instance" && (
+          <label className="grid gap-2 font-medium">
+            Identity mode
+            <select name="identity_mode">
+              <option value="shared">Shared server identity</option>
+              <option value="individual">Individual user credentials</option>
+            </select>
+          </label>
+        )}
+        <TextField
+          label="Permitted models (comma separated)"
+          name="permitted_models"
+        />
+        {canCreateInstance && (
+          <TextField
+            label="Allowed user IDs (comma separated)"
+            name="allowed_users"
+          />
+        )}
+        <SecretFields />
+        <Button size="sm" disabled={pending} type="submit">
+          {pending ? "Saving…" : "Create connection"}
+        </Button>
+      </form>
+    </section>
   );
 }
 

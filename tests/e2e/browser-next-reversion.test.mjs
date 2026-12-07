@@ -269,7 +269,7 @@ test(
         .getByRole("heading", { name: "New conversion to Markdown" })
         .waitFor();
       await page.getByText(/Extensions are a selection hint/).waitFor();
-      await page.getByText(/OCR is not available/).waitFor();
+      await page.getByText(/without OCR or hosted fallback/).waitFor();
 
       const input = page.getByLabel(/Source document/);
       assert.equal(await input.evaluate((element) => element.files.length), 0);

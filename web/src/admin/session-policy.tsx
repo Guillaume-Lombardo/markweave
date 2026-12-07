@@ -206,22 +206,14 @@ export function SessionPolicyWorkspace({
               noValidate
               onSubmit={(event) => void save(event)}
             >
-              <dl className="grid grid-cols-[minmax(0,12rem)_1fr] gap-x-4 gap-y-2 [&>div]:contents">
-                <div>
-                  <dt className="font-medium">Absolute session lifetime</dt>
-                  <dd>{formatDuration(policy.absolute_lifetime_seconds)}</dd>
-                </div>
-                <div>
-                  <dt className="font-medium">Allowed increment</dt>
-                  <dd>
-                    {formatDuration(policy.idle_minutes_granularity * 60)}
-                  </dd>
-                </div>
+              <dl className="policy-facts">
+                <dt>Absolute session lifetime</dt>
+                <dd>{formatDuration(policy.absolute_lifetime_seconds)}</dd>
+                <dt>Allowed increment</dt>
+                <dd>{formatDuration(policy.idle_minutes_granularity * 60)}</dd>
               </dl>
               <fieldset className="space-y-4">
-                <legend className="text-xl font-semibold">
-                  Role durations
-                </legend>
+                <legend className="dialog-group">Role durations</legend>
                 <div>
                   <TextField
                     className="w-28 tabular-nums"

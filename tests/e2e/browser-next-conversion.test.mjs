@@ -108,12 +108,11 @@ test(
       }
 
       await login(alicePage, alice.username, alice.password);
-      await alicePage
-        .getByText("System fallback template", { exact: true })
-        .waitFor();
-      await alicePage
+      const templatePicker = alicePage
         .locator('section[aria-labelledby="template-heading"] summary')
-        .click();
+        .and(alicePage.getByLabel(/, System fallback$/));
+      await templatePicker.getByText("System fallback", { exact: true }).waitFor();
+      await templatePicker.click();
       const search = alicePage.getByRole("searchbox", {
         name: "Search active templates",
       });
@@ -327,10 +326,12 @@ test(
         has: alicePage.getByRole("heading", { name: "Conversion status", exact: true }),
       });
       const jobTitle = card.getByTitle(filename, { exact: true });
-      assert.equal(
-        await jobTitle.evaluate((node) => node.scrollWidth > node.clientWidth),
-        true,
-        "The long filename truncates inside the card",
+      assert.ok(
+        await jobTitle.evaluate((node) => {
+          const lineHeight = parseFloat(getComputedStyle(node).lineHeight);
+          return node.scrollWidth <= node.clientWidth && node.clientHeight > lineHeight;
+        }),
+        "The complete filename wraps inside the mobile job card",
       );
       const fits = await card.getByRole("button", { name: "Download .pdf" }).evaluate((button) => {
         const card = button.closest(".ui-card");
@@ -343,7 +344,21 @@ test(
       assert.equal(await alicePage.getByRole("button", { name: "Open source in Composer" }).count(), 0);
       const convert = alicePage.getByRole("button", { name: "Convert", exact: true });
       await convert.waitFor();
-      assert.equal(await convert.getAttribute("data-variant"), "secondary");
+      for (const width of [390, 1280]) {
+        await alicePage.setViewportSize({ width, height: 844 });
+        assert.equal(await convert.getAttribute("data-variant"), "secondary");
+        assert.notEqual(
+          await convert.evaluate((node) => getComputedStyle(node).backgroundColor),
+          await card.getByRole("button", { name: "Download .pdf" })
+            .evaluate((node) => getComputedStyle(node).backgroundColor),
+        );
+      }
+      await alicePage.setViewportSize({ width: 390, height: 844 });
+      const recentJob = alicePage.locator(`button[title="${completed.id}"]`).locator("..");
+      for (const control of await recentJob.getByRole("button").all()) {
+        const { height, width } = await control.boundingBox();
+        assert.ok(height >= 44 && width >= 24);
+      }
       await alicePage.getByText("DOCX", { exact: true }).click();
       assert.equal(await convert.getAttribute("data-variant"), "primary");
       await alicePage.getByRole("button", { name: "Open source in Composer" }).waitFor();

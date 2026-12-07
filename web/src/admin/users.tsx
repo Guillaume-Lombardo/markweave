@@ -17,7 +17,6 @@ import {
   Alert,
   Badge,
   Button,
-  Card,
   Dialog,
   ItemList,
   ListRow,
@@ -240,10 +239,8 @@ export function UsersWorkspace({
         </form>
       </Dialog>
       <section className="space-y-4" aria-labelledby="account-list-title">
-        <h2 className="text-xl font-semibold" id="account-list-title">
-          Local accounts
-        </h2>
-        <Card className="grid gap-4 p-4">
+        <h2 id="account-list-title">Local accounts</h2>
+        <div className="max-w-sm">
           <TextField
             hideLabel
             label="Search users"
@@ -253,106 +250,108 @@ export function UsersWorkspace({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
-          <LoadingStatus loading={loading}>
-            {visible.length === 0 ? (
-              <p>No accounts match this search.</p>
-            ) : (
-              <ItemList className="border-0 shadow-none" label="Local accounts">
-                {visible.map((account) => (
-                  <ListRow
-                    reserveMenuSlot
-                    key={account.id}
-                    title={
-                      <h3 className="font-semibold">{account.username}</h3>
-                    }
-                    meta={account.role === "admin" ? "Administrator" : "User"}
-                    tag={
-                      (account.password_change_required || !account.active) && (
-                        <>
-                          {account.password_change_required && (
-                            <Badge tone="warning">Renewal required</Badge>
-                          )}
-                          {!account.active && <Badge>Inactive</Badge>}
-                        </>
-                      )
-                    }
-                    actions={
+        </div>
+        <LoadingStatus loading={loading}>
+          {visible.length === 0 ? (
+            <p className="ui-card p-4 text-sm text-muted">
+              No accounts match this search.
+            </p>
+          ) : (
+            <ItemList label="Local accounts">
+              {visible.map((account) => (
+                <ListRow
+                  compact
+                  reserveMenuSlot
+                  key={account.id}
+                  title={<h3 className="font-semibold">{account.username}</h3>}
+                  meta={
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span>
+                        {account.role === "admin" ? "Administrator" : "User"}
+                      </span>
+                      {account.password_change_required && (
+                        <Badge tone="warning">Renewal required</Badge>
+                      )}
+                      {!account.active && <Badge>Inactive</Badge>}
+                    </div>
+                  }
+                  actions={
+                    <Button
+                      aria-label={`Reset password for ${account.username}`}
+                      size="sm"
+                      variant="ghost"
+                      disabled={pending}
+                      onClick={() => {
+                        setError(undefined);
+                        setResetTarget(account);
+                      }}
+                      type="button"
+                    >
+                      Reset password
+                    </Button>
+                  }
+                  menu={
+                    <RowMenu label={`More actions for ${account.username}`}>
                       <Button
-                        aria-label={`Reset password for ${account.username}`}
+                        aria-label={`${account.password_change_required ? "Cancel password renewal" : "Require password renewal"} for ${account.username}`}
                         size="sm"
                         variant="ghost"
                         disabled={pending}
-                        onClick={() => {
-                          setError(undefined);
-                          setResetTarget(account);
-                        }}
+                        onClick={() =>
+                          void mutation(
+                            (signal) =>
+                              api.setPasswordChangeRequired(
+                                account.id,
+                                !account.password_change_required,
+                                signal,
+                              ),
+                            account.password_change_required
+                              ? "Password renewal cancelled and sessions revoked."
+                              : "Password renewal required and sessions revoked.",
+                          )
+                        }
                         type="button"
                       >
-                        Reset password
+                        {account.password_change_required
+                          ? "Cancel renewal"
+                          : "Require renewal"}
                       </Button>
-                    }
-                    menu={
-                      <RowMenu label={`More actions for ${account.username}`}>
+                      {account.role !== "admin" && (
                         <Button
-                          aria-label={`${account.password_change_required ? "Cancel password renewal" : "Require password renewal"} for ${account.username}`}
+                          aria-label={`${account.active ? "Deactivate" : "Reactivate"} ${account.username}`}
                           size="sm"
                           variant="ghost"
+                          className={account.active ? "text-danger" : ""}
                           disabled={pending}
                           onClick={() =>
                             void mutation(
                               (signal) =>
-                                api.setPasswordChangeRequired(
+                                api.setActive(
                                   account.id,
-                                  !account.password_change_required,
+                                  !account.active,
                                   signal,
                                 ),
-                              account.password_change_required
-                                ? "Password renewal cancelled and sessions revoked."
-                                : "Password renewal required and sessions revoked.",
+                              account.active
+                                ? "Account deactivated and sessions revoked."
+                                : "Account reactivated.",
                             )
                           }
                           type="button"
                         >
-                          {account.password_change_required
-                            ? "Cancel renewal"
-                            : "Require renewal"}
+                          {account.active ? "Deactivate" : "Reactivate"}
                         </Button>
-                        {account.role !== "admin" && (
-                          <Button
-                            aria-label={`${account.active ? "Deactivate" : "Reactivate"} ${account.username}`}
-                            size="sm"
-                            variant="ghost"
-                            className={account.active ? "text-danger" : ""}
-                            disabled={pending}
-                            onClick={() =>
-                              void mutation(
-                                (signal) =>
-                                  api.setActive(
-                                    account.id,
-                                    !account.active,
-                                    signal,
-                                  ),
-                                account.active
-                                  ? "Account deactivated and sessions revoked."
-                                  : "Account reactivated.",
-                              )
-                            }
-                            type="button"
-                          >
-                            {account.active ? "Deactivate" : "Reactivate"}
-                          </Button>
-                        )}
-                      </RowMenu>
-                    }
-                  />
-                ))}
-              </ItemList>
-            )}
-          </LoadingStatus>
-        </Card>
+                      )}
+                    </RowMenu>
+                  }
+                />
+              ))}
+            </ItemList>
+          )}
+        </LoadingStatus>
       </section>
       <Dialog
         closeDisabled={pending}
+        compact
         size="form"
         footer={
           <>

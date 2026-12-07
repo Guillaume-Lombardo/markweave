@@ -131,10 +131,20 @@ export function AppShell({
     "Users",
     "API tokens",
   ].includes(current);
+  const mobileLabels: Partial<Record<typeof current, string>> = {
+    "Composer templates": "Templates",
+    "Composer connections": "Connections",
+    Admin: "Admin",
+    "LLM settings": "Admin",
+    Users: "Admin",
+    "API tokens": "Account",
+  };
   const workflow =
+    mobileLabels[current] ??
     (composer ? composerLinks : conversionLinks).find(
       ([key]) => key === current,
-    )?.[2] ?? (accountActive ? "Account" : "2docx");
+    )?.[2] ??
+    "2docx";
   const closePanels = () => {
     setMobileOpen(false);
     setAccountOpen(false);
@@ -148,7 +158,7 @@ export function AppShell({
       <header className="relative z-30 border-b border-line bg-surface">
         <nav
           aria-label="Primary"
-          className="relative mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-2.5 px-4 text-sm/5 lg:gap-x-5 lg:px-8"
+          className="relative mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-2.5 gap-y-1 px-4 py-1.5 text-sm/5 lg:gap-x-5 lg:px-8 lg:py-0"
           onKeyDown={(event) => {
             if (event.key !== "Escape") return;
             if (mobileOpen) mobileTrigger.current?.focus();
@@ -188,7 +198,7 @@ export function AppShell({
             aria-controls={mobileId}
             aria-expanded={mobileOpen}
             aria-label={mobileOpen ? "Close menu" : `Open menu, ${workflow}`}
-            className="ml-auto h-11 w-11 shrink-0 flex-col gap-0 px-0 lg:hidden"
+            className="ml-auto min-h-11 min-w-11 shrink-0 flex-col gap-0 px-1 lg:hidden"
             onClick={() => setMobileOpen((value) => !value)}
             ref={mobileTrigger}
             variant="ghost"
@@ -530,7 +540,9 @@ export const FilePick = forwardRef<
         {choose}
       </label>
       {showFilename && filename && (
-        <span className="ml-2 font-mono text-xs wrap-anywhere">{filename}</span>
+        <span className="ml-2 font-mono text-[13px]/[18px] wrap-anywhere">
+          {filename}
+        </span>
       )}
     </span>
   );
@@ -570,13 +582,15 @@ export const TextField = forwardRef<
 
 export function Alert({
   children,
+  role = "alert",
   tone = "info",
 }: {
   children: ReactNode;
+  role?: "alert" | "status";
   tone?: Tone;
 }) {
   return (
-    <div className="ui-alert" data-tone={tone} role="alert">
+    <div className="ui-alert" data-tone={tone} role={role}>
       {children}
     </div>
   );
@@ -615,6 +629,7 @@ export function Progress({ label, value }: { label: string; value?: number }) {
 export function Dialog({
   children,
   closeDisabled = false,
+  compact = false,
   footer,
   onClose,
   open,
@@ -624,6 +639,7 @@ export function Dialog({
 }: {
   children: ReactNode;
   closeDisabled?: boolean;
+  compact?: boolean;
   footer?: ReactNode;
   onClose: () => void;
   open: boolean;
@@ -660,6 +676,7 @@ export function Dialog({
     <dialog
       aria-labelledby={titleId}
       className="ui-dialog"
+      data-compact={compact ? "" : undefined}
       data-size={size}
       data-side-sheet={wide ? "" : undefined}
       onCancel={(event) => {
