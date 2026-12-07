@@ -1002,11 +1002,16 @@ def test_pdf_structure_revalidates_shared_indirect_objects_as_actions(
 
 
 @pytest.mark.parametrize(
-    ("registered", "attribute_action"),
-    [(True, False), (False, False), (True, True)],
+    ("registered", "attribute_action", "indirect_type"),
+    [
+        (True, False, False),
+        (True, False, True),
+        (False, False, False),
+        (True, True, False),
+    ],
 )
 def test_pdf_structure_distinguishes_style_roles_from_actions(
-    registered: bool, attribute_action: bool
+    registered: bool, attribute_action: bool, indirect_type: bool
 ) -> None:
     attributes = DictionaryObject(
         {
@@ -1016,14 +1021,15 @@ def test_pdf_structure_distinguishes_style_roles_from_actions(
     )
     if attribute_action:
         attributes[NameObject("/S")] = NameObject("/UnknownAction")
+    writer = PdfWriter()
+    kind = NameObject("/StructElem")
     structure_element = DictionaryObject(
         {
-            NameObject("/Type"): NameObject("/StructElem"),
+            NameObject("/Type"): writer._add_object(kind) if indirect_type else kind,
             NameObject("/S"): NameObject("/Sound"),
             NameObject("/A"): attributes,
         }
     )
-    writer = PdfWriter()
     if registered:
         writer.root_object[NameObject("/StructTreeRoot")] = DictionaryObject(
             {NameObject("/K"): writer._add_object(structure_element)}

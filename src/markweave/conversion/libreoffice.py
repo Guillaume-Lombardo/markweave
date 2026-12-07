@@ -540,19 +540,25 @@ class _PdfWalkState:
 def _pdf_structure_elements(root: DictionaryObject, limits: PdfLimits) -> set[int]:
     """Identify structure elements through the catalog's structure tree child links."""
     state = _PdfWalkState(limits)
+    resolved: dict[tuple[int, int], object] = {}
 
-    def visit(node: object, depth: int, *, tree_root: bool = False) -> None:
+    def resolve(node: object, depth: int) -> tuple[object, int]:
+        if isinstance(node, IndirectObject):
+            depth += 1
         if depth > limits.max_pdf_object_depth:
             _error(
                 ConversionErrorCode.PDF_LIMIT_EXCEEDED, "PDF exceeds configured limits."
             )
         if isinstance(node, IndirectObject):
             identity = (node.idnum, node.generation)
-            if identity not in state.claimed_indirect:
+            if identity not in resolved:
                 state.claim()
-                state.claimed_indirect.add(identity)
-                visit(node.get_object(), depth + 1, tree_root=tree_root)
-            return
+                resolved[identity] = node.get_object()
+            return resolved[identity], depth
+        return node, depth
+
+    def visit(node: object, depth: int, *, tree_root: bool = False) -> None:
+        node, depth = resolve(node, depth)
         if (
             not isinstance(node, (ArrayObject, DictionaryObject))
             or id(node) in state.claimed_direct
@@ -566,11 +572,11 @@ def _pdf_structure_elements(root: DictionaryObject, limits: PdfLimits) -> set[in
                     visit(child, depth + 1)
         elif tree_root:
             visit(node.get("/K"), depth + 1)
-        elif (
-            isinstance(kind := node.get("/Type"), NameObject) and kind == "/StructElem"
-        ):
-            state.structure_elements.add(id(node))
-            visit(node.get("/K"), depth + 1)
+        else:
+            kind, _ = resolve(node.get("/Type"), depth + 1)
+            if isinstance(kind, NameObject) and kind == "/StructElem":
+                state.structure_elements.add(id(node))
+                visit(node.get("/K"), depth + 1)
 
     visit(root.get("/StructTreeRoot"), 0, tree_root=True)
     return state.structure_elements
