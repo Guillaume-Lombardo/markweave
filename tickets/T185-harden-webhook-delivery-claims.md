@@ -74,6 +74,7 @@ Source: #397 re-check LOW findings and the "D9 special-address blocklist in T116
   instead of joining the delivery table. Expiry, bulk discard, and the purge's terminal batch
   skip locked delivery rows instead of waiting for a claim or an endpoint deletion that holds
   them. A disabled endpoint's backlog is discarded in one statement, whatever its size.
+- 2026-12-07: Independent review approved after three rounds; pull request opened for review.
 
 ## Synchronization
 
