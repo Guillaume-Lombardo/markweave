@@ -72,7 +72,7 @@ def test_distribution_metadata_declares_the_supported_dependency_matrix() -> Non
         "psycopg[binary]>=3.3.4,<4",
     ]
     assert extras["all"] == ["markweave[standalone,distributed]"]
-    assert extras["mcp"] == ["mcp>=1.30,<2"]
+    assert extras["mcp"] == ["mcp>=2.3,<3"]
     assert extras["reverse-attempt"] == [
         "cairosvg>=2.8,<3",
         "defusedxml>=0.7,<1",

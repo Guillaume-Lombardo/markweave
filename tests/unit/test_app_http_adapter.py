@@ -15,7 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.datastructures import DefaultPlaceholder
 from fastapi.testclient import TestClient
-from httpx import Response as HttpxResponse
+from httpx2 import Response as HttpxResponse
 from pydantic import ValidationError
 from pytest_mock import MockerFixture
 
@@ -72,6 +72,7 @@ from markweave.templates.models import (
     TemplateVersion,
 )
 from markweave.templates.service import TemplateService
+from tests.http_client import fastapi_app
 from tests.settings import template_settings
 from tests.unit.jobs.test_job_models import job
 
@@ -1155,7 +1156,7 @@ def _conversion_scope(extra_headers=()) -> dict:
 def _conversion_asgi_request(
     client: TestClient, receive, send, extra_headers=()
 ) -> None:
-    asyncio.run(client.app(_conversion_scope(extra_headers), receive, send))
+    asyncio.run(fastapi_app(client)(_conversion_scope(extra_headers), receive, send))
 
 
 @pytest.mark.unit
@@ -1274,7 +1275,7 @@ def test_conversion_capacity_survives_cancellation_of_running_thread_io(
     client, _, _, _ = isolated_client(
         mocker, scanner=scanner, conversion_upload_max_in_flight=1
     )
-    client.app.state.components.jobs.submit.return_value = job(), False
+    fastapi_app(client).state.components.jobs.submit.return_value = job(), False
     body = (
         b'--private\r\nContent-Disposition: form-data; name="output"\r\n\r\ndocx\r\n'
         b'--private\r\nContent-Disposition: form-data; name="source"; filename="a.md"'
@@ -1284,7 +1285,7 @@ def test_conversion_capacity_survives_cancellation_of_running_thread_io(
     async def submit():
         receive = mocker.AsyncMock(return_value={"type": "http.request", "body": body})
         send = mocker.AsyncMock()
-        await client.app(_conversion_scope(), receive, send)
+        await fastapi_app(client)(_conversion_scope(), receive, send)
         return send.await_args_list[0].args[0]["status"]
 
     async def exercise() -> None:
@@ -1300,7 +1301,7 @@ def test_conversion_capacity_survives_cancellation_of_running_thread_io(
         assert isinstance(outcome, asyncio.CancelledError)
         assert spool.call_count == 1
         assert files[0].closed
-        client.app.state.components.jobs.submit.assert_not_called()
+        fastapi_app(client).state.components.jobs.submit.assert_not_called()
         assert await submit() == 202
 
     asyncio.run(exercise())
@@ -1330,13 +1331,13 @@ def test_conversion_keeps_slot_until_multipart_validation_response_finishes(
             return mocker.AsyncMock(return_value={"type": "http.request", "body": body})
 
         first = asyncio.create_task(
-            client.app(_conversion_scope(), receive_body(), blocked_send)
+            fastapi_app(client)(_conversion_scope(), receive_body(), blocked_send)
         )
         try:
             await asyncio.wait_for(sending_error.wait(), timeout=5)
             receive = receive_body()
             send = mocker.AsyncMock()
-            await client.app(_conversion_scope(), receive, send)
+            await fastapi_app(client)(_conversion_scope(), receive, send)
             receive.assert_not_awaited()
             assert send.await_args_list[0].args[0]["status"] == 503
         finally:
@@ -1344,7 +1345,7 @@ def test_conversion_keeps_slot_until_multipart_validation_response_finishes(
             await first
 
         send = mocker.AsyncMock()
-        await client.app(_conversion_scope(), receive_body(), send)
+        await fastapi_app(client)(_conversion_scope(), receive_body(), send)
         assert send.await_args_list[0].args[0]["status"] == 422
 
     asyncio.run(exercise())
@@ -1427,7 +1428,9 @@ def test_conversion_releases_spooled_upload_on_disconnect_or_cancellation(
         for _ in range(5):
             receiving.clear()
             stop.clear()
-            upload = asyncio.create_task(client.app(_conversion_scope(), receive, send))
+            upload = asyncio.create_task(
+                fastapi_app(client)(_conversion_scope(), receive, send)
+            )
             await asyncio.wait_for(stop.wait(), timeout=5)
             assert spool.spy_return is not None
             if cancel:
@@ -1473,7 +1476,7 @@ def test_conversion_http_adapter_delegates_all_safe_routes(
     mocker: MockerFixture,
 ) -> None:
     client, _, admin, _ = isolated_client(mocker)
-    jobs = client.app.state.components.jobs
+    jobs = fastapi_app(client).state.components.jobs
     queued = job(owner_id=admin.id)
     succeeded = job(
         owner_id=admin.id,
@@ -1675,7 +1678,7 @@ def test_conversion_capacity_errors_are_stable_and_retryable(
 ) -> None:
     client, _, admin, _ = isolated_client(mocker)
     queued = job(owner_id=admin.id)
-    client.app.state.components.jobs.submit.side_effect = error
+    fastapi_app(client).state.components.jobs.submit.side_effect = error
 
     with client:
         response = client.post(
@@ -1735,7 +1738,7 @@ def test_upload_scan_fails_before_conversion_persistence_with_stable_errors(
     assert response.status_code == status_code
     assert response.json()["error"]["code"] == code
     scanner.scan.assert_called_once_with(b"private content")
-    client.app.state.components.jobs.submit.assert_not_called()
+    fastapi_app(client).state.components.jobs.submit.assert_not_called()
 
 
 @pytest.mark.unit
@@ -1746,7 +1749,7 @@ def test_template_upload_scan_fails_before_validation_or_persistence(
     scanner.scan.side_effect = MalwareScannerUnavailableError
     client, _, _, _ = isolated_client(mocker, scanner=scanner)
     templates = mocker.Mock(spec=TemplateService)
-    object.__setattr__(client.app.state.components, "templates", templates)
+    object.__setattr__(fastapi_app(client).state.components, "templates", templates)
     with client:
         response = client.post(
             "/api/v1/templates",
@@ -1770,7 +1773,7 @@ def test_template_http_adapter_delegates_contract_and_rejects_bad_etags(
 ) -> None:
     client, _auth, admin, _alice = isolated_client(mocker)
     templates = mocker.Mock(spec=TemplateService)
-    object.__setattr__(client.app.state.components, "templates", templates)
+    object.__setattr__(fastapi_app(client).state.components, "templates", templates)
     template = TemplateIdentity(
         uuid4(),
         admin.id,

@@ -13,6 +13,7 @@ from tests.functional.test_presentation_api import (
     client_for,
     settings_for,
 )
+from tests.http_client import fastapi_app
 
 
 @pytest.mark.integration
@@ -22,7 +23,7 @@ from tests.functional.test_presentation_api import (
 def test_real_worker_generates_without_any_template(tmp_path, output, archive_input):
     with client_for(tmp_path, pandoc="pandoc") as client:
         headers = authenticate(client)
-        app = client.app
+        app = fastapi_app(client)
         components = app.state.components
         # The application-owned settings are also the processor's actual configuration.
         settings = settings_for(tmp_path, pandoc="pandoc")
@@ -115,7 +116,7 @@ def test_real_pandoc_keeps_note_only_and_column_slides(tmp_path):
     files = {"source": ("slides.md", source)}
     with client_for(tmp_path, pandoc="pandoc") as client:
         headers = authenticate(client)
-        components = client.app.state.components
+        components = fastapi_app(client).state.components
         worker = components.build_conversion_worker(
             worker_id="pptx-block-integration",
             processor=build_production_processor(
