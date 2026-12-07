@@ -188,14 +188,24 @@ class Selection:
         parts = path.parts
         for index, part in enumerate(parts):
             if glob.has_magic(part):
-                pattern = "/".join(parts[index:])
-                return cls(
-                    resolved_path(Path(*parts[:index])),
-                    re.compile(
-                        glob.translate(pattern, recursive=True, include_hidden=True)
-                    ),
-                    "/" in pattern or pattern == "**",
-                )
+                root = resolved_path(Path(*parts[:index]))
+                suffix = Path(os.path.normpath("/".join(parts[index:])))
+                for start, component in enumerate(suffix.parts):
+                    if glob.has_magic(component):
+                        pattern = "/".join(suffix.parts[start:])
+                        return cls(
+                            resolved_path(root.joinpath(*suffix.parts[:start])),
+                            re.compile(
+                                glob.translate(
+                                    pattern, recursive=True, include_hidden=True
+                                )
+                            ),
+                            "/" in pattern or pattern == "**",
+                        )
+                path = root / suffix
+                if path.is_dir():
+                    return cls(resolved_path(path), re.compile(".*", re.DOTALL), True)
+                break
         return cls(resolved_path(path.parent), re.compile(re.escape(path.name)), False)
 
     def sources(self, root: int, mounts: InputMounts | None = None) -> list[Path]:

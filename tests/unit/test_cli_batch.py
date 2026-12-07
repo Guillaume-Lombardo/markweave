@@ -473,3 +473,18 @@ def test_batch_escapes_human_failures_and_preserves_json_error() -> None:
 
     assert human.getvalue() == "'doc.md': line\\n\\x1b[31m\n0 succeeded, 1 failed.\n"
     assert json.loads(machine.getvalue())["items"] == [result]
+
+
+def test_glob_normalizes_wildcard_parent_components(tmp_path: Path) -> None:
+    root = tmp_path / "input"
+    root.mkdir()
+    (root / "report.md").touch()
+    (tmp_path / "above.md").touch()
+    for pattern, expected in (
+        (root / "*" / ".." / "*.md", "report.md"),
+        (root / "*" / ".." / ".." / "*.md", "above.md"),
+        (root / "*" / "..", "report.md"),
+    ):
+        selection = batch.Selection.parse(str(pattern))
+        with batch.OpenDirectory(selection.root) as directory:
+            assert selection.sources(directory) == [Path(expected)]
