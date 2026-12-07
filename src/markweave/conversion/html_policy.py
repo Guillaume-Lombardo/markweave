@@ -1186,7 +1186,8 @@ def _keep_code_boundaries(
 
 
 def _reaches_math_edit(source: _SourceMarkup, text: str, angle: int, edit: int) -> bool:
-    if not _math_contains(source.math_ranges, angle, edit):
+    # The edit may also follow the closing delimiter: ``$$a<x- y$$ <!---->>``.
+    if not _math_contains(source.math_ranges, angle, angle + 1):
         return False
     # Quote markers of continuation lines are not text of the paragraph.
     tail = _inline_text(text, angle + 1, edit, source.math_line_starts)

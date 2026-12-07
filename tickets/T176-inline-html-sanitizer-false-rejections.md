@@ -65,6 +65,13 @@ automaton and rules) and the HTML policy sanitizer used by forward conversion.
   equation stay linear. A literal comparison that a removed comment joins to a tag on the next
   line is escaped instead of rejected, and quote markers of continuation lines no longer end a
   tag when a joined angle is classified.
+- 2026-12-07: Review rounds 2 and 3 and the final security pass. Quoted math lines are read through
+  the parser's inline positions instead of a quote-marker pattern, only a quote that can open an
+  attribute value forces escaping, and an edit after the closing delimiter is checked against a
+  comparison kept in the equation. Known limits (safe over-escaping with a warning, already
+  escaped on `main`): a comment-only line inside quoted math, and a quote marker on a paragraph
+  line after the equation. Follow-ups: these limits, backticks in display math, and pre-existing
+  second-layer catches found by fuzzing (unbalanced `](` destinations, multi-line comments).
 
 ## Synchronization
 

@@ -573,6 +573,20 @@ def test_math_comparisons_are_not_escaped_or_rejected(
         ("> $$a<<!---->b- c\n> \t  > d$$", "> $$a&lt;b- c\n> \t  > d$$"),
         ("> $$a<<!-- x -->b\n>     > $$", "> $$a&lt;b\n>     > $$"),
         ("$$a<<!-- x -->script\n    > $$", "$$a&lt;script\n    > $$"),
+        # An edit after the closing delimiter completes the tag.
+        (
+            "$$a<x- onclick=sample$$ <!---->>",
+            "$$a&lt;x- onclick=sample$$ >",
+        ),
+        (
+            "$$a<x- href=javascript:sample$$ <!---->>",
+            "$$a&lt;x- href=javascript:sample$$ >",
+        ),
+        ("$a<x- onclick=sample$ <!\n>", "$a&lt;x- onclick=sample$ &lt;!\n>"),
+        (
+            "$$a<x- y=$$ <!---->z onclick=sample>",
+            "$$a&lt;x- y=$$ z onclick=sample>",
+        ),
     ],
 )
 def test_joined_math_angles_before_markup_are_escaped(
