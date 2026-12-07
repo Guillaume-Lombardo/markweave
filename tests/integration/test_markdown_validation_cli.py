@@ -87,3 +87,28 @@ def test_symlink_is_rejected(tmp_path, validate):
 
     assert status == 1
     assert json.loads(stderr)["error"]["code"] == "source_unsafe"
+
+
+def test_reports_all_invalid_files_in_input_order(tmp_path, validate, capsys):
+    (tmp_path / "first.md").write_bytes(b"\xff")
+    (tmp_path / "valid.md").write_text("# A valid document\n")
+    (tmp_path / "second.md").write_text("![Image](../assets/image.png)\n")
+    sources = ("first.md", "valid.md", "second.md")
+
+    status, stdout, stderr = validate("--", *sources)
+
+    assert status == 1
+    assert not stdout
+    first, second = json.loads(stderr)["errors"]
+    assert first["code"] == "markdown_encoding"
+    assert second["code"] == "markdown_image"
+    assert "first.md" in first["message"]
+    assert "second.md" in second["message"]
+
+    assert main(("validate", "--", *sources)) == 1
+    capture = capsys.readouterr()
+    assert not capture.out
+    assert capture.err.splitlines() == [
+        f"error: {first['message']}",
+        f"error: {second['message']}",
+    ]

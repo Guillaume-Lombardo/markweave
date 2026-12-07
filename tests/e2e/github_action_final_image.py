@@ -19,7 +19,7 @@ def convert_to_artifact_directory(runner_temp: Path, output: Path, source: str) 
     artifact = Path(output.read_text().removeprefix("directory=").strip())
     assert artifact.parent == runner_temp
     expected_stems = (
-        {"report"} if source == "nested/report.md" else {"report", "appendix"}
+        {"report"} if source.endswith("/report.md") else {"report", "appendix"}
     )
     assert {
         path.name for path in artifact.iterdir() if not path.name.startswith(".")
@@ -67,7 +67,7 @@ def check_batch_with_skipped_file(docs: Path, runner_temp: Path, output: Path) -
 def check_validation(docs: Path, runner_temp: Path, image: str) -> None:
     (docs / "good.md").write_text("# A CI report\n\n![Image](missing.png)\n")
     (docs / "bad.md").write_text("<script>active content</script>\n")
-    command = github_action.podman_arguments(docs, runner_temp, image)
+    command = github_action.podman_arguments(docs.parent, docs, runner_temp, image)
     for name in ("good.md", "bad.md"):
         result = subprocess.run(
             [*command, "--json", "validate", "--", str(github_action.INPUT / name)],
@@ -82,6 +82,26 @@ def check_validation(docs: Path, runner_temp: Path, image: str) -> None:
             assert result.returncode == 1, result
             assert "html_active_markup" in json.loads(result.stderr)["error"]["message"]
     assert not list(runner_temp.iterdir())
+
+
+def check_git_masks(workspace: Path, runner_temp: Path, image: str) -> None:
+    (workspace / ".git").mkdir()
+    (workspace / ".git/config").write_text("test repository metadata\n")
+    (workspace / "docs/nested/.git").write_text("gitdir: /example\n")
+    command = github_action.podman_arguments(workspace, workspace, runner_temp, image)
+    subprocess.run(
+        [
+            *command[:-1],
+            "--entrypoint",
+            "/bin/sh",
+            image,
+            "-ec",
+            "test -d /work/input/.git && test ! -e /work/input/.git/config"
+            " && test ! -w /work/input/.git && test -c /work/input/docs/nested/.git"
+            " && test ! -s /work/input/docs/nested/.git",
+        ],
+        check=True,
+    )
 
 
 def verify(image: str) -> None:
@@ -103,12 +123,16 @@ def verify(image: str) -> None:
             GITHUB_WORKSPACE=str(workspace),
             RUNNER_TEMP=str(runner_temp),
             GITHUB_OUTPUT=str(output),
-            MARKWEAVE_ACTION_SOURCE_DIRECTORY="docs",
+            MARKWEAVE_ACTION_SOURCE_DIRECTORY=".",
             MARKWEAVE_ACTION_FORMATS="docx,pdf",
             MARKWEAVE_ACTION_IMAGE=image,
         )
-        convert_to_artifact_directory(runner_temp, output, "nested/report.md")
+        check_git_masks(workspace, runner_temp, image)
+        convert_to_artifact_directory(runner_temp, output, "docs/nested/report.md")
         output.unlink()
+        os.environ["MARKWEAVE_ACTION_SOURCE_DIRECTORY"] = "docs"
+        (docs / "nested/embedded/.git").mkdir(parents=True)
+        (docs / "nested/embedded/.git/excluded.md").write_text("# Git metadata\n")
         convert_to_artifact_directory(runner_temp, output, "nested/*.md")
         output.unlink()
         convert_to_artifact_directory(runner_temp, output, "nested")

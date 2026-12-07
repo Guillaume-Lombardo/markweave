@@ -4,6 +4,7 @@ import glob
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,9 @@ OUTPUT = "/work/output"
 PODMAN = ("podman", "--remote=false")
 ARTIFACT_PATH_FORBIDDEN = frozenset('"\\:<>|*?\r\n')
 CLEANUP_ERRORS = (OSError, ValueError, subprocess.CalledProcessError)
+GIT_MASK_DEPTH = 2
+# Ask Podman to shadow the directory without copying its existing contents.
+EMPTY_TMPFS = "ro,nosuid,nodev,noexec,size=64k,notmpcopyup"
 
 
 def relative_path(value: str) -> Path:
@@ -23,7 +27,7 @@ def relative_path(value: str) -> Path:
         not value
         or not value.isprintable()
         or path.is_absolute()
-        or any(part in {"..", ".git"} for part in path.parts)
+        or ".." in path.parts
         or "\\" in value
         or ":" in value
     ):
@@ -45,8 +49,8 @@ def source_selection(
 ) -> tuple[Path, Path, bool]:
     relative_root = relative_path(directory)
     root = checked_path(workspace, relative_root)
-    if not relative_root.parts or not root.is_dir():
-        raise ValueError("The source directory must be a real checkout subdirectory.")
+    if not root.is_dir():
+        raise ValueError("The source directory must be a real checkout directory.")
     relative_source = relative_path(source)
     selected = checked_path(root, relative_source)
     if selected.is_dir():
@@ -58,16 +62,46 @@ def source_selection(
     raise ValueError("The source must be a regular file, a directory, or a glob.")
 
 
-def podman_arguments(root: Path, output: Path, image: str) -> list[str]:
+def mount_path(path: Path) -> str:
+    value = str(path)
+    if any(character in value for character in ":\r\n"):
+        raise ValueError("Container mount paths cannot contain colons or line breaks.")
+    return value
+
+
+def input_mounts(workspace: Path, root: Path) -> list[str]:
+    """Expose the input tree with Git metadata covered by empty mounts."""
+    if ".git" in root.relative_to(workspace).parts:
+        # A directory selected inside Git metadata must itself appear empty.
+        return ["--tmpfs", f"{INPUT}:{EMPTY_TMPFS}"]
+    mounts = ["--volume", f"{mount_path(root)}:{INPUT}:ro,Z"]
+    for path, directories, _ in os.walk(root, followlinks=False):
+        relative = Path(path).relative_to(root)
+        directories[:] = (
+            []
+            if len(relative.parts) == GIT_MASK_DEPTH
+            else [name for name in directories if name != ".git"]
+        )
+        try:
+            mode = (Path(path) / ".git").lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if stat.S_ISDIR(mode):
+            target = mount_path(INPUT / relative / ".git")
+            mounts.extend(("--tmpfs", f"{target}:{EMPTY_TMPFS}"))
+        elif stat.S_ISREG(mode):
+            target = mount_path(INPUT / relative / ".git")
+            mounts.extend(("--volume", f"/dev/null:{target}:ro"))
+    return mounts
+
+
+def podman_arguments(
+    workspace: Path, root: Path, output: Path, image: str
+) -> list[str]:
     if os.getuid() == 0:
         raise ValueError(
             "Run the Markweave action as a non-root user with rootless Podman."
         )
-    for path in (root, output):
-        if any(character in str(path) for character in ":\r\n"):
-            raise ValueError(
-                "Container mount paths cannot contain colons or line breaks."
-            )
     return [
         *PODMAN,
         "run",
@@ -82,6 +116,7 @@ def podman_arguments(root: Path, output: Path, image: str) -> list[str]:
         "--security-opt=no-new-privileges",
         f"--security-opt=seccomp={ACTION_ROOT / 'toolchain/document-engines/chrome-seccomp.json'}",
         "--memory=1g",
+        "--cpus=2",
         "--pids-limit=256",
         "--shm-size=256m",
         "--tmpfs",
@@ -90,10 +125,9 @@ def podman_arguments(root: Path, output: Path, image: str) -> list[str]:
         "/work:rw,nosuid,nodev,size=256m,mode=0770",
         "--env-file",
         str(ACTION_ROOT / "examples/local-conversion.env"),
+        *input_mounts(workspace, root),
         "--volume",
-        f"{root}:{INPUT}:ro,Z",
-        "--volume",
-        f"{output}:{OUTPUT}:Z",
+        f"{mount_path(output)}:{OUTPUT}:Z",
         image,
     ]
 
@@ -105,7 +139,12 @@ def require_complete_batch(stdout: str) -> None:
         not isinstance(items, list)
         or not items
         or report.get("warnings")
-        or report.get("skipped_mounts")
+        # T120 reports the empty .git tmpfs mounts as skipped filesystems.
+        or any(
+            not isinstance(mount, dict)
+            or Path(str(mount.get("path", ""))).name != ".git"
+            for mount in report.get("skipped_mounts", ())
+        )
         or any(
             not isinstance(item, dict) or item.get("status") != "succeeded"
             for item in items
@@ -115,7 +154,7 @@ def require_complete_batch(stdout: str) -> None:
 
 
 def check_artifact_filenames(output: Path) -> None:
-    for path in output.iterdir():
+    for path in output.rglob("*"):
         if ARTIFACT_PATH_FORBIDDEN.intersection(path.name):
             raise ValueError(
                 "An output filename contains characters unsupported by GitHub artifacts."
@@ -123,8 +162,9 @@ def check_artifact_filenames(output: Path) -> None:
 
 
 def run() -> None:
+    workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
     root, source, batch = source_selection(
-        Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True),
+        workspace,
         os.environ["MARKWEAVE_ACTION_SOURCE_DIRECTORY"],
         os.environ["MARKWEAVE_ACTION_SOURCE"],
     )
@@ -134,7 +174,7 @@ def run() -> None:
     image = os.environ["MARKWEAVE_ACTION_IMAGE"]
     output = Path(tempfile.mkdtemp(prefix="markweave-", dir=os.environ["RUNNER_TEMP"]))
     try:
-        command = podman_arguments(root, output, image)
+        command = podman_arguments(workspace, root, output, image)
         if subprocess.run([*PODMAN, "image", "exists", image], check=False).returncode:  # noqa: S603
             subprocess.run([*PODMAN, "pull", image], check=True)  # noqa: S603
         options = ["--local", "--to", formats, "--require-pinned", "-o", OUTPUT]

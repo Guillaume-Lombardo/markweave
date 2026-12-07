@@ -10,7 +10,7 @@ allow the [document-engine sandbox](conversion-cli.md#run-it-with-the-bundled-en
 
 | Input | Value |
 | --- | --- |
-| `source-directory` | A real repository subdirectory, such as `docs`. The Action mounts only this tree, read-only. |
+| `source-directory` | A real directory relative to the checkout, such as `docs`, or `.` for the repository root. The Action mounts the selected tree read-only. |
 | `source` | A relative Markdown or ZIP file, directory, or glob inside that tree. Use `.` for the whole tree or `'reports/**/*.md'` to select Markdown under `reports`. Quote globs in YAML. |
 | `formats` | `docx` (default), `pdf`, or `docx,pdf`. |
 | `artifact-name` | The upload name. Defaults to `markweave-documents`. |
@@ -29,8 +29,8 @@ rejects. The Action follows the dialect supported by its pinned image.
 
 Open the workflow run's **Artifacts** section to download the documents and their traceability
 manifests. Batch discovery visits real directories only. An explicit source path through a
-symbolic link is rejected. If conversion fails or the CLI reports a skipped file or directory,
-the Action fails the step and publishes no artifact. The job log includes the CLI diagnostics.
+symbolic link is rejected. A conversion failure or unexpected skipped input prevents artifact
+publication. The job log includes the CLI diagnostics.
 Use filenames without `"`, `\`, `:`, `<`, `>`, `|`, `*`, `?`, carriage returns, or newlines so
 GitHub can store the outputs.
 
@@ -40,6 +40,11 @@ you trust and omits the service's upload malware scan. Use `contents: read` for 
 the public digest-pinned image and upload the artifact. The conversion container itself runs
 with `--network=none`, a read-only root filesystem, and a separate output directory. It requires
 no service or registry credentials.
+
+Inside the container, the Action masks `.git` metadata at the mount root and in the first two
+levels of real subdirectories. Git directories are empty read-only mounts and Git pointer
+files are backed by `/dev/null`. Choose a narrower source directory when the document tree
+contains deeper Git checkouts.
 
 ## pre-commit hook
 
@@ -59,10 +64,12 @@ or `pre-commit run markweave-validate --all-files` to check the whole repository
 `uv` can download Python 3.14 and install the locked validation dependencies. The check itself
 runs locally and uses Markweave's pre-engine Markdown validator. It checks encoding, front
 matter, raw attributes, HTML, and link and image paths. Local image paths are checked without
-opening image files. Malformed front matter and forbidden constructs fail the hook. The hook
-reports parser warnings and leaves the source files untouched.
+opening image files. Each Markdown file is its own entrypoint, so an image path such as
+`../assets/x.png` fails validation. The hook reports errors for all input files before returning a
+failure and leaves the source files untouched.
 
 With `markweave[server]` installed, run the same check directly with
 `markweave validate -- docs/report.md`. Add `--strict` before `--` to fail on warnings.
+With `--json`, multiple file failures are returned in a single `errors` array on stderr.
 Validation handles Markdown sources up to 1,000,000 bytes each, the quickstart's per-source limit.
 Asset contents, Mermaid rendering, and the final Pandoc document are checked during conversion.

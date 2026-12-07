@@ -49,13 +49,54 @@ def test_select_source(tmp_path, source, batch):
     )
 
 
-@pytest.mark.parametrize(
-    "source", ["../*.md", "/etc/*.md", "dir/../x.md", "./.git/config", "a\nb.md"]
-)
+@pytest.mark.parametrize("source", ["../*.md", "/etc/*.md", "dir/../x.md", "a\nb.md"])
 def test_reject_escaping_inputs(tmp_path, source):
     (tmp_path / "docs").mkdir()
     with pytest.raises(ValueError, match="stay in the document tree"):
         github_action.source_selection(tmp_path, "docs", source)
+
+
+def test_root_can_be_selected_and_git_paths_are_not_rejected_by_name(tmp_path):
+    metadata = tmp_path / ".git"
+    metadata.mkdir()
+    (metadata / "report.md").touch()
+
+    assert github_action.source_selection(tmp_path, ".", ".git/report.md") == (
+        tmp_path,
+        Path(".git/report.md"),
+        False,
+    )
+    assert github_action.input_mounts(tmp_path, metadata) == [
+        "--tmpfs",
+        f"/work/input:{github_action.EMPTY_TMPFS}",
+    ]
+
+
+def test_input_mounts_mask_root_and_nested_git_metadata(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "module").mkdir()
+    (tmp_path / "module/.git").write_text("gitdir: /example")
+    (tmp_path / "tree/nested/.git").mkdir(parents=True)
+    (tmp_path / "tree/nested/deeper/.git").mkdir(parents=True)
+    (tmp_path / "linked").symlink_to(tmp_path / "tree", target_is_directory=True)
+
+    mounts = github_action.input_mounts(tmp_path, tmp_path)
+
+    assert mounts[:2] == ["--volume", f"{tmp_path}:/work/input:ro,Z"]
+    assert set(zip(mounts[2::2], mounts[3::2], strict=True)) == {
+        ("--tmpfs", f"/work/input/.git:{github_action.EMPTY_TMPFS}"),
+        ("--volume", "/dev/null:/work/input/module/.git:ro"),
+        ("--tmpfs", f"/work/input/tree/nested/.git:{github_action.EMPTY_TMPFS}"),
+    }
+
+
+def test_git_pointer_at_checkout_root_is_masked(tmp_path):
+    (tmp_path / ".git").write_text("gitdir: /example")
+
+    assert github_action.input_mounts(tmp_path, tmp_path)[2:] == [
+        "--volume",
+        "/dev/null:/work/input/.git:ro",
+    ]
 
 
 def test_reject_symlinks_in_literal_and_glob_paths(tmp_path):
@@ -105,6 +146,7 @@ def test_pin_without_batch_support_fails_before_conversion(
         "--pull=never",
         "--read-only",
         "--cap-drop=all",
+        "--cpus=2",
     ):
         assert argument in help_text.call_args.args[0]
     assert not output.exists()
@@ -125,8 +167,20 @@ def test_incomplete_batch_is_rejected(report):
         github_action.require_complete_batch(json.dumps(report))
 
 
+def test_batch_accepts_deliberately_empty_git_mounts():
+    github_action.require_complete_batch(
+        json.dumps(
+            {
+                "items": [{"status": "succeeded"}],
+                "skipped_mounts": [{"path": ".git"}, {"path": "nested/.git"}],
+            }
+        )
+    )
+
+
 @pytest.mark.parametrize("name", ['Report "final".docx', "appendix\\part.docx"])
 def test_output_filename_must_be_uploadable(tmp_path, name):
-    (tmp_path / name).touch()
+    (tmp_path / "nested").mkdir()
+    (tmp_path / "nested" / name).touch()
     with pytest.raises(ValueError, match="unsupported by GitHub artifacts"):
         github_action.check_artifact_filenames(tmp_path)

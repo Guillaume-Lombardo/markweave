@@ -41,6 +41,9 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   the GitHub release receipt and GHCR manifest. Batch selection requires a newer release
   containing T120 and activates when release adoption updates the Action's verified pin.
   Local conversion currently supports DOCX/PDF. The PPTX objective needs a local PPTX command.
+- 2026-12-07: Applied the security review follow-up on PR #409. Added a path-filtered workflow
+  that runs the composite Action and downloads its artifact. Enabled checkout-root conversion
+  with Git metadata masked in the container. The hook reports errors for every input file.
 
 ## Synchronization
 

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from markweave.cli.commands.local_conversion import _read_file
 from markweave.cli.errors import CliError
+from markweave.cli.types import ExitCode
 from markweave.conversion.source_format import (
     INVALID_ENCODING,
     MARKDOWN_SUFFIXES,
@@ -37,7 +38,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
 
 def _validate(
     context: CommandContext, writer: OutputWriter, namespace: argparse.Namespace
-) -> None:
+) -> ExitCode:
     from markweave.conversion.errors import ConversionError  # noqa: PLC0415
 
     try:
@@ -49,6 +50,7 @@ def _validate(
         ) from None
 
     results = []
+    errors = []
     for path in namespace.sources:
         try:
             if path.suffix.casefold() not in MARKDOWN_SUFFIXES:
@@ -60,14 +62,19 @@ def _validate(
                 text, strict=namespace.strict, allow_local_images=True
             )
         except UnicodeError:
-            raise CliError(
-                "markdown_encoding", f"{str(path)!r}: {INVALID_ENCODING}"
-            ) from None
+            errors.append(
+                CliError("markdown_encoding", f"{str(path)!r}: {INVALID_ENCODING}")
+            )
         except ConversionError as error:
-            raise CliError(error.category, f"{str(path)!r}: {error}") from None
+            errors.append(CliError(error.category, f"{str(path)!r}: {error}"))
         except CliError as error:
-            raise CliError(error.code, f"{str(path)!r}: {error.message}") from None
-        for warning in checked.warnings:
-            writer.warning(f"{str(path)!r}: {warning}")
-        results.append({"path": str(path), "warnings": list(checked.warnings)})
+            errors.append(CliError(error.code, f"{str(path)!r}: {error.message}"))
+        else:
+            for warning in checked.warnings:
+                writer.warning(f"{str(path)!r}: {warning}")
+            results.append({"path": str(path), "warnings": list(checked.warnings)})
+    if errors:
+        writer.errors(errors)
+        return ExitCode.FAILURE
     writer.success(f"Validated {len(results)} Markdown file(s).", {"files": results})
+    return ExitCode.SUCCESS

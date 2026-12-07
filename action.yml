@@ -2,7 +2,7 @@ name: Convert Markdown with Markweave
 description: Convert Markdown to DOCX or PDF offline and upload the results.
 inputs:
   source-directory:
-    description: Real subdirectory of the checked-out repository to mount.
+    description: Real directory to mount, relative to the checkout root. Use . for the root.
     required: true
   source:
     description: File, directory, or glob relative to source-directory.
