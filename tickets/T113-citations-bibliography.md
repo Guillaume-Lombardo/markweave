@@ -17,9 +17,10 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 
 ## Acceptance criteria
 
-- Archive inputs may include a bibliography file; front matter selects it and a CSL style from an administrator-managed, versioned catalogue.
+- Archive inputs may include a bibliography file. Front matter selects the file and may select an immutable CSL style from the catalogue. When omitted, the bundled Harvard style applies with a warning.
 - Bibliography parsing is bounded and validated; no remote CSL or bibliography loading.
 - Missing citation keys produce warnings, not failures (D6).
+- Bibliography links outside the forward link policy are omitted with a warning. The remaining references still render.
 - Golden DOCX/PDF tests and final-image E2E in both profiles.
 
 ## Dependencies
@@ -42,8 +43,14 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-12-07: Implemented archive bibliography selection, isolated citeproc rendering,
   and a backward-compatible CSL catalogue. Accepted jobs retain their selected style
   version until expiry. Verified pinned DOCX/PDF goldens, the archive and authorization
-  regressions, and the affected CLI and web paths. Both final-image profiles run the
-  new service scenario. Hosted qualification and integration remain pending.
+  regressions, and the affected CLI and web paths. The final-image matrix passed in
+  both profiles on the initial pull request head.
+
+- 2026-12-07: Reviewed bibliography handling against the flexible forward-conversion
+  policy. Preserve common BibTeX entry types, omit unsafe bibliography links and
+  oversized abstracts, and apply the bundled default style when needed. Use a
+  configurable, bounded citeproc AST limit. Updated the schema round-trip tests and
+  HTTP contract fixtures for the additive catalogue routes.
 
 ## Synchronization
 

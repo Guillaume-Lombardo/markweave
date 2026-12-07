@@ -98,6 +98,7 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_CONVERSION_UPLOAD_BODY_TIMEOUT_SECONDS` | Positive finite number, defaults to 120 | Total time allowed to receive the authenticated forward-upload body once it has a slot |
 | `MARKWEAVE_CONVERSION_MAX_DECOMPRESSED_BYTES` | Required positive integer | Standard uncompressed archive total and absolute limit for each ZIP member |
 | `MARKWEAVE_CONVERSION_HARD_MAX_DECOMPRESSED_BYTES` | Optional, defaults to four times the standard total | Absolute uncompressed archive total, at least the standard limit |
+| `MARKWEAVE_CONVERSION_CITATION_AST_MAX_BYTES` | Optional positive integer, up to 32 MiB | Pandoc JSON size for citation rendering. Also bounded by the general AST limit and, for workers, one sixteenth of the memory budget |
 | `MARKWEAVE_CONVERSION_LARGE_ARCHIVE_OVERRIDE` | Boolean, defaults to `true` | Set to `false` to use the standard limits as the hard ceilings |
 | `MARKWEAVE_CONVERSION_MAX_FILES` | Required positive integer | Both |
 | `MARKWEAVE_CONVERSION_MAX_IMAGES` | Required positive integer | Both |

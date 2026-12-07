@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from markweave.conversion.errors import ConversionError, validation_error
 from markweave.conversion.link_policy import is_safe_external_link
 
 MAX_BIBLIOGRAPHY_BYTES = 2 * 1024 * 1024
+MAX_NORMALIZED_BIBLIOGRAPHY_BYTES = 3 * MAX_BIBLIOGRAPHY_BYTES
 _MAX_ENTRIES = 2000
 _MAX_NODES = 50_000
 _MAX_DEPTH = 10
@@ -20,11 +22,41 @@ CITATION_KEY = r"\w(?:[\w.:/+?#$%&~_-]{0,126}\w)?"
 _KEY = re.compile(CITATION_KEY)
 _TYPE = re.compile(r"[a-z][a-z-]{0,31}")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]")
+_LINK_PREFIXES = {
+    "url": "",
+    "doi": "https://doi.org/",
+    "isbn": None,
+    "pmid": "https://www.ncbi.nlm.nih.gov/pubmed/",
+    "pmcid": "https://www.ncbi.nlm.nih.gov/pmc/articles/",
+}
+
+
+@dataclass(frozen=True)
+class Bibliography:
+    """Validated references and whether link policy removed any fields."""
+
+    records: list[dict[str, Any]]
+    removed_links: bool
+
+    def csl_json(self) -> bytes:
+        result = json.dumps(
+            self.records, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+        if len(result) > MAX_NORMALIZED_BIBLIOGRAPHY_BYTES:
+            raise invalid_bibliography()
+        return result
 
 
 def invalid_bibliography() -> ConversionError:
     return validation_error(
         "Use a bounded UTF-8 BibTeX or CSL-JSON bibliography with unique citation keys.",
+        category="bibliography",
+    )
+
+
+def bibliography_normalization_limit() -> ConversionError:
+    return validation_error(
+        "The normalized BibTeX bibliography exceeds the size or nesting limit.",
         category="bibliography",
     )
 
@@ -40,9 +72,12 @@ def _invalid_constant(_: str) -> None:
     raise invalid_bibliography()
 
 
-def read_bibliography(content: bytes) -> list[dict[str, Any]]:
-    """Accept an array of CSL items with unique keys and bounded JSON values."""
-    if len(content) > MAX_BIBLIOGRAPHY_BYTES:
+def read_bibliography(content: bytes, *, from_bibtex: bool = False) -> Bibliography:
+    """Read bounded CSL-JSON, including Pandoc's normalized BibTeX output."""
+    limit = MAX_NORMALIZED_BIBLIOGRAPHY_BYTES if from_bibtex else MAX_BIBLIOGRAPHY_BYTES
+    if len(content) > limit:
+        if from_bibtex:
+            raise bibliography_normalization_limit()
         raise invalid_bibliography()
     try:
         records = json.loads(
@@ -52,14 +87,22 @@ def read_bibliography(content: bytes) -> list[dict[str, Any]]:
         )
     except ValueError, RecursionError:
         raise invalid_bibliography() from None
-    if not isinstance(records, list) or len(records) > _MAX_ENTRIES:
+    if (
+        not isinstance(records, list)
+        or len(records) > _MAX_ENTRIES
+        or (from_bibtex and not records)
+    ):
         raise invalid_bibliography()
 
     keys: set[str] = set()
+    removed_links = False
     for item in records:
         if not isinstance(item, dict):
             raise invalid_bibliography()
         key, kind = item.get("id"), item.get("type")
+        if from_bibtex and kind == "":
+            kind = "document"
+            item["type"] = kind
         if type(key) is int:
             key = str(key)
         if (
@@ -72,8 +115,35 @@ def read_bibliography(content: bytes) -> list[dict[str, Any]]:
             raise invalid_bibliography()
         keys.add(key)
         item["id"] = key
+        removed_links = _clean_fields(item) or removed_links
     _validate_values(records)
-    return records
+    return Bibliography(records, removed_links)
+
+
+def _clean_fields(item: dict[str, Any]) -> bool:
+    removed_links = False
+    for field in tuple(item):
+        name, value = field.casefold(), item[field]
+        if name == "abstract" and isinstance(value, str) and len(value) > _MAX_STRING:
+            del item[field]
+        elif name in _LINK_PREFIXES and not _safe_link_field(
+            value, _LINK_PREFIXES[name]
+        ):
+            del item[field]
+            removed_links = True
+    return removed_links
+
+
+def _safe_link_field(value: object, prefix: str | None) -> bool:
+    if not isinstance(value, str) or len(value) > _MAX_STRING or _CONTROL.search(value):
+        return False
+    # Citeproc preserves destinations containing ://. Other URL values can
+    # acquire an https:// prefix, including mailto: and tel: addresses.
+    if "://" in value:
+        return is_safe_external_link(value)
+    if prefix is None:  # Bare ISBNs render as text.
+        return True
+    return bool(prefix) and is_safe_external_link(prefix + value)
 
 
 def _validate_values(records: list[dict[str, Any]]) -> None:
@@ -99,18 +169,3 @@ def _validate_values(records: list[dict[str, Any]]) -> None:
                 raise invalid_bibliography()
         elif value is not None and type(value) is not bool:
             raise invalid_bibliography()
-
-
-def safe_csl_json(records: list[dict[str, Any]]) -> bytes:
-    """Keep policy-approved URLs and CSL typography for the isolated AST stage."""
-    for item in records:
-        if "URL" in item:
-            url = item["URL"]
-            if not isinstance(url, str) or not is_safe_external_link(url):
-                raise invalid_bibliography()
-    result = json.dumps(records, ensure_ascii=False, separators=(",", ":")).encode(
-        "utf-8"
-    )
-    if len(result) > MAX_BIBLIOGRAPHY_BYTES:
-        raise invalid_bibliography()
-    return result

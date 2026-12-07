@@ -35,6 +35,7 @@ from markweave.conversion.mermaid import (
 )
 from markweave.conversion.pandoc import (
     PANDOC_AST_VALIDATION_CAP,
+    PANDOC_CITATION_AST_CAP,
     PandocConfig,
     PandocDocxConverter,
 )
@@ -416,6 +417,12 @@ def build_document_engines(
                 settings.effective_conversion_hard_max_decompressed_bytes,
                 settings.effective_conversion_upload_hard_max_bytes,
             ),
+        ),
+        citation_ast_max_bytes=min(
+            settings.conversion_citation_ast_max_bytes or PANDOC_CITATION_AST_CAP,
+            max(settings.worker_memory_budget_bytes // 16, 1)
+            if isinstance(settings, Settings)
+            else PANDOC_CITATION_AST_CAP,
         ),
     )
     pandoc = PandocDocxConverter(pandoc_config, environment)

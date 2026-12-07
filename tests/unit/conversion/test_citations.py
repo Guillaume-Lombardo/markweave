@@ -8,11 +8,11 @@ from uuid import uuid4
 import pytest
 from pytest_mock import MockerFixture
 
-from markweave.conversion.archive import ApprovedDocument
+from markweave.conversion.archive import ApprovedDocument, prepare_archive
 from markweave.conversion.bibliography import (
     MAX_BIBLIOGRAPHY_BYTES,
+    MAX_NORMALIZED_BIBLIOGRAPHY_BYTES,
     read_bibliography,
-    safe_csl_json,
 )
 from markweave.conversion.citations import (
     bind_citation_clusters,
@@ -23,7 +23,8 @@ from markweave.conversion.citations import (
 from markweave.conversion.errors import ConversionError
 from markweave.templates.csl import validate_csl_style
 from markweave.templates.errors import TemplateUnavailableError, TemplateValidationError
-from tests.golden.citations import STYLES
+from tests.golden.citations import STYLES, citation_archive
+from tests.unit.conversion.test_archive import IMAGE_LIMITS, LIMITS
 
 pytestmark = pytest.mark.unit
 _STYLE = "harvard-cite-them-right@1"
@@ -63,7 +64,7 @@ def test_citation_inputs_only_selected_in_forward_archives(enabled: bool) -> Non
 @pytest.mark.parametrize(
     ("metadata", "error"),
     [
-        ("bibliography: sources/study.json", "both bibliography and csl"),
+        (f"csl: {_STYLE}", "Specify a bibliography"),
         (f"bibliography: [sources/study.json]\ncsl: {_STYLE}", "once as a text value"),
         (
             f"bibliography: sources/study.json\ncsl: {_STYLE}\ncsl: ieee@1",
@@ -77,7 +78,7 @@ def test_citation_inputs_only_selected_in_forward_archives(enabled: bool) -> Non
         (f"bibliography: '%2e%2e/study.json'\ncsl: {_STYLE}", "inside the archive"),
         (f"bibliography: '/sources/study.json'\ncsl: {_STYLE}", "inside the archive"),
         (f"bibliography: sources/study.txt\ncsl: {_STYLE}", "inside the archive"),
-        (f"bibliography: missing.json\ncsl: {_STYLE}", "UTF-8 BibTeX or CSL-JSON"),
+        (f"bibliography: missing.json\ncsl: {_STYLE}", "Include the .bib or CSL-JSON"),
         (
             "bibliography: sources/study.json\ncsl: https://example.test/style.csl",
             "CSL style catalogue",
@@ -114,6 +115,21 @@ def test_only_explicit_local_style_versions_reach_the_resolver(
     with pytest.raises(ConversionError, match="CSL style catalogue") as error:
         select_citation_inputs(source, resolver)
     assert error.value.location == (3, 6)
+
+
+def test_omitting_style_selects_bundled_harvard() -> None:
+    inputs = select_citation_inputs(_document("bibliography: sources/study.json"), None)
+    assert inputs is not None and inputs.default_style
+    assert b"Cite Them Right" in inputs.style
+
+
+def test_selected_invalid_json_is_reported_as_invalid_bibliography() -> None:
+    archive = citation_archive(bibliography=b'{"id":"river","type":"book"}')
+    document = prepare_archive(archive, LIMITS, IMAGE_LIMITS)
+    assert not document.bibliographies
+    with pytest.raises(ConversionError, match="UTF-8 BibTeX or CSL-JSON") as captured:
+        select_citation_inputs(document, None)
+    assert captured.value.category == "bibliography"
 
 
 @pytest.mark.parametrize(
@@ -156,25 +172,74 @@ def test_reference_typography_and_links_are_preserved() -> None:
             },
         ]
     ).encode()
-    records = read_bibliography(raw)
-    safe = json.loads(safe_csl_json(records))[0]
+    bibliography = read_bibliography(raw)
+    assert not bibliography.removed_links
+    safe = json.loads(bibliography.csl_json())[0]
     assert safe["id"] == "13"
     assert safe["title"] == "<i>T & T</i>"
     assert safe["URL"] == "https://example.org/article?a=1&b=2"
 
 
 @pytest.mark.parametrize(
-    "url", ["file:///etc/hosts", "javascript:void(0)", {"value": "URL"}]
+    ("field", "value"),
+    [
+        ("url", "www.example.test"),
+        ("URL", "mailto:author@example.test"),
+        ("URL", "tel:+123456789"),
+        ("Url", "https://example.test/with spaces"),
+        ("URL", "https://example.test/" + "a" * 8192),
+        ("URL", {"value": "URL"}),
+        ("dOi", "file:///example/document"),
+        ("PmcId", "javascript://example.test"),
+        ("pmid", "ftp://example.test/ref"),
+        ("isbn", "file:///example/document"),
+    ],
 )
-def test_reference_urls_cannot_create_unapproved_links(url: object) -> None:
+def test_unsafe_reference_links_are_removed(field: str, value: object) -> None:
+    raw = json.dumps([{**_VALID_RECORD, field: value}]).encode()
+    bibliography = read_bibliography(raw)
+    assert bibliography.removed_links
+    assert json.loads(bibliography.csl_json()) == [_VALID_RECORD]
+
+
+def test_plain_reference_identifiers_and_short_abstracts_are_preserved() -> None:
+    item = {
+        **_VALID_RECORD,
+        "DOI": "10.1234/river",
+        "ISBN": "978 1234 56789",
+        "PMID": "123456",
+        "PMCID": "PMC9876",
+        "abstract": "A short abstract.",
+    }
+    bibliography = read_bibliography(json.dumps([item]).encode())
+    assert not bibliography.removed_links
+    assert bibliography.records == [item]
+
+
+def test_long_abstract_is_dropped_before_serializing() -> None:
+    raw = json.dumps([{**_VALID_RECORD, "Abstract": "a" * 8193}]).encode()
+    assert read_bibliography(raw).records == [_VALID_RECORD]
+
+
+def test_bibtex_normalization_has_its_own_bound_and_fallback_type() -> None:
+    item = {**_VALID_RECORD, "type": ""}
+    encoded = json.dumps([item]).encode()
     with pytest.raises(ConversionError, match="UTF-8 BibTeX or CSL-JSON"):
-        safe_csl_json([{**_VALID_RECORD, "URL": url}])
+        read_bibliography(encoded)
+    assert read_bibliography(
+        encoded.ljust(MAX_BIBLIOGRAPHY_BYTES + 1), from_bibtex=True
+    ).records == [{**item, "type": "document"}]
+    with pytest.raises(ConversionError, match="normalized BibTeX bibliography"):
+        read_bibliography(
+            encoded.ljust(MAX_NORMALIZED_BIBLIOGRAPHY_BYTES + 1), from_bibtex=True
+        )
 
 
 def test_only_plain_citation_clusters_bind() -> None:
     text = (
         "Text [see @river; -@book, p. 12]. `[@code]` \\[@escaped] "
-        "[@link](https://example.org) [@fig:label] [@attr]{.literal} $[@math]$.\n"
+        "[@link](https://example.org) [@fig:label] [@attr]{.literal} $[@math]$ "
+        "[@two @keys].\n"
         "\n> [@quote]\n\n"
         "- [@list]\n\n"
         "| First | Second |\n| --- | --- |\n| [@table] | [@cell] |\n\n"
@@ -185,7 +250,16 @@ def test_only_plain_citation_clusters_bind() -> None:
     assert "[see @river" not in marked
     assert all(
         f"@{key}" in marked
-        for key in ("code", "escaped", "link", "attr", "math", "fence", "fig:label")
+        for key in (
+            "code",
+            "escaped",
+            "link",
+            "attr",
+            "math",
+            "fence",
+            "fig:label",
+            "two @keys",
+        )
     )
     key = next(iter(clusters))
     original = {"t": "Span", "c": [[key, [], []], [{"t": "Space"}]]}

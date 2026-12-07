@@ -40,6 +40,11 @@ from scripts.container.api_workflow_smoke import (  # noqa: E402 - executable pa
     multipart,
 )
 from tests.golden.citations import (  # noqa: E402 - executable path bootstrap
+    CORPUS as CITATION_CORPUS,
+)
+from tests.golden.citations import (  # noqa: E402 - executable path bootstrap
+    DEFAULT_STYLE_WARNING,
+    LINKS_WARNING,
     MISSING_WARNING,
     STYLES,
     assert_citations_docx,
@@ -947,30 +952,37 @@ def exercise_citations(
     if old.body != style:
         raise WorkflowFailure("citation style bytes changed when replaced")
 
-    for source, success in (
-        (citation_archive("references.bib", style=selector), True),
-        (citation_archive(style="https://example.test/remote.csl"), False),
+    references = json.loads((CITATION_CORPUS / "references.json").read_bytes())
+    references[0]["URL"] = "www.example.test/reference"
+    for source, expected_warnings in (
+        (citation_archive("references.bib", style=selector), [MISSING_WARNING]),
+        (
+            citation_archive(style=None, bibliography=json.dumps(references).encode()),
+            [DEFAULT_STYLE_WARNING, LINKS_WARNING, MISSING_WARNING],
+        ),
+        (citation_archive(style="https://example.test/remote.csl"), None),
         (
             citation_archive(
                 style=selector, bibliography_selector="../references.json"
             ),
-            False,
+            None,
         ),
     ):
         _, location = submit_conversion(
             owner, None, "both", source, filename="citations.zip"
         )
         terminal = wait_for_job(owner, location)
-        if not success:
+        if expected_warnings is None:
             if (
                 terminal.get("state") != "failed"
                 or terminal.get("error_code") != "validation"
             ):
                 raise WorkflowFailure("unsafe citation input was not rejected")
             continue
-        if terminal.get("state") != "succeeded" or terminal.get("warnings") != [
-            MISSING_WARNING
-        ]:
+        if (
+            terminal.get("state") != "succeeded"
+            or terminal.get("warnings") != expected_warnings
+        ):
             raise WorkflowFailure("citation conversion or missing-key warning failed")
         result = owner.request("GET", f"{location}/result")
         expect(result, 200, "download citation documents")

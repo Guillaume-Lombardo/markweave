@@ -50,9 +50,19 @@ def _mock_pandoc(
 
 @pytest.mark.unit
 @pytest.mark.parametrize("bibtex", [True, False])
-@pytest.mark.parametrize("unsafe_output", [True, False])
+@pytest.mark.parametrize(
+    ("output_inline", "error"),
+    [
+        ({"t": "RawInline", "c": ["openxml", "<active/>"]}, "HTML"),
+        (
+            {"t": "Link", "c": [["", [], []], [], ["file://example.test/ref", ""]]},
+            "unsafe file link",
+        ),
+        ({"t": "Str", "c": "(missing?)"}, None),
+    ],
+)
 def test_citeproc_receives_only_local_inputs_and_writer_rechecks_its_ast(
-    tmp_path: Path, mocker, bibtex: bool, unsafe_output: bool
+    tmp_path: Path, mocker, bibtex: bool, output_inline: dict, error: str | None
 ) -> None:
     marker = UUID(int=1)
     mocker.patch("markweave.conversion.citations.uuid4", return_value=marker)
@@ -79,16 +89,7 @@ def test_citeproc_receives_only_local_inputs_and_writer_rechecks_its_ast(
     checked = {
         **parsed,
         "meta": {},
-        "blocks": [
-            {
-                "t": "Para",
-                "c": [
-                    {"t": "RawInline", "c": ["openxml", "<active/>"]}
-                    if unsafe_output
-                    else {"t": "Str", "c": "(missing?)"}
-                ],
-            }
-        ],
+        "blocks": [{"t": "Para", "c": [output_inline]}],
     }
     result = minimal_docx()
     process = mocker.Mock()
@@ -129,7 +130,7 @@ def test_citeproc_receives_only_local_inputs_and_writer_rechecks_its_ast(
             assert citeproc_input["meta"] == {}
             assert citeproc_input["blocks"][0]["c"][0]["t"] == "Cite"
         if "--to=docx" in arguments:
-            assert not unsafe_output
+            assert error is None
             assert "--citeproc" not in arguments
             rendered = json.loads((workspace / "cited.json").read_bytes())
             assert rendered["meta"]["title"]["c"] == "Saved title"
@@ -148,8 +149,8 @@ def test_citeproc_receives_only_local_inputs_and_writer_rechecks_its_ast(
         ),
     )
     warnings: list[str] = []
-    if unsafe_output:
-        with pytest.raises(ConversionError, match="HTML"):
+    if error is not None:
+        with pytest.raises(ConversionError, match=error):
             converter(tmp_path).convert(approved, None, warnings=warnings)
         assert warnings == []
     else:
@@ -428,6 +429,55 @@ def test_adapter_bounds_ast_read_before_invoking_writer(
         adapter.convert(ApprovedMarkdown("# Safe"), None)
     popen.assert_called_once()
     killpg.assert_called_once_with(4321, 15)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bibtex", [True, False])
+def test_citation_capture_limits_report_the_affected_stage(
+    tmp_path: Path, mocker, bibtex: bool
+) -> None:
+    mocker.patch("markweave.conversion.pandoc.MAX_NORMALIZED_BIBLIOGRAPHY_BYTES", 8)
+    process = mocker.Mock(pid=4321)
+    process.wait.return_value = 0
+    process.poll.return_value = None
+    _mock_pandoc(mocker, lambda *_args, **_options: process)
+    killpg = mocker.patch("markweave.conversion.pandoc.os.killpg")
+    adapter = PandocDocxConverter(
+        PandocConfig(
+            "pandoc", 5.0, 0.5, tmp_path, citation_ast_max_bytes=1024 if bibtex else 8
+        ),
+        {},
+    )
+    with pytest.raises(
+        ConversionError,
+        match="normalized BibTeX bibliography"
+        if bibtex
+        else "citation rendering limits",
+    ) as captured:
+        adapter.convert(
+            ApprovedMarkdown(
+                "See [@river].", citations=CitationInputs(b"", bibtex, b"")
+            ),
+            None,
+        )
+    assert captured.value.category == ("bibliography" if bibtex else "citations")
+    killpg.assert_called_once_with(4321, 15)
+
+
+@pytest.mark.unit
+def test_citation_marking_checks_cancellation_before_pandoc(
+    tmp_path: Path, mocker
+) -> None:
+    launch = mocker.patch("markweave.conversion.pandoc.subprocess.Popen")
+    with pytest.raises(ConversionError, match="Pandoc conversion was interrupted"):
+        converter(tmp_path).convert(
+            ApprovedMarkdown(
+                "See [@river].", citations=CitationInputs(b"[]", False, b"")
+            ),
+            None,
+            cancellation_requested=lambda: True,
+        )
+    launch.assert_not_called()
 
 
 @pytest.mark.unit

@@ -39,6 +39,7 @@ _STYLE_FILES = {
     "ieee@1": "ieee-1.csl",
     "harvard-cite-them-right@1": "harvard-cite-them-right-1.csl",
 }
+_DEFAULT_STYLE = "harvard-cite-them-right@1"
 _SELECTORS = frozenset({"bibliography", "csl"})
 _STRING_TAG = "tag:yaml.org,2002:str"
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -65,19 +66,13 @@ class CitationInputs:
     bibliography: bytes
     bibtex: bool
     style: bytes
-
-
-def _selection_error(message: str, line: int, column: int = 1) -> ConversionError:
-    return validation_error(message, category="citations", location=(line, column))
+    default_style: bool = False
 
 
 def _selector_error(node: ScalarNode, message: str) -> ConversionError:
     mark = node.start_mark
-    return (
-        _selection_error(message, mark.line + 2, mark.column + 1)
-        if mark is not None
-        else _selection_error(message, 1)
-    )
+    location = (mark.line + 2, mark.column + 1) if mark is not None else (1, 1)
+    return validation_error(message, category="citations", location=location)
 
 
 def _selected_metadata(markdown: str) -> dict[str, ScalarNode]:
@@ -108,8 +103,10 @@ def _selected_metadata(markdown: str) -> dict[str, ScalarNode]:
                 "Specify each citation setting once as a text value.",
             )
         selectors[key.value] = value
-    if selectors and selectors.keys() != _SELECTORS:
-        raise _selection_error("Specify both bibliography and csl in front matter.", 1)
+    if "csl" in selectors and "bibliography" not in selectors:
+        raise _selector_error(
+            selectors["csl"], "Specify a bibliography in front matter when using csl."
+        )
     return selectors
 
 
@@ -148,22 +145,31 @@ def select_citation_inputs(
             bibliography,
             "Select a .bib or CSL-JSON file inside the archive.",
         )
+    if path in document.skipped_archive_paths:
+        raise invalid_bibliography()
     content = next(
         (data for member, data in document.bibliographies if member == path), None
     )
-    if content is None or len(content) > MAX_BIBLIOGRAPHY_BYTES:
+    if content is None:
+        raise _selector_error(
+            bibliography,
+            "The bibliography file is unavailable. Include the .bib or CSL-JSON file "
+            "in the archive at the path specified by bibliography, relative to the Markdown file.",
+        )
+    if len(content) > MAX_BIBLIOGRAPHY_BYTES:
         raise invalid_bibliography()
 
-    style = selectors["csl"]
+    style = selectors.get("csl")
+    selector = style.value if style is not None else _DEFAULT_STYLE
     try:
-        if style.value in _STYLE_FILES:
+        if selector in _STYLE_FILES:
             style_content = (
                 files("markweave.conversion")
-                .joinpath("csl", _STYLE_FILES[style.value])
+                .joinpath("csl", _STYLE_FILES[selector])
                 .read_bytes()
             )
-        elif resolve_style is not None and _STYLE_ID.fullmatch(style.value):
-            template_id, version_id = style.value.split("/")
+        elif resolve_style is not None and _STYLE_ID.fullmatch(selector):
+            template_id, version_id = selector.split("/")
             selected_id = UUID(version_id)
             if selected_id != document.citation_style_version_id:
                 raise TemplateUnavailableError
@@ -179,10 +185,12 @@ def select_citation_inputs(
         TemplateValidationError,
     ):
         raise _selector_error(
-            style,
+            style or bibliography,
             "Select an available version from the CSL style catalogue.",
         ) from None
-    return CitationInputs(content, path.suffix.casefold() == ".bib", style_content)
+    return CitationInputs(
+        content, path.suffix.casefold() == ".bib", style_content, style is None
+    )
 
 
 @dataclass(frozen=True)
@@ -232,6 +240,8 @@ def _parse_cluster(text: str) -> CitationCluster | None:
         return None
     citations = []
     for item in items:
+        if item.count("@") != 1:
+            return None
         match = _ITEM.fullmatch(item.strip())
         if match is None:
             return None
@@ -281,8 +291,12 @@ _CITATION_SOURCE = _source_parser(metadata=False)
 _CITATION_SOURCE.inline.ruler.before("bare_bracket", "citation_cluster", _track_cluster)
 
 
-def mark_citation_clusters(markdown: str) -> tuple[str, dict[str, CitationCluster]]:
+def mark_citation_clusters(
+    markdown: str, check_progress: Callable[[], None] | None = None
+) -> tuple[str, dict[str, CitationCluster]]:
     """Mark plain bracketed clusters while respecting code, links, and escapes."""
+    if check_progress is not None:
+        check_progress()
     markdown = markdown.replace("\r\n", "\n").replace("\r", "\n")
     environment = _source_environment(
         _SourceMarkup(_line_offsets(markdown), False), "reject", _CLUSTER_START
@@ -292,6 +306,8 @@ def mark_citation_clusters(markdown: str) -> tuple[str, dict[str, CitationCluste
         citation_edits=edits, citation_marker=f"mw-cite-{uuid4().hex}", citation_count=0
     )
     _CITATION_SOURCE.parse(markdown, environment)
+    if check_progress is not None:
+        check_progress()
     clusters = {}
     pieces = []
     cursor = 0
@@ -307,16 +323,15 @@ def bind_citation_clusters(
 ) -> Any:
     """Replace only the spans generated for this document by the source parser."""
     if isinstance(value, list):
-        return [bind_citation_clusters(child, clusters, cited) for child in value]
-    if isinstance(value, dict):
+        for index, child in enumerate(value):
+            value[index] = bind_citation_clusters(child, clusters, cited)
+    elif isinstance(value, dict):
         if value.get("t") == "Span":
             attributes, _inlines = value["c"]
             cluster = clusters.get(attributes[0])
             if cluster is not None:
                 cited.update(cite.key for cite in cluster.citations)
                 return cluster.ast()
-        return {
-            key: bind_citation_clusters(child, clusters, cited)
-            for key, child in value.items()
-        }
+        for key, child in value.items():
+            value[key] = bind_citation_clusters(child, clusters, cited)
     return value

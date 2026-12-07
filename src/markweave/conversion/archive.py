@@ -167,6 +167,7 @@ class ApprovedDocument:
     bibliographies: tuple[tuple[PurePosixPath, bytes], ...] = ()
     citations_allowed: bool = False
     citation_style_version_id: UUID | None = None
+    skipped_archive_paths: frozenset[PurePosixPath] = frozenset()
 
 
 ImageNormalizer = Callable[[PurePosixPath, bytes, ImageLimits], bytes]
@@ -596,8 +597,9 @@ def _prepare_members(  # noqa: PLR0913 - explicit archive and image boundaries
     )
     resources: list[ApprovedResource] = []
     bibliographies: list[tuple[PurePosixPath, bytes]] = []
+    skipped_extras: set[PurePosixPath] = set()
     warnings: list[str] = []
-    ignored_extras = ignored_images = False
+    ignored_images = False
     for member in sorted(members, key=lambda member: member.path):
         path = member.path
         if path == entrypoint:
@@ -635,10 +637,10 @@ def _prepare_members(  # noqa: PLR0913 - explicit archive and image boundaries
         elif bibliography and _is_bibliography(suffix, data):
             bibliographies.append((path, data))
         elif is_candidate and forward:
-            ignored_extras = True
+            skipped_extras.add(path)
     if ignored_images:
         warnings.append("archive_unused_images: Unreferenced images were skipped.")
-    if ignored_extras:
+    if skipped_extras:
         warnings.append("archive_extra_members: Additional archive files were skipped.")
     return ApprovedDocument(
         markdown,
@@ -648,6 +650,7 @@ def _prepare_members(  # noqa: PLR0913 - explicit archive and image boundaries
         tuple(warnings),
         bibliographies=tuple(bibliographies),
         citations_allowed=forward,
+        skipped_archive_paths=frozenset(skipped_extras),
     )
 
 

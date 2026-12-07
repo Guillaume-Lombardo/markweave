@@ -97,8 +97,9 @@ invalid image bytes.
 ## Citations and bibliographies
 
 For DOCX and PDF, place one UTF-8 BibTeX (`.bib`) or CSL-JSON (`.json`) bibliography
-inside the ZIP. Select it with a relative path from the Markdown entrypoint. Select a
-specific CSL style version in the same YAML front matter.
+inside the ZIP. Select it with a relative path from the Markdown entrypoint. Set `csl`
+in the same YAML front matter to select a style version. If `csl` is omitted, the
+bundled `harvard-cite-them-right@1` style is used and the job records a warning.
 
 ```markdown
 ---
@@ -122,6 +123,7 @@ UUID. Local CLI conversion supports the bundled styles.
 
 Use unique keys and keep the bibliography within 2 MiB and 2,000 entries. Markweave
 validates references locally, applies the selected style, and appends the bibliography.
-Missing keys appear in the job warnings, including in strict mode. Bibliography URL
-fields can provide hyperlinks under the normal link policy. The conversion never
-fetches the URLs or loads a bibliography, style, or abbreviation list from the network.
+Missing keys appear in the job warnings, including in strict mode. Bibliography links
+that fail the normal link policy are omitted with a warning. Oversized abstracts are
+omitted. The conversion never fetches the URLs or loads a bibliography, style, or
+abbreviation list from the network.

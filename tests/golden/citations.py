@@ -15,6 +15,10 @@ STYLES = Path(__file__).resolve().parents[2] / "src/markweave/conversion/csl"
 MISSING_WARNING = (
     "[citations_missing] Some citation keys were absent from the bibliography."
 )
+DEFAULT_STYLE_WARNING = (
+    "[citation_style_default] The bundled Harvard citation style was used."
+)
+LINKS_WARNING = "[bibliography_links] Some bibliography links were removed."
 GOLDEN = (
     "Prior work (River, 2024, p. 12) measured flow.",
     "Literal code [@literal] and an escaped citation [@escaped].",
@@ -25,15 +29,18 @@ GOLDEN = (
 def citation_archive(
     filename: str = "references.json",
     *,
-    style: str = "harvard-cite-them-right@1",
+    style: str | None = "harvard-cite-them-right@1",
     bibliography: bytes | None = None,
     additional_metadata: str = "",
     bibliography_selector: str | None = None,
 ) -> bytes:
     markdown = (CORPUS / "document.md").read_text(encoding="utf-8")
+    style_line = f"csl: {style}\n" if style is not None else ""
+    extra_lines = f"{additional_metadata.strip()}\n" if additional_metadata else ""
+    markdown = markdown.replace("references.json", bibliography_selector or filename)
     markdown = markdown.replace(
-        "references.json", bibliography_selector or filename
-    ).replace("csl: harvard-cite-them-right@1", f"csl: {style}{additional_metadata}")
+        "csl: harvard-cite-them-right@1\n", style_line + extra_lines
+    )
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w") as archive:
         archive.writestr("document.md", markdown)

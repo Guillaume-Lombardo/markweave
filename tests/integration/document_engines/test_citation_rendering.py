@@ -1,8 +1,10 @@
 """The isolated real engines convert both approved bibliography formats."""
 
 import io
+import json
 import os
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,9 @@ from markweave.templates.engines import (
 from markweave.templates.errors import TemplateValidationError
 from markweave.templates.validation import APPROVED_FONT_POLICY
 from tests.golden.citations import (
+    CORPUS,
+    DEFAULT_STYLE_WARNING,
+    LINKS_WARNING,
     MISSING_WARNING,
     STYLES,
     assert_citations_docx,
@@ -65,6 +70,97 @@ def test_citations_match_docx_golden(tmp_path: Path, filename: str) -> None:
     output, warnings = _convert(tmp_path, citation_archive(filename))
     assert_citations_docx(output)
     assert warnings == [MISSING_WARNING]
+
+
+def test_default_style_applies_when_only_bibliography_is_selected(
+    tmp_path: Path,
+) -> None:
+    output, warnings = _convert(tmp_path, citation_archive(style=None))
+    assert_citations_docx(output)
+    assert warnings == [
+        DEFAULT_STYLE_WARNING,
+        MISSING_WARNING,
+    ]
+
+
+@pytest.mark.parametrize("kind", ["misc", "conference", "online"])
+def test_common_bibtex_entry_types_render(tmp_path: Path, kind: str) -> None:
+    bibliography = (
+        f"@{kind}{{river, title={{Field Notes on Flow}}, author={{River, Sam}}, year={{2024}}}}"
+    ).encode()
+    output, warnings = _convert(
+        tmp_path, citation_archive("references.bib", bibliography=bibliography)
+    )
+    text = docx_text(output)
+    assert "Prior work (River, 2024, p. 12) measured flow." in text
+    assert "field notes on flow" in text.casefold()
+    assert warnings == [MISSING_WARNING]
+
+
+@pytest.mark.parametrize(
+    "url", ["www.example.test/ref", "mailto:author@example.test", "tel:+123456789"]
+)
+def test_unsafe_bibliography_links_warn_and_keep_the_reference(
+    tmp_path: Path, url: str
+) -> None:
+    bibliography = json.dumps(
+        [
+            {
+                "id": "river",
+                "type": "article-journal",
+                "title": "Field Notes on Flow",
+                "DOI": "file://example.test/share/reference",
+                "pmcId": "javascript://example.test",
+                "URL": url,
+            }
+        ]
+    ).encode()
+    output, warnings = _convert(tmp_path, citation_archive(bibliography=bibliography))
+    assert "Field Notes on Flow" in docx_text(output)
+    assert warnings == [
+        LINKS_WARNING,
+        MISSING_WARNING,
+    ]
+    with zipfile.ZipFile(io.BytesIO(output)) as document:
+        relationships = document.read("word/_rels/document.xml.rels")
+        assert b"example.test" not in relationships
+        assert url.encode() not in relationships
+
+
+def test_unsafe_bibtex_link_is_removed_after_normalization(tmp_path: Path) -> None:
+    source = citation_archive(
+        "references.bib",
+        bibliography=(
+            b"@article{river, title={Field Notes on Flow}, doi={file://example.test/refs}}"
+        ),
+    )
+    output, warnings = _convert(tmp_path, source)
+    assert "field notes on flow" in docx_text(output).casefold()
+    assert warnings == [
+        LINKS_WARNING,
+        MISSING_WARNING,
+    ]
+
+
+def test_large_admitted_markdown_with_citations_renders(tmp_path: Path) -> None:
+    limits = replace(
+        INPUT_LIMITS,
+        max_archive_bytes=2_000_000,
+        max_member_uncompressed_bytes=2_000_000,
+        max_total_uncompressed_bytes=2_000_000,
+        max_markdown_bytes=2_000_000,
+    )
+    markdown = (CORPUS / "document.md").read_text(encoding="utf-8")
+    markdown += "\n\n" + (("a few short words in a paragraph. " * 40) + "\n\n") * 900
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as package:
+        package.writestr("document.md", markdown)
+        package.write(CORPUS / "references.json", "sources/references.json")
+    converter = PandocDocxConverter(PandocConfig("pandoc", 45, 2, tmp_path), os.environ)
+    output = DocxConversionService(converter).convert_document(
+        prepare_archive(archive.getvalue(), limits, IMAGE_LIMITS), None
+    )
+    assert_citations_docx(output)
 
 
 @pytest.mark.requires_libreoffice
