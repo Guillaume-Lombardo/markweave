@@ -711,28 +711,6 @@ export const vDeliveryState = v.picklist([
 export const vDisabledReason = v.picklist(['owner', 'failures']);
 
 /**
- * DocumentOptions
- *
- * Optional Word document settings, with unset fields inherited at submission.
- */
-export const vDocumentOptions = v.object({
-    number_sections: v.nullish(v.boolean()),
-    toc: v.nullish(v.boolean()),
-    toc_depth: v.nullish(v.pipe(v.number(), v.integer()))
-});
-
-/**
- * DocumentOptionsRequest
- *
- * Template defaults for future Word and PDF jobs.
- */
-export const vDocumentOptionsRequest = v.strictObject({
-    number_sections: v.nullish(v.boolean()),
-    toc: v.nullish(v.boolean()),
-    toc_depth: v.nullish(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(6)))
-});
-
-/**
  * ErrorDetail
  *
  * Stable machine-readable functional error detail.
@@ -1159,6 +1137,41 @@ export const vPasswordResetRequest = v.object({
 });
 
 /**
+ * PdfProfile
+ *
+ * Supported PDF export profiles.
+ */
+export const vPdfProfile = v.picklist([
+    'standard',
+    'pdf-a-2b',
+    'tagged'
+]);
+
+/**
+ * DocumentOptions
+ *
+ * Document settings, with unset fields inherited at submission.
+ */
+export const vDocumentOptions = v.object({
+    number_sections: v.nullish(v.boolean()),
+    pdf_profile: v.nullish(vPdfProfile),
+    toc: v.nullish(v.boolean()),
+    toc_depth: v.nullish(v.pipe(v.number(), v.integer()))
+});
+
+/**
+ * DocumentOptionsRequest
+ *
+ * Template defaults for future Word and PDF jobs.
+ */
+export const vDocumentOptionsRequest = v.strictObject({
+    number_sections: v.nullish(v.boolean()),
+    pdf_profile: v.nullish(vPdfProfile),
+    toc: v.nullish(v.boolean()),
+    toc_depth: v.nullish(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(6)))
+});
+
+/**
  * PersonalPermissionResponse
  */
 export const vPersonalPermissionResponse = v.object({
@@ -1200,6 +1213,7 @@ export const vBodyCreateConversionApiV1ConversionsPost = v.object({
     allow_large_archive: v.optional(v.boolean(), false),
     number_sections: v.nullish(v.boolean()),
     output: vJobOutput,
+    pdf_profile: v.nullish(vPdfProfile),
     presentation_dialect: v.nullish(vPresentationDialect),
     slide_level: v.nullish(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(6))),
     source: v.string(),
@@ -1514,6 +1528,7 @@ export const vBodyCreateTemplateApiV1CitationStylesPost = v.object({
     kind: v.optional(vTemplateKind, 'docx'),
     name: v.string(),
     number_sections: v.nullish(v.boolean()),
+    pdf_profile: v.nullish(vPdfProfile),
     toc: v.nullish(v.boolean()),
     toc_depth: v.nullish(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(6)))
 });
@@ -1528,6 +1543,7 @@ export const vBodyCreateTemplateApiV1TemplatesPost = v.object({
     kind: v.optional(vTemplateKind, 'docx'),
     name: v.string(),
     number_sections: v.nullish(v.boolean()),
+    pdf_profile: v.nullish(vPdfProfile),
     toc: v.nullish(v.boolean()),
     toc_depth: v.nullish(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(6)))
 });

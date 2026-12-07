@@ -13,7 +13,7 @@ import json
 import os
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
 
@@ -251,6 +251,7 @@ class LocalConverter:
                 ),
             )
             self._checkpoint(deadline_monotonic, cancelled)
+            conversion_warnings.extend(artifact.warnings)
             outputs[LocalOutput.PDF] = artifact.pdf
             pdf_manifest = json.loads(artifact.manifest.canonical_json())
         manifest = _manifest(
@@ -469,9 +470,9 @@ def _manifest(
         "pdf": pdf_manifest,
     }
     if request.document_options is not None:
-        payload["document_options"] = asdict(
-            request.document_options.resolve(DEFAULT_DOCUMENT_OPTIONS)
-        )
+        payload["document_options"] = request.document_options.resolve(
+            DEFAULT_DOCUMENT_OPTIONS
+        ).as_dict()
     return json.dumps(
         payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")

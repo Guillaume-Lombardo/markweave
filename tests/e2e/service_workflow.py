@@ -34,6 +34,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
+from markweave.conversion.document_options import PdfProfile  # noqa: E402
 from markweave.templates.validation import PANDOC_REQUIRED_STYLES  # noqa: E402
 from scripts.container.api_workflow_smoke import (  # noqa: E402 - executable path bootstrap
     candidate_reference,
@@ -67,6 +68,11 @@ from tests.golden.html_policy import (  # noqa: E402 - executable path bootstrap
     assert_html_pdf,
     assert_html_pptx,
     html_source_package,
+)
+from tests.golden.pdf_profiles import (  # noqa: E402 - executable path bootstrap
+    PDF_CUSTOM_STYLE,
+    PDF_PROFILE_CORPUS,
+    assert_exported_pdf_profile,
 )
 
 TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled", "expired"})
@@ -785,7 +791,7 @@ def validate_result(  # noqa: PLR0912, PLR0915 - one final artifact contract cov
     else:
         template_mode = manifest.get("template_mode")
         compatible_mode = (
-            schema_version in {2, 3} and template_mode == job_template_mode
+            schema_version in {2, 3, 4} and template_mode == job_template_mode
         )
     if (
         not compatible_mode
@@ -866,6 +872,47 @@ def exercise_document_structure(
                 assert_populated_pdf_toc(archive.read("document.pdf"))
         else:
             assert_structure_docx(result.body, toc=False, numbered=False)
+
+
+def exercise_pdf_profiles(
+    owner: ServiceClient, template_path: Path, *, run_id: str, artifact_dir: Path | None
+) -> None:
+    template = create_template(
+        owner,
+        template_path,
+        run_id=f"{run_id}-pdf-profiles",
+        document_options=(("pdf_profile", "pdf-a-2b"),),
+    )
+    source = (REPOSITORY_ROOT / PDF_PROFILE_CORPUS).read_bytes() + (
+        "\n\n" + PDF_CUSTOM_STYLE
+    ).encode()
+    for profile, overrides in (
+        (PdfProfile.PDF_A_2B, ()),
+        (PdfProfile.TAGGED, (("pdf_profile", "tagged"),)),
+    ):
+        job, location = submit_conversion(
+            owner, template, "pdf", source, document_options=overrides
+        )
+        if job["document_options"]["pdf_profile"] != profile:
+            raise WorkflowFailure("PDF export profile was not frozen")
+        terminal = wait_for_job(owner, location)
+        if terminal.get("state") != "succeeded" or terminal.get("warnings"):
+            raise WorkflowFailure(f"PDF conversion did not apply the {profile} profile")
+        validate_result(owner, terminal, "pdf")
+        manifest = owner.request("GET", f"{location}/result/manifest")
+        expect(manifest, 200, "PDF profile manifest")
+        metadata = decode_object(manifest, "PDF profile manifest")
+        if (
+            metadata["schema_version"] != 4
+            or metadata["pdf_profile_applied"] is not True
+        ):
+            raise WorkflowFailure("PDF traceability did not record the applied profile")
+        result = owner.request("GET", f"{location}/result")
+        expect(result, 200, "PDF profile result")
+        assert_exported_pdf_profile(result.body, profile)
+        if profile is PdfProfile.PDF_A_2B and artifact_dir is not None:
+            artifact_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+            (artifact_dir / "pdf-a-2b.pdf").write_bytes(result.body)
 
 
 def exercise_cross_references(owner: ServiceClient) -> None:
@@ -1605,6 +1652,9 @@ def exercise(arguments: argparse.Namespace) -> None:  # noqa: PLR0912, PLR0915
     )
     expect(admin_update, 200, "administrator template intervention")
 
+    exercise_pdf_profiles(
+        alice, arguments.template, run_id=run_id, artifact_dir=arguments.artifact_dir
+    )
     completed: dict[str, dict[str, Any]] = {}
     locations: dict[str, str] = {}
     for output in ("docx", "pdf", "both"):

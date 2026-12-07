@@ -91,7 +91,7 @@ jobs:
           python-version-file: .python-version
           check-latest: false
       - name: Set up pinned Node for browser and frontend tests
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.19.0
           check-latest: false
@@ -108,7 +108,7 @@ jobs:
           path: ~/.local/share/pnpm/store/v11
           key: ${{ runner.os }}-node-24.19.0-pnpm-11.25.0-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Set up uv with a lock-keyed cache
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.1"
           enable-cache: true
@@ -200,7 +200,7 @@ jobs:
           python-version-file: .python-version
           check-latest: false
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.1"
           enable-cache: true
@@ -277,7 +277,7 @@ jobs:
           python-version-file: .python-version
           check-latest: false
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.1"
           enable-cache: true
@@ -321,7 +321,7 @@ jobs:
           python-version-file: .python-version
           check-latest: false
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.1"
           enable-cache: true
@@ -415,7 +415,7 @@ jobs:
           python-version-file: .python-version
           check-latest: false
       - name: Set up uv with a lock-keyed cache
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.1"
           enable-cache: true
@@ -500,7 +500,7 @@ jobs:
             = "LibreOffice 26.2.5.2 cd7284b4cbbfeb507e630c1aac019f4157393acb"
       - name: Set up the pinned Node runtime for Mermaid tests
         if: ${{ matrix.domain == 'document-engines' }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.23.1
           check-latest: false
@@ -566,7 +566,7 @@ jobs:
           python-version-file: .python-version
           check-latest: false
       - name: Set up uv with a lock-keyed cache
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.1"
           enable-cache: true
@@ -666,12 +666,12 @@ jobs:
           check-latest: false
       - name: Set up pinned Node for frontend smoke
         if: ${{ matrix.domain == 'frontend' }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.19.0
           check-latest: false
       - name: Set up uv with a lock-keyed cache
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.1"
           enable-cache: true
@@ -690,7 +690,7 @@ jobs:
           podman info --format '{{.Host.Security.Rootless}}' | grep -Fx true
       - name: Set up pinned Node for rootless E2E
         if: ${{ startsWith(matrix.domain, 'e2e-') }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.19.0
           check-latest: false
@@ -794,7 +794,7 @@ jobs:
           python-version-file: .python-version
           check-latest: false
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.1"
           enable-cache: false

@@ -1,14 +1,17 @@
-"""Shared command-line flags for Word document structure."""
+"""Shared command-line flags for Word and PDF output."""
 
 from __future__ import annotations
 
 import argparse
 from collections.abc import Mapping
-from dataclasses import asdict
 
-from markweave.conversion.document_options import MAX_TOC_DEPTH, DocumentOptions
+from markweave.conversion.document_options import (
+    MAX_TOC_DEPTH,
+    DocumentOptions,
+    PdfProfile,
+)
 
-DOCUMENT_OPTION_NAMES = ("toc", "toc_depth", "number_sections")
+DOCUMENT_OPTION_NAMES = ("toc", "toc_depth", "number_sections", "pdf_profile")
 
 
 def _boolean(value: str) -> bool:
@@ -44,6 +47,12 @@ def add_document_arguments(
         action=action,
         help="Enable or disable heading numbering.",
     )
+    parser.add_argument(
+        "--pdf-profile",
+        choices=list(PdfProfile),
+        action=action,
+        help="Select the PDF export profile.",
+    )
 
 
 def selected_options(values: Mapping[str, object]) -> DocumentOptions | None:
@@ -52,10 +61,12 @@ def selected_options(values: Mapping[str, object]) -> DocumentOptions | None:
     return DocumentOptions(**fields) if fields else None  # ty: ignore[invalid-argument-type]
 
 
-def supplied_fields(options: DocumentOptions | None) -> dict[str, bool | int]:
+def supplied_fields(
+    options: DocumentOptions | None,
+) -> dict[str, bool | int | PdfProfile]:
     """Omit inherited values on the wire."""
     return (
-        {name: value for name, value in asdict(options).items() if value is not None}
+        {name: value for name, value in options.as_dict().items() if value is not None}
         if options is not None
         else {}
     )

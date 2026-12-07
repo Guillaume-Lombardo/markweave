@@ -314,6 +314,12 @@ test("validated downloads use the server filename and dropped files reach submis
   expect(
     (screen.getByLabelText(/Source file/) as HTMLInputElement).files,
   ).toHaveLength(0);
+  fireEvent.click(screen.getByText("Advanced", { exact: true }));
+  expect(screen.queryByLabelText("PDF output")).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "PDF" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "PDF output" }), {
+    target: { value: "tagged" },
+  });
   fireEvent.change(
     screen.getByRole("combobox", { name: "Table of contents" }),
     {
@@ -336,6 +342,9 @@ test("validated downloads use the server filename and dropped files reach submis
   expect((multipart.mock.calls[0]![1] as FormData).get("toc_depth")).toBe("2");
   expect((multipart.mock.calls[0]![1] as FormData).get("number_sections")).toBe(
     "false",
+  );
+  expect((multipart.mock.calls[0]![1] as FormData).get("pdf_profile")).toBe(
+    "tagged",
   );
   expect(screen.queryByRole("progressbar")).toBeNull();
   expect(screen.getByRole("button", { name: "Download result" })).toHaveClass(

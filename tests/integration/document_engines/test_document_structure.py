@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from markweave.conversion.document_options import DocumentOptions
+from markweave.conversion.document_options import DocumentOptions, PdfProfile
 from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter
 from markweave.conversion.service import DocxConversionService
 from tests.golden.document_structure import (
@@ -43,10 +43,13 @@ def test_docx_structure_matches_openxml_golden(tmp_path: Path, enabled: bool) ->
 
 
 @pytest.mark.requires_libreoffice
-def test_pdf_structure_has_populated_toc_with_page_numbers(tmp_path: Path) -> None:
+@pytest.mark.parametrize("profile", [None, PdfProfile.PDF_A_2B, PdfProfile.TAGGED])
+def test_pdf_structure_has_populated_toc_with_page_numbers(
+    tmp_path: Path, profile: PdfProfile | None
+) -> None:
     workspace = _workspace(tmp_path)
     reference = _reference_docx()
-    options = DocumentOptions(True, 1, True)
+    options = DocumentOptions(True, 1, True, profile)
     docx = _convert(workspace, reference, options)
     assert_structure_docx(docx, toc=True, numbered=True)
     socket_seen = False
@@ -69,6 +72,8 @@ def test_pdf_structure_has_populated_toc_with_page_numbers(tmp_path: Path) -> No
         docx, replace(_trace(reference), document_options=options), inspect_pipe
     )
     assert result.manifest.document_options == options
+    assert result.warnings == ()
+    assert result.manifest.pdf_profile_applied is (None if profile is None else True)
     assert_populated_pdf_toc(result.pdf)
     if unregistered_uid:
         assert socket_seen

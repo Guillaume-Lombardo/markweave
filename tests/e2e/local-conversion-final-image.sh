@@ -239,6 +239,32 @@ reclaim "$empty_output"
 test -s "$empty_output/empty-diagram.docx"
 grep -q 'mermaid_empty at 1:1' "$work/empty-diagram.json"
 
+# A failed profile export can still return a validated PDF with a warning.
+install -m 0755 "$repository/scripts/container/profile-export-unavailable.py" \
+  "$work/input/standard-pdf-only"
+fallback_output="$(new_output pdf-profile-fallback)"
+local_run "$fallback_output" \
+  --env MARKWEAVE_TEMPLATE_LIBREOFFICE_EXECUTABLE=/work/input/standard-pdf-only \
+  "$image" --json convert /work/input/document.md --local --to pdf --pdf-profile pdf-a-2b \
+  -o /work/output >"$work/pdf-profile-fallback.json"
+reclaim "$fallback_output"
+uv run python - "$work/pdf-profile-fallback.json" "$fallback_output" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+from pypdf import PdfReader
+
+result = json.loads(Path(sys.argv[1]).read_bytes())
+output = Path(sys.argv[2])
+manifest = json.loads((output / "document.traceability.json").read_bytes())["pdf"]
+assert result["status"] == "succeeded", result
+assert any("pdf-a-2b profile" in warning for warning in result["warnings"]), result
+assert manifest["document_options"]["pdf_profile"] == "pdf-a-2b"
+assert manifest["pdf_profile_applied"] is False
+assert PdfReader(output / "document.pdf", strict=True).pages
+PY
+
 # Failure paths leave no outputs and keep stable, content-free errors.
 expect_failure missing-engine engine_missing \
   --env MARKWEAVE_TEMPLATE_LIBREOFFICE_EXECUTABLE=/nonexistent/soffice \

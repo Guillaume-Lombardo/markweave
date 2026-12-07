@@ -1,20 +1,32 @@
-"""Template defaults and submission overrides for Word document structure."""
+"""Template defaults and submission overrides for Word and PDF output."""
 
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
+from enum import StrEnum
 
 MAX_TOC_DEPTH = 6
 
 
+class PdfProfile(StrEnum):
+    """Supported PDF export profiles."""
+
+    STANDARD = "standard"
+    PDF_A_2B = "pdf-a-2b"
+    TAGGED = "tagged"
+
+
 @dataclass(frozen=True, slots=True)
 class DocumentOptions:
-    """Optional Word document settings, with unset fields inherited at submission."""
+    """Document settings, with unset fields inherited at submission."""
 
     toc: bool | None = None
     toc_depth: int | None = None
     number_sections: bool | None = None
+    pdf_profile: PdfProfile | None = field(
+        default=None, metadata={"exclude_if": lambda value: value is None}
+    )
 
     def __post_init__(self) -> None:
         if any(
@@ -27,6 +39,8 @@ class DocumentOptions:
             type(self.toc_depth) is not int or not 1 <= self.toc_depth <= MAX_TOC_DEPTH
         ):
             raise ValueError("Table of contents depth must be between 1 and 6")
+        if self.pdf_profile is not None:
+            object.__setattr__(self, "pdf_profile", PdfProfile(self.pdf_profile))
 
     def resolve(self, defaults: DocumentOptions) -> DocumentOptions:
         """Apply individual overrides, including explicit false values."""
@@ -36,10 +50,18 @@ class DocumentOptions:
             self.number_sections
             if self.number_sections is not None
             else defaults.number_sections,
+            self.pdf_profile if self.pdf_profile is not None else defaults.pdf_profile,
         )
 
+    def as_dict(self) -> dict[str, bool | int | PdfProfile | None]:
+        fields = asdict(self)
+        # Preserve stored options, traceability, and idempotency digests for older jobs.
+        if self.pdf_profile is None:
+            del fields["pdf_profile"]
+        return fields
+
     def canonical_json(self) -> str:
-        return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
+        return json.dumps(self.as_dict(), sort_keys=True, separators=(",", ":"))
 
     def pandoc_arguments(self) -> list[str]:
         """Translate resolved document settings into fixed Pandoc switches."""

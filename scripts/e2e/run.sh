@@ -2142,6 +2142,9 @@ e2e_phase_service() {
     --base-url "$base_url" --profile "$profile" \
     --state-file "$expiration_state_file" \
     --artifact-dir "$temporary_directory/browser-artifacts"
+  bash scripts/e2e/validate-pdfa.sh \
+    "$temporary_directory/browser-artifacts/pdf-a-2b.pdf" \
+    "$temporary_directory/browser-artifacts/verapdf.xml"
 
   require_http_status "$base_url/health/live" 200
   if [[ "$profile" == standalone ]]; then
