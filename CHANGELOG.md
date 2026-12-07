@@ -18,6 +18,22 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Added
 
+- Figures, tables, and display equations can be numbered and referenced by number in DOCX, PDF,
+  and editable PowerPoint.
+- Citations and a bibliography render in DOCX and PDF from a Markdown archive with a local BibTeX
+  or CSL-JSON file and a versioned CSL style.
+- PDF conversions can produce PDF/A-2b for archival workflows or a tagged PDF with document
+  structure for assistive technology.
+- Scoped, expiring, and revocable API tokens give scripts and CI access to the HTTP API.
+- Organizations can sign in through an OpenID Connect provider and map administrator access from
+  provider groups.
+- Operators can enable signed job-completion webhooks. Owners register endpoints that receive
+  content-free notifications when their forward conversions succeed, fail, or are cancelled.
+- A scoped stdio MCP server converts Markdown and discovers templates through the public API.
+- Local mode converts a directory or quoted glob in one command, and a watch mode regenerates
+  outputs as Markdown and related assets change.
+- A GitHub Action builds DOCX and PDF from Markdown, and the `markweave validate` command and
+  `markweave-validate` pre-commit hook check staged Markdown before commit.
 - Document conversions can produce one self-contained HTML file or an ODT file through the API,
   the CLI (`--output html|odt`, or `--to html,odt` in local mode), and MCP. HTML embeds images and
   Mermaid diagrams, carries a restrictive Content Security Policy, loads no remote resource, and
@@ -28,11 +44,23 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Changed
 
+- Inline HTML in Markdown is sanitized during conversion: familiar formatting converts, literal
+  angle brackets render as text with a warning, and active markup stays blocked. Operators can
+  restore rejection with `MARKWEAVE_CONVERSION_HTML_POLICY=reject`. A per-job strict option in
+  the API, the CLI (`--strict`), and the browser turns input warnings into failures.
+- README-style Markdown and common archive layouts are accepted for DOCX, PDF, and editable
+  PowerPoint.
+- Forward conversion tolerates ignorable styling and configuration: it strips diagram directives,
+  skips empty Mermaid fences, unwraps unsupported PowerPoint fenced divs, and sanitizes attached
+  template relationships. Warnings explain each applied change, and YAML and document validation
+  errors report their source location.
 - Refresh the browser interface libraries, including the Markdown parser and native Composer
   PDF and PowerPoint renderers. The preview continues to ship the full upstream license notices.
 
 ### Fixed
 
+- A worker metrics scrape releases its connection admission before sending the response, so an
+  immediate reconnect at the connection limit no longer receives `503`.
 - Keep the conversion retry warning visible when a template search starts or fails.
 - Stop external workers promptly on SIGTERM while PostgreSQL is unreachable. Each PostgreSQL
   connection attempt now ends within `MARKWEAVE_DATABASE_CONNECT_TIMEOUT_SECONDS` (default 5 s)
@@ -46,11 +74,16 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 - Match raw HTML opening tags in linear time in every Markdown parser of the service and the
   CLI packager. A tag with many unquoted attributes separated by Unicode spaces, such as a
   no-break space, could occupy a worker for seconds to minutes from a few hundred bytes.
+- Update DOMPurify to 3.5.1 in the isolated Mermaid toolchain.
+- Outbound webhook delivery uses the shared egress path, which rejects user-supplied destinations
+  that resolve to internal services.
+
 ### Release notes
 
 - Conversion responses and history can return `html` and `odt` in `output`. Clients that
   exhaustively validate the former output set must regenerate their bindings or accept these
-  values before upgrading. See [API compatibility in 0.10.0](docs/html-odt-outputs.md#api-compatibility-in-0100).
+  values before upgrading. See
+  [API compatibility in 0.10.0](docs/html-odt-outputs.md#api-compatibility-in-0100).
 - Migrations `20261206_30` through `20261207_36` follow `20261127_29`. See the
   [upgrade guide](docs/upgrading.md#upgrading-to-0100) before upgrading.
 - Repository Compose and quickstart defaults use the verified `0.9.1` backend and frontend
