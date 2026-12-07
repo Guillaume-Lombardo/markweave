@@ -78,23 +78,36 @@ from markweave.version import VERSION
 
 CONVERSION_CONTRACT_VERSION = "2"
 # Job errors are shown to conversion and Composer authors who need not own the
-# template, so they carry fixed summaries rather than template-derived names.
+# template, so they carry fixed summaries rather than template-derived names,
+# plus the action those authors can take.
+_REPLACE_TEMPLATE = "Choose another template or ask its owner to update it."
+_RETRY = "Retry later."
 _TEMPLATE_FAILURE_SUMMARIES: dict[TemplateValidationErrorCode, str] = {
-    TemplateValidationErrorCode.INVALID_PACKAGE: "Template package is invalid.",
-    TemplateValidationErrorCode.LIMIT_EXCEEDED: "Template exceeds configured limits.",
-    TemplateValidationErrorCode.ACTIVE_CONTENT: "Template contains active content.",
+    TemplateValidationErrorCode.INVALID_PACKAGE: (
+        f"Template package is invalid. {_REPLACE_TEMPLATE}"
+    ),
+    TemplateValidationErrorCode.LIMIT_EXCEEDED: (
+        f"Template exceeds configured limits. {_REPLACE_TEMPLATE}"
+    ),
+    TemplateValidationErrorCode.ACTIVE_CONTENT: (
+        f"Template contains active content. {_REPLACE_TEMPLATE}"
+    ),
     TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP: (
-        "Template contains a disallowed external relationship."
+        f"Template contains a disallowed external relationship. {_REPLACE_TEMPLATE}"
     ),
     TemplateValidationErrorCode.REQUIRED_STYLES: (
-        "Template is missing required styles or layouts."
+        f"Template is missing required styles or layouts. {_REPLACE_TEMPLATE}"
     ),
-    TemplateValidationErrorCode.FONT_CONTRACT: "Template font contract is invalid.",
+    TemplateValidationErrorCode.FONT_CONTRACT: (
+        f"Template font contract is invalid. {_REPLACE_TEMPLATE}"
+    ),
     TemplateValidationErrorCode.ENGINE_UNAVAILABLE: (
-        "Template validation engine is unavailable."
+        f"Template validation engine is unavailable. {_RETRY}"
     ),
-    TemplateValidationErrorCode.ENGINE_TIMEOUT: "Template validation timed out.",
-    TemplateValidationErrorCode.ENGINE_FAILURE: "Template validation failed.",
+    TemplateValidationErrorCode.ENGINE_TIMEOUT: f"Template validation timed out. {_RETRY}",
+    TemplateValidationErrorCode.ENGINE_FAILURE: (
+        "Template validation failed. Retry later or choose another template."
+    ),
 }
 
 

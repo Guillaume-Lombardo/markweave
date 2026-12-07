@@ -128,6 +128,7 @@ def test_error_detail_migration_scrubs_stored_template_failure_content(
         assert scrubbed is not None
         assert scrubbed.error_message == (
             "[font_contract] Template font contract is invalid."
+            " Choose another template or ask its owner to update it."
         )
         assert scrubbed.error_detail is None
         untouched = repository.get(job_ids["validation"])

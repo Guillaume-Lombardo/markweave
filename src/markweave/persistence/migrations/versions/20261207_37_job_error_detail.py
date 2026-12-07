@@ -18,16 +18,23 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 # Frozen copy of the conversion processor's template failure summaries.
+_REPLACE_TEMPLATE = "Choose another template or ask its owner to update it."
 _TEMPLATE_FAILURE_SUMMARIES = {
-    "invalid_package": "Template package is invalid.",
-    "limit_exceeded": "Template exceeds configured limits.",
-    "active_content": "Template contains active content.",
-    "external_relationship": "Template contains a disallowed external relationship.",
-    "required_styles": "Template is missing required styles or layouts.",
-    "font_contract": "Template font contract is invalid.",
-    "engine_unavailable": "Template validation engine is unavailable.",
-    "engine_timeout": "Template validation timed out.",
-    "engine_failure": "Template validation failed.",
+    "invalid_package": f"Template package is invalid. {_REPLACE_TEMPLATE}",
+    "limit_exceeded": f"Template exceeds configured limits. {_REPLACE_TEMPLATE}",
+    "active_content": f"Template contains active content. {_REPLACE_TEMPLATE}",
+    "external_relationship": (
+        f"Template contains a disallowed external relationship. {_REPLACE_TEMPLATE}"
+    ),
+    "required_styles": (
+        f"Template is missing required styles or layouts. {_REPLACE_TEMPLATE}"
+    ),
+    "font_contract": f"Template font contract is invalid. {_REPLACE_TEMPLATE}",
+    "engine_unavailable": "Template validation engine is unavailable. Retry later.",
+    "engine_timeout": "Template validation timed out. Retry later.",
+    "engine_failure": (
+        "Template validation failed. Retry later or choose another template."
+    ),
 }
 
 
