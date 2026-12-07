@@ -134,7 +134,8 @@ _ANGLE_REACH = re.compile(r"[^<>]*$")
 _INDENT_MARGIN = re.compile(r"[ \t]+")
 _MATH_END_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*")
 _MATH_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*(?=[$+*^_=,.)}\]\\-])")
-_VALUE_QUOTE = re.compile(r"=\s*[\"']")
+# A quote marker left in the window may separate a value from its ``=``.
+_VALUE_QUOTE = re.compile(r"=[\s>]*[\"']")
 _INLINE_MATH = math_inline_dollar(allow_space=False, allow_double=True)
 _ESCAPED_PIPE = re.compile(r"\\(?=\|)")
 _ENTITY_PUNCTUATION = re.compile(r"[!-/:-@\[-`{-~]")
@@ -447,12 +448,14 @@ def _read_markup(  # noqa: PLR0913 - the tag view mirrors the inline parser
     if _ACTIVE_DECLARATION.match(text, start):
         raise validation_error(f"{RAW_HTML} [html_active_markup{location}]")
     if view is not None and view.positions is not None:
-        tag = _parse_tag(view.text, view.start, location)
+        # The quote marker of the next line ended this inspection before
+        # quoted tags were read without their markers: keep escaping there.
+        tag = _parse_tag(view.text, view.start, location, tail_stops="<>\n")
         end = None if tag is None else view.source_end(tag.end)
         if tag is not None and end is not None:
             return _Markup(start, end, scope, location, replace(tag, end=end))
-        if tag is None:
-            return _Markup(start, start + 1, scope, location)
+        # A tag the document text cannot hold is escaped.
+        return _Markup(start, start + 1, scope, location)
     tag = _parse_tag(text, start, location)
     return _Markup(start, tag.end if tag else start + 1, scope, location, tag)
 
@@ -676,9 +679,11 @@ def _validate_attribute(key: str, value: str, location: str) -> None:
         raise validation_error(f"{RAW_HTML} [html_active_attribute{location}]")
 
 
-def _validate_malformed_tail(text: str, offset: int, location: str) -> None:
+def _validate_malformed_tail(
+    text: str, offset: int, location: str, stops: str = "<>"
+) -> None:
     """Inspect attributes after malformed syntax without treating quoted text as markup."""
-    while offset < len(text) and text[offset] not in "<>":
+    while offset < len(text) and text[offset] not in stops:
         if attribute := _ATTRIBUTE_AT_POSITION.match(text, offset):
             raw = next(
                 (value for value in attribute.groups()[1:] if value is not None), ""
@@ -692,12 +697,18 @@ def _validate_malformed_tail(text: str, offset: int, location: str) -> None:
 
 
 def _parse_tag(
-    text: str, start: int, location: str, *, operand: bool = False
+    text: str,
+    start: int,
+    location: str,
+    *,
+    operand: bool = False,
+    tail_stops: str = "<>",
 ) -> _Tag | None:
     """Read a tag with the service grammar, rejecting active names and attributes.
 
     With ``operand``, the text starts a math comparison such as ``<c+ x``. Its
     tail is not a list of attributes: only a complete tag is validated.
+    ``tail_stops`` ends the inspection of an incomplete tag's tail.
     """
     match = _TAG_START.match(text, start)
     if match is None:
@@ -730,7 +741,7 @@ def _parse_tag(
             _validate_attribute(key, raw, location)
     if end is None or duplicate or (closing and (attributes or end[1])):
         if not operand:
-            _validate_malformed_tail(text, offset, location)
+            _validate_malformed_tail(text, offset, location, tail_stops)
         return None
     return _Tag(name, end.end(), closing, bool(end[1]), attributes)
 

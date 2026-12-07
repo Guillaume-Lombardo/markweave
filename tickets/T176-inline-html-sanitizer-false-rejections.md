@@ -68,10 +68,16 @@ automaton and rules) and the HTML policy sanitizer used by forward conversion.
 - 2026-12-07: Review rounds 2 and 3 and the final security pass. Quoted math lines are read through
   the parser's inline positions instead of a quote-marker pattern, only a quote that can open an
   attribute value forces escaping, and an edit after the closing delimiter is checked against a
-  comparison kept in the equation. Known limits (safe over-escaping with a warning, already
-  escaped on `main`): a comment-only line inside quoted math, and a quote marker on a paragraph
-  line after the equation. Follow-ups: these limits, backticks in display math, and pre-existing
-  second-layer catches found by fuzzing (unbalanced `](` destinations, multi-line comments).
+  comparison kept in the equation. Known limits (over-escaping with a warning, already escaped on
+  `main`): a comment-only line inside quoted math, and a quote marker on a paragraph line after the
+  equation. Follow-ups: these limits, backticks in display math, and pre-existing second-layer
+  catches found by fuzzing (unbalanced `](` destinations, multi-line comments).
+- 2026-12-07: Independent security review fixes. A comment-only line inside quoted math could leave
+  a quote marker between `=` and an attribute value, so the sanitizer kept a comparison that
+  markdown-it read as a tag with `onclick` (only the second layer refused it, as on `main`); the
+  value-quote check now skips quote markers. An unfinished quoted tag is again escaped when its
+  next line holds attribute-like text, as on `main`, and a quoted tag whose end cannot be mapped
+  to the document is escaped instead of re-read from the document text.
 
 ## Synchronization
 

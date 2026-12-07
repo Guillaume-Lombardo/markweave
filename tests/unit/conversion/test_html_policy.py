@@ -11,6 +11,7 @@ import yaml
 from markweave.conversion import html_policy
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.conversion.html_policy import sanitize_html
+from markweave.conversion.image_references import MARKDOWN, walk
 from markweave.conversion.validation import (
     ApprovedMarkdown,
     validate_markdown,
@@ -573,6 +574,19 @@ def test_math_comparisons_are_not_escaped_or_rejected(
         ("> $$a<<!---->b- c\n> \t  > d$$", "> $$a&lt;b- c\n> \t  > d$$"),
         ("> $$a<<!-- x -->b\n>     > $$", "> $$a&lt;b\n>     > $$"),
         ("$$a<<!-- x -->script\n    > $$", "$$a&lt;script\n    > $$"),
+        # A comment-only line leaves a quote marker between ``=`` and a value.
+        (
+            '> $$a<<!---->b- x=\n> <!---->\n> "<" onclick=1>c$$',
+            '> $$a&lt;b- x=\n> "<" onclick=1>c$$',
+        ),
+        (
+            "> $$a<<!---->b- x=\n> <!---->\n> '<' onerror=1>c$$",
+            "> $$a&lt;b- x=\n> '<' onerror=1>c$$",
+        ),
+        (
+            '> $$a<<!---->b- x=\n> <!---->\n> "<" href=javascript:x>c$$',
+            '> $$a&lt;b- x=\n> "<" href=javascript:x>c$$',
+        ),
         # An edit after the closing delimiter completes the tag.
         (
             "$$a<x- onclick=sample$$ <!---->>",
@@ -725,6 +739,7 @@ def test_html_code_in_a_blockquote_drops_the_quote_markers(
             "> > > <div\n> > > onmouseover=sample>y</div>",
             "html_active_attribute at 1:7",
         ),
+        # Attributes the tag reads across the line are still validated.
         ("> <b\n> onclick=sample", "html_active_attribute at 1:3"),
         ("> <script\n> >sample", "html_active_markup at 1:3"),
         ("> <iframe\n> src=sample>", "html_active_markup at 1:3"),
@@ -750,14 +765,36 @@ def test_a_nested_quote_marker_ends_the_tag_line() -> None:
     assert warnings == ("html_literal at 1:3: Tag-like text rendered literally.",)
 
 
-def test_a_quoted_tag_without_a_mapped_end_uses_the_document_text() -> None:
+def test_a_quoted_tag_without_a_mapped_end_is_escaped() -> None:
     environment = {"comments_exhausted": False}
     view = html_policy._TagView("<b>", 0, [0, 1, None])
 
-    markup = html_policy._read_markup("<b>x", 0, 0, "", environment, view=view)
+    markup = html_policy._read_markup("<b title=x>", 0, 0, "", environment, view=view)
 
-    assert markup.tag is not None
-    assert markup.end == 3
+    assert markup.tag is None
+    assert markup.end == 1
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '> <b-\n> "a href=javascript:sample',
+        '> <b\n> "a onclick=sample',
+    ],
+)
+def test_unfinished_quoted_tags_are_escaped_at_the_line_end(source: str) -> None:
+    approved = validate_markdown(source)
+
+    assert approved.text == source.replace("<", "&lt;", 1)
+    assert approved.warnings == (
+        "html_literal at 1:3: Tag-like text rendered literally.",
+    )
+    assert validate_markdown(approved.text, html_policy="reject").text == approved.text
+
+
+def test_unfinished_tags_on_their_own_line_are_still_rejected() -> None:
+    with pytest.raises(ConversionError, match="html_active_attribute at 1:3"):
+        validate_markdown("> <b- onclick=sample\n> y")
 
 
 def test_edit_shifts_do_not_map_offsets_inside_an_edit() -> None:
@@ -808,3 +845,38 @@ def test_joined_angles_in_one_equation_scale_linearly() -> None:
     large = _equation_seconds(8_000)
 
     assert large < small * 24 + 0.5
+
+
+def _comment_line_family() -> list[str]:
+    heads = ["a<<!---->b-", "a<b-", "a<b<!---->-", "a<img<!---->+"]
+    middles = [
+        " x=\n> <!---->\n> ",
+        " x=\n> <!---->\n>> ",
+        " x=\n>\t<!---->\n> ",
+        " x=<!---->\n> <!---->\n> ",
+        " x=\n> <!--\n> -->\n> ",
+        " x=\n> <!----> <!---->\n> ",
+        "\n> <!---->\n> x=",
+        " x =\n> <!---->\n> ",
+    ]
+    tails = ['"<" onclick=1>c', "'<' onerror=1>c", '"<" href=javascript:x>c']
+    return [
+        f"{prefix}{head}{middle}{tail}{prefix.strip(' >-')}"
+        for prefix in ("> $$", "> > $$", "- > $$", "> $")
+        for head in heads
+        for middle in middles
+        for tail in tails
+    ]
+
+
+@pytest.mark.parametrize("source", _comment_line_family())
+def test_quoted_math_across_comment_lines_leaves_no_html(source: str) -> None:
+    try:
+        sanitized, _ = html_policy.sanitize_html(source)
+    except ConversionError:
+        return
+    assert not [
+        token
+        for token in walk(MARKDOWN.parse(sanitized))
+        if token.type in {"html_inline", "html_block"}
+    ]
