@@ -40,16 +40,16 @@ def document_openapi_contract(app: FastAPI, *, session_cookie_name: str) -> None
     """Declare runtime response headers and the session-cookie security boundary."""
 
     schema = app.openapi()
-    _preserve_upload_schema(schema["components"]["schemas"])
-    schema.setdefault("components", {}).setdefault("securitySchemes", {})[
-        SESSION_COOKIE_SECURITY_SCHEME
-    ] = {
+    components = schema.setdefault("components", {})
+    _preserve_upload_schema(components.setdefault("schemas", {}))
+    security_schemes = components.setdefault("securitySchemes", {})
+    security_schemes[SESSION_COOKIE_SECURITY_SCHEME] = {
         "type": "apiKey",
         "in": "cookie",
         "name": session_cookie_name,
         "description": "Opaque authenticated Markweave session cookie.",
     }
-    schema["components"]["securitySchemes"][TOKEN_SECURITY_SCHEME] = {
+    security_schemes[TOKEN_SECURITY_SCHEME] = {
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "mwk_<id>_<secret>",
