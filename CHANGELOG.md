@@ -26,8 +26,8 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Security
 
-- The web client bounds HTML tag matching time when it packages a selected Markdown file with
-  its local images, so a crafted file can no longer freeze the browser tab.
+- The web client matches raw HTML opening tags in linear time when it packages a selected
+  Markdown file with its local images, which bounds HTML tag matching time in the browser tab.
 
 <a id="release-0-10-0"></a>
 
