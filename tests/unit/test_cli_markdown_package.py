@@ -1014,22 +1014,37 @@ def test_batch_scope_reads_a_real_directory_and_its_placeholder_alike(
     assert members["a/local.png"] == b"\x89PNG local"
 
 
-def test_batch_scope_rejects_a_reference_through_a_placeholder_name(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "../markweave-directory-1/local.png",
+        "../Markweave-Directory-1/document.md/local.png",
+    ],
+)
+def test_batch_scope_avoids_placeholder_names_that_references_use(
+    tmp_path: Path, reference: str
 ) -> None:
     _shared_tree(tmp_path)
-    (tmp_path / "docs" / "markweave-directory-1").mkdir()
-    (tmp_path / "docs" / "markweave-directory-1" / "local.png").write_bytes(PNG)
-    markdown = b"![x](local.png)\n\n![y](../markweave-directory-1/local.png)"
+    used = tmp_path / "docs" / PurePosixPath(reference).parent.relative_to("..")
+    used.mkdir(parents=True)
+    (used / "local.png").write_bytes(PNG)
 
-    with pytest.raises(PackageError) as raised:
-        _scoped_package(tmp_path, "docs/a/report.md", markdown)
-
-    assert raised.value.message == (
-        "Referenced asset '../markweave-directory-1/local.png' is in a directory "
-        "named like a batch packaging placeholder (markweave-directory-N). Rename "
-        "that directory."
+    package = _scoped_package(
+        tmp_path, "docs/a/report.md", f"![x](local.png)\n\n![y]({reference})".encode()
     )
+
+    assert package is not None
+    approved = archive.prepare_archive(
+        package.content,
+        ArchiveLimits(200_000, 20, 100_000, 150_000, 100.0, 50_000, 5),
+        ImageLimits(100_000, 1_000, 1_000, 1_000_000, 10_000, 64),
+        image_normalizer=lambda path, content, _limits: content,
+    )
+    assert approved.entrypoint == PurePosixPath("markweave-directory-1-1/document.md")
+    assert {resource.path: resource.content for resource in approved.resources} == {
+        PurePosixPath("markweave-directory-1-1/local.png"): b"\x89PNG local",
+        PurePosixPath(reference.removeprefix("../")): PNG,
+    }
 
 
 def test_batch_scope_detects_an_output_alias_on_the_shared_path(

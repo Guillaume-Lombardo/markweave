@@ -265,8 +265,11 @@ def _layout(references: ModuleType, text: str, scope: AssetScope | None) -> _Lay
         paths = _referenced_paths(references, destinations, entrypoint)
         return _Layout(entrypoint, list(paths))
     levels = 0
+    used: set[str] = set()
     for destination in destinations:
-        above = _levels_above(destination, references)
+        relative = _decoded_path(destination, references)
+        used.update(_path_key(PurePosixPath(part)) for part in relative.parts)
+        above = _levels_above(relative)
         if above > len(scope.directory.parts):
             asset = reference_preview(destination)
             raise PackageError(
@@ -277,9 +280,7 @@ def _layout(references: ModuleType, text: str, scope: AssetScope | None) -> _Lay
     depth = len(scope.directory.parts) - levels
     # Local directory names never reach the package: they may be invalid
     # archive member names, and only the depth matters to the references.
-    entrypoint = PurePosixPath(
-        *(f"{_PLACEHOLDER}{level}" for level in range(1, levels + 1)), ENTRYPOINT
-    )
+    entrypoint = PurePosixPath(*_placeholders(levels, used), ENTRYPOINT)
     source = PurePosixPath(*scope.directory.parts[depth:], ENTRYPOINT)
     sources = _referenced_paths(references, destinations, entrypoint, source)
     return _Layout(
@@ -304,16 +305,36 @@ def _local_destinations(references: ModuleType, text: str) -> list[str]:
         raise PackageError(str(error)) from None
 
 
-def _levels_above(destination: str, references: ModuleType) -> int:
-    """Count how many directories above the Markdown file a reference climbs."""
-
+def _decoded_path(destination: str, references: ModuleType) -> PurePosixPath:
     from markweave.conversion.errors import ConversionError  # noqa: PLC0415
 
     try:
-        relative = references.decoded_local_path(destination)
+        return references.decoded_local_path(destination)
     except ConversionError as error:
         message = str(error).removesuffix(".")
         raise PackageError(f"{message}: {reference_preview(destination)!r}.") from None
+
+
+def _path_key(path: PurePosixPath) -> str:
+    """Compare package paths as the service does."""
+    return unicodedata.normalize("NFC", path.as_posix()).casefold()
+
+
+def _placeholders(levels: int, used: set[str]) -> list[str]:
+    """Name the Markdown file's directories with names no reference uses."""
+
+    attempt = 0
+    while True:
+        prefix = f"{_PLACEHOLDER}{attempt}-" if attempt else _PLACEHOLDER
+        names = [f"{prefix}{level}" for level in range(1, levels + 1)]
+        if used.isdisjoint(names):
+            return names
+        attempt += 1
+
+
+def _levels_above(relative: PurePosixPath) -> int:
+    """Count how many directories above the Markdown file a reference climbs."""
+
     depth = lowest = 0
     for part in relative.parts:
         if part == "..":
@@ -420,19 +441,15 @@ def _referenced_paths(
                 if source is None
                 else references.resolve_local_image_path(destination, source)
             )
-            if paths.setdefault(path, read) != read:
-                asset = reference_preview(destination)
-                raise PackageError(
-                    f"Referenced asset {asset!r} is in a directory named like a "
-                    f"batch packaging placeholder ({_PLACEHOLDER}N). Rename "
-                    "that directory."
-                )
+            # Placeholders appear in no reference, so a package path has
+            # one source.
+            paths[path] = read
     except ConversionError as error:
         # The shared parser raises the service's stable validation messages.
         raise PackageError(str(error)) from None
     keys: set[str] = set()
     for path in paths:
-        key = unicodedata.normalize("NFC", path.as_posix()).casefold()
+        key = _path_key(path)
         if key in keys:
             raise PackageError(INVALID_ARCHIVE)
         keys.add(key)
