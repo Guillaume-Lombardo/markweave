@@ -73,10 +73,12 @@ def assert_generation_validation_failure(settings: Settings) -> None:
         assert failed["error_message"] == (
             "Markdown input contains raw HTML. [html_active_markup at 3:1]"
         )
+        assert failed["error_detail"] == "raw_html"
         job = client.get(f"/api/v1/conversions/{failed['job_id']}")
         assert job.status_code == 200, job.text
         assert job.json()["error_code"] == failed["error_code"]
         assert job.json()["error_message"] == failed["error_message"]
+        assert job.json()["error_detail"] == failed["error_detail"]
         assert client.get(f"{base}/generations").json()["generations"] == [failed]
 
         other_password = "other-test-" + "password"

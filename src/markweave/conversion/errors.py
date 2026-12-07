@@ -37,12 +37,25 @@ class ConversionErrorCode(StrEnum):
     RUNTIME_VERSION_MISMATCH = "runtime_version_mismatch"
 
 
+class ConversionErrorDetail(StrEnum):
+    """Stable content-free sub-codes that refine one failure category."""
+
+    RAW_HTML = "raw_html"
+
+
 class ConversionError(RuntimeError):
     """A safe conversion failure suitable for later job/API translation."""
 
-    def __init__(self, code: ConversionErrorCode, message: str) -> None:
+    def __init__(
+        self,
+        code: ConversionErrorCode,
+        message: str,
+        *,
+        detail: ConversionErrorDetail | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
+        self.detail = detail
         self.category = code.value
         self.reason = message
         self.location: tuple[int, int | None] | None = None
@@ -63,13 +76,14 @@ def validation_error(
     *,
     category: str = "validation",
     location: tuple[int, int | None] | None = None,
+    detail: ConversionErrorDetail | None = None,
 ) -> ConversionError:
     summary = (
         diagnostic(category, message, location)
         if category != "validation" or location is not None
         else message
     )
-    error = ConversionError(ConversionErrorCode.VALIDATION, summary)
+    error = ConversionError(ConversionErrorCode.VALIDATION, summary, detail=detail)
     error.reason = message
     error.category = category
     error.location = location

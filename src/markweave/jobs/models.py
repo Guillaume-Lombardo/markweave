@@ -246,6 +246,7 @@ class ConversionJob:
     result_object_id: UUID | None = None
     error_code: str | None = None
     error_message: str | None = None
+    error_detail: str | None = None
     expires_at: datetime | None = None
     source_filename: str | None = None
     source_kind: SourceKind | None = None
@@ -341,7 +342,11 @@ class ConversionJob:
         if self.state is JobState.FAILED:
             if self.error_code is None or self.error_message is None:
                 raise ValueError("Failed jobs require a safe error")
-        elif self.error_code is not None or self.error_message is not None:
+        elif (
+            self.error_code is not None
+            or self.error_message is not None
+            or self.error_detail is not None
+        ):
             raise ValueError("Only failed jobs may expose an error")
 
     @property
@@ -454,6 +459,7 @@ class JobFailure:
     message: str
     now: datetime
     expires_at: datetime
+    detail: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

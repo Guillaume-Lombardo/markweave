@@ -474,6 +474,7 @@ class ConversionJobRow(Base):
     error_message: Mapped[str | None] = mapped_column(
         String(MAX_JOB_ERROR_MESSAGE_CHARACTERS)
     )
+    error_detail: Mapped[str | None] = mapped_column(String(64))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cleanup_completed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False

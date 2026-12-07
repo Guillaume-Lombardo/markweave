@@ -128,6 +128,8 @@ async function assertGenerationFailure(ownerPage, otherPages) {
   assert.equal(failed.status, "failed");
   assert.equal(failed.error_code, "validation");
   assert.equal(failed.error_message, job.error_message);
+  assert.equal(failed.error_detail, "raw_html");
+  assert.equal(job.error_detail, "raw_html");
   for (const otherPage of otherPages) {
     for (const path of [generationPath, generationsPath]) {
       const denied = await api(otherPage, "GET", path);

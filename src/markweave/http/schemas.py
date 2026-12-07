@@ -156,6 +156,14 @@ class ConversionResponse(BaseModel):
     cancel_requested: bool
     error_code: str | None
     error_message: str | None
+    error_detail: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Stable content-free sub-code that refines error_code, such as "
+            "raw_html for a validation failure caused by raw HTML."
+        ),
+    )
     expires_at: datetime | None
 
 

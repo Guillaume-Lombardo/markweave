@@ -23,7 +23,11 @@ from mdit_py_plugins.footnote.index import footnote_inline
 from mdit_py_plugins.front_matter import front_matter_plugin
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
-from markweave.conversion.errors import ConversionError, validation_error
+from markweave.conversion.errors import (
+    ConversionError,
+    ConversionErrorDetail,
+    validation_error,
+)
 from markweave.conversion.image_references import (
     MARKDOWN,
     decoded_destination_variants,
@@ -143,6 +147,21 @@ _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
 _INDENTED_CODE_COLUMNS = 4
 _QUOTE_PREFIX = re.compile(r"[ \t]*>[ \t]?")
 _STRUCTURE_SPAN = "[]{.markweave-html-structure}"
+
+
+def raw_html_error(
+    marker: str = "",
+    *,
+    category: str = "validation",
+    location: tuple[int, int | None] | None = None,
+) -> ConversionError:
+    """Build a raw HTML rejection that carries its stable error detail."""
+    return validation_error(
+        RAW_HTML + marker,
+        category=category,
+        location=location,
+        detail=ConversionErrorDetail.RAW_HTML,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,7 +375,7 @@ def _source_markup(state: StateInline, silent: bool) -> bool:
         if markup.end == start + 1 and _broken_angle_destination(state):
             return False
         if state.env["policy"] == "reject":
-            raise validation_error(f"{RAW_HTML} [html_rejected{location}]")
+            raise raw_html_error(f" [html_rejected{location}]")
         state.env["markup"].append(markup)
         end = markup.end
         state.env["covered_until"] = end
@@ -446,7 +465,7 @@ def _read_markup(  # noqa: PLR0913 - the tag view mirrors the inline parser
             return _Markup(start, start + 4, scope, location, comment="unclosed")
         return _Markup(start, end + 3, scope, location, comment="complete")
     if _ACTIVE_DECLARATION.match(text, start):
-        raise validation_error(f"{RAW_HTML} [html_active_markup{location}]")
+        raise raw_html_error(f" [html_active_markup{location}]")
     if view is not None and view.positions is not None:
         tag = _parse_tag(view.text, view.start, location)
         end = None if tag is None else view.source_end(tag.end)
@@ -674,7 +693,7 @@ def _unsafe_value(value: str) -> bool:
 
 def _validate_attribute(key: str, value: str, location: str) -> None:
     if key.startswith("on") or key in {"srcdoc", "formaction"} or _unsafe_value(value):
-        raise validation_error(f"{RAW_HTML} [html_active_attribute{location}]")
+        raise raw_html_error(f" [html_active_attribute{location}]")
 
 
 def _validate_malformed_tail(text: str, offset: int, location: str) -> None:
@@ -709,7 +728,7 @@ def _parse_tag(
         return None
     name = match[1].casefold()
     if name in _ACTIVE and not operand:
-        raise validation_error(f"{RAW_HTML} [html_active_markup{location}]")
+        raise raw_html_error(f" [html_active_markup{location}]")
     closing = text.startswith("</", start)
     attributes: dict[str, str] = {}
     pending: list[tuple[str, str]] = []
@@ -730,7 +749,7 @@ def _parse_tag(
         if end is None:
             return None
         if name in _ACTIVE:
-            raise validation_error(f"{RAW_HTML} [html_active_markup{location}]")
+            raise raw_html_error(f" [html_active_markup{location}]")
         for key, raw in pending:
             _validate_attribute(key, raw, location)
     if end is None or duplicate or (closing and (attributes or end[1])):
@@ -748,7 +767,7 @@ def _literal(text: str) -> str:
 def _destination(attributes: dict[str, str], name: str) -> str:
     value = attributes[name]
     if not value or _CONTROL_CHARACTER.search(value):
-        raise validation_error(RAW_HTML)
+        raise raw_html_error()
     # Protect the Markdown destination and YAML punctuation while preserving URI escapes.
     url = quote(value, safe="/:@?&=+$,;#%~-_.!\u0027*[]")
     url = url.replace("&", "&amp;").replace("|", "%7C")
@@ -851,7 +870,7 @@ def _render_code(
     opening, closing = markup[start], markup[stop]
     tag = opening.tag
     if tag is None:
-        raise validation_error(RAW_HTML)
+        raise raw_html_error()
     # Skip complete comments and the blockquote markers of continuation lines.
     skipped = [
         (element.start, element.end)
