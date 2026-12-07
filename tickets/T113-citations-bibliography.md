@@ -52,6 +52,11 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   configurable, bounded citeproc AST limit. Updated the schema round-trip tests and
   HTTP contract fixtures for the additive catalogue routes.
 
+- 2026-12-07: Applied the link policy to citation and bibliography output generated
+  by citeproc, including links derived from reference notes. Normalized bare web
+  destinations to HTTPS when citeproc treats them as links. Reduced the worker AST
+  budget to account for the decoded Python tree.
+
 ## Synchronization
 
 Keep status, scope, acceptance criteria, dependencies, and progress aligned with G1L-637.

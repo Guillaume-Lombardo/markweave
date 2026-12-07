@@ -420,7 +420,9 @@ def build_document_engines(
         ),
         citation_ast_max_bytes=min(
             settings.conversion_citation_ast_max_bytes or PANDOC_CITATION_AST_CAP,
-            max(settings.worker_memory_budget_bytes // 16, 1)
+            # The loaded AST alone can use about 16 times the JSON size. Leave
+            # room for the decoded input, serialization, and other worker state.
+            max(settings.worker_memory_budget_bytes // 48, 1)
             if isinstance(settings, Settings)
             else PANDOC_CITATION_AST_CAP,
         ),

@@ -124,6 +124,7 @@ UUID. Local CLI conversion supports the bundled styles.
 Use unique keys and keep the bibliography within 2 MiB and 2,000 entries. Markweave
 validates references locally, applies the selected style, and appends the bibliography.
 Missing keys appear in the job warnings, including in strict mode. Bibliography links
-that fail the normal link policy are omitted with a warning. Oversized abstracts are
-omitted. The conversion never fetches the URLs or loads a bibliography, style, or
+that fail the normal link policy produce a warning. Invalid link fields are omitted and
+unsafe links created during citation rendering become plain text. Oversized abstracts
+are omitted. The conversion never fetches the URLs or loads a bibliography, style, or
 abbreviation list from the network.

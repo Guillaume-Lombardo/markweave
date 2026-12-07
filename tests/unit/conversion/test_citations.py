@@ -17,6 +17,7 @@ from markweave.conversion.bibliography import (
 from markweave.conversion.citations import (
     bind_citation_clusters,
     mark_citation_clusters,
+    sanitize_citeproc_links,
     select_citation_inputs,
     selected_catalogue_style,
 )
@@ -183,7 +184,7 @@ def test_reference_typography_and_links_are_preserved() -> None:
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        ("url", "www.example.test"),
+        ("url", "ftp://example.test"),
         ("URL", "mailto:author@example.test"),
         ("URL", "tel:+123456789"),
         ("Url", "https://example.test/with spaces"),
@@ -209,6 +210,7 @@ def test_plain_reference_identifiers_and_short_abstracts_are_preserved() -> None
         "ISBN": "978 1234 56789",
         "PMID": "123456",
         "PMCID": "PMC9876",
+        "URL": "www.example.test/river",
         "abstract": "A short abstract.",
     }
     bibliography = read_bibliography(json.dumps([item]).encode())
@@ -265,11 +267,53 @@ def test_only_plain_citation_clusters_bind() -> None:
     original = {"t": "Span", "c": [[key, [], []], [{"t": "Space"}]]}
     cited: set[str] = set()
     normalized = bind_citation_clusters(
-        [original, {"t": "Str", "c": "@plain"}], clusters, cited
+        [original, {"t": "Str", "c": "@plain"}], clusters, cited, {}
     )
     assert normalized[0]["t"] == "Cite"
     assert normalized[0]["c"][0][1]["citationMode"] == {"t": "SuppressAuthor"}
     assert cited == {"river", "book"}
+
+
+@pytest.mark.parametrize(("candidate", "count"), [("[@river]", 130), ("[ordinary]", 0)])
+def test_cluster_marking_checks_progress_during_parsing(
+    mocker: MockerFixture, candidate: str, count: int
+) -> None:
+    check_progress = mocker.Mock()
+    _, clusters = mark_citation_clusters(" ".join([candidate] * 130), check_progress)
+    assert len(clusters) == count
+    assert check_progress.call_count == 4
+
+
+def test_only_citeproc_links_are_unlinked() -> None:
+    def link(url: str) -> dict:
+        return {
+            "t": "Link",
+            "c": [["", [], []], [{"t": "Str", "c": "label"}], [url, ""]],
+        }
+
+    url = "file://example.test/ref"
+    original = link(url)
+    blocks = [{"t": "Para", "c": [original]}]
+    placeholder_classes = ["custom", "references", "csl-bib-body"]
+    placeholder = {
+        "t": "Div",
+        "c": [["refs", placeholder_classes, []], blocks],
+    }
+    placeholders: dict[str, int] = {}
+    bind_citation_clusters([placeholder], {}, set(), placeholders)
+    safe = link("https://example.test/reference")
+    bibliography_link = link(url)
+    blocks.append({"t": "Para", "c": [bibliography_link, safe]})
+    citation_link = link(url)
+    citation = {"t": "Cite", "c": [[], [citation_link]]}
+    outside = link(url)
+
+    assert sanitize_citeproc_links([outside, citation, placeholder], placeholders)
+    plain = {"t": "Span", "c": [["", [], []], [{"t": "Str", "c": "label"}]]}
+    assert bibliography_link == citation_link == plain
+    assert original == outside == link(url)
+    assert safe == link("https://example.test/reference")
+    assert placeholder_classes == ["custom", "references", "csl-bib-body"]
 
 
 def test_long_source_key_is_never_reinterpreted_as_a_shorter_key_plus_locator() -> None:

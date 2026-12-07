@@ -25,6 +25,7 @@ from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.conversion.images import ImageLimits, normalize_image
 from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter, _AstBounds
 from markweave.conversion.validation import PANDOC_READER, ApprovedMarkdown
+from tests.golden.citations import LINKS_WARNING, MISSING_WARNING
 
 EMPTY_PANDOC_AST = b'{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[]}'
 
@@ -54,9 +55,25 @@ def _mock_pandoc(
     ("output_inline", "error"),
     [
         ({"t": "RawInline", "c": ["openxml", "<active/>"]}, "HTML"),
+        ({"t": "Div", "c": []}, "HTML"),
         (
             {"t": "Link", "c": [["", [], []], [], ["file://example.test/ref", ""]]},
             "unsafe file link",
+        ),
+        (
+            {
+                "t": "Cite",
+                "c": [
+                    [],
+                    [
+                        {
+                            "t": "Link",
+                            "c": [["", [], []], [], ["file://example.test/ref", ""]],
+                        }
+                    ],
+                ],
+            },
+            None,
         ),
         ({"t": "Str", "c": "(missing?)"}, None),
     ],
@@ -155,8 +172,10 @@ def test_citeproc_receives_only_local_inputs_and_writer_rechecks_its_ast(
         assert warnings == []
     else:
         assert converter(tmp_path).convert(approved, None, warnings=warnings) == result
-        assert len(warnings) == 1
-        assert warnings[0].startswith("[citations_missing]")
+        unlinked = output_inline["t"] == "Cite"
+        assert warnings == (
+            [LINKS_WARNING, MISSING_WARNING] if unlinked else [MISSING_WARNING]
+        )
     assert not list(tmp_path.iterdir())
 
 

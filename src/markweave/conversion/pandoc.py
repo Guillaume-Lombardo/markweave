@@ -37,6 +37,7 @@ from markweave.conversion.citations import (
     CitationInputs,
     bind_citation_clusters,
     mark_citation_clusters,
+    sanitize_citeproc_links,
 )
 from markweave.conversion.engine_launcher import (
     ENGINE_UNAVAILABLE_EXIT_STATUS,
@@ -451,8 +452,10 @@ class PandocDocxConverter:
             document = json.loads(ast_path.read_bytes())
             metadata = document["meta"]
             cited: set[str] = set()
-            if clusters:
-                bind_citation_clusters(document["blocks"], clusters, cited)
+            bibliography_placeholders: dict[str, int] = {}
+            bind_citation_clusters(
+                document["blocks"], clusters, cited, bibliography_placeholders
+            )
             # Citeproc sees only the approved local files and document blocks.
             # In particular, inline references, abbreviation files, and additional
             # bibliography metadata cannot be supplied by the uploaded document.
@@ -480,8 +483,12 @@ class PandocDocxConverter:
                 rendered,
                 deadline_monotonic=deadline_monotonic,
                 cancellation_requested=cancellation_requested,
+                defer_link_policy=True,
             )
             result = json.loads(rendered.read_bytes())
+            removed_citeproc_links = sanitize_citeproc_links(
+                result["blocks"], bibliography_placeholders
+            )
             result["meta"] = {
                 key: value
                 for key, value in metadata.items()
@@ -500,12 +507,25 @@ class PandocDocxConverter:
                     "utf-8"
                 )
             )
+            del result
+            with rendered.open("rb") as source:
+                validate_pandoc_ast(ijson.basic_parse(source), markdown)
+        except (
+            ijson.JSONError,
+            ValueError,
+            RecursionError,
+            StopIteration,
+            IndexError,
+            TypeError,
+            KeyError,
+        ):
+            raise validation_error(RAW_HTML) from None
         except OSError:
             raise self._workspace_failure() from None
         warnings = []
         if inputs.default_style:
             warnings.append(_DEFAULT_STYLE_WARNING)
-        if bibliography.removed_links:
+        if bibliography.removed_links or removed_citeproc_links:
             warnings.append(_BIBLIOGRAPHY_LINKS_WARNING)
         if cited.difference(record["id"] for record in bibliography.records):
             warnings.append(_MISSING_CITATION_WARNING)
@@ -558,7 +578,7 @@ class PandocDocxConverter:
                 deque(chunks, maxlen=0)
         return read_bibliography(normalized.read_bytes(), from_bibtex=True)
 
-    def _validated_json_output(
+    def _validated_json_output(  # noqa: PLR0913 - explicit stream and link policy
         self,
         markdown: ApprovedMarkdown,
         arguments: list[str],
@@ -566,6 +586,7 @@ class PandocDocxConverter:
         *,
         deadline_monotonic: float,
         cancellation_requested: Callable[[], bool] | None,
+        defer_link_policy: bool = False,
     ) -> None:
         bounds = _AstBounds(self._config.ast_max_bytes)
         if markdown.citations is not None:
@@ -594,7 +615,9 @@ class PandocDocxConverter:
                     )
                 ) as chunks:
                     validate_pandoc_ast(
-                        ijson.basic_parse(ijson.from_iter(chunks)), markdown
+                        ijson.basic_parse(ijson.from_iter(chunks)),
+                        markdown,
+                        defer_link_policy=defer_link_policy,
                     )
         except ijson.JSONError, ValueError, RecursionError, StopIteration:
             raise validation_error(RAW_HTML) from None

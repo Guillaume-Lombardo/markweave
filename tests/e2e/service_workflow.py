@@ -953,7 +953,7 @@ def exercise_citations(
         raise WorkflowFailure("citation style bytes changed when replaced")
 
     references = json.loads((CITATION_CORPUS / "references.json").read_bytes())
-    references[0]["URL"] = "www.example.test/reference"
+    references[0]["note"] = "DOI: javascript://example.test/reference"
     for source, expected_warnings in (
         (citation_archive("references.bib", style=selector), [MISSING_WARNING]),
         (

@@ -23,7 +23,7 @@ _KEY = re.compile(CITATION_KEY)
 _TYPE = re.compile(r"[a-z][a-z-]{0,31}")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]")
 _LINK_PREFIXES = {
-    "url": "",
+    "url": "https://",
     "doi": "https://doi.org/",
     "isbn": None,
     "pmid": "https://www.ncbi.nlm.nih.gov/pubmed/",
@@ -143,7 +143,7 @@ def _safe_link_field(value: object, prefix: str | None) -> bool:
         return is_safe_external_link(value)
     if prefix is None:  # Bare ISBNs render as text.
         return True
-    return bool(prefix) and is_safe_external_link(prefix + value)
+    return is_safe_external_link(prefix + value)
 
 
 def _validate_values(records: list[dict[str, Any]]) -> None:

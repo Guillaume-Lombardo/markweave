@@ -25,6 +25,7 @@ from markweave.conversion.html_policy import (
     _SourceMarkup,
 )
 from markweave.conversion.image_references import MARKDOWN, yaml_mapping
+from markweave.conversion.link_policy import link_action
 from markweave.templates.errors import (
     TemplateIntegrityError,
     TemplateStorageError,
@@ -47,6 +48,7 @@ _MAX_SELECTOR = 512
 _MAX_CLUSTER_LENGTH = 1024
 _MAX_CITATIONS = 4096
 _MAX_CLUSTER_ITEMS = 32
+_CLUSTER_PROGRESS_INTERVAL = 64
 _CLUSTER_START = re.compile(r"\[")
 _SOURCE_KEY = r"\w(?:[\w.:/+?#$%&~_-]*\w)?"
 _ITEM = re.compile(
@@ -263,6 +265,12 @@ def _track_cluster(state: StateInline, silent: bool) -> bool:
         or start < state.env["math_end"].get(state.env["inline_scope"], 0)
     ):
         return False
+    check_progress = state.env["citation_progress"]
+    if check_progress is not None:
+        candidate_count = state.env["citation_candidates"] + 1
+        state.env["citation_candidates"] = candidate_count
+        if candidate_count % _CLUSTER_PROGRESS_INTERVAL == 0:
+            check_progress()
     end = state.src.find("]", start + 1, min(state.posMax, start + _MAX_CLUSTER_LENGTH))
     if end == -1 or state.src.startswith("{", end + 1):
         return False
@@ -303,7 +311,11 @@ def mark_citation_clusters(
     )
     edits: list[tuple[int, int, str, CitationCluster]] = []
     environment.update(
-        citation_edits=edits, citation_marker=f"mw-cite-{uuid4().hex}", citation_count=0
+        citation_edits=edits,
+        citation_marker=f"mw-cite-{uuid4().hex}",
+        citation_count=0,
+        citation_progress=check_progress,
+        citation_candidates=0,
     )
     _CITATION_SOURCE.parse(markdown, environment)
     if check_progress is not None:
@@ -318,13 +330,22 @@ def mark_citation_clusters(
     return "".join((*pieces, markdown[cursor:])), clusters
 
 
+def _is_bibliography_placeholder(identifier: str) -> bool:
+    return identifier == "refs" or identifier.endswith("__refs")
+
+
 def bind_citation_clusters(
-    value: Any, clusters: dict[str, CitationCluster], cited: set[str]
+    value: Any,
+    clusters: dict[str, CitationCluster],
+    cited: set[str],
+    bibliography_placeholders: dict[str, int],
 ) -> Any:
-    """Replace only the spans generated for this document by the source parser."""
+    """Bind marked clusters and record the original contents of bibliography placeholders."""
     if isinstance(value, list):
         for index, child in enumerate(value):
-            value[index] = bind_citation_clusters(child, clusters, cited)
+            value[index] = bind_citation_clusters(
+                child, clusters, cited, bibliography_placeholders
+            )
     elif isinstance(value, dict):
         if value.get("t") == "Span":
             attributes, _inlines = value["c"]
@@ -332,6 +353,61 @@ def bind_citation_clusters(
             if cluster is not None:
                 cited.update(cite.key for cite in cluster.citations)
                 return cluster.ast()
+        elif value.get("t") == "Div":
+            attributes, contents = value["c"]
+            if _is_bibliography_placeholder(attributes[0]):
+                marker = f"mw-refs-{uuid4().hex}-{len(bibliography_placeholders)}"
+                attributes[1].append(marker)
+                bibliography_placeholders[marker] = len(contents)
         for key, child in value.items():
-            value[key] = bind_citation_clusters(child, clusters, cited)
+            value[key] = bind_citation_clusters(
+                child, clusters, cited, bibliography_placeholders
+            )
     return value
+
+
+def sanitize_citeproc_links(
+    value: Any, bibliography_placeholders: dict[str, int]
+) -> bool:
+    """Unlink unsafe destinations in rendered citations and new bibliography blocks."""
+    removed_links = False
+
+    def visit(node: Any, generated: bool = False) -> None:
+        nonlocal removed_links
+        if isinstance(node, list):
+            for child in node:
+                visit(child, generated)
+        elif isinstance(node, dict):
+            kind = node.get("t")
+            contents = node.get("c")
+            if kind == "Cite":
+                visit(contents[0], generated)
+                visit(contents[1], True)
+            elif kind == "Div" and _is_bibliography_placeholder(contents[0][0]):
+                attributes, blocks = contents
+                original_count = 0
+                for label in attributes[1][:]:
+                    if label in bibliography_placeholders:
+                        original_count = bibliography_placeholders[label]
+                        attributes[1].remove(label)
+                is_bibliography = (
+                    "references" in attributes[1] and "csl-bib-body" in attributes[1]
+                )
+                for index, block in enumerate(blocks):
+                    visit(
+                        block,
+                        generated or (is_bibliography and index >= original_count),
+                    )
+            else:
+                for child in node.values():
+                    visit(child, generated)
+                if (
+                    generated
+                    and kind == "Link"
+                    and link_action(contents[2][0]) != "keep"
+                ):
+                    node.update(t="Span", c=[["", [], []], contents[1]])
+                    removed_links = True
+
+    visit(value)
+    return removed_links
