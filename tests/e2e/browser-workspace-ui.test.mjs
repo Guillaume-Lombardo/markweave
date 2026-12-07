@@ -198,6 +198,14 @@ test(
           );
           if (width === 390) {
             const selector = navigation.getByRole("group", { name: "Workspace" });
+            const workflow = {
+              "/convert": "2docx",
+              "/presentations": "2pptx",
+              "/revert": "2md",
+            }[route];
+            const menu = navigation.getByRole("button", {
+              name: `Open menu, ${workflow}`,
+            });
             for (const mobileWidth of [320, 375, 390]) {
               await page.setViewportSize({ width: mobileWidth, height: 844 });
               assert.ok(
@@ -212,15 +220,14 @@ test(
                 ),
                 `Both workspace labels fit on ${route} at ${mobileWidth}px`,
               );
+              const selectorBounds = await selector.boundingBox();
+              const menuBounds = await menu.boundingBox();
+              assert.ok(
+                Math.abs(selectorBounds.y + selectorBounds.height / 2 -
+                  (menuBounds.y + menuBounds.height / 2)) < 1,
+                `Workspace and menu stay in one row on ${route} at ${mobileWidth}px`,
+              );
             }
-            const workflow = {
-              "/convert": "2docx",
-              "/presentations": "2pptx",
-              "/revert": "2md",
-            }[route];
-            const menu = navigation.getByRole("button", {
-              name: `Open menu, ${workflow}`,
-            });
             assert.equal(await menu.innerText(), workflow);
             await menu.click();
             const close = navigation.getByRole("button", { name: "Close menu" });

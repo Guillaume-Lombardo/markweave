@@ -167,63 +167,65 @@ export function AppShell({
           }}
         >
           <Wordmark version />
-          <div
-            aria-label="Workspace"
-            className="segmented shrink-0 [&>*]:px-1 sm:[&>*]:px-1.5 lg:[&>*]:px-2"
-            role="group"
-          >
-            <NavigationLink
-              aria-current={current === "Convert" ? "page" : undefined}
-              data-active={
-                ["Convert", "Presentations", "Revert"].includes(current) ||
-                undefined
-              }
-              href="/convert"
+          <div className="flex min-w-max flex-1 items-center gap-x-2.5 lg:contents">
+            <div
+              aria-label="Workspace"
+              className="segmented shrink-0 [&>*]:px-1 sm:[&>*]:px-1.5 lg:[&>*]:px-2"
+              role="group"
             >
-              Convert
-            </NavigationLink>
-            {unlocked ? (
-              <a
-                aria-current={current === "Composer" ? "page" : undefined}
-                data-active={composer || undefined}
-                href="/composer"
+              <NavigationLink
+                aria-current={current === "Convert" ? "page" : undefined}
+                data-active={
+                  ["Convert", "Presentations", "Revert"].includes(current) ||
+                  undefined
+                }
+                href="/convert"
               >
-                Composer
-              </a>
-            ) : (
-              <span aria-disabled="true">Composer</span>
-            )}
-          </div>
-          <Button
-            aria-controls={mobileId}
-            aria-expanded={mobileOpen}
-            aria-label={mobileOpen ? "Close menu" : `Open menu, ${workflow}`}
-            className="ml-auto min-h-11 min-w-11 shrink-0 flex-col gap-0 px-1 lg:hidden"
-            onClick={() => setMobileOpen((value) => !value)}
-            ref={mobileTrigger}
-            variant="ghost"
-          >
-            {mobileOpen ? (
-              <CloseIcon />
-            ) : (
-              <>
-                <svg
-                  aria-hidden="true"
-                  width="16"
-                  height="16"
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
+                Convert
+              </NavigationLink>
+              {unlocked ? (
+                <a
+                  aria-current={current === "Composer" ? "page" : undefined}
+                  data-active={composer || undefined}
+                  href="/composer"
                 >
-                  <path d="M3 5h14M3 10h14M3 15h14" />
-                </svg>
-                <span className="text-[10px]/[12px] font-medium">
-                  {workflow}
-                </span>
-              </>
-            )}
-          </Button>
+                  Composer
+                </a>
+              ) : (
+                <span aria-disabled="true">Composer</span>
+              )}
+            </div>
+            <Button
+              aria-controls={mobileId}
+              aria-expanded={mobileOpen}
+              aria-label={mobileOpen ? "Close menu" : `Open menu, ${workflow}`}
+              className="ml-auto min-h-11 min-w-11 shrink-0 flex-col gap-0 px-1 lg:hidden"
+              onClick={() => setMobileOpen((value) => !value)}
+              ref={mobileTrigger}
+              variant="ghost"
+            >
+              {mobileOpen ? (
+                <CloseIcon />
+              ) : (
+                <>
+                  <svg
+                    aria-hidden="true"
+                    width="16"
+                    height="16"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                  >
+                    <path d="M3 5h14M3 10h14M3 15h14" />
+                  </svg>
+                  <span className="text-[10px]/[12px] font-medium">
+                    {workflow}
+                  </span>
+                </>
+              )}
+            </Button>
+          </div>
           <div
             className={`${mobileOpen ? "nav-panel absolute inset-x-0 top-full grid max-h-[calc(100dvh-3.5rem)] gap-2 overflow-y-auto border-b border-line bg-surface p-4" : "hidden"} lg:static lg:flex lg:min-w-0 lg:flex-1 lg:animate-none lg:items-center lg:gap-3 lg:self-stretch lg:overflow-visible lg:border-0 lg:p-0 lg:shadow-none`}
             id={mobileId}
