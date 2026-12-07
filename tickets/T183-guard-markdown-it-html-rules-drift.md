@@ -46,13 +46,16 @@ check the pnpm workspace for `markdown-it` usage and its `html_re` equivalent.
 - 2026-12-07: Started (G1L-954 In Progress). Chose a unit-test literal comparison over a version
   pin and over an import-time check. `markweave[packaging]` is published with
   `markdown-it-py>=4,<5` unlocked, so an import-time failure would break user installs on a later
-  4.x release, while a lockfile or Dependabot update now fails CI on the literal test. A drift
-  cannot reintroduce the backtracking through the linear rules: it can only make them diverge
-  from markdown-it-py's matching, which the literal test now reports.
+  4.x release, while a lockfile or Dependabot update now fails CI on the literal test. A drift in
+  `open_tag` cannot reintroduce the backtracking, because the automaton does not use that pattern:
+  it can only make the open-tag match diverge from markdown-it-py's. `close_tag` and the earlier
+  `HTML_SEQUENCES` patterns still run as markdown-it-py ships them, so a change there changes the
+  linear rules' behavior too. The existing import-time check still raises if the last sequence is
+  no longer the type-7 open-or-close-tag pattern.
 - 2026-12-07: Implemented in `tests/unit/conversion/test_markdown_html.py`. The test compares
   `html_re.open_tag`, `close_tag`, `HTML_OPEN_CLOSE_TAG_STR`, and every `HTML_SEQUENCES` start
   and end pattern, flag set, and paragraph-termination flag with the literals verified in T174
-  (markdown-it-py 4.3.0), and checks that the linear rules use the same objects. New `html_block`
+  (markdown-it-py 4.3.0). New `html_block`
   tests put a `<` earlier in the source, including an unterminated quoted attribute that would span
   into the copied line, in plain, blockquote, and list contexts, and call the rule directly on a
   later line. Mutations that read the source before the copied line fail those tests.
@@ -61,11 +64,15 @@ check the pnpm workspace for `markdown-it` usage and its `html_re` equivalent.
   the browser main thread when a Markdown file is selected with other files. markdown-it 15.0.3
   builds the same `open_tag` pattern, and JavaScript's `\s` also accepts U+00A0 and U+3000, so it
   backtracks the same way. The client's own `parseHtmlTag` is not ambiguous, but it rejects the
-  payload and falls through to markdown-it's `html_inline`. Measured with Node 24 on
-  `imageReferences`: the `<b` + ` a=x\u00a0y` * n payload takes about 0.2 s at n=20 and 0.75 s at
-  n=22, growing about fourfold for every two more units on the inline and block paths, so a file of
-  about 300 bytes freezes the tab for minutes. The service is not affected (T174). Impact is limited
-  to the user's own browser tab, triggered by a file the user selects. A follow-up ticket is needed
+  payload and falls through to markdown-it's `html_inline`; with `html_block` enabled, the block
+  rule's type-7 test uses the same pattern. Measured with Node 24 on the whole `imageReferences`
+  call, not on each rule separately and not in a browser: the inline payload
+  `t <b` + ` a=x\u00a0y` * n + ` zz=foo=bar>` and the block payload `<b` + ` a=x\u00a0y` * n + `=`
+  each take about 0.2 s at n=20 and 0.7 s at n=22, about fourfold for every two more units. Stock
+  markdown-it 15.0.3 `parse` shows the same growth with U+00A0 and U+3000. Freezing the tab is a risk
+  established by the execution path and this growth; its duration in a browser was not measured.
+  The service is not affected (T174). Impact is limited to the user's own browser tab, triggered by
+  a file the user selects. A follow-up ticket is needed
   to replace markdown-it's open-tag matching in the web client; it is proposed to the project
   coordinator rather than created here.
 

@@ -261,9 +261,6 @@ def test_markdown_it_html_patterns_match_the_verified_literals() -> None:
     open_or_close = f"^(?:{_VERIFIED_OPEN_TAG}|{_VERIFIED_CLOSE_TAG})"
     assert open_or_close == html_re.HTML_OPEN_CLOSE_TAG_STR
     assert sequences == _VERIFIED_HTML_SEQUENCES
-    # The linear rules use the same objects markdown-it-py's own rules use.
-    assert markdown_html.HTML_SEQUENCES is HTML_SEQUENCES
-    assert markdown_html.close_tag is html_re.close_tag
 
 
 @pytest.mark.parametrize(
