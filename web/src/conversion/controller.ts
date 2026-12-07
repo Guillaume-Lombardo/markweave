@@ -842,8 +842,11 @@ export class ConversionController {
       const detail = errorMessage(error, "Status is temporarily unavailable.");
       this.publish({
         ...this.state,
-        ...(!willRetry && !this.state.active
-          ? { activeJobId: undefined, selectedRecentJobId: undefined }
+        ...(!willRetry && this.state.active?.id !== jobId
+          ? {
+              activeJobId: this.state.active?.id,
+              selectedRecentJobId: undefined,
+            }
           : {}),
         error: willRetry
           ? `${detail} Polling will continue.`
@@ -869,10 +872,7 @@ export class ConversionController {
     const known = this.state.recent.find((job) => job.id === jobId);
     this.publish({
       ...this.state,
-      active:
-        known ??
-        (this.state.active?.id === jobId ? this.state.active : undefined),
-      ...(known ? { error: undefined } : {}),
+      ...(known ? { active: known, error: undefined } : {}),
       activeJobId: jobId,
       selectedRecentJobId: selectedFromRecent ? jobId : undefined,
       cancelling: false,

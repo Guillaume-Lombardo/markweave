@@ -115,6 +115,7 @@ export function ConversionWorkspace({
     activeJobId,
     selectedRecentJobId,
   } = state;
+  const displayedJobId = active?.id;
   const sourceId = useId();
   const sourceErrorId = useId();
   const jobPanelId = useId();
@@ -144,7 +145,7 @@ export function ConversionWorkspace({
   const selectedConversion =
     !state.submitting &&
     selectedRecentJobId !== undefined &&
-    selectedRecentJobId === active?.id;
+    selectedRecentJobId === displayedJobId;
   const submitSecondary =
     active &&
     ((selectedConversion && active.state === "succeeded") ||
@@ -316,7 +317,7 @@ export function ConversionWorkspace({
   }, [controller, query, state.phase]);
 
   const hasInactiveJobs = state.recent.some(
-    (job) => job.id !== activeJobId && isJobPending(job),
+    (job) => job.id !== displayedJobId && isJobPending(job),
   );
   useEffect(() => {
     if (!hasInactiveJobs) return;
@@ -365,7 +366,7 @@ export function ConversionWorkspace({
     actionError &&
     actionError.action !== "recent-download" &&
     !state.submitting &&
-    actionError.jobId === activeJobId;
+    actionError.jobId === displayedJobId;
   const errorInRecent =
     actionError &&
     !errorInJobCard &&
@@ -858,13 +859,13 @@ export function ConversionWorkspace({
                   {recent.map((job) => (
                     <li
                       className="col-span-full -mx-4 grid min-h-12 grid-cols-subgrid items-center px-4 not-data-selected:focus-within:bg-subtle not-data-selected:hover:bg-subtle data-selected:bg-accent-wash data-selected:first:rounded-t-card data-selected:last:rounded-b-card"
-                      data-selected={job.id === activeJobId ? "" : undefined}
+                      data-selected={job.id === displayedJobId ? "" : undefined}
                       key={job.id}
                     >
                       <Button
                         aria-controls={jobPanelId}
                         aria-label={`${jobFilename(job)} · ${job.state} · ${formatRecent(job.created_at)}`}
-                        aria-pressed={job.id === activeJobId}
+                        aria-pressed={job.id === displayedJobId}
                         className="col-span-2 grid min-w-0 grid-cols-subgrid items-center px-0 text-left hover:bg-transparent max-lg:h-auto max-lg:min-h-11 max-lg:self-stretch"
                         onClick={() => void openRecent(job.id)}
                         size="sm"
