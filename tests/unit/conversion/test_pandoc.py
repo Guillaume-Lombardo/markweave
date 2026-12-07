@@ -21,7 +21,11 @@ from markweave.conversion.engine_launcher import (
     ENGINE_UNAVAILABLE_EXIT_STATUS,
     isolated_engine_command,
 )
-from markweave.conversion.errors import ConversionError, ConversionErrorCode
+from markweave.conversion.errors import (
+    ConversionError,
+    ConversionErrorCode,
+    ConversionErrorDetail,
+)
 from markweave.conversion.images import ImageLimits, normalize_image
 from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter, _AstBounds
 from markweave.conversion.validation import PANDOC_READER, ApprovedMarkdown
@@ -418,6 +422,7 @@ def test_adapter_rejects_reader_violations_before_invoking_writer(
     with pytest.raises(ConversionError, match="raw HTML") as caught:
         converter(tmp_path).convert(ApprovedMarkdown("# Safe"), None)
     assert caught.value.code is ConversionErrorCode.VALIDATION
+    assert caught.value.detail is ConversionErrorDetail.RAW_HTML
     popen.assert_called_once()
 
 

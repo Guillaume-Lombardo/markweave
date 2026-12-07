@@ -8,7 +8,12 @@ import pytest
 from PIL import Image
 
 from markweave.conversion.archive import ApprovedDocument, ApprovedResource
-from markweave.conversion.errors import ConversionError, ConversionErrorCode
+from markweave.conversion.errors import (
+    ConversionError,
+    ConversionErrorCode,
+    ConversionErrorDetail,
+)
+from markweave.conversion.html_policy import HtmlPolicy
 from markweave.conversion.images import ImageLimits, normalize_image
 from markweave.conversion.service import DocxConversionService
 from markweave.conversion.validation import (
@@ -71,7 +76,52 @@ def test_raw_html_is_rejected_before_converter_call(mocker, raw_html: str) -> No
         service.convert(raw_html, b"reference")
     assert captured.value.code is ConversionErrorCode.VALIDATION
     assert "Markdown input contains raw HTML." in str(captured.value)
+    assert captured.value.detail is ConversionErrorDetail.RAW_HTML
     converter.convert.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("markdown", "policy", "message"),
+    [
+        (
+            "# Draft\n\n<iframe></iframe>\n",
+            "sanitize",
+            "Markdown input contains raw HTML. [html_active_markup at 3:1]",
+        ),
+        (
+            "# Draft\n\nText <span>x</span>\n",
+            "reject",
+            "Markdown input contains raw HTML. [html_rejected at 3:6]",
+        ),
+        (
+            "# Draft\n\n<div>x</div>\n",
+            "reject",
+            "Markdown input contains raw HTML. [html_rejected at 3:1]",
+        ),
+    ],
+    ids=["active-markup", "rejected-inline", "rejected-block"],
+)
+def test_raw_html_detail_survives_location_translation(
+    markdown: str, policy: HtmlPolicy, message: str
+) -> None:
+    with pytest.raises(ConversionError) as captured:
+        validate_markdown(markdown, html_policy=policy)
+    assert str(captured.value) == message
+    assert captured.value.detail is ConversionErrorDetail.RAW_HTML
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "markdown",
+    ["", "a <stack>", "[link](javascript:alert(1))"],
+    ids=["empty", "strict-literal", "unsafe-link"],
+)
+def test_other_validation_failures_carry_no_detail(markdown: str) -> None:
+    with pytest.raises(ConversionError) as captured:
+        validate_markdown(markdown, strict=True)
+    assert captured.value.code is ConversionErrorCode.VALIDATION
+    assert captured.value.detail is None
 
 
 @pytest.mark.unit

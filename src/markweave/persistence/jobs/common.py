@@ -104,6 +104,7 @@ def _job(row: ConversionJobRow) -> ConversionJob:
         ),
         error_code=row.error_code,
         error_message=row.error_message,
+        error_detail=row.error_detail,
         expires_at=_utc(row.expires_at),
     )
 

@@ -156,7 +156,8 @@ fresh review before publication. The selected template version, render options, 
 and model provenance are recorded with the generated revision. The generation card supports
 cancellation and can be recovered after refresh.
 If generation fails, Composer shows the conversion error beside **Generate**. For raw HTML,
-remove the HTML or put literal angle-bracket text in a Markdown code span before trying again.
+reported by the `raw_html` error detail, remove the HTML or put literal angle-bracket text in a
+Markdown code span before trying again.
 
 ## Inspect and restore revisions
 

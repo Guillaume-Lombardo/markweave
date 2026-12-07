@@ -1805,6 +1805,17 @@
             ],
             "title": "Error Code"
           },
+          "error_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Detail"
+          },
           "error_message": {
             "anyOf": [
               {
@@ -3937,6 +3948,18 @@
               }
             ],
             "title": "Error Code"
+          },
+          "error_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stable content-free sub-code that refines error_code, such as raw_html for a validation failure caused by raw HTML.",
+            "title": "Error Detail"
           },
           "error_message": {
             "anyOf": [
