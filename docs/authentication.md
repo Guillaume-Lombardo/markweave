@@ -228,8 +228,17 @@ access to discovery, the token endpoint, the key set, and userinfo when used. Wh
 ingress or proxy, exclude the callback query from access logs.
 OIDC requests connect directly, ignoring proxy environment variables. TLS uses the system trust
 store and honors `SSL_CERT_FILE`. Markweave purges expired SSO flows before accepting a new one.
-At 65,536 pending flows per database, new attempts replace the oldest pending flows. Rate-limiting
-`GET /api/v1/auth/oidc/login` per client at the ingress is recommended.
+At 65,536 pending flows per database, new attempts replace the oldest pending flows.
+
+The operator control for SSO start abuse is a per-client rate limit on
+`GET /api/v1/auth/oidc/login` at the ingress. Markweave does not trust `Forwarded` or
+`X-Forwarded-*` headers, so behind the TLS proxy every browser shares the proxy's address and the
+application cannot tell clients apart. Without an ingress limit, one client that starts sign-ins
+fast enough can replace other users' pending flows, and those users must restart sign-in. State,
+nonce, and PKCE material stay single-use either way. Key the limit on the client address the
+ingress sees, size it for normal sign-in traffic, and return `429` beyond it. The
+[container deployment guide](container-deployment.md#tls-and-public-origin) lists this limit with
+the other ingress controls.
 
 Set `MARKWEAVE_OIDC_GROUP_CLAIM` to the provider's array claim and add any required provider scope
 to `MARKWEAVE_OIDC_SCOPES`. Markweave reads groups from the signed ID token, then from userinfo when

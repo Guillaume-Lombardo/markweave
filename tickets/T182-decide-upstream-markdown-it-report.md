@@ -2,7 +2,7 @@
 ticket: T182
 linear_id: G1L-953
 linear_url: https://linear.app/g1lom/issue/G1L-953/t182-decide-whether-to-report-the-markdown-it-py-open-tag-backtracking
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -32,8 +32,7 @@ project, so the owner decides.
 
 ## Blocking points
 
-- Owner decision. A denial-of-service issue may warrant markdown-it-py's private security
-  reporting channel instead of a public issue.
+- Resolved 2026-12-07: the owner chose a private security advisory (see Progress).
 
 ## Implementation notes
 
@@ -44,6 +43,10 @@ was not completed; this ticket carries it.
 
 - 2026-12-07: Created in Linear (G1L-953) from the post-merge follow-up review of the
   2026-12-06/07 deliveries. Not started.
+- 2026-12-07: Owner decision: file a private security advisory upstream with markdown-it-py,
+  and a separate one with markdown-it (JavaScript), whose `open_tag` pattern backtracks the same
+  way (T183 evaluation). No public issue. Filing is in progress outside this repository; the
+  advisory links are recorded here and in T174 once filed.
 
 ## Synchronization
 

@@ -2,7 +2,7 @@
 ticket: T184
 linear_id: G1L-955
 linear_url: https://linear.app/g1lom/issue/G1L-955/t184-cap-job-lease-recovery-attempts-and-fail-jobs-on-persistent
-status: In Progress
+status: Done
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -56,6 +56,8 @@ The reverse-job clamp is tracked separately (T186).
 - 2026-12-07: Applied review feedback on the forward worker. Limited configuration to 1,000
   requeues, documented clock synchronization and shutdown behavior, and separated exhausted
   job failures from requeue logs.
+- 2026-12-07: Merged in PR #416 (`2871da7e`) after required checks; Done in Linear. Follow-ups:
+  T200 (shutdown hand-back, database lease clock, race tests) and T201 (reverse-job recovery cap).
 
 ## Synchronization
 

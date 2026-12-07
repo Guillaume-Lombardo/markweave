@@ -2,7 +2,7 @@
 ticket: T188
 linear_id: G1L-959
 linear_url: https://linear.app/g1lom/issue/G1L-959/t188-clarify-batch-asset-errors-and-literal-glob-file-names
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -47,6 +47,8 @@ Catch `SeparateFilesystem` in `_read_asset`; `lstat` the argument before treatin
   regression coverage.
 - 2026-12-07: Independent review approved the implementation after the permission-denied mount
   case was fixed and verified on a real Linux mount.
+- 2026-12-07: Merged in PR #427 (`c959785e`) after required checks; Done in Linear. The notice for
+  a file literally named like a glob is tracked with T187.
 
 ## Synchronization
 

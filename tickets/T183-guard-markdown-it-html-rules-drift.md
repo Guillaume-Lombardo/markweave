@@ -2,7 +2,7 @@
 ticket: T183
 linear_id: G1L-954
 linear_url: https://linear.app/g1lom/issue/G1L-954/t183-guard-the-linear-markdown-it-html-rules-against-upstream-drift
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -75,6 +75,8 @@ check the pnpm workspace for `markdown-it` usage and its `html_re` equivalent.
   a file the user selects. A follow-up ticket is needed
   to replace markdown-it's open-tag matching in the web client; it is proposed to the project
   coordinator rather than created here.
+- 2026-12-07: Merged in PR #428 (`6625d715`) after required checks; Done in Linear. The web-client
+  open-tag backtracking follow-up is T197.
 
 ## Synchronization
 

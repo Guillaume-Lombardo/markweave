@@ -1,0 +1,55 @@
+---
+ticket: T198
+linear_id: G1L-970
+linear_url: https://linear.app/g1lom/issue/G1L-970/t198-bound-quadratic-markdown-it-py-blockquote-parsing-in-the-service
+status: Backlog
+priority: High
+project: Markdown to DOCX and PDF Converter
+---
+
+# T198 - Bound quadratic markdown-it-py blockquote parsing in the service
+
+## Objective
+
+markdown-it-py parses some blockquote shapes in quadratic time. Measured during the T176 security
+review (PR #417): `"> x\n> -\n-x\n" * 4000` (44 KB) takes about 24 s to parse, and about 78 s
+through the inline HTML sanitizer at 120 KB; `"$$" + "<<\n>>\n" * n` takes about 66 s at 48 KB. The
+issue is pre-existing. Verify whether the request size and worker time limits bound it, and mitigate
+it where they do not.
+
+## Acceptance criteria
+
+- Every service path that parses user Markdown with markdown-it-py is listed (request-time
+  validation, worker conversion, presentation planning, sanitizer), with the limit that bounds each
+  one.
+- Parse time on those paths is bounded: either the affected rule or input shape is handled in linear
+  time, or the path enforces an explicit, configurable time or size bound that fails with a safe,
+  content-free error under D17/D20.
+- No request handler or API process blocks for longer than the configured bound on these payloads.
+- Security tests with time bounds cover the measured payloads; integration tests with the real
+  engines cover the successful path and the bounded failure; a final-image E2E test submits one
+  payload and observes a bounded outcome.
+- Canonical checks pass.
+
+## Dependencies
+
+- T176 - Fix the remaining inline HTML sanitizer false rejections
+- T174 - Replace markdown-it open-tag regex to remove exponential backtracking
+
+## Blocking points
+
+- None.
+
+## Implementation notes
+
+Source: security reviews of PR #417 (two follow-up entries merged here). If the root cause is
+upstream, coordinate any upstream report with T182's private advisory channel; do not post publicly.
+
+## Progress
+
+- 2026-12-07: Created in Linear (G1L-970) from the 2026-12-07 owner-decision and follow-up
+  tracking sync. Not started.
+
+## Synchronization
+
+Keep status, scope, acceptance criteria, dependencies, and progress aligned with G1L-970.

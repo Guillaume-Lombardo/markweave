@@ -24,10 +24,12 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 ## Dependencies
 
 - T106 - Add local serverless CLI conversion
+- T196 - Add local PPTX conversion for the CLI and the GitHub Action (blocks completion)
 
 ## Blocking points
 
 - Requires a published image that includes T106.
+- PPTX output requires local PPTX conversion (T196, decision D22).
 - Sequencing: start only after the in-progress Composer iterations T89, T90 and T91 are Done (work-in-progress limit accepted on 2026-10-09). This is an ordering rule, not a Linear blocking relation.
 
 ## Progress
@@ -57,6 +59,8 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   Progress in Linear (G1L-652): PPTX needs a local (serverless) PPTX mode, a new capability
   awaiting the owner decision tracked in T190. Batch selection in the Action activates once a
   published image containing T120 is adopted.
+- 2026-12-07: The owner approved local PPTX conversion (D22, T190). T196 (G1L-968) implements it
+  and blocks this ticket, which stays In Progress until the Action builds PPTX.
 
 ## Synchronization
 

@@ -2,7 +2,7 @@
 ticket: T176
 linear_id: G1L-947
 linear_url: https://linear.app/g1lom/issue/G1L-947/t176-fix-the-remaining-inline-html-sanitizer-false-rejections
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -83,6 +83,8 @@ automaton and rules) and the HTML policy sanitizer used by forward conversion.
   Further follow-ups: an unquoted attribute value containing a no-break space is rejected (also
   outside quotes on `main`), and a joined math angle can be escaped when a later Markdown block
   holds `=` and a quoted value across a quote marker.
+- 2026-12-07: Merged in PR #417 (`0a4cf96a`) after required checks; Done in Linear. Remaining
+  follow-ups are T205.
 
 ## Synchronization
 
