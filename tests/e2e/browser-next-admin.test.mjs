@@ -457,11 +457,6 @@ test(
       await adminPage
         .getByLabel("Temporary password", { exact: true })
         .fill(alice.password);
-      const aliceResponse = adminPage.waitForResponse(
-        (response) =>
-          response.url().endsWith("/api/v1/admin/users") &&
-          response.request().method() === "POST",
-      );
       let creationRequests = 0;
       const countCreation = (request) => {
         if (
@@ -471,18 +466,26 @@ test(
           creationRequests += 1;
       };
       adminPage.on("request", countCreation);
-      await adminPage
-        .getByRole("button", { name: "Create account", exact: true })
-        .evaluate((button) => {
-          const form = button.closest("form");
-          form.dispatchEvent(
-            new Event("submit", { bubbles: true, cancelable: true }),
-          );
-          form.dispatchEvent(
-            new Event("submit", { bubbles: true, cancelable: true }),
-          );
-        });
-      assert.equal((await aliceResponse).status(), 201);
+      const [aliceResponse] = await Promise.all([
+        adminPage.waitForResponse(
+          (response) =>
+            response.url().endsWith("/api/v1/admin/users") &&
+            response.request().method() === "POST",
+        ),
+        adminPage
+          .getByRole("button", { name: "Create account", exact: true })
+          .evaluate((button) => {
+            const form = button.form;
+            if (!form) throw new Error("The create button has no form");
+            form.dispatchEvent(
+              new Event("submit", { bubbles: true, cancelable: true }),
+            );
+            form.dispatchEvent(
+              new Event("submit", { bubbles: true, cancelable: true }),
+            );
+          }),
+      ]);
+      assert.equal(aliceResponse.status(), 201);
       await adminPage.getByText("Account created.").waitFor();
       assert.equal(
         creationRequests,
