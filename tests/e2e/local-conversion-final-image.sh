@@ -583,10 +583,13 @@ podman rm --force "$first_name" "$second_name" >/dev/null
 mkdir -p "$work/input/batch"
 printf '# Good batch document\n' >"$work/input/batch/good.md"
 printf '![Missing](missing.png)\n' >"$work/input/batch/missing.md"
+printf '![Mounted](mounted/pixel.png)\n' >"$work/input/batch/mounted-asset.md"
 ln -s good.md "$work/input/batch/link.md"
 ln -s batch "$work/input/batch-alias"
 mkdir -p "$work/input/batch/mounted" "$work/batch-mounted"
 printf '# Separately mounted document\n' >"$work/batch-mounted/skip.md"
+uv run python -c 'import sys; from PIL import Image; Image.new("RGB", (1, 1)).save(sys.argv[1])' \
+  "$work/batch-mounted/pixel.png"
 batch_output="$(new_output batch)"
 batch_status=0
 local_run "$batch_output" \
@@ -604,8 +607,13 @@ import zipfile
 from pathlib import Path
 
 report = json.loads(Path(sys.argv[1]).read_bytes())
-assert (report["mode"], report["succeeded"], report["failed"]) == ("local", 1, 1)
-assert report["items"][1]["error"]["code"] == "validation"
+assert (report["mode"], report["succeeded"], report["failed"]) == ("local", 1, 2)
+items = {item["source"]: item for item in report["items"]}
+assert items["missing.md"]["error"]["code"] == "validation"
+assert items["mounted-asset.md"]["error"] == {
+    "code": "validation",
+    "message": "Referenced asset 'mounted/pixel.png' is on a separate filesystem.",
+}
 assert report["skipped_mounts"] == [{
     "path": "mounted",
     "message": "skipped: separate filesystem; run a batch with it as its own root",
@@ -615,6 +623,27 @@ assert not (Path(sys.argv[2]) / "skip.docx").exists()
 with zipfile.ZipFile(Path(sys.argv[2]) / "good.docx") as document:
     assert b"Good batch document" in document.read("word/document.xml")
 assert not (Path(sys.argv[2]) / "missing.docx").exists()
+assert not (Path(sys.argv[2]) / "mounted-asset.docx").exists()
+PY
+
+printf '# Literal batch document\n' >"$work/input/batch/report[1].md"
+printf '# Glob match\n' >"$work/input/batch/report1.md"
+literal_output="$(new_output literal)"
+local_run "$literal_output" "$image" --json convert '/work/input/batch/report[1].md' \
+  --local --batch --require-pinned -o /work/output >"$work/literal.out"
+reclaim "$literal_output"
+uv run python - "$work/literal.out" "$literal_output" <<'PY'
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+report = json.loads(Path(sys.argv[1]).read_bytes())
+assert [(item["source"], item["status"]) for item in report["items"]] == [
+    ("report[1].md", "succeeded")
+]
+with zipfile.ZipFile(Path(sys.argv[2]) / "report[1].docx") as document:
+    assert b"Literal batch document" in document.read("word/document.xml")
 PY
 
 # HTTP batch discovery also skips a mounted subtree before contacting the service.
