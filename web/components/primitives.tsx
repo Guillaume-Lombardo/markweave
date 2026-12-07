@@ -165,11 +165,19 @@ export function AppShell({
               closePanels();
               mobileTrigger.current?.focus();
             }}
+            onMouseDown={(event) => event.preventDefault()}
           />
         )}
         <nav
           aria-label="Primary"
           className="relative z-30 mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-1.5 gap-y-1 bg-surface px-4 py-1.5 text-sm/5 min-[360px]:max-[375px]:px-2 lg:gap-x-5 lg:px-8 lg:py-0"
+          onBlur={(event) => {
+            if (
+              mobileOpen &&
+              !event.currentTarget.contains(event.relatedTarget)
+            )
+              setMobileOpen(false);
+          }}
           onKeyDown={(event) => {
             if (event.key !== "Escape") return;
             if (mobileOpen) mobileTrigger.current?.focus();

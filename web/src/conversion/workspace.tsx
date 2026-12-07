@@ -112,9 +112,9 @@ export function ConversionWorkspace({
     documentOptions,
     inputsChanged,
     active,
+    activeJobId,
     selectedRecentJobId,
   } = state;
-  const activeJobId = active?.id;
   const sourceId = useId();
   const sourceErrorId = useId();
   const jobPanelId = useId();
@@ -143,8 +143,8 @@ export function ConversionWorkspace({
   const [recentReveal, setRecentReveal] = useState<{ jobId: string }>();
   const selectedConversion =
     !state.submitting &&
-    active !== undefined &&
-    selectedRecentJobId === activeJobId;
+    selectedRecentJobId !== undefined &&
+    selectedRecentJobId === active?.id;
   const submitSecondary =
     active &&
     ((selectedConversion && active.state === "succeeded") ||
@@ -499,7 +499,7 @@ export function ConversionWorkspace({
                     </>
                   )}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 max-sm:gap-x-3">
                   <FilePick
                     accept={SOURCE_ACCEPT}
                     aria-describedby={

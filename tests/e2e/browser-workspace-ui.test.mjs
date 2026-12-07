@@ -518,11 +518,15 @@ test("every application shell holds one row at phone widths with the menu open o
           const point = { x: 8, y: 836 };
           assert.ok(await backdrop.evaluate((element, { x, y }) => document.elementFromPoint(x, y) === element, point));
           await page.mouse.click(point.x, point.y);
+        } else if (width === 375) {
+          await nav.getByRole("button", { name: "Sign out", exact: true }).press("Tab");
+          assert.ok(await nav.evaluate((element) => !element.contains(document.activeElement)));
         } else {
           await close.press("Escape");
         }
         assert.equal(await backdrop.count(), 0);
-        assert.ok(await open.evaluate((element) => document.activeElement === element));
+        if (width !== 375)
+          assert.ok(await open.evaluate((element) => document.activeElement === element));
       }
     }
   } finally {

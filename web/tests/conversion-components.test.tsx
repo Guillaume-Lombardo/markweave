@@ -308,6 +308,65 @@ test("Recent keeps the selected result distinct if its first detail request fail
   ).toBeVisible();
 });
 
+test("a restored selection outside Recent survives pending details and a transient failure", async () => {
+  let saved: SavedConversionInputs = {
+    source: new File(["# New source"], "new.md"),
+    output: "docx",
+    dialect: "auto",
+    slideLevel: 2,
+    query: "",
+    activeJobId: conversionJob.id,
+    selectedRecentJobId: conversionJob.id,
+  };
+  vi.mocked(readConversionInputs).mockImplementation(async () => saved);
+  vi.mocked(writeConversionInputs).mockImplementation(
+    async (_owner, _presentation, state, query) => {
+      saved = { ...state, query };
+    },
+  );
+  let rejectDetails!: (error: ApiError) => void;
+  const pendingDetails = new Promise((_, reject) => {
+    rejectDetails = reject;
+  });
+  const details = vi
+    .fn()
+    .mockReturnValueOnce(pendingDetails)
+    .mockResolvedValue(conversionJob);
+  const json = vi.fn(async (path: string) => {
+    if (path === accepted.location) return details();
+    if (path === "/api/v1/conversion-options")
+      return {
+        conversion_upload_max_bytes: 1_000_000,
+        resolved_template: null,
+        selection_source: "pandoc_default",
+        template_version_id: null,
+      };
+    return { items: [], limit: 10, offset: 0, total: 0 };
+  });
+  const first = renderWorkspace({ json });
+  await vi.waitFor(() => expect(writeConversionInputs).toHaveBeenCalled());
+  const persistedSelection = {
+    activeJobId: conversionJob.id,
+    selectedRecentJobId: conversionJob.id,
+  };
+  expect(saved).toMatchObject(persistedSelection);
+  rejectDetails(
+    new ApiError(503, "UNAVAILABLE", "Details are temporarily unavailable."),
+  );
+  await screen.findByText(/Polling will continue/);
+  expect(saved).toMatchObject(persistedSelection);
+  first.unmount();
+
+  renderWorkspace({ json });
+  expect(
+    await screen.findByRole("heading", { name: "Selected conversion" }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Convert current source" }),
+  ).toHaveAttribute("data-variant", "secondary");
+  expect(details).toHaveBeenCalledTimes(2);
+});
+
 test("template search displays text safely and supports selection and reset", async () => {
   const selected = {
     current_version_id: "00000000-0000-4000-8000-000000000102",

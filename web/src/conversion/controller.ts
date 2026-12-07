@@ -65,6 +65,7 @@ export type ConversionState = {
   templateSearchError?: string;
   recent: ConversionResponse[];
   active?: ConversionResponse;
+  activeJobId?: string;
   selectedRecentJobId?: string;
   submitting: boolean;
   inputsChanged: boolean;
@@ -658,6 +659,7 @@ export class ConversionController {
         ...this.state,
         submitting: false,
         active: job,
+        activeJobId: job.id,
         selectedRecentJobId: undefined,
         inputsChanged: false,
         recent: upsertRecent(this.state.recent, job),
@@ -840,6 +842,9 @@ export class ConversionController {
       const detail = errorMessage(error, "Status is temporarily unavailable.");
       this.publish({
         ...this.state,
+        ...(!willRetry && !this.state.active
+          ? { activeJobId: undefined, selectedRecentJobId: undefined }
+          : {}),
         error: willRetry
           ? `${detail} Polling will continue.`
           : `${detail} Polling has stopped. Reopen the conversion to try again.`,
@@ -864,7 +869,11 @@ export class ConversionController {
     const known = this.state.recent.find((job) => job.id === jobId);
     this.publish({
       ...this.state,
-      ...(known ? { active: known, error: undefined } : {}),
+      active:
+        known ??
+        (this.state.active?.id === jobId ? this.state.active : undefined),
+      ...(known ? { error: undefined } : {}),
+      activeJobId: jobId,
       selectedRecentJobId: selectedFromRecent ? jobId : undefined,
       cancelling: false,
     });
