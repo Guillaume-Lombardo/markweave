@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_network
 from pathlib import Path
+from queue import Queue
 from threading import Event, Thread
 from typing import cast
 from uuid import UUID, uuid4
@@ -32,10 +33,11 @@ from markweave.composer.connections import (
     ConnectionService,
     ConnectionState,
 )
-from markweave.composer.egress import ConnectionEgress
+from markweave.composer.egress import ConnectionEgress, EgressCancelledError
 from markweave.composer.secrets import SecretCipher
 from markweave.config import Settings
 from markweave.http.composer_step_runner import ComposerStepRunner
+from markweave.observability import OperationalMetrics
 from markweave.persistence.composer import (
     SqlComposerModelStepRepository,
     SqlComposerRepository,
@@ -54,21 +56,21 @@ from markweave.storage import FilesystemObjectStore
 from tests.settings import template_settings
 
 pytestmark = [pytest.mark.integration, pytest.mark.light_coverage]
+_EVENT_TIMEOUT = 10
 
 
 class _Provider(ThreadingHTTPServer):
     entered: Event
     release: Event
-    delayed: bool
 
 
 class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         provider = cast(_Provider, self.server)
+        entered, release = provider.entered, provider.release
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        provider.entered.set()
-        if provider.delayed and not provider.release.wait(timeout=2):
-            return
+        entered.set()
+        release.wait()
         body = b'{"choices":[{"message":{"content":"Pending review"}}]}'
         with suppress(OSError):
             self.send_response(200)
@@ -117,7 +119,7 @@ def provider(tmp_path: Path) -> Iterator[tuple[_Provider, bytes]]:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert_path, key_path)
     server = _Provider(("127.0.0.1", 0), _Handler)
-    server.entered, server.release, server.delayed = Event(), Event(), True
+    server.entered, server.release = Event(), Event()
     server.socket = context.wrap_socket(server.socket, server_side=True)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -130,16 +132,12 @@ def provider(tmp_path: Path) -> Iterator[tuple[_Provider, bytes]]:
         thread.join(timeout=2)
 
 
-def _wait_status(client: TestClient, draft_id: UUID, step_id: UUID, state: str) -> dict:
-    for _attempt in range(40):
-        response = client.get(
-            f"/api/v1/composer/drafts/{draft_id}/model-steps/{step_id}"
-        )
-        assert response.status_code == 200
-        if response.json()["status"] == state:
-            return response.json()
-        Event().wait(0.05)
-    pytest.fail(f"Composer model step did not become {state}")
+def _assert_status(client: TestClient, path: str, step_id: UUID, state: str) -> dict:
+    response = client.get(f"{path}/{step_id}")
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["status"] == state, result
+    return result
 
 
 def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa: PLR0915 - complete boundary lifecycle
@@ -224,18 +222,24 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa:
         maximum_output_tokens=8,
         maximum_concurrent_calls=1,
         maximum_allowed_users=10,
-        timeout_seconds=3,
+        # A missing transport cancellation must fail the event wait before
+        # the provider deadline can end the request on its own.
+        timeout_seconds=30,
     )
     connections = SqlConnectionRepository(engine, maximum_allowed_users=10)
-    service = ConnectionService(
-        connections,
-        cipher,
-        ConnectionEgress(policy, lambda _host, _port: ("127.0.0.1",)),
-        policy,
-    )
+    egress = ConnectionEgress(policy, lambda _host, _port: ("127.0.0.1",))
+    egress_chat = mocker.spy(egress, "chat")
+    service = ConnectionService(connections, cipher, egress, policy)
     steps = SqlComposerModelStepRepository(engine)
+    worker_outcomes: Queue[str] = Queue()
+    metrics = OperationalMetrics()
+    mocker.patch.object(
+        metrics,
+        "record_composer_model_step_duration",
+        side_effect=lambda outcome, _duration: worker_outcomes.put(outcome),
+    )
     runner = ComposerStepRunner(
-        steps, service, maximum_active=1, lease=timedelta(seconds=4)
+        steps, service, maximum_active=1, lease=timedelta(seconds=40), metrics=metrics
     )
     owner = User(owner_id, "owner", "owner", "hash", Role.USER)
     authentication = mocker.Mock(spec=AuthenticationService)
@@ -291,18 +295,21 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa:
             )
             assert started.status_code == 202, started.text
             step_id = UUID(started.json()["id"])
-            assert server.entered.wait(2)
+            assert server.entered.wait(_EVENT_TIMEOUT)
             cancelled = client.delete(
                 f"{path}/{step_id}", headers={"X-CSRF-Token": "csrf"}
             )
-            assert cancelled.status_code == 200
-            server.release.set()
-            result = _wait_status(client, draft.id, step_id, "cancelled")
+            assert cancelled.status_code == 200, cancelled.text
+            result = _assert_status(client, path, step_id, "cancelled")
             assert result["proposal_id"] is None
+            # The SQL cancellation is visible before the HTTPS call exits.
+            # Wait for worker teardown with the provider response still held.
+            assert worker_outcomes.get(timeout=_EVENT_TIMEOUT) == "cancelled"
+            assert isinstance(egress_chat.spy_exception, EgressCancelledError)
+            server.release.set()
             with Session(engine) as database:
                 assert database.scalars(select(ComposerProposalRow)).all() == []
-            server.delayed = False
-            retry = client.post(
+            next_call = client.post(
                 path,
                 json=body,
                 headers={
@@ -311,13 +318,14 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa:
                     "X-CSRF-Token": "csrf",
                 },
             )
-            assert retry.status_code == 202, retry.text
-            completed = _wait_status(
-                client, draft.id, UUID(retry.json()["id"]), "completed"
+            assert next_call.status_code == 202, next_call.text
+            assert worker_outcomes.get(timeout=_EVENT_TIMEOUT) == "completed"
+            completed = _assert_status(
+                client, path, UUID(next_call.json()["id"]), "completed"
             )
             assert completed["proposal_id"] is not None
             assert (
-                _wait_status(client, draft.id, step_id, "cancelled")["proposal_id"]
+                _assert_status(client, path, step_id, "cancelled")["proposal_id"]
                 is None
             )
             with Session(engine) as database:
@@ -325,9 +333,7 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa:
                 assert len(proposals) == 1
                 assert proposals[0].id == completed["proposal_id"]
 
-            server.delayed = True
-            server.release.clear()
-            server.entered.clear()
+            server.entered, server.release = Event(), Event()
             actor = ConnectionActor(owner_id, is_admin=False, can_manage_personal=False)
             test_errors: list[Exception] = []
 
@@ -340,7 +346,7 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa:
             occupying = Thread(target=occupying_connection_test)
             occupying.start()
             try:
-                assert server.entered.wait(2)
+                assert server.entered.wait(_EVENT_TIMEOUT)
                 admitted = client.post(
                     path,
                     json=body,
@@ -351,8 +357,9 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa:
                     },
                 )
                 assert admitted.status_code == 202, admitted.text
-                exhausted = _wait_status(
-                    client, draft.id, UUID(admitted.json()["id"]), "failed"
+                assert worker_outcomes.get(timeout=_EVENT_TIMEOUT) == "failed"
+                exhausted = _assert_status(
+                    client, path, UUID(admitted.json()["id"]), "failed"
                 )
                 assert exhausted["error_code"] == "capacity_exhausted"
                 assert exhausted["proposal_id"] is None
@@ -361,9 +368,10 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa:
                     assert len(database.scalars(select(ComposerProposalRow)).all()) == 1
             finally:
                 server.release.set()
-                occupying.join(timeout=4)
+                occupying.join(timeout=_EVENT_TIMEOUT)
             assert not occupying.is_alive()
             assert test_errors == []
     finally:
+        server.release.set()
         runner.close()
         engine.dispose()
