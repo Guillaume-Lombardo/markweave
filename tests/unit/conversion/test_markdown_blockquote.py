@@ -241,6 +241,7 @@ def test_small_document_can_afford_repeat_visits(mocker: MockerFixture) -> None:
     guarded.parse(quote * 300 + "A line of prose " * 120 + "\n")
 
 
+@pytest.mark.parametrize("line_ending", ["\n", "\r\n", "\r"])
 @pytest.mark.parametrize(
     ("discover_images", "completed_parses"),
     [
@@ -253,12 +254,15 @@ def test_small_document_can_afford_repeat_visits(mocker: MockerFixture) -> None:
     ],
 )
 def test_marp_quote_deadline_reports_the_original_line(
-    mocker: MockerFixture, discover_images: bool, completed_parses: int
+    mocker: MockerFixture,
+    discover_images: bool,
+    completed_parses: int,
+    line_ending: str,
 ) -> None:
     source = (
         "---\nmarp: true\ntheme: gaia\n---\n# Slide\n\n<!-- _footer: ignored -->\n"
         "> A <em>quotation</em> from the report.\n"
-    )
+    ).replace("\n", line_ending)
     mocker.patch.object(
         markdown_blockquote,
         "perf_counter",
@@ -279,6 +283,26 @@ def test_marp_quote_deadline_reports_the_original_line(
     assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
     assert raised.value.location == (8, None)
     assert "report" not in raised.value.reason
+
+
+@pytest.mark.parametrize(
+    ("opening", "line"),
+    [("<!-- ", 6), ("<!--\n", 7), ("<!-- notes:\n", 7)],
+)
+def test_marp_notes_report_the_quoted_lines_from_the_comment(
+    mocker: MockerFixture, opening: str, line: int
+) -> None:
+    source = f"---\nmarp: true\n---\n# Slide\n\n{opening}> A quotation.\n-->\n"
+    mocker.patch.object(
+        markdown_blockquote,
+        "perf_counter",
+        side_effect=[0, DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS],
+    )
+    document = ApprovedDocument(source, PurePosixPath("slides.md"), ())
+    with pytest.raises(ConversionError) as raised:
+        plan_presentation(document, PresentationOptions())
+    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    assert raised.value.location == (line, None)
 
 
 def test_many_ordinary_quotes_keep_converting() -> None:

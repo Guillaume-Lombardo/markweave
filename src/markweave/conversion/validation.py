@@ -174,6 +174,10 @@ class _SourcePositions:
         source_lines: tuple[int, ...],
         previous: _SourcePositions | None = None,
     ) -> _SourcePositions:
+        # Both rewriters report offsets in CommonMark-normalized text.
+        original = (
+            original.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "\ufffd")
+        )
         starts: list[int] = []
         segments: list[tuple[int, bool]] = []
         before, after = 0, 0
@@ -515,10 +519,7 @@ def _prepare_source(  # noqa: PLR0913 - explicit policy and source location inpu
         raise validation_error(warnings[0])
     positions = None
     if text != markdown:
-        original = (
-            markdown.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "\ufffd")
-        )
-        positions = _SourcePositions.from_edits(original, text, edits, source_lines)
+        positions = _SourcePositions.from_edits(markdown, text, edits, source_lines)
     resource_edits: list[tuple[int, int, str]] = []
     with blockquote_error_locations(
         positions.original_line if positions else source_lines
@@ -538,11 +539,8 @@ def _prepare_source(  # noqa: PLR0913 - explicit policy and source location inpu
             )
         warnings += (original_warning.summary(),)
     if rewritten != text:
-        original = (
-            text.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "\ufffd")
-        )
         positions = _SourcePositions.from_edits(
-            original, rewritten, resource_edits, source_lines, previous=positions
+            text, rewritten, resource_edits, source_lines, previous=positions
         )
     if positions is not None:
         source_lines = tuple(

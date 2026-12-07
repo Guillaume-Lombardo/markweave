@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Literal
@@ -341,6 +341,7 @@ def _apply_marp(
     dialect, edits, metadata_locations = _metadata_edits(tokens, dialect, warnings)
     if dialect is PresentationDialect.AUTO:
         dialect = PresentationDialect.MARKDOWN
+    note_locations: dict[tuple[int, int], tuple[int, ...]] = {}
     for token in tokens:
         if token.type != "html_block" or token.map is None:
             continue
@@ -349,23 +350,33 @@ def _apply_marp(
             comment.startswith("<!--") and comment.endswith("-->")
         ):
             continue
-        body = comment[4:-3].strip()
-        directive = _DIRECTIVE.match(body)
+        start, end = token.map
+        body = comment[4:-3]
+        note = body.lstrip()
+        directive = _DIRECTIVE.match(note)
         if directive and directive.group(1) != "notes":
             warnings.append(
                 diagnostic(
                     "marp_directive",
                     "Unsupported Marp directive is not applied; the PowerPoint template controls appearance.",
-                    (token.map[0] + 1, 1),
+                    (start + 1, 1),
                 )
             )
             replacement = ""
         else:
-            note = body[directive.end() :].strip() if directive else body
+            if directive:
+                note = note[directive.end() :].lstrip()
+            first_line = start + 1 + body.count("\n", 0, len(body) - len(note))
+            note = note.rstrip()
             replacement = "::: notes\n" + note + "\n:::\n"
-        edits.append((token.map[0], token.map[1], replacement))
+            note_locations[start, end] = (
+                start + 1,
+                *range(first_line, first_line + note.count("\n") + 1),
+                end,
+            )
+        edits.append((start, end, replacement))
     source_lines = list(range(1, len(lines) + 1))
-    _apply_edits(lines, source_lines, edits)
+    _apply_edits(lines, source_lines, edits, locations=note_locations)
     return "".join(lines), dialect, warnings, tuple(source_lines), metadata_locations
 
 
@@ -461,7 +472,11 @@ def _metadata_locations(
 
 
 def _apply_edits(
-    lines: list[str], source_lines: list[int], edits: list[tuple[int, int, str]]
+    lines: list[str],
+    source_lines: list[int],
+    edits: list[tuple[int, int, str]],
+    *,
+    locations: Mapping[tuple[int, int], tuple[int, ...]] | None = None,
 ) -> None:
     # Reverse equal-position insertions too, so outer prefixes end up first.
     ordered = sorted(edits, key=lambda edit: edit[:2])
@@ -469,9 +484,13 @@ def _apply_edits(
         new_lines = markdown_lines(replacement)
         original = source_lines[start:end] or source_lines[start : start + 1]
         lines[start:end] = new_lines
-        source_lines[start:end] = [
-            original[min(index, len(original) - 1)] for index in range(len(new_lines))
-        ]
+        if locations is not None and (start, end) in locations:
+            source_lines[start:end] = locations[start, end]
+        else:
+            source_lines[start:end] = [
+                original[min(index, len(original) - 1)]
+                for index in range(len(new_lines))
+            ]
 
 
 def _divs(tokens: list[Token], line_count: int) -> list[_Div]:
