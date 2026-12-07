@@ -2,7 +2,7 @@
 ticket: T173
 linear_id: G1L-936
 linear_url: https://linear.app/g1lom/issue/G1L-936
-status: In Progress
+status: Done
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -40,6 +40,8 @@ not change. Authorized by owner decision D21 as a scoped exception to the D16 Co
   Composer delegates to both with its existing messages, key identity, and associated data.
   Added direct unit tests, real-TLS integration tests, and a legacy-ciphertext compatibility
   test; documented the shared module as the only application-initiated outbound HTTP path.
+- 2026-12-06: Owner decision D21 recorded in PR #391; extraction merged in PR #395 (`dafdaf0`).
+  Marked Done in Linear (G1L-936). The pre-existing key-file FIFO open is tracked in T179.
 
 ## Synchronization
 

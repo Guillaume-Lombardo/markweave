@@ -2,7 +2,7 @@
 ticket: T148
 linear_id: G1L-706
 linear_url: https://linear.app/g1lom/issue/G1L-706/t148-spike-shorten-reverse-worker-leases-in-the-e2e-runtime
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -57,6 +57,8 @@ configuration constraint is that the heartbeat stays shorter than the lease.
   [run 47759155533](https://github.com/Guillaume-Lombardo/markweave/actions/runs/47759155533)
   at `03466abc`. The manual run's release-alignment check failed on an anonymous GitHub API read.
   The draft's own CI gate passed.
+- 2026-12-07: Merged in PR #408 (`50bcf98`) and marked Done in Linear (G1L-706). The flaky GitHub
+  release read in the public alignment check is tracked in T191.
 
 ## Hosted measurements
 

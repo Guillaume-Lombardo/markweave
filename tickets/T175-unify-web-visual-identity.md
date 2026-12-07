@@ -2,7 +2,7 @@
 ticket: T175
 linear_id: G1L-940
 linear_url: https://linear.app/g1lom/issue/G1L-940
-status: In Progress
+status: Done
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -196,6 +196,7 @@ shadow-lg), full-width 40–44px primary "Sign in", "or" hairline divider, full-
   The local Python test run was interrupted after 923 tests passed.
 - 2026-12-06: Fixed an inline style emitted by the shared SVG mark in production HTML.
   The production build and nonce-policy tests pass with the original CSP and logo dimensions.
+- 2026-12-07: Merged in PR #400 (`e1cd555`) and marked Done in Linear (G1L-940).
 
 ## Synchronization
 

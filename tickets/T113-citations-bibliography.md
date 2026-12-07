@@ -2,7 +2,7 @@
 ticket: T113
 linear_id: G1L-637
 linear_url: https://linear.app/g1lom/issue/G1L-637/t113-add-citations-and-bibliography
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -17,7 +17,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 
 ## Acceptance criteria
 
-- Archive inputs may include a bibliography file. Front matter selects the file and may select an immutable CSL style from the catalogue. When omitted, the bundled Harvard style applies with a warning.
+- Archive inputs may include a bibliography file. Front matter selects the file and may select an immutable CSL style from the administrator-managed catalogue. When omitted, the bundled Harvard style applies with a warning.
 - Bibliography parsing is bounded and validated; no remote CSL or bibliography loading.
 - Missing citation keys produce warnings, not failures (D6).
 - Bibliography links outside the forward link policy are omitted with a warning. The remaining references still render.
@@ -56,6 +56,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   by citeproc, including links derived from reference notes. Normalized bare web
   destinations to HTTPS when citeproc treats them as links. Reduced the worker AST
   budget to account for the decoded Python tree.
+- 2026-12-07: Merged in PR #401 (`61dc79d`) and marked Done in Linear (G1L-637).
 
 ## Synchronization
 

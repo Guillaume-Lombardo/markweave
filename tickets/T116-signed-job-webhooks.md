@@ -2,7 +2,7 @@
 ticket: T116
 linear_id: G1L-645
 linear_url: https://linear.app/g1lom/issue/G1L-645/t116-add-signed-job-completion-webhooks
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -53,6 +53,9 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   with leased delivery in both profiles, D9 retries and auto-disable, test pings, redelivery,
   audit entries, and content-free logs. Added unit and SSRF tests, real-socket integration tests
   on SQLite and PostgreSQL with a private CA, a final-image workflow, and the webhooks guide.
+- 2026-12-06: Merged in PR #397 (`f864e26`) and marked Done in Linear (G1L-645). The low-severity
+  findings of the security re-check and the D9 special-address blocklist review are tracked in
+  T185.
 
 ## Synchronization
 

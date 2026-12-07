@@ -2,7 +2,7 @@
 ticket: T168
 linear_id: G1L-877
 linear_url: https://linear.app/g1lom/issue/G1L-877/t168-make-the-weekly-npm-dependabot-update-fully-green
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -41,3 +41,7 @@ Adopt the compatible root workspace updates from Dependabot PR #374 and resolve 
   document-engine job and both regression checks, along with the canonical CI workflow digest.
   Verified the registry tarball integrity and unchanged license file. The frozen production graph
   installs and its npm audit went from one high-severity finding to zero findings.
+- 2026-12-07: Verified the weekly root npm Dependabot job: run 47749989011 concluded `success`
+  with no `dependency_file_not_resolvable` or peer-dependency error, and applied the PR #375
+  ignore rules. It opened grouped PR #404, superseded by PR #414. All acceptance criteria met;
+  marked Done in Linear (G1L-877).
