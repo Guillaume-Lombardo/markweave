@@ -671,3 +671,39 @@ def test_overlapping_publication_waits_for_the_output_directory_lock(
         assert process.returncode == 1
         assert json.loads(stderr)["error"]["code"] == "conversion_cancelled"
         assert {path.name: path.read_bytes() for path in output.iterdir()} == previous
+
+
+@pytest.mark.requires_pandoc
+def test_local_batch_converts_real_assets_and_reports_a_missing_asset(
+    tmp_path: Path,
+) -> None:
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    output = tmp_path / "out"
+    output.mkdir()
+    Image.new("RGB", (4, 4), "red").save(sources / "pixel.png")
+    (sources / "good.markdown").write_text(
+        "# Real batch\n\n![Pixel](pixel.png)\n", encoding="utf-8"
+    )
+    (sources / "missing.md").write_text("![Missing](missing.png)\n", encoding="utf-8")
+
+    completed = _run(
+        _environment(tmp_path),
+        "convert",
+        str(sources / "**" / "*"),
+        "--local",
+        "--batch",
+        "--concurrency",
+        "2",
+        "-o",
+        str(output),
+    )
+
+    assert (completed.returncode, completed.stderr) == (1, "")
+    report = json.loads(completed.stdout)
+    assert (report["succeeded"], report["failed"]) == (1, 1)
+    assert report["items"][1]["error"]["code"] == "validation"
+    with zipfile.ZipFile(output / "good.docx") as archive:
+        assert any(name.startswith("word/media/") for name in archive.namelist())
+        assert b"Real batch" in archive.read("word/document.xml")
+    assert not (output / "missing.docx").exists()

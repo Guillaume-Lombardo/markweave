@@ -10,7 +10,7 @@ their assigned tickets.
 markweave [--json] [--non-interactive] [--timeout SECONDS] COMMAND
 
 login | logout | whoami | password change
-convert [--local] | jobs {list,show,wait,cancel,download,manifest,reverse}
+convert [--local] [--batch | --watch] | jobs {list,show,wait,cancel,download,manifest,reverse}
 templates {list,search,show,create,download,update,replace,archive,delete,versions,version-download,restore,preferred,fallback}
 composer {capabilities,policy,connections,personal-permissions,drafts,messages,model-steps,proposals,revisions,authors,fill-templates,fill-plans}
 users {list,create,activate,deactivate,reset-password,require-password-change}
@@ -30,7 +30,9 @@ passed to `markweave` unchanged after the container runtime preflight.
 only its result to stdout. Expected command errors write one safe error to stderr;
 they never include a traceback. Unexpected failures are reduced to the stable
 `internal_error` message. The CLI does not print secrets, passwords, session
-values, or profile contents.
+values, or profile contents. Batch conversion reports all document outcomes to stdout,
+including failures. Watch mode streams one report per conversion cycle. See
+[Batch conversion and local watch mode](conversion-cli.md#convert-a-batch).
 
 Composer connection setup accepts private credential file paths, including multiline
 PEM material. Revision downloads validate the revision identity and `nosniff`

@@ -6,7 +6,6 @@ import argparse
 import io
 import os
 import subprocess
-from datetime import timedelta
 from hashlib import sha256
 from pathlib import PurePosixPath
 from uuid import uuid4
@@ -57,9 +56,7 @@ async def _exercise(container: str, root: PurePosixPath, credential: str) -> Non
     )
     async with (
         stdio_client(parameters) as (read, write),
-        ClientSession(
-            read, write, read_timeout_seconds=timedelta(seconds=150)
-        ) as client,
+        ClientSession(read, write, read_timeout_seconds=150) as client,
     ):
         await client.initialize()
         tools = {tool.name for tool in (await client.list_tools()).tools}
@@ -71,23 +68,23 @@ async def _exercise(container: str, root: PurePosixPath, credential: str) -> Non
             "download_job_result",
             "cancel_job",
         }
-        assert not (await client.call_tool("list_templates")).isError
+        assert not (await client.call_tool("list_templates")).is_error
         denied = await client.call_tool("get_job_status", {"job_id": str(uuid4())})
-        assert denied.isError
+        assert denied.is_error
         blocked = await client.call_tool(
             "convert_markdown", {"input_path": "escape.zip"}
         )
-        assert blocked.isError and "source_unsafe" in str(blocked.content)
+        assert blocked.is_error and "source_unsafe" in str(blocked.content)
 
         source = {"input_path": "report.zip"}
         unconfirmed = await client.call_tool("convert_markdown", source)
-        assert unconfirmed.isError
+        assert unconfirmed.is_error
         assert "archive_size_confirmation_required" in str(unconfirmed.content)
         result = await client.call_tool(
             "convert_markdown", {**source, "allow_large_archive": True}
         )
-        assert not result.isError, result.content
-        job = result.structuredContent
+        assert not result.is_error, result.content
+        job = result.structured_content
         assert job is not None and job["state"] == "succeeded", job
         assert job["warnings"] == _ARCHIVE_WARNINGS, job["warnings"]
         await _check_download(client, job["id"], container, documents)
@@ -99,7 +96,7 @@ async def _check_download(
     escaped = await client.call_tool(
         "download_job_result", {"job_id": job_id, "output_path": "../outside.docx"}
     )
-    assert escaped.isError
+    assert escaped.is_error
     for path, error in (
         (".hidden.docx", "path_hidden"),
         ("report.pdf", "result_type_mismatch"),
@@ -109,23 +106,23 @@ async def _check_download(
             "download_job_result",
             {"job_id": job_id, "output_path": path, "overwrite": True},
         )
-        assert blocked.isError and error in str(blocked.content)
+        assert blocked.is_error and error in str(blocked.content)
     args = {"job_id": job_id, "output_path": "result.docx"}
     written = await client.call_tool("download_job_result", args)
-    assert not written.isError, written.content
+    assert not written.is_error, written.content
     path = str(documents / "result.docx")
     data = _exec(container, "cat", path)
-    assert written.structuredContent == {
+    assert written.structured_content == {
         "path": path,
         "size": len(data),
         "sha256": sha256(data).hexdigest(),
     }
     with ZipFile(io.BytesIO(data)) as docx:
         assert "word/document.xml" in docx.namelist()
-    assert (await client.call_tool("download_job_result", args)).isError
+    assert (await client.call_tool("download_job_result", args)).is_error
     assert not (
         await client.call_tool("download_job_result", {**args, "overwrite": True})
-    ).isError
+    ).is_error
 
 
 def main() -> None:

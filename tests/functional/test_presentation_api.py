@@ -13,6 +13,7 @@ from markweave.app import create_app
 from markweave.config import Settings
 from markweave.conversion.processor import build_production_processor
 from markweave.malware import TrustingUploadScanner
+from tests.http_client import fastapi_app
 from tests.settings import template_settings
 
 pytestmark = [pytest.mark.functional, pytest.mark.light_coverage]
@@ -169,7 +170,7 @@ def test_worker_source_bundle_and_default_reference_boundary(
             data={"output": "pptx-bundle"},
         )
         assert created.status_code == 202
-        components = client.app.state.components
+        components = fastapi_app(client).state.components
         worker = components.build_conversion_worker(
             worker_id="bounded-presentation",
             processor=build_production_processor(

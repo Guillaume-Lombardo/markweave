@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import anyio
 import pytest
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ToolError
 
 from markweave.cli.commands.conversion_http import (
     ConversionHttpClient,
@@ -503,7 +503,7 @@ def test_cli_starts_stdio_with_authorized_tools(monkeypatch, workspace, mocker):
             200, {"authentication": "token", "scopes": ["conversions"]}
         ),
     )
-    run = mocker.patch("markweave.mcp.server.FastMCP.run")
+    run = mocker.patch("markweave.mcp.server.MCPServer.run")
     assert main(("mcp",)) == 0
     request.assert_called_once_with("GET", "/api/v1/whoami")
     run.assert_called_once_with("stdio")

@@ -54,6 +54,7 @@ from markweave.webhooks.models import (
 from markweave.webhooks.secrets import webhook_cipher
 from markweave.webhooks.signing import verify
 from tests.functional.test_auth_api import csrf, login, session_cookie
+from tests.http_client import fastapi_app
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
@@ -310,7 +311,7 @@ def create_user(client: TestClient, admin: dict[str, str], name: str):
 def take_over_dispatch(client: TestClient) -> None:
     """Stop the lifespan dispatcher so a contract drives every attempt itself."""
 
-    dispatcher = client.app.state.components.webhook_dispatcher
+    dispatcher = fastapi_app(client).state.components.webhook_dispatcher
     assert dispatcher is not None
     assert dispatcher.running
     dispatcher.stop()
@@ -318,11 +319,11 @@ def take_over_dispatch(client: TestClient) -> None:
 
 
 def engine_of(client: TestClient) -> Engine:
-    return client.app.state.components.owned_engines[0]
+    return fastapi_app(client).state.components.owned_engines[0]
 
 
 def store_of(client: TestClient, clock: ManualClock | None = None) -> SqlWebhookStore:
-    store = client.app.state.components.webhooks
+    store = fastapi_app(client).state.components.webhooks
     assert store is not None
     if clock is None:
         return store
@@ -726,7 +727,7 @@ def retry_and_lease_contract(client: TestClient) -> None:  # noqa: PLR0915 - one
         headers=alice,
         json={"url": f"https://{HOOK_HOST}/retry"},
     ).json()["id"]
-    alice_user = client.app.state.components.authentication.authenticate(
+    alice_user = fastapi_app(client).state.components.authentication.authenticate(
         alice["Cookie"].split("=", 1)[1]
     )
     store.ping(alice_user, UUID(endpoint_id))

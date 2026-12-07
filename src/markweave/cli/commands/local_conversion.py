@@ -11,23 +11,30 @@ from __future__ import annotations
 import argparse
 import errno
 import os
-import signal
 import stat
 import threading
 import time
 import unicodedata
-from collections.abc import Sequence
-from dataclasses import dataclass
-from pathlib import Path
+from collections.abc import Callable, Sequence
+from contextlib import ExitStack, nullcontext
+from dataclasses import dataclass, replace
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
+from markweave.cli import batch, watch
+from markweave.cli.batch import Cancellation as _Cancellation
 from markweave.cli.commands.conversions import _confirm_large_archive
 from markweave.cli.commands.document_options import (
     DOCUMENT_OPTION_NAMES,
     selected_options,
 )
 from markweave.cli.errors import CliError
-from markweave.cli.local_outputs import check_destination, publish_outputs
+from markweave.cli.local_outputs import (
+    OutputIdentities,
+    check_destination,
+    publish_outputs,
+)
+from markweave.cli.markdown_package import PackageError, package_markdown
 from markweave.cli.output import OutputWriter
 from markweave.cli.types import CommandContext, ExitCode
 from markweave.conversion.source_format import MARKDOWN_SUFFIXES
@@ -43,10 +50,10 @@ _LOCAL_DESTS = (
     "local_output_dir",
     "local_require_pinned",
     "local_overwrite",
+    "local_watch",
 )
 _FORMATS = ("docx", "pdf")
 _READ_FLAGS = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
-_CANCELLATION_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 
 
 @dataclass(frozen=True)
@@ -83,6 +90,8 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
             action.default = argparse.SUPPRESS
             if action.dest not in (
                 "allow_large_archive",
+                "batch_mode",
+                "concurrency",
                 "strict",
                 *DOCUMENT_OPTION_NAMES,
             ):
@@ -137,6 +146,14 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         nargs=0,
         action=_LocalOption,
         help="Atomically replace existing regular local output files.",
+    )
+
+    group.add_argument(
+        "--watch",
+        dest="local_watch",
+        nargs=0,
+        action=_LocalOption,
+        help="Regenerate local outputs when selected sources or their assets change.",
     )
 
 
@@ -195,7 +212,7 @@ def _confirm_source_size(
 
 def _convert_locally(
     context: CommandContext, writer: OutputWriter, invocation: LocalInvocation
-) -> None:
+) -> ExitCode | None:
     namespace = invocation.namespace
     if getattr(namespace, "local_mode", False) is not True:
         raise CliError(
@@ -214,15 +231,203 @@ def _convert_locally(
             f"{remote[0]} is not supported with --local.",
             exit_code=ExitCode.USAGE,
         )
+    _formats(getattr(namespace, "local_to", None))
+    source = _required_string(namespace, "source")
+    watching = getattr(namespace, "local_watch", False)
+    batching = getattr(namespace, "batch_mode", False)
+    concurrency = getattr(namespace, "concurrency", None)
+    if concurrency is not None and not (batching or watching):
+        raise _usage("--concurrency requires --batch or --watch.")
+    if batching or watching:
+        with _Cancellation() as cancelled:
+            return _local_batch(
+                replace(context, non_interactive=True),
+                writer,
+                namespace,
+                batch.Selection.parse(source),
+                cancelled,
+            )
+    payload = _convert_document(context, namespace, Path(source))
+    for warning in payload["warnings"]:
+        writer.warning(warning)
+    names = ", ".join(item["file"] for item in payload["outputs"])
+    writer.success(
+        f"Converted locally to {names}; traceability: {payload['manifest_file']}.",
+        payload,
+    )
+    return None
+
+
+@dataclass(frozen=True)
+class _BatchInput:
+    root: int
+    output: int
+    mounts: batch.InputMounts
+    observe_assets: watch.AssetObserver
+    template: Path | None
+    template_fd: int | None
+    watched_outputs: OutputIdentities | None = None
+
+
+def _local_batch(
+    context: CommandContext,
+    writer: OutputWriter,
+    namespace: argparse.Namespace,
+    selection: batch.Selection,
+    cancelled: threading.Event,
+) -> ExitCode:
+    watching = getattr(namespace, "local_watch", False)
+    workers = getattr(namespace, "concurrency", 1)
+    output_value = getattr(namespace, "local_output_dir", None)
+    output = batch.resolved_path(output_value or ".")
+    template_value = getattr(namespace, "local_template", None)
+    template = (
+        batch.resolved_path(template_value) if template_value is not None else None
+    )
+    if template is not None and template.is_relative_to(selection.root):
+        template = template.relative_to(selection.root)
+    external_template = (
+        template if template is not None and template.is_absolute() else None
+    )
+    replacing = watching or getattr(namespace, "local_overwrite", False)
+    if replacing and output.is_relative_to(selection.root):
+        raise _usage(
+            "Local batch replacements require an output directory outside the input tree."
+        )
+    if watching and not output_value:
+        raise _usage("--watch requires an explicit --output-dir.")
+
+    def convert(root: int, output_fd: int, template_fd: int | None) -> ExitCode:
+        input_mounts = batch.InputMounts(root, output=output_fd if replacing else None)
+        if replacing and os.path.samestat(os.fstat(root), os.fstat(output_fd)):
+            raise _usage(
+                "Local batch replacements require a separate input and output directory."
+            )
+
+        def run(
+            path: Path,
+            observe: watch.AssetObserver,
+            watched_outputs: OutputIdentities | None = None,
+        ) -> dict[str, Any]:
+            return _convert_document(
+                context,
+                namespace,
+                path,
+                cancelled,
+                batch_input=_BatchInput(
+                    root,
+                    output_fd,
+                    input_mounts,
+                    observe,
+                    template,
+                    template_fd,
+                    watched_outputs,
+                ),
+            )
+
+        def template_fingerprint() -> tuple[int, ...] | None:
+            if template is None:
+                return None
+            if template_fd is not None:
+                return batch.fingerprint(template_fd, Path(template.name))
+            return batch.fingerprint(root, template, input_mounts)
+
+        if watching:
+            return watch.watch(
+                selection,
+                root,
+                writer,
+                cancelled,
+                run,
+                workers=workers,
+                template=template_fingerprint,
+                mounts=input_mounts,
+            )
+        try:
+            sources = selection.sources(root, input_mounts)
+        except CliError:
+            notices = input_mounts.notices()
+            if notices:
+                batch.report(
+                    writer,
+                    [],
+                    mode="local",
+                    notices=notices,
+                    mount_warnings=input_mounts.warnings(),
+                )
+            raise
+        initial_warnings = input_mounts.warnings()
+        initial_notices = input_mounts.notices()
+        if not sources and not (initial_warnings or initial_notices):
+            raise batch.no_sources()
+        conflicts = batch.output_conflicts(sources)
+
+        def run_batch(path: Path) -> dict[str, Any]:
+            if path in conflicts:
+                raise batch.output_collision()
+            return run(path, lambda _assets: None)
+
+        results = batch.convert_batch(
+            sources, run_batch, workers=workers, cancelled=cancelled
+        )
+        return batch.report(
+            writer,
+            results,
+            mode="local",
+            mount_warnings=[*initial_warnings, *input_mounts.warnings()],
+            notices=[*initial_notices, *input_mounts.notices()],
+        )
+
+    return _run_local_batch(selection, output, external_template, convert)
+
+
+def _run_local_batch(
+    selection: batch.Selection,
+    output: Path,
+    external_template: Path | None,
+    convert: Callable[[int, int, int | None], ExitCode],
+) -> ExitCode:
+    with ExitStack() as cleanup:
+        try:
+            output_fd = cleanup.enter_context(batch.OpenDirectory(output))
+        except OSError:
+            raise CliError(
+                "output_directory_invalid",
+                "The output directory must be an existing real directory.",
+            ) from None
+        try:
+            template_fd = (
+                cleanup.enter_context(batch.OpenDirectory(external_template.parent))
+                if external_template is not None
+                else None
+            )
+        except OSError:
+            raise CliError(
+                "template_unavailable", "The local template is unavailable."
+            ) from None
+        return batch.with_selection(
+            selection, lambda root: convert(root, output_fd, template_fd)
+        )
+
+
+def _convert_document(  # noqa: PLR0915 - shared local pipeline and publication
+    context: CommandContext,
+    namespace: argparse.Namespace,
+    source_path: Path,
+    cancelled: threading.Event | None = None,
+    *,
+    batch_input: _BatchInput | None = None,
+) -> dict[str, Any]:
     formats = _formats(getattr(namespace, "local_to", None))
-    source_path = Path(_required_string(namespace, "source"))
     stem, source_kind = _source_identity(source_path)
     template_value = getattr(namespace, "local_template", None)
     template_path = Path(template_value) if template_value is not None else None
     if template_path is not None and template_path.suffix.casefold() != ".docx":
         raise CliError("template_type_invalid", "The local template must be a DOCX.")
     output_directory = Path(getattr(namespace, "local_output_dir", None) or ".")
-    overwrite = getattr(namespace, "local_overwrite", False) is True
+    explicit_overwrite = getattr(namespace, "local_overwrite", False)
+    watched_outputs = batch_input.watched_outputs if batch_input is not None else None
+    overwrite = explicit_overwrite or bool(watched_outputs)
     require_pinned = getattr(namespace, "local_require_pinned", False) is True
 
     from markweave.conversion.errors import ConversionError  # noqa: PLC0415
@@ -234,9 +439,18 @@ def _convert_locally(
     )
 
     settings = _load_local_settings()
-    source = _read_file(
-        source_path, settings.effective_conversion_upload_hard_max_bytes, "source"
+    batch.checkpoint(cancelled)
+    source, packaged = _local_source(
+        source_path,
+        settings.effective_conversion_upload_hard_max_bytes,
+        batch_input,
+        cancelled,
     )
+    batch.checkpoint(cancelled)
+    if packaged:
+        from markweave.jobs.models import SourceKind  # noqa: PLC0415
+
+        source_kind = SourceKind.ARCHIVE
     confirmed = _confirm_source_size(
         context,
         settings,
@@ -244,17 +458,29 @@ def _convert_locally(
         archive=source_kind.value == "archive",
         confirmed=getattr(namespace, "allow_large_archive", False),
     )
-    template = (
-        _read_file(template_path, settings.template_max_archive_bytes, "template")
-        if template_path is not None
-        else None
+    batch.checkpoint(cancelled)
+    template, template_parent = _local_template(
+        template_path, settings.template_max_archive_bytes, batch_input, cancelled
     )
     document_options = selected_options(vars(namespace))
     outputs = frozenset(LocalOutput(value) for value in formats)
     names = [f"{stem}.{value}" for value in formats]
     manifest_name = f"{stem}.traceability.json"
-    directory = _open_directory(output_directory)
+    directory = (
+        _open_directory(output_directory)
+        if batch_input is None
+        else os.open(
+            ".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=batch_input.output
+        )
+    )
     try:
+        if template_path is not None and template_parent is not None:
+            protected_template = (
+                batch_input.template if batch_input is not None else None
+            )
+            _protect_template(
+                directory, names, protected_template or template_path, template_parent
+            )
         for name in (*names, manifest_name):
             check_destination(directory, name, overwrite=overwrite)
         deadline = (
@@ -262,7 +488,8 @@ def _convert_locally(
             if context.timeout_seconds is not None
             else None
         )
-        with _Cancellation() as cancelled:
+        cancellation = _Cancellation() if cancelled is None else nullcontext(cancelled)
+        with cancellation as cancel_event:
             try:
                 result = LocalConverter(settings).convert(
                     LocalConversionRequest(
@@ -276,13 +503,13 @@ def _convert_locally(
                         **({"allow_large_archive": True} if confirmed else {}),
                     ),
                     deadline_monotonic=deadline,
-                    cancellation_requested=cancelled.is_set,
+                    cancellation_requested=cancel_event.is_set,
                 )
             except (LocalConversionError, ConversionError) as error:
-                raise _conversion_error(error, cancelled, deadline) from None
+                raise _conversion_error(error, cancel_event, deadline) from None
 
             def checkpoint() -> None:
-                if cancelled.is_set():
+                if cancel_event.is_set():
                     raise _cancelled_error()
                 if deadline is not None and time.monotonic() >= deadline:
                     raise _timeout_error()
@@ -292,11 +519,14 @@ def _convert_locally(
                 (name, result.outputs[LocalOutput(value)])
                 for name, value in zip(names, formats, strict=True)
             ]
-            publish_outputs(
+            identities = publish_outputs(
                 directory,
                 [*files, (manifest_name, result.manifest)],
                 overwrite=overwrite,
                 checkpoint=checkpoint,
+                expected=watched_outputs
+                if watched_outputs and not explicit_overwrite
+                else None,
                 lock_timeout_seconds=(
                     max(0.0, deadline - time.monotonic())
                     if deadline is not None
@@ -305,12 +535,105 @@ def _convert_locally(
             )
     finally:
         os.close(directory)
-    for warning in result.warnings:
-        writer.warning(warning)
-    writer.success(
-        f"Converted locally to {', '.join(names)}; traceability: {manifest_name}.",
-        _payload(result, names, formats, manifest_name),
-    )
+    if watched_outputs is not None:
+        watched_outputs.update(identities)
+    return _payload(result, names, formats, manifest_name)
+
+
+def _local_source(
+    path: Path,
+    limit: int,
+    batch_input: _BatchInput | None,
+    cancelled: threading.Event | None,
+) -> tuple[bytes, bool]:
+    if batch_input is None:
+        return _read_file(path, limit, "source"), False
+
+    def check_asset(descriptor: int, asset: PurePosixPath) -> None:
+        batch.checkpoint(cancelled)
+        batch_input.mounts.check(descriptor, path.parent / asset)
+
+    try:
+        with batch.OpenDirectory(
+            path.parent, root=batch_input.root, mounts=batch_input.mounts
+        ) as directory:
+            batch.checkpoint(cancelled)
+            source = _read_file(
+                path,
+                limit,
+                "source",
+                directory=directory,
+                check=lambda descriptor: batch_input.mounts.check_source(
+                    descriptor, path
+                ),
+            )
+            if path.suffix.casefold() not in MARKDOWN_SUFFIXES:
+                return source, False
+            batch.checkpoint(cancelled)
+            package = package_markdown(
+                directory,
+                source,
+                upload_limit=lambda: limit,
+                observe_assets=batch_input.observe_assets,
+                check_asset=check_asset,
+            )
+    except batch.SkippedInput:
+        raise
+    except OSError:
+        raise CliError(
+            "source_unavailable", "The local source is unavailable."
+        ) from None
+    except PackageError as error:
+        raise CliError(error.code, error.message) from None
+    return (package.content, True) if package is not None else (source, False)
+
+
+def _local_template(
+    path: Path | None,
+    limit: int,
+    batch_input: _BatchInput | None,
+    cancelled: threading.Event | None,
+) -> tuple[bytes | None, os.stat_result | None]:
+    if path is None:
+        return None, None
+    if batch_input is None:
+        return _read_file(path, limit, "template"), None
+    target = batch_input.template or path
+    mounts = batch_input.mounts
+    try:
+        if batch_input.template_fd is not None:
+            batch.checkpoint(cancelled)
+            directory = batch_input.template_fd
+            return _read_file(target, limit, "template", directory=directory), os.fstat(
+                directory
+            )
+        with batch.OpenDirectory(
+            target.parent, root=batch_input.root, mounts=mounts
+        ) as directory:
+            batch.checkpoint(cancelled)
+            template = _read_file(
+                target,
+                limit,
+                "template",
+                directory=directory,
+                check=lambda descriptor: mounts.check(descriptor, target),
+            )
+            return template, os.fstat(directory)
+    except OSError:
+        raise CliError(
+            "template_unavailable", "The local template is unavailable."
+        ) from None
+
+
+def _protect_template(
+    directory: int, names: list[str], template: Path, parent: os.stat_result
+) -> None:
+    if batch.output_name_key(template.name) in map(
+        batch.output_name_key, names
+    ) and os.path.samestat(os.fstat(directory), parent):
+        raise CliError(
+            "output_input_conflict", "A local output would overwrite the template."
+        )
 
 
 def _load_local_settings() -> LocalConversionSettings:
@@ -387,19 +710,41 @@ def _source_identity(path: Path) -> tuple[str, Any]:
     return stem, SourceKind.ARCHIVE if suffix == ".zip" else SourceKind.MARKDOWN
 
 
-def _read_file(path: Path, limit: int, kind: str) -> bytes:
+def _read_file(
+    path: Path,
+    limit: int,
+    kind: str,
+    *,
+    directory: int | None = None,
+    check: Callable[[int], None] | None = None,
+) -> bytes:
     descriptor = -1
     try:
-        descriptor = os.open(path, _READ_FLAGS)
+        descriptor = os.open(
+            path if directory is None else path.name, _READ_FLAGS, dir_fd=directory
+        )
         with os.fdopen(descriptor, "rb") as stream:
             descriptor = -1
+            if check is not None:
+                check(stream.fileno())
             metadata = os.fstat(stream.fileno())
             if not stat.S_ISREG(metadata.st_mode):
                 raise CliError(f"{kind}_unsafe", f"The local {kind} is unsafe.")
             content = stream.read(limit + 1)
-    except CliError:
+    except CliError, batch.SkippedInput:
         raise
     except OSError as error:
+        if (
+            (isinstance(error, PermissionError) or error.errno == errno.ELOOP)
+            and directory is not None
+            and check is not None
+        ):
+            try:
+                batch.check_path_descriptor(directory, path.name, check)
+            except batch.SkippedInput:
+                raise
+            except OSError:
+                pass
         if error.errno in {errno.EISDIR, errno.ELOOP, errno.ENODEV, errno.ENXIO}:
             raise CliError(f"{kind}_unsafe", f"The local {kind} is unsafe.") from None
         raise CliError(
@@ -427,32 +772,6 @@ def _open_directory(path: Path) -> int:
             "output_directory_invalid",
             "The output directory must be an existing real directory.",
         ) from None
-
-
-class _Cancellation:
-    """Turn SIGINT/SIGTERM into cooperative engine cancellation.
-
-    A class-based context manager keeps frozen ``CliError`` exceptions untouched.
-    """
-
-    def __init__(self) -> None:
-        self.event = threading.Event()
-        self._previous: dict[int, Any] = {}
-
-    def __enter__(self) -> threading.Event:
-        if threading.current_thread() is threading.main_thread():
-            for signum in _CANCELLATION_SIGNALS:
-                self._previous[signum] = signal.signal(signum, self._request)
-        return self.event
-
-    def __exit__(self, *exception: object) -> None:
-        while self._previous:
-            signum, handler = self._previous.popitem()
-            signal.signal(signum, handler)
-
-    def _request(self, signum: int, frame: object) -> None:
-        del signum, frame
-        self.event.set()
 
 
 def _conversion_error(

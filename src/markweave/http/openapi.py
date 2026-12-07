@@ -1,5 +1,7 @@
 """Final OpenAPI contract decoration."""
 
+from typing import Any
+
 from fastapi import FastAPI
 
 from markweave.auth.oidc_provider import CALLBACK_PATH
@@ -22,10 +24,23 @@ PUBLIC_OPERATIONS = frozenset(
 )
 
 
+def _preserve_upload_schema(schemas: dict[str, Any]) -> None:
+    # FastAPI adds the legacy binary format alongside contentMediaType.
+    # Keep the published OpenAPI 3.1 representation of multipart uploads.
+    for model in schemas.values():
+        for field in model.get("properties", {}).values():
+            if (
+                field.get("contentMediaType") == "application/octet-stream"
+                and field.get("format") == "binary"
+            ):
+                del field["format"]
+
+
 def document_openapi_contract(app: FastAPI, *, session_cookie_name: str) -> None:
     """Declare runtime response headers and the session-cookie security boundary."""
 
     schema = app.openapi()
+    _preserve_upload_schema(schema["components"]["schemas"])
     schema.setdefault("components", {}).setdefault("securitySchemes", {})[
         SESSION_COOKIE_SECURITY_SCHEME
     ] = {

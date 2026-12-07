@@ -484,3 +484,60 @@ def test_unreadable_destination_during_rollback_is_reported(
     with opened(tmp_path) as directory, pytest.raises(CliError) as captured:
         publish(directory, FILES, overwrite=False, checkpoint=checkpoint)
     assert captured.value.code == "output_rollback_failed"
+
+
+def test_watch_ownership_preserves_outputs_from_another_conversion(
+    tmp_path: Path,
+) -> None:
+    name = "doc.docx"
+    files = [(name, b"watch-output")]
+    with opened(tmp_path) as directory:
+        owned = local_outputs.publish_outputs(
+            directory,
+            files,
+            overwrite=False,
+            checkpoint=lambda: None,
+            lock_timeout_seconds=1,
+        )
+        local_outputs.publish_outputs(
+            directory,
+            [(name, b"other-conversion")],
+            overwrite=True,
+            checkpoint=lambda: None,
+            lock_timeout_seconds=1,
+        )
+        with pytest.raises(CliError) as captured:
+            local_outputs.publish_outputs(
+                directory,
+                files,
+                overwrite=True,
+                checkpoint=lambda: None,
+                lock_timeout_seconds=1,
+                expected=owned,
+            )
+    assert captured.value.code == "output_conflict"
+    assert (tmp_path / name).read_bytes() == b"other-conversion"
+
+
+def test_watch_recreates_a_removed_output_without_clobbering_a_new_path(
+    tmp_path: Path,
+) -> None:
+    name = "doc.docx"
+    with opened(tmp_path) as directory:
+        owned = local_outputs.publish_outputs(
+            directory,
+            [(name, b"first")],
+            overwrite=False,
+            checkpoint=lambda: None,
+            lock_timeout_seconds=1,
+        )
+        (tmp_path / name).unlink()
+        local_outputs.publish_outputs(
+            directory,
+            [(name, b"regenerated")],
+            overwrite=True,
+            checkpoint=lambda: None,
+            lock_timeout_seconds=1,
+            expected=owned,
+        )
+    assert (tmp_path / name).read_bytes() == b"regenerated"
