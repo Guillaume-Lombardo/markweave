@@ -29,6 +29,7 @@ _TEXT = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
 _DRAW = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
 _TABLE = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"
 _META = "urn:oasis:names:tc:opendocument:xmlns:meta:1.0"
+_MANIFEST = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
 _XLINK = "http://www.w3.org/1999/xlink"
 
 
@@ -305,6 +306,7 @@ def test_odt_validator_rejects_unsafe_or_unbounded_packages(
         ("Object 1/styles.xml", _content("<office:dde-source/>")),
         ("META-INF/manifest.xml", _content("<office:event-listeners/>")),
         ("Object 1/content.XML", _content("<office:script/>")),
+        ("manifest.rdf", "<unclosed>"),
         ("settings.xml", "<unclosed>"),
         ("meta.xml", "<!DOCTYPE x><x/>"),
         ("meta.xml", _content('<meta:template xlink:href="https://example.com/"/>')),
@@ -318,6 +320,29 @@ def test_odt_validator_rejects_unsafe_or_unbounded_packages(
 def test_odt_validator_checks_every_xml_part(part: str, xml: str) -> None:
     with pytest.raises(ConversionError) as captured:
         libreoffice._validate_odt(_odt(extra={part: xml.encode()}), LIMITS)
+
+    assert captured.value.code is ConversionErrorCode.INVALID_ODT
+
+
+@pytest.mark.parametrize(
+    "media_type", ["application/xml", "text/xml", "application/rdf+xml"]
+)
+def test_odt_validator_checks_manifest_declared_xml(media_type: str) -> None:
+    manifest = (
+        f'<manifest:manifest xmlns:manifest="{_MANIFEST}">'
+        '<manifest:file-entry manifest:full-path="metadata" '
+        f'manifest:media-type="{media_type}"/></manifest:manifest>'
+    )
+    with pytest.raises(ConversionError) as captured:
+        libreoffice._validate_odt(
+            _odt(
+                extra={
+                    "META-INF/manifest.xml": manifest.encode(),
+                    "metadata": b"<open>",
+                }
+            ),
+            LIMITS,
+        )
 
     assert captured.value.code is ConversionErrorCode.INVALID_ODT
 

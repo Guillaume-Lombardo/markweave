@@ -157,7 +157,7 @@ def test_real_pandoc_html_preserves_safe_language_direction_and_dimensions(
 ) -> None:
     path = PurePosixPath("pixel.png")
     source = ApprovedMarkdown(
-        "---\nlang: zh-Hant-TW\ndir: rtl\n---\n\n"
+        "---\nlang: zh-Hant-TW\ndir: RtL\n---\n\n"
         "# Overview {lang=en-US dir=ltr}\n\n"
         "[Bonjour]{lang=fr dir=auto} [Hello]{lang=9en dir=up}\n\n"
         "![Pixel](pixel.png){width=1inch height=2in}\n",
@@ -172,7 +172,7 @@ def test_real_pandoc_html_preserves_safe_language_direction_and_dimensions(
     content = converter.convert(source, None, warnings=warnings)
 
     assert_self_contained_html(content)
-    assert b'<html lang="zh-Hant-TW" dir="rtl">' in content
+    assert b'<html lang="zh-Hant-TW" dir="RtL">' in content
     assert re.search(rb'<h1[^>]*lang="en-US"[^>]*>Overview</h1>', content)
     assert re.search(rb'<h1[^>]*dir="ltr"[^>]*>Overview</h1>', content)
     assert b'<span lang="fr" dir="auto">Bonjour</span>' in content or (
@@ -278,6 +278,7 @@ def test_real_libreoffice_odt_accepts_embedded_equations(tmp_path: Path) -> None
     ]
     assert len(equations) == 2
     assert all(b"http://www.w3.org/1998/Math/MathML" in xml for xml in equations)
+    assert "manifest.rdf" in parts
     assert list(workspace.iterdir()) == []
 
 

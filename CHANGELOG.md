@@ -95,6 +95,10 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Security
 
+- The frontend image omits the Next.js build cache and generated framework keys. At startup the
+  frontend derives keys from a deployment-specific seed. Quickstart preserves the seed across
+  restarts. Kubernetes deployments share it across replicas through the `md-converter-frontend`
+  Secret. See [container deployment](docs/container-deployment.md).
 - Update Zod to 4.6.7 in the Mermaid toolchain of the backend image and in the frontend
   development tooling. This fixes the high-severity memory exhaustion advisory for oversized
   constrained collections. The Mermaid toolchain also moves to Puppeteer 25.19.0.

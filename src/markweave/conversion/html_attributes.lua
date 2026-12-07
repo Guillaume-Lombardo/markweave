@@ -37,7 +37,8 @@ local function language(value)
 end
 
 local function direction(value)
-  return value == "ltr" or value == "rtl" or value == "auto"
+  local keyword = value:lower()
+  return keyword == "ltr" or keyword == "rtl" or keyword == "auto"
 end
 
 local shared = {

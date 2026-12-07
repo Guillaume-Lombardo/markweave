@@ -48,8 +48,8 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   and MCP cover both outputs. The browser output selector follows the web redesign (#400).
 - 2026-12-07: The security review follow-up validates HTML language and direction values, fixes
   the table-of-contents ID, and removes unsupported template metadata with a warning. ODT checks
-  every XML member and rejects macro and DDE elements. Regression coverage includes the pinned
-  engines and embedded LibreOffice equations.
+  every XML member, including XML types declared in the manifest, and rejects macro and DDE
+  elements. Regression coverage includes the pinned engines and embedded LibreOffice equations.
 - 2026-12-07: On narrow screens the version sits below the wordmark so the longer `0.10.0` label
   fits beside the workspace switcher and menu within the header row.
 

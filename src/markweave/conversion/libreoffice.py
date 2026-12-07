@@ -48,8 +48,9 @@ from markweave.conversion.link_policy import is_safe_external_link
 _PDF_EXPORT_FILTER = "pdf:writer_pdf_Export"
 _ODT_EXPORT_FILTER = "odt:writer8"
 _ODT_MIMETYPE = b"application/vnd.oasis.opendocument.text"
+_ODT_MANIFEST = "META-INF/manifest.xml"
 _REQUIRED_ODT_PARTS = frozenset(
-    {"mimetype", "content.xml", "styles.xml", "META-INF/manifest.xml"}
+    {"mimetype", "content.xml", "styles.xml", _ODT_MANIFEST}
 )
 _XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
 _XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
@@ -58,6 +59,7 @@ _ODF_DRAW = "{urn:oasis:names:tc:opendocument:xmlns:drawing:1.0}"
 _ODF_OFFICE = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
 _ODF_TABLE = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
 _ODF_META_TEMPLATE = "{urn:oasis:names:tc:opendocument:xmlns:meta:1.0}template"
+_ODF_MANIFEST = "{urn:oasis:names:tc:opendocument:xmlns:manifest:1.0}"
 _ODF_LINK_ELEMENTS = frozenset({f"{_ODF_TEXT}a", f"{_ODF_DRAW}a"})
 _ODF_ACTIVE_ELEMENTS = frozenset(
     {
@@ -487,7 +489,13 @@ def _odf_reference_exists(reference: str, names: set[str]) -> bool:
     return path in names or any(name.startswith(f"{path}/") for name in names)
 
 
-def _check_odf_part(archive: zipfile.ZipFile, part: str, names: set[str]) -> None:
+def _check_odf_part(
+    archive: zipfile.ZipFile,
+    part: str,
+    names: set[str],
+    *,
+    declared_xml: set[str] | None = None,
+) -> None:
     with archive.open(part) as content:
         for _, node in iterparse(content, forbid_dtd=True):
             if node.tag in _ODF_ACTIVE_ELEMENTS or _XML_BASE in node.attrib:
@@ -503,6 +511,15 @@ def _check_odf_part(archive: zipfile.ZipFile, part: str, names: set[str]) -> Non
                 or _odf_reference_exists(reference, names)
             ):
                 raise ValueError
+            if declared_xml is not None and node.tag == f"{_ODF_MANIFEST}file-entry":
+                path = node.get(f"{_ODF_MANIFEST}full-path")
+                media = node.get(f"{_ODF_MANIFEST}media-type", "")
+                media_type = media.partition(";")[0].strip().casefold()
+                if path in names and (
+                    media_type in {"application/xml", "text/xml"}
+                    or media_type.endswith("+xml")
+                ):
+                    declared_xml.add(path)
             node.clear()
 
 
@@ -566,9 +583,14 @@ def _validate_odt(data: bytes, limits: PdfLimits) -> None:
                 archive.read("mimetype") != _ODT_MIMETYPE
             ):
                 raise ValueError
+            declared_xml: set[str] = set()
+            _check_odf_part(archive, _ODT_MANIFEST, names, declared_xml=declared_xml)
             for member in members:
-                if member.filename.casefold().endswith(".xml"):
-                    _check_odf_part(archive, member.filename, names)
+                name = member.filename
+                if name != _ODT_MANIFEST and (
+                    name in declared_xml or name.casefold().endswith((".xml", ".rdf"))
+                ):
+                    _check_odf_part(archive, name, names)
     except (
         DefusedXmlException,
         OSError,

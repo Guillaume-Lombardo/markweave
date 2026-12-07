@@ -21,7 +21,8 @@ remote resource:
 - Links stay as ordinary navigation to the external destinations that input validation accepts
   for every output, and to in-document anchors.
 - Markdown element attributes keep validated language tags, text direction (`ltr`, `rtl`, or
-  `auto`), image dimensions, code-block start lines, and Pandoc custom-style and wrapper data.
+  `auto`, regardless of case), image dimensions, code-block start lines, and Pandoc custom-style
+  and wrapper data.
   The same language and direction checks apply to YAML front matter. The table of contents uses
   a fixed ID. Unsupported attributes and template metadata are removed with one
   `[html_attributes_removed]` warning. Strict conversion treats the warning as an error.
@@ -35,7 +36,7 @@ conversion reports a `[template_not_applied]` warning.
 
 The HTML size is bounded by `MARKWEAVE_CONVERSION_HTML_MAX_BYTES`, which defaults to
 `MARKWEAVE_CONVERSION_PDF_MAX_BYTES`. Base64 encoding adds about 33% to the size of embedded
-image data. A larger output fails with `html_limit_exceeded`.
+image data. Outputs above the cap fail with `html_limit_exceeded`.
 
 ## ODT
 
@@ -53,8 +54,9 @@ uncompressed, and declare an OpenDocument text document; the archive must respec
 size, and compression limits derived from `MARKWEAVE_CONVERSION_MAX_DECOMPRESSED_BYTES`; it must not
 contain Basic or script libraries, scripts, event listeners, macro or DDE elements, OLE objects, or
 SVG pictures; and every image must point to a member inside the package. The validator checks every
-XML member, including embedded documents. A violation fails with `invalid_odt`. Engine
-failures use `odt_failure`, `odt_timeout`, `odt_cancelled`, and `odt_limit_exceeded`.
+XML member, including embedded documents and XML types declared in the manifest. A violation
+fails with `invalid_odt`. Engine failures use `odt_failure`, `odt_timeout`, `odt_cancelled`, and
+`odt_limit_exceeded`.
 
 ## Downloads and traceability
 
