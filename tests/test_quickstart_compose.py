@@ -890,7 +890,7 @@ def test_quickstart_password_is_create_once_and_rejects_symlinks(
 
 @pytest.mark.requires_linux
 def test_generated_frontend_keys_persist_per_project(tmp_path: Path) -> None:
-    environment = os.environ.copy()
+    environment = os.environ | {"LC_ALL": "en_US.UTF-8"}
     environment.pop("MARKWEAVE_FRONTEND_KEY", None)
     script = r"""
         readonly state_directory="$1"
@@ -933,7 +933,13 @@ def test_generated_frontend_keys_persist_per_project(tmp_path: Path) -> None:
     assert override == supplied_key.encode("ascii")
     assert not (tmp_path / "frontend-override.env").exists()
 
-    for invalid_key in ("", "fixture", supplied_key[:-2] + "B=", supplied_key + "\n"):
+    for invalid_key in (
+        "",
+        "fixture",
+        supplied_key[:-2] + "B=",
+        supplied_key + "\n",
+        "é" + supplied_key[1:],
+    ):
         output = tmp_path / "rejected-override-compose"
         rejected = run_helper(
             "override", output, environment | {"MARKWEAVE_FRONTEND_KEY": invalid_key}

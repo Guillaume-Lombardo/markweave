@@ -219,6 +219,20 @@ before applying the updated manifests.
 kubectl create secret generic md-converter-frontend --from-literal=key="$(openssl rand -base64 32)"
 ```
 
+The literal form puts the value in `kubectl`'s process arguments. On a shared administration
+host, generate the key in a private temporary file and pass its path instead.
+
+```bash
+(
+  umask 077
+  key_file="$(mktemp)" || exit
+  trap 'rm -f -- "$key_file"' EXIT
+  key_value="$(openssl rand -base64 32)" || exit
+  printf '%s' "$key_value" >"$key_file" || exit
+  kubectl create secret generic md-converter-frontend --from-file="key=$key_file"
+)
+```
+
 If you provision the Secret with `--from-file`, ensure the file has no trailing newline.
 Kubernetes preserves it in the value, and the frontend rejects the key on startup, causing
 the pods to crash-loop. See [Managing Secrets using kubectl](https://kubernetes.io/docs/tasks/configmap-secret/managing-secret-using-kubectl/).

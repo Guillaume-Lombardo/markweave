@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Shared by the two Compose helpers after they have secured the state directory.
 prepare_frontend_key() {
+  # List ASCII characters explicitly because ranges depend on locale collation.
   # With 32 bytes, the last Base64 character before "=" has two zero padding bits.
-  local key_pattern='^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$'
+  local key_pattern='^[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/]{42}[AEIMQUYcgkosw048]=$'
   if [[ -v MARKWEAVE_FRONTEND_KEY ]]; then
     [[ "$MARKWEAVE_FRONTEND_KEY" =~ $key_pattern ]] ||
       fail "MARKWEAVE_FRONTEND_KEY must be 32 bytes encoded as standard Base64 with no trailing newline."
