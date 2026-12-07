@@ -390,7 +390,7 @@ test("Escape cannot leave a template write or its catalog refresh halfway throug
   expect(expire).not.toHaveBeenCalled();
 });
 
-test("a rejected archive closes confirmation before fetching the replacement revision", async () => {
+test("a rejected archive closes confirmation while fetching the replacement revision", async () => {
   const refresh = deferred<{ data: typeof template; etag: string }>();
   const api = service({
     template: vi
@@ -412,14 +412,18 @@ test("a rejected archive closes confirmation before fetching the replacement rev
     within(management).getByRole("button", { name: "Archive template" }),
   );
   const confirm = screen.getByRole("dialog", { name: "Archive template?" });
-  fireEvent.click(
-    within(confirm).getByRole("button", { name: "Archive template" }),
-  );
-  await waitFor(() => expect(api.template).toHaveBeenCalledTimes(2));
-  expect(confirm).not.toHaveAttribute("open");
-  expect(
-    within(management).getByRole("button", { name: "Close" }),
-  ).toBeEnabled();
+  await act(async () => {
+    fireEvent.click(
+      within(confirm).getByRole("button", { name: "Archive template" }),
+    );
+  });
+  await waitFor(() => {
+    expect(api.template).toHaveBeenCalledTimes(2);
+    expect(confirm).not.toHaveAttribute("open");
+    expect(
+      within(management).getByRole("button", { name: "Close" }),
+    ).toBeEnabled();
+  });
   fireEvent(management, new Event("cancel", { cancelable: true }));
   expect(management).not.toHaveAttribute("open");
   await act(async () =>

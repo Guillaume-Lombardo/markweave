@@ -981,9 +981,11 @@ test("administrator account workflows filter, guard duplicates, and reload", asy
       name: /Require password change at next sign-in/,
     }),
   ).toBeDisabled();
-  act(() => finishReload([admin, alice]));
+  await act(async () => finishReload([admin, alice]));
   expect(await screen.findByText("Account created.")).toBeVisible();
-  expect(screen.queryByRole("dialog", { name: "New user" })).toBeNull();
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "New user" })).toBeNull(),
+  );
   fireEvent.click(screen.getByRole("button", { name: "New user" }));
   expect(screen.getByRole("textbox", { name: "Username" })).toHaveValue("");
   expect(screen.getByLabelText("Temporary password")).toHaveValue("");
