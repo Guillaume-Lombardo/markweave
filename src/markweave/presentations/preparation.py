@@ -205,7 +205,7 @@ def prepare_source(  # noqa: PLR0913 - explicit presentation and input policy
             image_limits,
             raster_policy=raster_policy,
             forward=forward,
-            discover_images=lambda markdown: _presentation_images(markdown, dialect),
+            discover_images=lambda markdown: presentation_images(markdown, dialect),
         )
     if len(source) > archive_limits.max_archive_bytes:
         raise validation_error("Document source exceeds configured limits.")
@@ -285,9 +285,8 @@ def _normalize_divs(
     return "".join(lines), tuple(source_lines), tokens
 
 
-def _presentation_images(
-    markdown: str, dialect: PresentationDialect
-) -> tuple[str, ...]:
+def presentation_images(markdown: str, dialect: PresentationDialect) -> tuple[str, ...]:
+    """Return the image destinations a presentation of ``markdown`` reads."""
     text, _, warnings, _, _ = _apply_marp(markdown, dialect)
     with suppress(ConversionError):
         text, _ = sanitize_html(text)

@@ -391,6 +391,12 @@ def test_published_image_without_local_pptx_is_detected():
     github_action.check_image_capabilities(help_text, batch=True, pptx=False)
     with pytest.raises(ValueError, match="PPTX requires a newer published image"):
         github_action.check_image_capabilities(help_text, batch=False, pptx=True)
+    with pytest.raises(ValueError, match="PPTX requires a newer published image"):
+        github_action.check_image_capabilities(
+            help_text.replace("odt (default", "odt, pptx-bundle (default"),
+            batch=False,
+            pptx=True,
+        )
     assert github_action.local_formats("no local mode") == ""
 
 

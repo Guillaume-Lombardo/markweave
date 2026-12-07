@@ -46,6 +46,7 @@ from markweave.conversion.source_format import MARKDOWN_SUFFIXES
 if TYPE_CHECKING:
     from markweave.conversion.local import LocalConversionResult
     from markweave.conversion.local_settings import LocalConversionSettings
+    from markweave.presentations.models import PresentationOptions
 
 _LOCAL_DESTS = (
     "local_mode",
@@ -460,6 +461,15 @@ def _convert_document(  # noqa: PLR0915 - shared local pipeline and publication
         PresentationOptions,
     )
 
+    outputs = frozenset(LocalOutput(value) for value in formats)
+    presentation_options = (
+        PresentationOptions(
+            PresentationDialect(getattr(namespace, "presentation_dialect", "auto")),
+            getattr(namespace, "slide_level", 2),
+        )
+        if LocalOutput.PPTX in outputs
+        else None
+    )
     settings = _load_local_settings()
     batch.checkpoint(cancelled)
     source, packaged = _local_source(
@@ -467,6 +477,7 @@ def _convert_document(  # noqa: PLR0915 - shared local pipeline and publication
         settings.effective_conversion_upload_hard_max_bytes,
         batch_input,
         cancelled,
+        _image_discovery(presentation_options, outputs - {LocalOutput.PPTX}),
     )
     batch.checkpoint(cancelled)
     if packaged:
@@ -485,15 +496,6 @@ def _convert_document(  # noqa: PLR0915 - shared local pipeline and publication
         template_path, settings.template_max_archive_bytes, batch_input, cancelled
     )
     document_options = selected_options(vars(namespace))
-    outputs = frozenset(LocalOutput(value) for value in formats)
-    presentation_options = (
-        PresentationOptions(
-            PresentationDialect(getattr(namespace, "presentation_dialect", "auto")),
-            getattr(namespace, "slide_level", 2),
-        )
-        if LocalOutput.PPTX in outputs
-        else None
-    )
     names = [f"{stem}.{value}" for value in formats]
     manifest_name = f"{stem}.traceability.json"
     directory = (
@@ -571,11 +573,32 @@ def _convert_document(  # noqa: PLR0915 - shared local pipeline and publication
     return _payload(result, names, formats, manifest_name)
 
 
+def _image_discovery(
+    presentation: PresentationOptions | None, documents: frozenset[object]
+) -> Callable[[str], tuple[str, ...]] | None:
+    """Discover the images a presentation reads, with the documents' images."""
+    if presentation is None:
+        return None
+    from markweave.conversion.image_references import (  # noqa: PLC0415
+        image_destinations,
+    )
+    from markweave.presentations.preparation import (  # noqa: PLC0415
+        presentation_images,
+    )
+
+    def discover(markdown: str) -> tuple[str, ...]:
+        found = presentation_images(markdown, presentation.dialect)
+        return (*image_destinations(markdown), *found) if documents else found
+
+    return discover
+
+
 def _local_source(
     path: Path,
     limit: int,
     batch_input: _BatchInput | None,
     cancelled: threading.Event | None,
+    discover: Callable[[str], tuple[str, ...]] | None = None,
 ) -> tuple[bytes, bool]:
     if batch_input is None:
         return _read_file(path, limit, "source"), False
@@ -608,6 +631,7 @@ def _local_source(
                 observe_assets=batch_input.observe_assets,
                 check_asset=check_asset,
                 scope=batch_asset_scope(path, batch_input.root, batch_input.mounts),
+                discover=discover,
             )
     except batch.SkippedInput:
         raise
@@ -629,7 +653,13 @@ def _local_template(
     if path is None:
         return None, None
     if batch_input is None:
-        return _read_file(path, limit, "template"), None
+        template = _read_file(path, limit, "template")
+        try:
+            return template, os.stat(path.parent)
+        except OSError:
+            raise CliError(
+                "template_unavailable", "The local template is unavailable."
+            ) from None
     target = batch_input.template or path
     mounts = batch_input.mounts
     try:

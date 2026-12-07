@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -257,3 +259,70 @@ def test_local_batch_converts_every_source_to_pptx(local: Path, capsys, mocker) 
 def test_formats_accept_pptx_in_stable_order() -> None:
     assert local_conversion._formats("pptx, docx") == ("docx", "pptx")
     assert local_conversion._formats("PPTX") == ("pptx",)
+
+
+@pytest.mark.parametrize(
+    ("formats", "expected"),
+    [
+        ("pptx", {"note.png"}),
+        ("docx,pptx", {"note.png", "shown.png"}),
+    ],
+)
+def test_local_batch_packages_images_the_presentation_reads(
+    local: Path, capsys, mocker, formats: str, expected: set[str]
+) -> None:
+    mocker.patch.object(
+        LocalConversionSettings, "load", return_value=local_conversion_settings()
+    )
+    (local / "decks").mkdir()
+    (local / "decks" / "note.png").write_bytes(b"\x89PNG note")
+    (local / "decks" / "shown.png").write_bytes(b"\x89PNG shown")
+    markdown = "---\nmarp: true\n---\n# Deck\n\n<!-- ![Note](note.png) -->\n"
+    if "docx" in formats:
+        markdown += "\n![Shown](shown.png)\n"
+    (local / "decks" / "deck.md").write_text(markdown, encoding="utf-8")
+
+    status, _, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local / "decks"),
+        "--batch",
+        "--local",
+        "--to",
+        formats,
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (0, "")
+    (converter,) = FakeConverter.instances
+    with zipfile.ZipFile(io.BytesIO(converter.requests[0].source)) as archive:
+        assert set(archive.namelist()) == {"document.md", *expected}
+
+
+def test_single_pptx_conversion_never_overwrites_its_template(
+    local: Path, capsys
+) -> None:
+    (local / "doc.pptx").write_bytes(b"PK\x03\x04deck")
+    status, _, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local / "doc.md"),
+        "--local",
+        "--to",
+        "pptx",
+        "--template",
+        str(local / "doc.pptx"),
+        "-o",
+        str(local),
+        "--overwrite",
+    )
+    assert status == 1
+    assert json.loads(err)["error"] == {
+        "code": "output_input_conflict",
+        "message": "A local output would overwrite the template.",
+    }
+    assert (local / "doc.pptx").read_bytes() == b"PK\x03\x04deck"
+    assert FakeConverter.instances == []

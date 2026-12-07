@@ -296,7 +296,8 @@ def check_image_capabilities(help_text: str, *, batch: bool, pptx: bool) -> None
         raise ValueError(
             "The pinned image supports single files. Batch requires a newer published image."
         )
-    if pptx and "pptx" not in local_formats(help_text):
+    formats = {value.strip() for value in local_formats(help_text).split(",")}
+    if pptx and "pptx" not in formats:
         raise ValueError(
             "The pinned image does not convert PPTX locally. PPTX requires a newer "
             "published image."
