@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 from collections.abc import Callable
@@ -37,7 +38,12 @@ from markweave.jobs.models import (
 from markweave.jobs.ports import CancellationProbe
 from markweave.jobs.service import JobService, JobServicePolicy
 from markweave.jobs.worker import ConversionWorker, WorkerPolicy, WorkerRuntime
-from markweave.observability import OperationalMetrics, QueueSnapshot
+from markweave.observability import (
+    JsonLogFormatter,
+    OperationalMetrics,
+    QueueSnapshot,
+    configure_application_logging,
+)
 from markweave.persistence.jobs import SqlJobRepository
 from markweave.persistence.schema import WebhookDeliveryRow, WebhookEndpointRow
 from markweave.storage import ObjectKey, ObjectScope, ObjectStore
@@ -474,7 +480,6 @@ def exercise_lease_recovery_cap(  # noqa: PLR0915 - shared lifecycle assertions
     engine: Engine,
     objects: ObjectStore,
     owner_id: UUID,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
     repository = SqlJobRepository(engine, webhook_events=True)
     service = JobService(repository, objects, JobServicePolicy(60))
@@ -529,12 +534,21 @@ def exercise_lease_recovery_cap(  # noqa: PLR0915 - shared lifecycle assertions
             barrier.wait(timeout=10)
             return worker.recover()
 
-        with (
-            caplog.at_level(logging.INFO, logger="md_converter.application"),
-            ThreadPoolExecutor(max_workers=2) as executor,
-        ):
-            attempts = [executor.submit(recover_concurrently) for _ in range(2)]
-            assert sorted(attempt.result(timeout=15) for attempt in attempts) == [0, 1]
+        logger = configure_application_logging()
+        with io.StringIO() as stream:
+            handler = logging.StreamHandler(stream)
+            handler.setFormatter(JsonLogFormatter())
+            logger.addHandler(handler)
+            try:
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    attempts = [executor.submit(recover_concurrently) for _ in range(2)]
+                    assert sorted(
+                        attempt.result(timeout=15) for attempt in attempts
+                    ) == [0, 1]
+            finally:
+                logger.removeHandler(handler)
+                handler.close()
+            recovery_log = stream.getvalue()
     finally:
         event.remove(engine, "before_cursor_execute", _reject_terminal_publication)
 
@@ -581,14 +595,14 @@ def exercise_lease_recovery_cap(  # noqa: PLR0915 - shared lifecycle assertions
     assert (
         'md_converter_job_failures_total{code="lease_recovery_exhausted"} 1' in rendered
     )
-    assert "private database diagnostic" not in caplog.text
-    assert "Private source" not in caplog.text
+    assert "private database diagnostic" not in recovery_log
+    assert "Private source" not in recovery_log
     (failure_log,) = [
-        record
-        for record in caplog.records
-        if record.getMessage() == "job_processing_failed"
+        entry
+        for entry in map(json.loads, recovery_log.splitlines())
+        if entry["event"] == "job_processing_failed"
     ]
-    assert getattr(failure_log, "error_code", None) == "lease_recovery_exhausted"
+    assert failure_log["error_code"] == "lease_recovery_exhausted"
     with engine.connect() as connection:
         payload = connection.execute(
             select(WebhookDeliveryRow.payload).where(

@@ -299,7 +299,7 @@ def test_postgresql_repository_persists_pandoc_default_job() -> None:
 @pytest.mark.integration
 @pytest.mark.requires_postgres
 @pytest.mark.requires_s3
-def test_postgresql_and_s3_lease_recovery_cap(caplog: pytest.LogCaptureFixture) -> None:
+def test_postgresql_and_s3_lease_recovery_cap() -> None:
     with managed_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"]) as engine:
         upgrade_database(engine)
         owner = User(
@@ -315,7 +315,7 @@ def test_postgresql_and_s3_lease_recovery_cap(caplog: pytest.LogCaptureFixture) 
         )
         objects = S3ObjectStore(client, os.environ["MARKWEAVE_TEST_S3_BUCKET"])
         try:
-            exercise_lease_recovery_cap(engine, objects, owner.id, caplog)
+            exercise_lease_recovery_cap(engine, objects, owner.id)
         finally:
             objects.close()
             with engine.begin() as connection:

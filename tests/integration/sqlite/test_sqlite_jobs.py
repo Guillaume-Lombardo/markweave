@@ -671,16 +671,12 @@ def test_real_sqlite_worker_failures_are_durable_and_recoverable(
 
 
 @pytest.mark.integration
-def test_sqlite_and_filesystem_lease_recovery_cap(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_sqlite_and_filesystem_lease_recovery_cap(tmp_path: Path) -> None:
     engine = create_database_engine(standalone_database_url(tmp_path))
     upgrade_database(engine)
     owner = User(uuid4(), "Owner", "lease-recovery-owner", "hash:owner", Role.USER)
     SqlUserRepository(engine).create(owner)
-    exercise_lease_recovery_cap(
-        engine, FilesystemObjectStore(tmp_path), owner.id, caplog
-    )
+    exercise_lease_recovery_cap(engine, FilesystemObjectStore(tmp_path), owner.id)
 
 
 @pytest.mark.integration
