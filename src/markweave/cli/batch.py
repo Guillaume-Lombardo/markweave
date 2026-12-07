@@ -160,13 +160,19 @@ class Selection:
                     path = relative / entry.name
                     if entry.is_dir(follow_symlinks=False):
                         if descend:
-                            with (
-                                suppress(OSError),
-                                OpenDirectory(path.name, root=directory) as child,
-                            ):
-                                if mounts is not None:
-                                    mounts.check(child, path)
-                                yield from self._scan(child, path, mounts)
+                            try:
+                                with OpenDirectory(
+                                    path.name,
+                                    root=directory,
+                                    mounts=mounts,
+                                    prefix=relative,
+                                ) as child:
+                                    yield from self._scan(child, path, mounts)
+                            except SeparateFilesystem:
+                                continue
+                            except OSError:
+                                if mounts is not None and mounts.protects_output:
+                                    raise
                     elif (
                         path.suffix.casefold() in _SOURCE_SUFFIXES
                         and self.pattern.fullmatch(path.as_posix())
@@ -178,18 +184,31 @@ class Selection:
                         else:
                             yield path
         except OSError:
-            # A directory can disappear between two watch scans.
+            if mounts is not None and mounts.protects_output:
+                raise CliError(
+                    "output_input_boundary_unavailable",
+                    "Cannot verify that the output directory is outside the input tree.",
+                ) from None
             return
 
 
 def check_file_mount(
     directory: int, name: str, relative: Path, mounts: InputMounts
 ) -> None:
+    check_path_descriptor(
+        directory, name, lambda descriptor: mounts.check(descriptor, relative)
+    )
+
+
+def check_path_descriptor(
+    directory: int, name: str, check: Callable[[int], None]
+) -> None:
+    """Inspect an unopened path even when file read access is denied."""
     descriptor = os.open(
         name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory
     )
     try:
-        mounts.check(descriptor, relative)
+        check(descriptor)
     finally:
         os.close(descriptor)
 
@@ -203,8 +222,10 @@ class OpenDirectory:
         *,
         root: int | None = None,
         mounts: InputMounts | None = None,
+        prefix: Path = Path(),
     ) -> None:
         self.mounts = mounts
+        self.prefix = prefix
         relative = Path(path)
         if root is not None and (relative.is_absolute() or ".." in relative.parts):
             raise OSError("A path relative to the batch root is required.")
@@ -217,10 +238,15 @@ class OpenDirectory:
             os.open("/", _DIRECTORY_FLAGS) if self.root is None else os.dup(self.root)
         )
         try:
-            relative = Path()
+            relative = self.prefix
             for part in self.parts:
                 relative /= part
-                child = os.open(part, _DIRECTORY_FLAGS, dir_fd=directory)
+                try:
+                    child = os.open(part, _DIRECTORY_FLAGS, dir_fd=directory)
+                except PermissionError:
+                    if self.mounts is not None:
+                        check_file_mount(directory, part, relative, self.mounts)
+                    raise
                 os.close(directory)
                 directory = child
                 if self.mounts is not None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import signal
@@ -1267,3 +1268,74 @@ def test_local_batch_detects_an_output_alias_below_a_nonrecursive_glob(
     assert json.loads(err)["error"]["code"] == "output_input_conflict"
     assert bibliography.read_bytes() == b"[]"
     assert list(output.iterdir()) == []
+
+
+def test_local_batch_refuses_replacements_if_alias_scan_is_incomplete(
+    local: Path, mocker, capsys
+) -> None:
+    inputs = local / "input"
+    inputs.mkdir()
+    (local / "doc.md").rename(inputs / "doc.md")
+    (inputs / "uninspected").mkdir()
+    real_open = os.open
+
+    def exhausted(path, flags, *args, **kwargs):
+        if path == "uninspected":
+            raise OSError(errno.EMFILE, "file descriptor limit")
+        return real_open(path, flags, *args, **kwargs)
+
+    mocker.patch.object(batch.os, "open", side_effect=exhausted)
+    source_read = mocker.spy(local_conversion, "_local_source")
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(inputs),
+        "--local",
+        "--batch",
+        "--overwrite",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, stdout) == (1, "")
+    assert json.loads(err)["error"]["code"] == "output_input_boundary_unavailable"
+    source_read.assert_not_called()
+    assert list((local / "out").iterdir()) == []
+
+
+def test_unreadable_source_becoming_a_mount_after_discovery_is_skipped(
+    local: Path, mocker, capsys
+) -> None:
+    real_open = os.open
+    mounted = False
+
+    def deny_read(path, flags, *args, **kwargs):
+        nonlocal mounted
+        if path == "doc.md" and not flags & os.O_PATH:
+            mounted = True
+            raise PermissionError(errno.EACCES, "cannot read mounted source")
+        return real_open(path, flags, *args, **kwargs)
+
+    def mount_id(descriptor: int) -> str:
+        opened = Path(os.readlink(f"/proc/self/fd/{descriptor}"))
+        return "late-mount" if mounted and opened.name == "doc.md" else "root"
+
+    mocker.patch.object(batch.os, "open", side_effect=deny_read)
+    mocker.patch.object(batch, "_mount_id", side_effect=mount_id)
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (0, "")
+    report = json.loads(stdout)
+    assert (report["succeeded"], report["failed"]) == (0, 0)
+    assert report["items"] == [{"source": "doc.md", "status": "skipped"}]
+    assert [warning["path"] for warning in report["skipped_mounts"]] == ["doc.md"]

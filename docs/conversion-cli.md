@@ -128,6 +128,8 @@ stems or stems that differ only in case or Unicode normalization fail with
 `batch_output_collision`. Give the inputs distinct stems or convert them in
 separate batches with different output directories. Use an output directory outside the
 input tree with `--overwrite` so batch outputs cannot replace a referenced asset.
+Replacement requires a complete check of the input tree for aliases of the output directory.
+If the check cannot finish, the command stops before writing any outputs.
 Local batches skip mounted subtrees, including bind mounts, and report each mount once by its
 path relative to the input root. The warning reads `skipped: separate filesystem; run a batch
 with it as its own root`. JSON reports include these warnings in `skipped_mounts` when present.

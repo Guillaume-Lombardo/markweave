@@ -685,6 +685,17 @@ def _read_file(
     except CliError, batch.SeparateFilesystem:
         raise
     except OSError as error:
+        if (
+            isinstance(error, PermissionError)
+            and directory is not None
+            and check is not None
+        ):
+            try:
+                batch.check_path_descriptor(directory, path.name, check)
+            except batch.SeparateFilesystem:
+                raise
+            except OSError:
+                pass
         if error.errno in {errno.EISDIR, errno.ELOOP, errno.ENODEV, errno.ENXIO}:
             raise CliError(f"{kind}_unsafe", f"The local {kind} is unsafe.") from None
         raise CliError(
