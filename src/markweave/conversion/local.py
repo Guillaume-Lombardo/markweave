@@ -34,6 +34,7 @@ from markweave.conversion.engine_versions import (
 from markweave.conversion.errors import validation_error
 from markweave.conversion.html_output import HTML_TEMPLATE_WARNING
 from markweave.conversion.html_policy import sanitize_html
+from markweave.conversion.image_references import image_destinations
 from markweave.conversion.libreoffice import PdfTraceabilityContext
 from markweave.conversion.local_settings import LocalConversionSettings
 from markweave.conversion.mermaid import contains_mermaid
@@ -47,7 +48,7 @@ from markweave.conversion.source_format import INVALID_ENCODING, decode_markdown
 from markweave.conversion.validation import PANDOC_READER, validate_markdown
 from markweave.jobs.models import SourceKind
 from markweave.presentations.models import PresentationOptions
-from markweave.presentations.preparation import PresentationPlan
+from markweave.presentations.preparation import PresentationPlan, presentation_images
 from markweave.templates.errors import TemplateValidationError
 from markweave.templates.models import TemplateKind
 from markweave.templates.runtime import template_limits
@@ -448,6 +449,11 @@ class LocalConverter:
                 limits,
                 pipeline.image_limits,
                 raster_policy=self._settings.conversion_image_oversize_policy,
+                discover_images=_document_images(
+                    (request.presentation_options or PresentationOptions())
+                    if LocalOutput.PPTX in request.outputs
+                    else None
+                ),
             )
             # Detect Mermaid in the same source the renderer will receive, without
             # decoding archive resources again before the conversion service runs.
@@ -524,6 +530,22 @@ class LocalConverter:
             raise LocalConversionError(
                 "conversion_timeout", "The local conversion timed out."
             )
+
+
+def _document_images(
+    presentation: PresentationOptions | None,
+) -> Callable[[str], tuple[str, ...]]:
+    """Keep the images a requested presentation reads, so none is reported unused."""
+    if presentation is None:
+        return image_destinations
+
+    def discover(markdown: str) -> tuple[str, ...]:
+        return (
+            *image_destinations(markdown),
+            *presentation_images(markdown, presentation.dialect),
+        )
+
+    return discover
 
 
 def _plan_presentation(

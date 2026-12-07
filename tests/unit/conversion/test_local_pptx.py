@@ -25,6 +25,7 @@ from markweave.presentations.models import PresentationDialect, PresentationOpti
 from markweave.presentations.preparation import PresentationPlan
 from markweave.templates.models import TemplateKind
 from tests.settings import local_conversion_settings
+from tests.unit.conversion.test_archive import png_bytes
 from tests.unit.conversion.test_local_conversion import (
     MERMAID,
     TEMPLATE,
@@ -349,3 +350,27 @@ def test_requests_bind_options_to_the_matching_outputs() -> None:
             outputs=(LocalOutput.PPTX,),
             document_options=DocumentOptions(True, None, None),
         )
+
+
+def test_strict_combined_archive_keeps_images_read_only_by_speaker_notes(
+    engines,
+) -> None:
+    docx, _, created = engines
+    source = archive(
+        b"---\nmarp: true\n---\n# Deck\n\n<!-- ![Note](note.png) -->\n",
+        **{"note.png": png_bytes()},
+    )
+    result = convert(
+        request(
+            source,
+            SourceKind.ARCHIVE,
+            (LocalOutput.DOCX, LocalOutput.PPTX),
+            strict=True,
+        )
+    )
+    assert list(result.outputs) == [LocalOutput.DOCX, LocalOutput.PPTX]
+    # The Word writer applies --strict to these archive warnings.
+    ((_, document, _),) = docx.calls
+    assert document.warnings == ()
+    assert [str(item.path) for item in document.resources] == ["note.png"]
+    assert len(created[0].renders) == 1
