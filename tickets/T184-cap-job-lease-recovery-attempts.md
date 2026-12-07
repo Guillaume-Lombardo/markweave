@@ -53,6 +53,9 @@ The reverse-job clamp is tracked separately (T186).
   `lease_recovery_exhausted` terminal failure. Recovery uses the existing durable attempt
   counter. Added matching SQLite/files and PostgreSQL/S3 contracts, plus an owner-visible
   terminal-failure scenario in the final-image harness for both profiles.
+- 2026-12-07: Applied review feedback on the forward worker. Limited configuration to 1,000
+  requeues, documented clock synchronization and shutdown behavior, and separated exhausted
+  job failures from requeue logs.
 
 ## Synchronization
 

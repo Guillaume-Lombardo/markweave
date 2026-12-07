@@ -109,12 +109,16 @@ def test_periodic_cleanup_runs_additional_bounded_retention(
     maintenance.cleanup.assert_called_once_with(limit=7)
 
 
-@pytest.mark.parametrize("exhausted", [0, 2])
+@pytest.mark.parametrize(("requeued", "exhausted"), [(3, 0), (1, 2), (0, 3), (0, 0)])
 def test_worker_records_recovery_and_expiration_counts(
-    mocker: MockerFixture, exhausted: int
+    mocker: MockerFixture, requeued: int, exhausted: int
 ) -> None:
+    log_event = mocker.patch("markweave.jobs.worker_maintenance.log_event")
+    exhausted_job_ids = tuple(uuid4() for _ in range(exhausted))
     repository = mocker.Mock(spec=JobRepository)
-    repository.recover_expired_leases.return_value = LeaseRecoveryResult(3, exhausted)
+    repository.recover_expired_leases.return_value = LeaseRecoveryResult(
+        3, requeued, exhausted_job_ids
+    )
     repository.expire_terminal.return_value = (
         ExpiredJobObjects(uuid4(), uuid4(), uuid4(), uuid4(), (uuid4(),)),
     )
@@ -140,16 +144,24 @@ def test_worker_records_recovery_and_expiration_counts(
     )
     assert instance.cleanup(limit=2) == 1
     rendered = metrics.render(QueueSnapshot(0, 0, 0))
-    assert "md_converter_job_recoveries_total 3" in rendered
+    assert f"md_converter_job_recoveries_total {3 - exhausted}" in rendered
     assert "md_converter_job_expirations_total 1" in rendered
     failure_metric = 'md_converter_job_failures_total{code="lease_recovery_exhausted"}'
     if exhausted:
         assert f"{failure_metric} {exhausted}" in rendered
     else:
         assert failure_metric not in rendered
+    assert [
+        call.kwargs["job_id"]
+        for call in log_event.call_args_list
+        if call.args == ("job_processing_failed",)
+    ] == [str(job_id) for job_id in exhausted_job_ids]
+    assert any(
+        call.args == ("job_recovery_completed",) for call in log_event.call_args_list
+    ) == bool(requeued)
 
 
-@pytest.mark.parametrize("limit", [-1, 2**31 - 1, True])
+@pytest.mark.parametrize("limit", [-1, 1001, True])
 def test_worker_policy_rejects_invalid_recovery_limits(limit: int) -> None:
     with pytest.raises(ValueError, match="Worker lease recovery limit is invalid"):
         WorkerPolicy(10, 1, 100, 30, max_lease_recoveries=limit)
@@ -698,7 +710,7 @@ def test_worker_recovery_and_bounded_cleanup_delegate_explicit_values(
     mocker: MockerFixture,
 ) -> None:
     instance, repository, objects, _processor = worker(mocker)
-    repository.recover_expired_leases.return_value = LeaseRecoveryResult(2)
+    repository.recover_expired_leases.return_value = LeaseRecoveryResult(2, 2)
     assert instance.recover() == 2
     repository.recover_expired_leases.assert_called_once_with(
         NOW,

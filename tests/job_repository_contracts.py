@@ -32,6 +32,7 @@ from markweave.jobs.models import (
     JobStep,
     JobSubmission,
     LeaseHeartbeat,
+    LeaseRecoveryResult,
     SourceKind,
     result_object_id,
 )
@@ -254,12 +255,9 @@ def exercise_job_repository_contract(  # noqa: PLR0915
     recover_claim = repository.claim("worker-recover", NOW, NOW + timedelta(seconds=1))
     assert recover_claim is not None and recover_claim.id == recoverable.id
     recovery_time = NOW + timedelta(seconds=2)
-    assert (
-        repository.recover_expired_leases(
-            recovery_time, RETENTION_END, NOW - timedelta(days=1)
-        ).progressed
-        == 1
-    )
+    assert repository.recover_expired_leases(
+        recovery_time, RETENTION_END, NOW - timedelta(days=1)
+    ) == LeaseRecoveryResult(1, requeued=1)
     recovered = repository.get(recoverable.id)
     assert recovered is not None and recovered.state is JobState.QUEUED
     assert recovered.attempt == 1
@@ -323,12 +321,9 @@ def exercise_job_repository_contract(  # noqa: PLR0915
     abandoned, _ = repository.create(
         submission(owner_id, created_at=NOW - timedelta(days=1))
     )
-    assert (
-        repository.recover_expired_leases(
-            NOW, RETENTION_END, NOW - timedelta(hours=1)
-        ).progressed
-        == 1
-    )
+    assert repository.recover_expired_leases(
+        NOW, RETENTION_END, NOW - timedelta(hours=1)
+    ) == LeaseRecoveryResult(1, requeued=0)
     abandoned = repository.get(abandoned.id)
     assert abandoned is not None and abandoned.state is JobState.FAILED
     assert abandoned.error_code == "source_upload_incomplete"
@@ -592,17 +587,16 @@ def exercise_lease_recovery_cap(  # noqa: PLR0915 - shared lifecycle assertions
             RETENTION_END,
         )
     rendered = metrics.render(QueueSnapshot(0, 0, 0))
+    assert "md_converter_job_recoveries_total 1\n" in rendered
     assert (
         'md_converter_job_failures_total{code="lease_recovery_exhausted"} 1' in rendered
     )
     assert "private database diagnostic" not in recovery_log
     assert "Private source" not in recovery_log
-    (failure_log,) = [
-        entry
-        for entry in map(json.loads, recovery_log.splitlines())
-        if entry["event"] == "job_processing_failed"
-    ]
+    (failure_log,) = map(json.loads, recovery_log.splitlines())
+    assert failure_log["event"] == "job_processing_failed"
     assert failure_log["error_code"] == "lease_recovery_exhausted"
+    assert failure_log["job_id"] == str(failed.id)
     with engine.connect() as connection:
         payload = connection.execute(
             select(WebhookDeliveryRow.payload).where(
@@ -642,7 +636,9 @@ def exercise_lease_recovery_cap(  # noqa: PLR0915 - shared lifecycle assertions
     outcome = repository.recover_expired_leases(
         now, now + timedelta(seconds=60), now, max_lease_recoveries=0
     )
-    assert outcome.progressed == 1 and outcome.exhausted == 0
+    assert outcome.progressed == 1
+    assert outcome.requeued == 0
+    assert not outcome.exhausted_job_ids
     cancelled = service.get_visible(
         cancelled.id, actor_id=owner_id, actor_is_admin=False
     )

@@ -301,7 +301,7 @@ def test_canonical_environment_loads_without_legacy_aliases(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("value", ["0", "2"])
+@pytest.mark.parametrize("value", ["0", "2", "1000"])
 def test_forward_recovery_cap_loads_from_environment(
     monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
@@ -310,7 +310,7 @@ def test_forward_recovery_cap_loads_from_environment(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("value", ["-1", "1.5", "2147483647"])
+@pytest.mark.parametrize("value", ["-1", "1.5", "1001", "2147483647"])
 def test_invalid_forward_recovery_cap_fails_configuration(
     monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:

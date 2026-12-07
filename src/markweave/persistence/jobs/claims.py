@@ -305,12 +305,16 @@ class _JobClaimRepository(_SqlJobStore):
                     transitions = [
                         (job_id, owner_id, state, code)
                         for job_id, owner_id, state, code in recovered
+                        if state != JobState.QUEUED.value
                     ]
                     recovered_count = len(recovered)
                     incomplete_count = len(incomplete_rows)
-                exhausted_count = sum(
-                    state == JobState.FAILED.value and code == LEASE_RECOVERY_EXHAUSTED
-                    for _, _, state, code in transitions
+                requeued_count = recovered_count - len(transitions)
+                exhausted_job_ids = tuple(
+                    UUID(job_id)
+                    for job_id, _, state, code in transitions
+                    if state == JobState.FAILED.value
+                    and code == LEASE_RECOVERY_EXHAUSTED
                 )
                 transitions.extend(
                     (job_id, owner_id, JobState.FAILED.value, _INCOMPLETE_CODE)
@@ -318,7 +322,9 @@ class _JobClaimRepository(_SqlJobStore):
                 )
                 self._enqueue_webhook_events(database, transitions, now)
                 return LeaseRecoveryResult(
-                    recovered_count + incomplete_count, exhausted_count
+                    progressed=recovered_count + incomplete_count,
+                    requeued=requeued_count,
+                    exhausted_job_ids=exhausted_job_ids,
                 )
         except SQLAlchemyError:
             raise JobRepositoryError from None

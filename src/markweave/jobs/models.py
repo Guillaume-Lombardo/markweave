@@ -20,8 +20,8 @@ RESULT_MANIFEST_OBJECT_NAME_PREFIX = "result-manifest-attempt:"
 MAX_SOURCE_FILENAME_CHARACTERS = 255
 MAX_JOB_ERROR_MESSAGE_CHARACTERS = 1024
 DEFAULT_MAX_LEASE_RECOVERIES = 3
-# The durable attempt is a signed 32-bit integer in PostgreSQL and starts at one.
-MAX_LEASE_RECOVERIES = 2**31 - 2
+# Cleanup enumerates each attempt's result and manifest keys.
+MAX_LEASE_RECOVERIES = 1000
 MAX_TEMPLATE_VERSION_CHARACTERS = 255
 FIRST_CONTROL_CODEPOINT = 32
 DELETE_CODEPOINT = 127
@@ -70,10 +70,11 @@ class JobStep(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class LeaseRecoveryResult:
-    """Committed queue transitions and the subset that exhausted recovery."""
+    """Committed queue transitions, requeues, and jobs that exhausted recovery."""
 
     progressed: int
-    exhausted: int = 0
+    requeued: int
+    exhausted_job_ids: tuple[UUID, ...] = ()
 
 
 class JobOutputFamily(StrEnum):

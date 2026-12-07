@@ -72,8 +72,11 @@ profile relies on its mandatory single-replica SQLite topology and a conditional
 update. A dedicated periodic heartbeat extends leases independently of processor progress and only
 before expiry. Recovery requeues expired running jobs up to
 `MARKWEAVE_WORKER_MAX_LEASE_RECOVERIES`, which defaults provisionally to three requeues after
-the initial attempt. A value of zero disables requeueing after lease loss. After the last allowed
-attempt loses its lease, recovery ends the job as `failed` with
+the initial attempt and accepts values from 0 to 1,000. A value of zero disables requeueing after
+lease loss. Worker shutdowns and restarts that leave a lease to expire count toward the cap.
+Keep distributed workers' clocks synchronized because recovery compares each lease expiry with
+the recovering worker's clock. After the last allowed attempt loses its lease, recovery ends the
+job as `failed` with
 `lease_recovery_exhausted` and the message “Conversion could not resume after repeated
 interruptions.” The failed job follows normal result retention. Attempts remain monotonic across
 recovery. Terminal transitions atomically honor a durable cancellation request, including when
