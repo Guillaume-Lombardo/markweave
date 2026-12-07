@@ -13,6 +13,7 @@ from markweave.broker.models import (
     TerminationProof,
 )
 from markweave.broker.reconciliation_protocol import ReconciliationResponse
+from markweave.jobs.models import MAX_JOB_ERROR_MESSAGE_CHARACTERS
 from markweave.persistence.reversion_jobs import SqlReversionJobRepository
 from markweave.reversion_jobs.errors import (
     ReversionJobConflictError,
@@ -20,6 +21,7 @@ from markweave.reversion_jobs.errors import (
     ReversionProofRequiredError,
 )
 from markweave.reversion_jobs.models import (
+    ReversionFailure,
     ReversionJobState,
     ReversionJobStep,
     ReversionLeaseHeartbeat,
@@ -347,3 +349,28 @@ def exercise_reversion_job_repository_contract(  # noqa: PLR0915
     assert structured.options == structured_submission.options
     persisted = repository.get_internal(structured.id)
     assert persisted is not None and persisted.options == structured_submission.options
+
+    repository.activate_source(structured.id, NOW)
+    claimed = repository.claim("reverse-worker", PRINCIPAL, NOW, LEASE_END)
+    assert claimed is not None and claimed.id == structured.id
+    assert claimed.current_attempt_id is not None and claimed.lease_token is not None
+    message_prefix = "✓" * MAX_JOB_ERROR_MESSAGE_CHARACTERS
+    failed = repository.fail(
+        ReversionFailure(
+            claimed.id,
+            claimed.current_attempt_id,
+            "reverse-worker",
+            claimed.lease_token,
+            "safe_failure",
+            message_prefix + " truncated suffix",
+            NOW,
+            RETENTION_END,
+        )
+    )
+    assert failed.state is ReversionJobState.FAILED
+    assert failed.error_code == "safe_failure"
+    assert failed.error_message == message_prefix
+    assert repository.get_owner(failed.id, owner_id) == failed
+    assert repository.recover_expired_leases(
+        expired, RETENTION_END, NOW
+    ) == ReversionLeaseRecoveryResult(0, 0, 0)
