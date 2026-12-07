@@ -29,6 +29,8 @@ messages shown to the author should also be checked for template content.
 
 - Composer is feature-frozen by D16. This ticket is admissible only as a bug fix under the freeze
   rule in section 3.7 of the product specification.
+- 2026-12-07 owner decision: the additive, optional `error_detail` field on the job error
+  contract (for example `raw_html`) is approved. PR #429 carries the change.
 
 ## Implementation notes
 

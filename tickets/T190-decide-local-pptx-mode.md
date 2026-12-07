@@ -2,7 +2,7 @@
 ticket: T190
 linear_id: G1L-961
 linear_url: https://linear.app/g1lom/issue/G1L-961/t190-decide-on-a-local-pptx-conversion-mode-for-the-github-action
-status: Backlog
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -33,7 +33,7 @@ capability. T121 stays In Progress until this is settled.
 
 ## Blocking points
 
-- Owner decision.
+- None. The owner decided on 2026-12-07 (see Progress).
 
 ## Implementation notes
 
@@ -45,6 +45,12 @@ server.
 
 - 2026-12-07: Created in Linear (G1L-961) from the post-merge follow-up review of the
   2026-12-06/07 deliveries. Not started.
+- 2026-12-07: Owner decision: add a local PPTX mode. Recorded as D22 in section 3.7 of the
+  product specification: local conversion gains PPTX output with the same validation, limits, and
+  template rules as the service's PPTX output. Implementation ticket T196 (G1L-968) created; it
+  blocks T121. Batch selection in the Action: T120 is merged, and batch selection activates when
+  release adoption pins a published image that contains T120 (unchanged from T121). Done with the
+  decision record PR.
 
 ## Synchronization
 
