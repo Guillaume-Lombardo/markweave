@@ -67,7 +67,7 @@ export function PresentationPreview({
       <Button
         aria-controls={outlineId}
         type="button"
-        className="absolute top-0 right-0"
+        className="mt-2 min-[375px]:absolute min-[375px]:top-0 min-[375px]:right-0 min-[375px]:mt-0"
         disabled={state.planning}
         onClick={() => void controller.preview()}
       >

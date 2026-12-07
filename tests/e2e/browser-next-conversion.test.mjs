@@ -366,7 +366,7 @@ test(
       await alicePage.locator("[data-source-dropzone]").getByRole("button", {
         name: "Open in Composer",
       }).waitFor();
-      assert.equal(await card.getByRole("button", { name: "Open result in Composer" }).count(), 0);
+      await card.getByRole("button", { name: "Open result in Composer" }).waitFor();
       await alicePage.locator(`button[title="${completed.id}"]`).click();
       assert.equal(await convert.getAttribute("data-variant"), "secondary");
       assert.equal(

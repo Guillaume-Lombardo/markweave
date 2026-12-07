@@ -835,6 +835,12 @@ test.each([false, true])(
     });
     const primary = screen.getByRole("button", { name: submitName });
     fireEvent.click(recent);
+    const selectedCard = () =>
+      within(
+        screen
+          .getByRole("heading", { name: "Selected conversion" })
+          .closest(".ui-card")!,
+      );
     expect(
       await screen.findByRole("heading", { name: "Selected conversion" }),
     ).toBeVisible();
@@ -869,8 +875,8 @@ test.each([false, true])(
       }),
     ).toBeVisible();
     expect(
-      screen.queryByRole("button", { name: "Open result in Composer" }),
-    ).toBeNull();
+      selectedCard().getByRole("button", { name: "Open result in Composer" }),
+    ).toHaveAttribute("data-variant", "ghost");
     await vi.waitFor(() =>
       expect(saved).toMatchObject({
         source,
@@ -917,11 +923,13 @@ test.each([false, true])(
       screen.getByRole("button", { name: /^Download \./ }),
     ).toHaveAttribute("data-variant", "primary");
     expect(
-      screen.getByRole("button", { name: "Open in Composer" }),
-    ).toBeVisible();
+      within(
+        screen.getByLabelText(/Source file/).closest("[data-source-dropzone]")!,
+      ).getByRole("button", { name: "Open in Composer" }),
+    ).toHaveAttribute("data-variant", "ghost");
     expect(
-      screen.queryByRole("button", { name: "Open result in Composer" }),
-    ).toBeNull();
+      selectedCard().getByRole("button", { name: "Open result in Composer" }),
+    ).toHaveAttribute("data-variant", "ghost");
     fireEvent.click(currentSource);
     expect(
       await screen.findByRole("heading", { name: "Conversion status" }),

@@ -360,6 +360,7 @@ function Pagination({
   onOffset: (offset: number) => void;
   pageLength: number;
 }) {
+  if (offset === 0 && pageLength < pageSize) return null;
   return (
     <nav aria-label={label} className="flex items-center justify-end gap-2">
       <Button

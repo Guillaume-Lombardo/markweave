@@ -502,12 +502,18 @@ test("every application shell holds one row at phone widths with the menu open o
         assert.equal((await open.boundingBox()).width, 56);
         if (width >= 375) {
           const label = open.locator("span");
-          assert.ok(await label.evaluate((element) => {
+          const labelWidth = await label.evaluate(async (element) => {
+            await document.fonts.ready;
             const text = document.createRange();
             text.selectNodeContents(element);
-            return element.scrollWidth <= element.clientWidth &&
-              text.getBoundingClientRect().width <= element.getBoundingClientRect().width;
-          }), `${path} menu label at ${width}px`);
+            return {
+              text: text.getBoundingClientRect().width,
+              box: element.getBoundingClientRect().width,
+              scroll: element.scrollWidth,
+              client: element.clientWidth,
+            };
+          });
+          assert.ok(labelWidth.scroll <= labelWidth.client && labelWidth.text <= labelWidth.box, `${path} menu label at ${width}px ${JSON.stringify(labelWidth)}`);
         }
         if (path === "/templates") {
           const workspace = nav.getByRole("group", { name: "Workspace" });

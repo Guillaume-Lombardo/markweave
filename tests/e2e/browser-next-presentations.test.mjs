@@ -75,6 +75,11 @@ test(
         name: "Preview slide outline",
       });
       const outlineId = await preview.getAttribute("aria-controls");
+      await page.setViewportSize({ width: 320, height: 844 });
+      const [narrowSummary, narrowPreview] = await Promise.all([advanced.boundingBox(), preview.boundingBox()]);
+      assert.ok(narrowPreview.y >= narrowSummary.y + narrowSummary.height, "Outline clears Advanced at 320px");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.setViewportSize({ width: 390, height: 844 });
       const [summaryBox, previewBox] = await Promise.all([advanced.boundingBox(), preview.boundingBox()]);
       assert.ok(Math.abs(summaryBox.y - previewBox.y) < 3, "Outline and Advanced start on the same row at 390px");
       await preview.click();

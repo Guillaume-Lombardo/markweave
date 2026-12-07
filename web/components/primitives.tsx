@@ -237,7 +237,9 @@ export function AppShell({
                   <path d="M3 5h14M3 10h14M3 15h14" />
                 </svg>
               )}
-              <span className="max-w-full truncate text-[10px]/[12px] font-medium tracking-tight">
+              <span
+                className={`max-w-full truncate text-[10px]/[12px] font-medium ${!mobileOpen && current === "Composer connections" ? "tracking-[-0.06em]" : "tracking-tight"}`}
+              >
                 {mobileOpen ? "Close" : workflow}
               </span>
             </Button>
@@ -442,7 +444,7 @@ export function RowMenu({
         ⋯
       </summary>
       <div
-        className="nav-panel absolute top-full right-0 z-10 grid w-max max-w-[calc(100vw-4rem)] gap-1 rounded-card border border-line bg-surface p-2"
+        className="nav-panel absolute top-full right-0 z-10 grid w-max max-w-[calc(100vw-4rem)] gap-1 rounded-card border border-line bg-surface p-2 shadow-(--shadow-overlay)"
         onClick={(event) => {
           if (
             !(event.target instanceof Element) ||
@@ -496,7 +498,7 @@ export function ListRow({
       <div className="flex max-w-full flex-wrap items-center justify-between gap-2 sm:justify-end">
         {tag && <div className="flex flex-wrap items-center gap-2">{tag}</div>}
         <div
-          className={`ml-auto grid max-w-full items-center gap-2 ${menu || reserveMenuSlot ? "grid-cols-[8rem_2rem]" : ""}`}
+          className={`ml-auto grid max-w-full items-center gap-2 ${menu || reserveMenuSlot ? "grid-cols-[5.5rem_2rem]" : ""}`}
         >
           <div className="min-w-0 justify-self-end">{actions}</div>
           {menu ??

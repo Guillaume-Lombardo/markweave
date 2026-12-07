@@ -81,6 +81,9 @@ test("outage remains explicit while authorized connection metadata stays usable"
   expect(screen.getByText("Upload limit", { exact: true })).toBeVisible();
   expect(screen.getByText("Primary")).toBeVisible();
   expect(
+    screen.queryByRole("navigation", { name: "Connection pages" }),
+  ).toBeNull();
+  expect(
     screen.getByText("The provider is temporarily unavailable."),
   ).toBeVisible();
   expect(
@@ -117,6 +120,7 @@ test("authorized connection pages remain reachable beyond the first page", async
   expect(await screen.findByText("Connection 51")).toBeVisible();
   expect(connections).toHaveBeenLastCalledWith(50, 50, expect.any(AbortSignal));
   expect(screen.getByText("Page 2")).toBeVisible();
+  expect(within(pages).getByRole("button", { name: "Previous" })).toBeEnabled();
 }, 20_000);
 
 test("admin can change a personal connection grant using its exact revision", async () => {
@@ -155,6 +159,9 @@ test("admin can change a personal connection grant using its exact revision", as
     "li",
   )!;
   expect(within(alice).getByText("Denied")).toBeVisible();
+  expect(
+    screen.queryByRole("navigation", { name: "Personal permission pages" }),
+  ).toBeNull();
   expect(within(alice).queryByText(user.id)).toBeNull();
   expect(screen.getByText("1 MB", { exact: true })).toBeVisible();
   fireEvent.click(within(alice).getByRole("button", { name: "Grant" }));

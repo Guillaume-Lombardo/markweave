@@ -2873,7 +2873,10 @@ function ComposerWorkspaceInner({
                 <option value="">No revision selected</option>
                 {view.revisions.map((item) => (
                   <option key={item.id} value={item.id}>
-                    Revision {item.number} · {item.operation}
+                    Revision {item.number} ·{" "}
+                    {item.operation === "capture_source"
+                      ? "Source captured"
+                      : item.operation}
                   </option>
                 ))}
               </select>

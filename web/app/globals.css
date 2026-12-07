@@ -347,7 +347,7 @@
   }
 
   .policy-facts dd {
-    @apply wrap-anywhere tabular-nums max-sm:mb-2;
+    @apply wrap-anywhere tabular-nums max-sm:not-last:mb-2;
   }
 
   .ui-dialog[open] {
@@ -357,6 +357,12 @@
 
   .ui-dialog::backdrop {
     background: rgb(14 22 32 / 0.5);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .ui-dialog::backdrop {
+      background: rgb(0 0 0 / 0.6);
+    }
   }
 
   .ui-alert {
@@ -552,7 +558,7 @@ details[open] > summary .disclosure-chevron {
   }
 
   .frozen-workspace h1 + p {
-    @apply mt-1 mb-6 max-w-prose text-muted;
+    @apply mt-1 max-w-prose text-muted;
   }
 
   .frozen-workspace h2 + p {

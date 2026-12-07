@@ -212,7 +212,7 @@ Keep status, scope, acceptance criteria, dependencies, and progress aligned with
 | 5 | 9.1 | 9.3 | 9.6 |
 | 6 | 9.3 | 9.4 | 9.8 |
 | 7 | 9.5 | 9.5 | 9.9 |
-| 8 | Pending | Pending | Pending |
+| 8 | 9.6 | 9.6 | 9.9 |
 
 - Stack management rows on mobile with wrapping text and a stable trailing action grid. Keep
   Download, Reset password, and Revoke visible. Put other actions in a keyboard-accessible menu.
@@ -313,3 +313,16 @@ Keep status, scope, acceptance criteria, dependencies, and progress aligned with
 - Recapture the complete round 8 matrix with token values masked, including Templates, the backdrop,
   the Connections trigger, a selected result after reload, the visible slide preview action, and
   the updated Composer headers.
+
+## Final visual polish
+
+- Keep both Composer actions in their respective cards when a selected conversion and a different
+  source are visible. Restore the row-menu shadow and tighten the template action column.
+- Hide pagination on single-page connections and permissions, trim the policy facts spacing,
+  and place the Slides outline button below Advanced at widths under 375 px.
+- Use a readable source-capture revision label, shorten the library empty state, trim the spacing
+  below frozen-area headings, and darken the native modal backdrop in the dark theme.
+- Fit the mobile Connections label in the packaged Chromium build and verify the imported ZIP
+  through the saved draft after navigation.
+- Capture only the affected round 8 states after this pass. All round 8 design scores exceed the
+  acceptance threshold.

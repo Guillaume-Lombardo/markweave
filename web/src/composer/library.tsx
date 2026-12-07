@@ -270,9 +270,7 @@ export function LibraryWorkspace({
           </Button>
         </form>
         {documents.length === 0 ? (
-          <p className="text-[13px]/[18px] text-muted">
-            No library documents are available.
-          </p>
+          <p className="text-[13px]/[18px] text-muted">No documents yet.</p>
         ) : (
           <ul className="space-y-2">
             {documents.map((document) => (

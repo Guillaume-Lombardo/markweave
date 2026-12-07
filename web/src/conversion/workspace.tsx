@@ -128,11 +128,6 @@ export function ConversionWorkspace({
       : selection?.source === "system_fallback"
         ? "System fallback"
         : undefined;
-  const hasComposerResult =
-    !state.submitting &&
-    (!inputsChanged || !source) &&
-    active?.state === "succeeded" &&
-    ["docx", "pdf", "pptx"].includes(active.output);
   const [query, setQuery] = useState("");
   const [dragging, setDragging] = useState(false);
   const [restored, setRestored] = useState(false);
@@ -146,6 +141,11 @@ export function ConversionWorkspace({
     !state.submitting &&
     selectedRecentJobId !== undefined &&
     selectedRecentJobId === displayedJobId;
+  const hasComposerResult =
+    !state.submitting &&
+    (selectedConversion || !inputsChanged || !source) &&
+    active?.state === "succeeded" &&
+    ["docx", "pdf", "pptx"].includes(active.output);
   const submitSecondary =
     active &&
     ((selectedConversion && active.state === "succeeded") ||
@@ -526,7 +526,7 @@ export function ConversionWorkspace({
                     onChange={pickFiles}
                     ref={folderInput}
                   />
-                  {source && !hasComposerResult && (
+                  {source && (inputsChanged || !hasComposerResult) && (
                     <Button
                       className="max-sm:-ml-2.5"
                       disabled={
@@ -727,7 +727,7 @@ export function ConversionWorkspace({
                 <summary
                   className={
                     presentation && source
-                      ? "min-h-11 w-fit max-w-[calc(100%_-_10rem)]"
+                      ? "min-[375px]:min-h-11 min-[375px]:w-fit min-[375px]:max-w-[calc(100%_-_10rem)]"
                       : undefined
                   }
                 >
