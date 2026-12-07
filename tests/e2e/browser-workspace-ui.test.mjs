@@ -190,7 +190,11 @@ test(
             /image\/svg\+xml/,
           );
           const navigation = page.getByRole("navigation", { name: "Primary" });
-          assert.equal((await navigation.boundingBox()).height, 56);
+          assert.equal(
+            (await navigation.boundingBox()).height,
+            56,
+            `The primary navigation is one row on ${route} at ${width}px`,
+          );
           const input = page.locator('input[name="source"]');
           await input.waitFor({ state: "attached" });
           await input.setInputFiles({
@@ -268,7 +272,36 @@ test(
           const initialSearch = new Promise((resolve) => {
             templatesServed = resolve;
           });
+          if (!reverseRoute) {
+            const workspace = route === "/presentations" ? "presentations" : "convert";
+            await page.waitForFunction(
+              async ({ key, filename }) => {
+                const database = await new Promise((resolve, reject) => {
+                  const request = indexedDB.open("markweave-conversion-inputs");
+                  request.onsuccess = () => resolve(request.result);
+                  request.onerror = () => reject(request.error);
+                });
+                try {
+                  const saved = await new Promise((resolve, reject) => {
+                    const request = database
+                      .transaction("owner-workspaces")
+                      .objectStore("owner-workspaces")
+                      .get(key);
+                    request.onsuccess = () => resolve(request.result);
+                    request.onerror = () => reject(request.error);
+                  });
+                  return saved?.sourceName === filename && saved.inputsChanged;
+                } finally {
+                  database.close();
+                }
+              },
+              { key: `${user.id}:${workspace}`, filename: `dropped-${filename}` },
+            );
+          }
           await page.reload();
+          if (!reverseRoute) {
+            await page.getByText(`dropped-${filename}`, { exact: true }).waitFor();
+          }
           const history = page.getByTitle(job.id, { exact: true });
           const statusName = `${name} · succeeded`;
           await history

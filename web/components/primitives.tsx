@@ -142,7 +142,7 @@ export function AppShell({
       <header className="relative z-30 border-b border-line bg-surface">
         <nav
           aria-label="Primary"
-          className="relative mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-2.5 px-4 text-sm/5 lg:gap-x-5 lg:px-8"
+          className="relative mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-2.5 px-4 text-sm/5 min-[375px]:flex-nowrap lg:flex-wrap lg:gap-x-5 lg:px-8"
           onKeyDown={(event) => {
             if (event.key !== "Escape") return;
             if (mobileOpen) mobileTrigger.current?.focus();
@@ -153,7 +153,7 @@ export function AppShell({
           <Wordmark version />
           <div
             aria-label="Workspace"
-            className="segmented [&>*]:px-1.5 lg:[&>*]:px-2"
+            className="segmented min-w-0 [&>*]:min-w-0 [&>*]:truncate [&>*]:px-1.5 lg:[&>*]:overflow-visible lg:[&>*]:px-2"
             role="group"
           >
             <NavigationLink
@@ -182,7 +182,7 @@ export function AppShell({
             aria-controls={mobileId}
             aria-expanded={mobileOpen}
             aria-label={mobileOpen ? "Close menu" : "Menu"}
-            className="ui-button ml-auto size-11 px-0 lg:hidden"
+            className="ui-button ml-auto size-11 shrink-0 px-0 lg:hidden"
             data-variant="ghost"
             onClick={() => setMobileOpen((value) => !value)}
             ref={mobileTrigger}
