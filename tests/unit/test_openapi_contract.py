@@ -447,6 +447,13 @@ def test_approved_pptx_transition_is_exact_and_preserves_other_failures(
     baseline = deepcopy(current)
     baseline["info"]["version"] = versions[0]
     baseline["components"]["schemas"]["JobOutput"]["enum"] = ["docx", "pdf", "both"]
+    current["components"]["schemas"]["JobOutput"]["enum"] = [
+        "docx",
+        "pptx",
+        "pdf",
+        "both",
+        "pptx-bundle",
+    ]
     current["info"]["version"] = versions[1]
     if extra:
         current["components"]["schemas"]["JobOutput"]["enum"].append(extra)

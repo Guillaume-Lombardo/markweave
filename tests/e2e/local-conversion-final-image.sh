@@ -239,6 +239,44 @@ reclaim "$empty_output"
 test -s "$empty_output/empty-diagram.docx"
 grep -q 'mermaid_empty at 1:1' "$work/empty-diagram.json"
 
+# HTML and ODT path: self-contained HTML embeds the diagram, ODT keeps the template.
+html_odt_output="$(new_output html-odt)"
+local_run "$html_odt_output" "$image" --json convert /work/input/diagram.md \
+  --local --to html,odt --template /work/input/template.docx --toc true --require-pinned \
+  -o /work/output >"$work/html-odt.json"
+reclaim "$html_odt_output"
+uv run python - "$work/html-odt.json" "$html_odt_output" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+from tests.golden.html_odt import (
+    assert_self_contained_html,
+    odt_heading_colors,
+    odt_parts,
+    odt_text,
+)
+
+result = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+output = Path(sys.argv[2])
+assert result["status"] == "succeeded", result
+assert any(item.startswith("[template_not_applied]") for item in result["warnings"])
+assert sorted(path.name for path in output.iterdir()) == [
+    "diagram.html",
+    "diagram.odt",
+    "diagram.traceability.json",
+]
+html = assert_self_contained_html((output / "diagram.html").read_bytes())
+assert [source[:22] for source in html.image_sources] == ["data:image/png;base64,"]
+parts = odt_parts((output / "diagram.odt").read_bytes())
+assert "Diagram" in odt_text(parts)
+assert any(name.startswith("Pictures/") for name in parts)
+assert odt_heading_colors(parts).get("Heading_20_1") == "#0f4761"
+manifest = json.loads((output / "diagram.traceability.json").read_bytes())
+assert [item["format"] for item in manifest["outputs"]] == ["html", "odt"]
+assert "/work" not in json.dumps(manifest)
+PY
+
 # A failed profile export can still return a validated PDF with a warning.
 install -m 0755 "$repository/scripts/container/profile-export-unavailable.py" \
   "$work/input/standard-pdf-only"

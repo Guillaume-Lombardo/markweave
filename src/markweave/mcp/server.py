@@ -40,7 +40,7 @@ _DEFAULT_HTTP_TIMEOUT = 30.0
 _DEFAULT_WAIT = 120.0
 _MAX_WAIT = 300.0
 _MARKDOWN_SUFFIXES = {".md", ".markdown", ".mkd"}
-_RESULT_SUFFIXES = {".docx", ".pdf", ".pptx", ".zip"}
+_RESULT_SUFFIXES = {".docx", ".html", ".odt", ".pdf", ".pptx", ".zip"}
 
 
 def serve(
@@ -148,7 +148,9 @@ class ConversionTools:
         *,
         markdown: str = "",
         input_path: str = "",
-        output: Literal["docx", "pdf", "both", "pptx", "pptx-bundle"] = "docx",
+        output: Literal[
+            "docx", "pdf", "both", "pptx", "pptx-bundle", "html", "odt"
+        ] = "docx",
         template_id: UUID | None = None,
         template_version_id: UUID | None = None,
         allow_large_archive: StrictBool = False,
@@ -245,7 +247,7 @@ class ConversionTools:
                 suffix = path.suffix.casefold()
                 if suffix not in _RESULT_SUFFIXES:
                     raise ToolError(
-                        "output_path must end in .docx, .pdf, .pptx, or .zip."
+                        "output_path must end in .docx, .html, .odt, .pdf, .pptx, or .zip."
                     )
                 self.files.check_destination(path.name, parent_fd)
                 response = self.client.download(

@@ -80,6 +80,8 @@ class JobOutput(StrEnum):
     PDF = "pdf"
     BOTH = "both"
     PPTX_BUNDLE = "pptx-bundle"
+    HTML = "html"
+    ODT = "odt"
 
     @property
     def is_presentation(self) -> bool:
@@ -194,7 +196,7 @@ class JobSubmission:
         if self.presentation_options is not None and not self.output.is_presentation:
             raise ValueError("Presentation options require a PowerPoint output")
         if self.document_options is not None and self.output.is_presentation:
-            raise ValueError("Document options require a Word or PDF output")
+            raise ValueError("Document options require a document output")
         if source_kind_for_filename(self.source_filename) is not self.source_kind:
             raise ValueError("Source filename and kind do not match")
         _validate_sha256(self.source_sha256)
@@ -260,7 +262,7 @@ class ConversionJob:
         if self.presentation_options is not None and not self.output.is_presentation:
             raise ValueError("Presentation options require a PowerPoint output")
         if self.document_options is not None and self.output.is_presentation:
-            raise ValueError("Document options require a Word or PDF output")
+            raise ValueError("Document options require a document output")
         self._validate_source()
         self._validate_lease()
         self._validate_result()
@@ -407,7 +409,7 @@ class JobRequest:
         if self.presentation_options is not None and not self.output.is_presentation:
             raise ValueError("Presentation options require a PowerPoint output")
         if self.document_options is not None and self.output.is_presentation:
-            raise ValueError("Document options require a Word or PDF output")
+            raise ValueError("Document options require a document output")
         if not self.source:
             raise ValueError("Conversion source must not be empty")
         if source_kind_for_filename(self.source_filename) is not self.source_kind:

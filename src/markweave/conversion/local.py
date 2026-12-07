@@ -31,6 +31,7 @@ from markweave.conversion.engine_versions import (
     engine_display_name,
 )
 from markweave.conversion.errors import validation_error
+from markweave.conversion.html_output import HTML_TEMPLATE_WARNING
 from markweave.conversion.html_policy import sanitize_html
 from markweave.conversion.libreoffice import PdfTraceabilityContext
 from markweave.conversion.local_settings import LocalConversionSettings
@@ -40,6 +41,7 @@ from markweave.conversion.processor import (
     DocumentEngines,
     build_document_engines,
 )
+from markweave.conversion.service import DocxConversionService
 from markweave.conversion.source_format import INVALID_ENCODING, decode_markdown
 from markweave.conversion.validation import PANDOC_READER, validate_markdown
 from markweave.jobs.models import SourceKind
@@ -64,6 +66,8 @@ class LocalOutput(StrEnum):
 
     DOCX = "docx"
     PDF = "pdf"
+    HTML = "html"
+    ODT = "odt"
 
 
 class LocalConversionError(RuntimeError):
@@ -171,9 +175,12 @@ class LocalConverter:
             else {}
         )
         pdf_requested = LocalOutput.PDF in request.outputs
+        odt_requested = LocalOutput.ODT in request.outputs
         font_manifest_sha256 = self._font_manifest_sha256() if pdf_requested else ""
         engines = self._observe(
-            ("pandoc", "libreoffice") if pdf_requested else ("pandoc",),
+            ("pandoc", "libreoffice")
+            if pdf_requested or odt_requested
+            else ("pandoc",),
             deadline_monotonic=deadline_monotonic,
             cancelled=cancelled,
         )
@@ -197,30 +204,55 @@ class LocalConverter:
             warnings.extend(validated_template.warnings)
         self._checkpoint(deadline_monotonic, cancelled)
         conversion_warnings: list[str] = []
-        if document is None:
-            docx = pipeline.docx.convert(
-                request.source.decode("utf-8"),
-                reference,
-                **options,
-                deadline_monotonic=deadline_monotonic,
-                cancellation_requested=cancelled,
-                warnings=conversion_warnings,
-                strict=request.strict,
-            )
-        else:
-            docx = pipeline.docx.convert_document(
+        outputs: dict[LocalOutput, bytes] = {}
+        docx = b""
+        if request.outputs - {LocalOutput.HTML}:
+            docx = _convert_document(
+                pipeline.docx,
+                request,
                 document,
                 reference,
-                **options,
+                options,
                 deadline_monotonic=deadline_monotonic,
-                cancellation_requested=cancelled,
+                cancelled=cancelled,
                 warnings=conversion_warnings,
-                strict=request.strict,
             )
-        self._checkpoint(deadline_monotonic, cancelled)
-        outputs: dict[LocalOutput, bytes] = {}
+            self._checkpoint(deadline_monotonic, cancelled)
         if LocalOutput.DOCX in request.outputs:
             outputs[LocalOutput.DOCX] = docx
+        if LocalOutput.HTML in request.outputs:
+            # Word reference documents do not style HTML; document options do.
+            html_warnings = [HTML_TEMPLATE_WARNING] if request.template else []
+            outputs[LocalOutput.HTML] = _convert_document(
+                pipeline.html,
+                request,
+                document,
+                None,
+                options,
+                deadline_monotonic=deadline_monotonic,
+                cancelled=cancelled,
+                warnings=html_warnings,
+            )
+            self._checkpoint(deadline_monotonic, cancelled)
+            # A shared source reports its warnings from both writers; keep one.
+            conversion_warnings.extend(
+                warning
+                for warning in html_warnings
+                if warning not in conversion_warnings
+            )
+        large_archive_confirmed = (
+            request.source_kind is SourceKind.ARCHIVE and request.allow_large_archive
+        )
+        if odt_requested:
+            resolved = options.get("document_options")
+            outputs[LocalOutput.ODT] = pipeline.pdf.convert_odt(
+                docx,
+                cancelled,
+                deadline_monotonic=deadline_monotonic,
+                large_archive_confirmed=large_archive_confirmed,
+                populate_indexes=resolved is not None and bool(resolved.toc),
+            )
+            self._checkpoint(deadline_monotonic, cancelled)
         pdf_manifest: dict[str, Any] | None = None
         if pdf_requested:
             artifact = pipeline.pdf.convert(
@@ -245,10 +277,7 @@ class LocalConverter:
                 ),
                 cancelled,
                 deadline_monotonic=deadline_monotonic,
-                large_archive_confirmed=(
-                    request.source_kind is SourceKind.ARCHIVE
-                    and request.allow_large_archive
-                ),
+                large_archive_confirmed=large_archive_confirmed,
             )
             self._checkpoint(deadline_monotonic, cancelled)
             conversion_warnings.extend(artifact.warnings)
@@ -389,6 +418,38 @@ class LocalConverter:
             raise LocalConversionError(
                 "conversion_timeout", "The local conversion timed out."
             )
+
+
+def _convert_document(  # noqa: PLR0913 - one explicit pipeline call
+    service: DocxConversionService,
+    request: LocalConversionRequest,
+    document: ApprovedDocument | None,
+    reference: bytes | None,
+    options: Mapping[str, DocumentOptions],
+    *,
+    deadline_monotonic: float | None,
+    cancelled: Callable[[], bool],
+    warnings: list[str],
+) -> bytes:
+    if document is None:
+        return service.convert(
+            request.source.decode("utf-8"),
+            reference,
+            **options,
+            deadline_monotonic=deadline_monotonic,
+            cancellation_requested=cancelled,
+            warnings=warnings,
+            strict=request.strict,
+        )
+    return service.convert_document(
+        document,
+        reference,
+        **options,
+        deadline_monotonic=deadline_monotonic,
+        cancellation_requested=cancelled,
+        warnings=warnings,
+        strict=request.strict,
+    )
 
 
 def _version(engines: tuple[EngineObservation, ...], name: str) -> str:

@@ -394,7 +394,7 @@ class ConversionJobRow(Base):
     __tablename__ = "conversion_jobs"
     __table_args__ = (
         CheckConstraint(
-            "output IN ('docx', 'pdf', 'both', 'pptx', 'pptx-bundle')",
+            "output IN ('docx', 'pdf', 'both', 'pptx', 'pptx-bundle', 'html', 'odt')",
             name="ck_conversion_jobs_output",
         ),
         CheckConstraint(

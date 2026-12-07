@@ -19,6 +19,7 @@ from markweave.conversion.errors import (
     ConversionErrorCode,
     validation_error,
 )
+from markweave.conversion.html_output import HTML_TEMPLATE_WARNING, PandocHtmlConverter
 from markweave.conversion.images import ImageLimits
 from markweave.conversion.libreoffice import (
     LibreOfficeConfig,
@@ -101,9 +102,11 @@ class ProductionTemplateAwareProcessor:
         presentations: PresentationProcessor | None = None,
         reference_limits: TemplateLimits | None = None,
         raster_policy: Literal["resize", "reject"] | None = None,
+        html: DocxConversionService | None = None,
     ) -> None:
         self._objects = objects
         self._docx = docx
+        self._html = html
         self._pdf = pdf
         self._archive_limits = archive_limits
         self._image_limits = image_limits
@@ -195,6 +198,15 @@ class ProductionTemplateAwareProcessor:
                 deadline_monotonic=deadline_monotonic,
                 progress=progress,
             )
+        if job.output is JobOutput.HTML:
+            return self._process_html(
+                job,
+                template,
+                source,
+                cancelled=cancelled,
+                deadline_monotonic=deadline_monotonic,
+                progress=progress,
+            )
         try:
             docx, warnings = self._convert_docx(
                 source,
@@ -210,21 +222,37 @@ class ProductionTemplateAwareProcessor:
         self._require_active(cancelled)
         if job.output is JobOutput.DOCX:
             progress(JobStep.PUBLISHING, 95)
-            manifest = None
-            if job.document_options is not None:
-                manifest = json.dumps(
-                    {
-                        **asdict(self._traceability_context(job, template)),
-                        "document_options": job.document_options.as_dict(),
-                        "schema_version": 3,
-                        "output_format": "docx",
-                        "output_docx_sha256": hashlib.sha256(docx).hexdigest(),
-                    },
-                    ensure_ascii=False,
-                    sort_keys=True,
-                    separators=(",", ":"),
-                ).encode("utf-8")
-            return JobProcessResult(docx, manifest, warnings=warnings)
+            return JobProcessResult(
+                docx,
+                self._single_output_manifest(job, template, "docx", docx),
+                warnings=warnings,
+            )
+        if job.output is JobOutput.ODT:
+            options = job.document_options
+            odt = self._pdf.convert_odt(
+                docx,
+                cancelled,
+                deadline_monotonic=deadline_monotonic,
+                large_archive_confirmed=(
+                    job.source_kind is SourceKind.ARCHIVE
+                    and job.large_archive_confirmed
+                ),
+                populate_indexes=options is not None and bool(options.toc),
+            )
+            self._require_active(cancelled)
+            progress(JobStep.PUBLISHING, 95)
+            return JobProcessResult(
+                odt,
+                self._single_output_manifest(
+                    job,
+                    template,
+                    "odt",
+                    odt,
+                    source_docx_sha256=hashlib.sha256(docx).hexdigest(),
+                    libreoffice_version=self._pdf.version,
+                ),
+                warnings=warnings,
+            )
 
         artifact = self._pdf.convert(
             docx,
@@ -247,6 +275,69 @@ class ProductionTemplateAwareProcessor:
             manifest,
             warnings=warnings,
         )
+
+    def _process_html(  # noqa: PLR0913 - explicit worker boundary
+        self,
+        job: ConversionJob,
+        template: TemplateVersion | None,
+        source: bytes,
+        *,
+        cancelled: CancellationProbe,
+        deadline_monotonic: float | None,
+        progress: Callable[[JobStep, int], None],
+    ) -> JobProcessResult:
+        if self._html is None:
+            raise ConversionError(
+                ConversionErrorCode.PANDOC_UNAVAILABLE,
+                "HTML conversion is unavailable.",
+            )
+        try:
+            # Word reference documents do not style HTML; frozen template
+            # document options still apply through the job options.
+            html, warnings = self._convert_docx(
+                source,
+                job,
+                None,
+                deadline_monotonic=deadline_monotonic,
+                cancellation_requested=cancelled,
+                service=self._html,
+            )
+        except ConversionError:
+            self._require_active(cancelled)
+            raise
+        if template is not None:
+            warnings = (HTML_TEMPLATE_WARNING, *warnings)
+        self._require_active(cancelled)
+        progress(JobStep.PUBLISHING, 95)
+        return JobProcessResult(
+            html,
+            self._single_output_manifest(job, template, "html", html),
+            warnings=warnings,
+        )
+
+    def _single_output_manifest(
+        self,
+        job: ConversionJob,
+        template: TemplateVersion | None,
+        output_format: Literal["docx", "html", "odt"],
+        content: bytes,
+        **evidence: str,
+    ) -> bytes | None:
+        if job.document_options is None:
+            return None
+        return json.dumps(
+            {
+                **asdict(self._traceability_context(job, template)),
+                **evidence,
+                "document_options": job.document_options.as_dict(),
+                "schema_version": 3,
+                "output_format": output_format,
+                f"output_{output_format}_sha256": hashlib.sha256(content).hexdigest(),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
 
     def _load_source(self, job: ConversionJob) -> bytes:
         if (
@@ -274,7 +365,7 @@ class ProductionTemplateAwareProcessor:
             raise _source_integrity_error()
         return source
 
-    def _convert_docx(
+    def _convert_docx(  # noqa: PLR0913 - explicit conversion service
         self,
         source: bytes,
         job: ConversionJob,
@@ -282,7 +373,9 @@ class ProductionTemplateAwareProcessor:
         *,
         deadline_monotonic: float | None,
         cancellation_requested: CancellationProbe,
+        service: DocxConversionService | None = None,
     ) -> tuple[bytes, tuple[str, ...]]:
+        service = service or self._docx
         source_kind = job.source_kind
         warnings: list[str] = []
         if source_kind is SourceKind.ARCHIVE:
@@ -302,7 +395,7 @@ class ProductionTemplateAwareProcessor:
                 document = replace(
                     document, citation_style_version_id=job.citation_style_version_id
                 )
-            content = self._docx.convert_document(
+            content = service.convert_document(
                 document,
                 template_content,
                 document_options=job.document_options,
@@ -325,7 +418,7 @@ class ProductionTemplateAwareProcessor:
         limits = self._archive_limits.for_confirmed_archive(job.large_archive_confirmed)
         if len(source) > limits.max_archive_bytes:
             raise validation_error("Document source exceeds configured limits.")
-        content = self._docx.convert(
+        content = service.convert(
             markdown,
             template_content,
             document_options=job.document_options,
@@ -384,6 +477,7 @@ class DocumentEngines:
     pandoc: PandocConfig
     renderer: MermaidCliRenderer
     mermaid_limits: MermaidLimits
+    html: DocxConversionService
 
 
 def build_document_engines(
@@ -459,6 +553,20 @@ def build_document_engines(
         image_limits,
         raster_policy=settings.conversion_image_oversize_policy,
     )
+    html_mermaid = MermaidPreprocessingConverter(
+        PandocHtmlConverter(
+            pandoc_config,
+            environment,
+            # HTML defaults to the rendered PDF output bound.
+            max_output_bytes=(
+                settings.conversion_html_max_bytes or settings.conversion_pdf_max_bytes
+            ),
+        ),
+        renderer,
+        mermaid_limits,
+        image_limits,
+        raster_policy=settings.conversion_image_oversize_policy,
+    )
     pdf = LibreOfficePdfConverter(
         LibreOfficeConfig(
             settings.template_libreoffice_executable,
@@ -497,6 +605,11 @@ def build_document_engines(
         pandoc=pandoc_config,
         renderer=renderer,
         mermaid_limits=mermaid_limits,
+        html=DocxConversionService(
+            html_mermaid,
+            html_policy=settings.conversion_html_policy,
+            resolve_csl_style=resolve_csl_style,
+        ),
     )
 
 
@@ -531,6 +644,7 @@ def build_production_processor(
             html_policy=settings.conversion_html_policy,
         ),
         docx=engines.docx,
+        html=engines.html,
         reference_limits=template_limits(settings),
         pdf=engines.pdf,
         archive_limits=engines.archive_limits,

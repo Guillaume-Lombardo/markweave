@@ -156,3 +156,14 @@ def test_local_settings_ignore_service_only_configuration(
     monkeypatch.setenv("MARKWEAVE_STORAGE_PROFILE", "invalid")
     monkeypatch.setenv("MARKWEAVE_INITIAL_ADMIN_PASSWORD", "")
     assert LocalConversionSettings.load().conversion_max_images == 50
+
+
+@pytest.mark.parametrize(("value", "expected"), [("", None), ("4096", 4096)])
+def test_html_output_limit_is_optional(
+    local_environment: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    value: str,
+    expected: int | None,
+) -> None:
+    monkeypatch.setenv("MARKWEAVE_CONVERSION_HTML_MAX_BYTES", value)
+    assert LocalConversionSettings.load().conversion_html_max_bytes == expected

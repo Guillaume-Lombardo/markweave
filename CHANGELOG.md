@@ -12,6 +12,16 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ## [Unreleased]
 
+### Added
+
+- Document conversions can produce one self-contained HTML file or an ODT file through the API,
+  the CLI (`--output html|odt`, or `--to html,odt` in local mode), and MCP. HTML embeds images and
+  Mermaid diagrams, carries a restrictive Content Security Policy, loads no remote resource, and
+  removes unsupported attributes with a warning. ODT is exported by LibreOffice from the
+  template-styled DOCX. See [HTML and ODT outputs](docs/html-odt-outputs.md).
+- `MARKWEAVE_CONVERSION_HTML_MAX_BYTES` optionally bounds HTML output; it defaults to
+  `MARKWEAVE_CONVERSION_PDF_MAX_BYTES`.
+
 ### Changed
 
 - Refresh the browser interface libraries, including the Markdown parser and native Composer

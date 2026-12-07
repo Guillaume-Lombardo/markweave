@@ -581,3 +581,12 @@ def test_bounded_metrics_server_saturation_response_is_safe(
 
     request.sendall.side_effect = OSError
     server._reject_saturated(request)
+
+
+@pytest.mark.unit
+def test_every_conversion_error_code_is_a_loggable_failure_code() -> None:
+    from markweave.conversion.errors import ConversionErrorCode  # noqa: PLC0415
+
+    assert {code.value for code in ConversionErrorCode} <= (
+        observability._LOG_ERROR_CODES
+    )

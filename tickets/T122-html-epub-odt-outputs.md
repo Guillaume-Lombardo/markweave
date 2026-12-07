@@ -2,7 +2,7 @@
 ticket: T122
 linear_id: G1L-653
 linear_url: https://linear.app/g1lom/issue/G1L-653/t122-add-html-epub-and-odt-outputs
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -35,6 +35,15 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
   Not started.
 - 2026-10-09: Re-scoped by T96 decision D11: EPUB removed, HTML and ODT kept.
+- 2026-12-07: Backend, API, CLI (server and local), MCP, persistence, and documentation delivered
+  on `feat/t122-html-odt-outputs`. HTML uses an internal CSP template, an attribute allowlist
+  filter with an `html_attributes_removed` warning, and a fail-closed output validator; images and
+  Mermaid diagrams are embedded as data images; Word template styles produce a
+  `template_not_applied` warning. ODT is exported by LibreOffice from the template-styled DOCX,
+  with populated indexes, and validated as an inert OpenDocument package. Golden helpers,
+  real-engine integration tests, and final-image local and service E2E scenarios cover both
+  outputs. The response enum change needs the OpenAPI compatibility decision; the browser output
+  selector follows the web redesign (#400).
 
 ## Synchronization
 

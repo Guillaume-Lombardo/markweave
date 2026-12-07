@@ -237,6 +237,9 @@ class PandocDocxConverter:
     output_format = "docx"
     required_parts = _REQUIRED_DOCX_PARTS
     extra_arguments: tuple[str, ...] = ()
+    # Run after the shared structure filters, immediately before the writer.
+    final_filters: tuple[Path, ...] = ()
+    applies_document_options = True
 
     def __init__(
         self,
@@ -302,11 +305,8 @@ class PandocDocxConverter:
                 cancellation_requested=cancellation_requested,
                 warnings=warnings,
             )
-            if (
-                warnings is not None
-                and (workspace / "unresolved-cross-references").exists()
-            ):
-                warnings.append("Some cross-references could not be resolved.")
+            if warnings is not None:
+                warnings.extend(self._workspace_warnings(workspace))
         except Exception:
             try:
                 temporary.cleanup()
@@ -323,6 +323,25 @@ class PandocDocxConverter:
         self, content: bytes, _check_progress: Callable[[], None]
     ) -> bytes:
         return content
+
+    def _workspace_warnings(self, workspace: Path) -> list[str]:
+        """Translate fixed, content-free filter markers into job warnings."""
+
+        if (workspace / "unresolved-cross-references").exists():
+            return ["Some cross-references could not be resolved."]
+        return []
+
+    def _read_output(self, path: Path) -> bytes:
+        return path.read_bytes()
+
+    def _check_output(self, content: bytes) -> None:
+        if not _is_safe_docx(content, self.required_parts):
+            raise ConversionError(
+                ConversionErrorCode.INVALID_DOCX
+                if self.output_format == "docx"
+                else ConversionErrorCode.INVALID_PPTX,
+                f"Pandoc produced an invalid {self.output_format.upper()} document.",
+            )
 
     def _convert_in_workspace(  # noqa: PLR0912, PLR0913, PLR0915 - ordered engine pipeline
         self,
@@ -395,8 +414,11 @@ class PandocDocxConverter:
         ]
         if self.output_format == "docx":
             structure_arguments.append(f"--lua-filter={_PAGE_BREAK_FILTER}")
-            if markdown.document_options is not None:
-                structure_arguments.extend(markdown.document_options.pandoc_arguments())
+        if self.applies_document_options and markdown.document_options is not None:
+            structure_arguments.extend(markdown.document_options.pandoc_arguments())
+        structure_arguments.extend(
+            f"--lua-filter={filter_path}" for filter_path in self.final_filters
+        )
         arguments = [
             self._config.executable,
             "--from=json",
@@ -418,16 +440,10 @@ class PandocDocxConverter:
         try:
             if output_path.is_symlink():
                 raise OSError
-            result = output_path.read_bytes()
+            result = self._read_output(output_path)
         except OSError:
             raise self._workspace_failure() from None
-        if not _is_safe_docx(result, self.required_parts):
-            raise ConversionError(
-                ConversionErrorCode.INVALID_DOCX
-                if self.output_format == "docx"
-                else ConversionErrorCode.INVALID_PPTX,
-                f"Pandoc produced an invalid {self.output_format.upper()} document.",
-            )
+        self._check_output(result)
 
         return self._finalize_output(result, check_progress)
 

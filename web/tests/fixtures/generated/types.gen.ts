@@ -2760,7 +2760,7 @@ export type IdleSessionPolicyUpdateRequest = {
  *
  * Requested immutable result format.
  */
-export type JobOutput = 'docx' | 'pptx' | 'pdf' | 'both' | 'pptx-bundle';
+export type JobOutput = 'docx' | 'pptx' | 'pdf' | 'both' | 'pptx-bundle' | 'html' | 'odt';
 
 /**
  * JobOutputFamily

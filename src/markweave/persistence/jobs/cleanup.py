@@ -97,7 +97,13 @@ class _JobCleanupRepository(_SqlJobStore):
                             result_manifest_object_id(UUID(row.id), attempt)
                             for attempt in range(1, row.attempt + 1)
                         )
-                        if row.output in {JobOutput.PDF.value, JobOutput.BOTH.value}
+                        if row.output
+                        in {
+                            JobOutput.PDF.value,
+                            JobOutput.BOTH.value,
+                            JobOutput.HTML.value,
+                            JobOutput.ODT.value,
+                        }
                         else ()
                     )
                     stored_result = (

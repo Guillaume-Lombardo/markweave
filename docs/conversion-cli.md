@@ -7,7 +7,8 @@ or worker services.
 
 ## Submit a conversion
 
-Submit Markdown or a ZIP archive and select DOCX, PDF, or both:
+Submit Markdown or a ZIP archive and select DOCX, PDF, both, self-contained HTML, or ODT
+(`--output html|odt`, see [HTML and ODT outputs](html-odt-outputs.md)):
 
 ```text
 markweave convert source.md --output docx
@@ -302,8 +303,9 @@ document bounded by `MARKWEAVE_TEMPLATE_MAX_ARCHIVE_BYTES`; it passes the same s
 active-content, relationship, style, and approved-font checks as template activation. Without
 `--template`, Pandoc's default reference document is used.
 
-`--to` takes a comma-separated list of `docx` and `pdf` and defaults to `docx`. Outputs are named
-after the source stem, for example `doc.docx`, `doc.pdf`, and `doc.traceability.json`, in the
+`--to` takes a comma-separated list of `docx`, `pdf`, `html`, and `odt` and defaults to `docx`.
+Outputs are named after the source stem, for example `doc.docx`, `doc.pdf`, `doc.html`, `doc.odt`,
+and `doc.traceability.json`, in the
 existing real directory given by `-o`/`--output-dir` (default: the current directory). Outputs are
 published as one set with owner-only `0600` permissions: every file is first written to a private
 temporary file in that directory and synchronized, and only then are the names published. Existing
@@ -324,7 +326,7 @@ with `output_write_failed` before any file is written or published.
 
 ### Engines, approved pins, and traceability
 
-Pandoc is always required, LibreOffice only for PDF, and Mermaid CLI with Chromium only when the
+Pandoc is always required, LibreOffice only for PDF or ODT, and Mermaid CLI with Chromium only when the
 document contains a Mermaid diagram. Before converting, local mode runs `ENGINE --version` with
 fixed arguments inside the engine isolation. A missing or unusable required engine fails with
 `engine_missing`. A version that differs from the approved pin, or cannot be determined, produces a

@@ -4832,7 +4832,9 @@
           "pptx",
           "pdf",
           "both",
-          "pptx-bundle"
+          "pptx-bundle",
+          "html",
+          "odt"
         ],
         "title": "JobOutput",
         "type": "string"

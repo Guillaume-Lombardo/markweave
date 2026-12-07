@@ -9,6 +9,7 @@ or installed CLI.
 | Input | Output | Availability and limits | Guide |
 | --- | --- | --- | --- |
 | Markdown, or ZIP with Markdown and local assets | DOCX, PDF, or ZIP containing both | Available in the ordinary quickstart (**2docx**). Optional Word template; PDF is rendered from DOCX. No remote resources or raw HTML. | [Document conversion](user-guide.md#convert-a-document) |
+| Markdown, or ZIP with Markdown and local assets | Self-contained HTML, or ODT | Available in the ordinary quickstart (**2docx**). HTML embeds images and diagrams, loads no remote resource, and ignores Word template styles. ODT is exported from the template-styled DOCX. | [HTML and ODT outputs](html-odt-outputs.md) |
 | Markdown or the supported Marp subset, optionally with ZIP assets | Editable PPTX, or ZIP with PPTX and original source | Available in the ordinary quickstart (**2pptx**). Optional PowerPoint template. No arbitrary CSS/themes; check slides for overflow. Original-source recovery does not include later PowerPoint edits. | [PowerPoint and Marp](powerpoint.md) |
 | Word, PowerPoint, Excel, OpenDocument, RTF, EPUB, CSV, or text PDF | Markdown, or ZIP with Markdown, assets and manifest | Experimental **2md**; requires the external broker. Accepted extensions and upload limits come from the service. No OCR or hosted fallback; PDF is text-only, without images or layout. | [Document to Markdown](user-guide.md#revert-a-document-to-markdown) |
 | Edited PPTX | Slide-oriented Markdown or Marp, with optional notes and images | Experimental **2md** with the external broker. Opt-in extraction; no original-source recovery or full visual round trip. | [Edited PowerPoint extraction](user-guide.md#extract-an-edited-powerpoint-presentation) |
@@ -87,7 +88,8 @@ Start with the guide for your role:
 Format-specific and security details are documented in [conversion jobs](jobs.md),
 [authentication](authentication.md), [resource policy](resource-policy.md),
 [observability](observability.md), [archives and images](archive-images.md),
-[Pandoc DOCX](pandoc-docx.md), [Mermaid](mermaid.md), [PDF conversion](pdf-conversion.md), and
+[Pandoc DOCX](pandoc-docx.md), [Mermaid](mermaid.md), [PDF conversion](pdf-conversion.md),
+[HTML and ODT outputs](html-odt-outputs.md), and
 [Word templates and fonts](word-templates-fonts.md).
 
 Release-readiness work uses the executable

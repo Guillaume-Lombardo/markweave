@@ -1367,3 +1367,17 @@ def test_batch_resolves_symlinked_parent_and_output(local: Path, capsys) -> None
     assert (status, err) == (0, "")
     assert json.loads(stdout)["items"][0]["source"] == "doc.md"
     assert (local / "out" / "doc.docx").is_file()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("html", ("html",)),
+        ("ODT, html", ("html", "odt")),
+        ("odt,pdf,html,docx", ("docx", "pdf", "html", "odt")),
+    ],
+)
+def test_local_formats_include_html_and_odt_in_stable_order(
+    value: str, expected: tuple[str, ...]
+) -> None:
+    assert local_conversion._formats(value) == expected

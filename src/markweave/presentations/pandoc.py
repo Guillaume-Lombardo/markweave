@@ -124,6 +124,7 @@ class PandocPptxConverter(PandocDocxConverter):
     required_parts = frozenset(
         {"[Content_Types].xml", "_rels/.rels", "ppt/presentation.xml"}
     )
+    applies_document_options = False
 
     def __init__(
         self,

@@ -3,8 +3,8 @@
 ## HTTP contract
 
 Authenticated clients submit multipart Markdown sources to `POST /api/v1/conversions` with a
-optional template identity and immutable template-version identity, and `docx`, `pdf`, or `both`
-output. Both identifiers are present for versioned styling or absent for Pandoc's native default. The
+optional template identity and immutable template-version identity, and `docx`, `pdf`, `both`,
+`html`, or `odt` output. Both identifiers are present for versioned styling or absent for Pandoc's native default. The
 source filename must end in `.md` or `.zip`; Markdown is decoded as strict UTF-8, while ZIP inputs
 are validated by the secure archive adapter before conversion. The validated private leaf filename,
 explicit source kind, byte size, and SHA-256 are persisted with the owner-bound object identifier.
