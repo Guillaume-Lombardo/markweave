@@ -41,10 +41,16 @@ the public digest-pinned image and upload the artifact. The conversion container
 with `--network=none`, a read-only root filesystem, and a separate output directory. It requires
 no service or registry credentials.
 
-Inside the container, the Action masks `.git` metadata at the mount root and in the first two
-levels of real subdirectories. Git directories are empty read-only mounts and Git pointer
-files are backed by `/dev/null`. Choose a narrower source directory when the document tree
-contains deeper Git checkouts.
+Inside the container, the Action masks `.git` metadata in real directories throughout the selected
+tree. It covers Git directories with empty read-only mounts and Git pointer files with `/dev/null`.
+It also masks targets of Git symlinks and pointer files that resolve below the mounted directory.
+When Podman cannot represent a metadata path, the Action masks the nearest mountable parent below
+the root or prints a warning if it cannot mask the path.
+
+With `source-directory: .`, the mount includes untracked files at the workspace root. The Action
+masks top-level `gha-creds-*.json` credential files with `/dev/null`. If your workflow uses Google
+Cloud authentication, set `create_credentials_file: false` when you do not need a credential file,
+or select a narrower source directory. See the [Google Cloud authentication inputs](https://github.com/google-github-actions/auth#inputs).
 
 ## pre-commit hook
 

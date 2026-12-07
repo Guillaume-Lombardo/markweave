@@ -44,6 +44,9 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-12-07: Applied the security review follow-up on PR #409. Added a path-filtered workflow
   that runs the composite Action and downloads its artifact. Enabled checkout-root conversion
   with Git metadata masked in the container. The hook reports errors for every input file.
+- 2026-12-07: Extended masking to Git metadata at any depth, in-tree Git pointer and symlink
+  targets, and credential files at the workspace root. The Action smoke workflow also runs when
+  the conversion fixture, environment, or seccomp profile changes.
 
 ## Synchronization
 

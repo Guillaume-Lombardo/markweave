@@ -67,7 +67,8 @@ def check_batch_with_skipped_file(docs: Path, runner_temp: Path, output: Path) -
 def check_validation(docs: Path, runner_temp: Path, image: str) -> None:
     (docs / "good.md").write_text("# A CI report\n\n![Image](missing.png)\n")
     (docs / "bad.md").write_text("<script>active content</script>\n")
-    command = github_action.podman_arguments(docs.parent, docs, runner_temp, image)
+    masks = github_action.input_masks(docs.parent, docs)
+    command = github_action.podman_arguments(docs, runner_temp, image, masks)
     for name in ("good.md", "bad.md"):
         result = subprocess.run(
             [*command, "--json", "validate", "--", str(github_action.INPUT / name)],
@@ -85,10 +86,19 @@ def check_validation(docs: Path, runner_temp: Path, image: str) -> None:
 
 
 def check_git_masks(workspace: Path, runner_temp: Path, image: str) -> None:
-    (workspace / ".git").mkdir()
-    (workspace / ".git/config").write_text("test repository metadata\n")
-    (workspace / "docs/nested/.git").write_text("gitdir: /example\n")
-    command = github_action.podman_arguments(workspace, workspace, runner_temp, image)
+    for metadata in (".git", "tree/nested/deeper/.git", "pointer-data", "link-data"):
+        directory = workspace / metadata
+        directory.mkdir(parents=True)
+        (directory / "config").write_text("test repository metadata\n")
+    (workspace / "docs/nested/.git").write_text("gitdir: ../../pointer-data\n")
+    (workspace / "linked-checkout").mkdir()
+    (workspace / "linked-checkout/.git").symlink_to(
+        "../link-data", target_is_directory=True
+    )
+    (workspace / "gha-creds-test.json").write_text("test credential marker\n")
+    (workspace / "mountable/name:with-colon/.git").mkdir(parents=True)
+    masks = github_action.input_masks(workspace, workspace)
+    command = github_action.podman_arguments(workspace, runner_temp, image, masks)
     subprocess.run(
         [
             *command[:-1],
@@ -96,9 +106,19 @@ def check_git_masks(workspace: Path, runner_temp: Path, image: str) -> None:
             "/bin/sh",
             image,
             "-ec",
-            "test -d /work/input/.git && test ! -e /work/input/.git/config"
-            " && test ! -w /work/input/.git && test -c /work/input/docs/nested/.git"
-            " && test ! -s /work/input/docs/nested/.git",
+            """
+            for path in .git tree/nested/deeper/.git pointer-data link-data linked-checkout/.git; do
+              test -d "/work/input/$path"
+              test ! -e "/work/input/$path/config"
+              test ! -w "/work/input/$path"
+            done
+            test -c /work/input/docs/nested/.git
+            test ! -s /work/input/docs/nested/.git
+            test -c /work/input/gha-creds-test.json
+            test ! -s /work/input/gha-creds-test.json
+            test -d /work/input/mountable
+            test ! -e /work/input/mountable/name:with-colon
+            """,
         ],
         check=True,
     )
@@ -133,6 +153,10 @@ def verify(image: str) -> None:
         os.environ["MARKWEAVE_ACTION_SOURCE_DIRECTORY"] = "docs"
         (docs / "nested/embedded/.git").mkdir(parents=True)
         (docs / "nested/embedded/.git/excluded.md").write_text("# Git metadata\n")
+        (docs / "nested/git-target").mkdir()
+        (docs / "nested/git-target/excluded.md").write_text("# Git metadata target\n")
+        (docs / "nested/worktree").mkdir()
+        (docs / "nested/worktree/.git").write_text("gitdir: ../git-target\n")
         convert_to_artifact_directory(runner_temp, output, "nested/*.md")
         output.unlink()
         convert_to_artifact_directory(runner_temp, output, "nested")

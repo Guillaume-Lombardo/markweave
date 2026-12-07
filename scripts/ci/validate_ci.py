@@ -255,7 +255,7 @@ READ_ONLY_WORKFLOW_POLICIES = {
         },
         job_conditions={},
         step_conditions={},
-        canonical_digest="bcf6259da444c0537348d95b72751586c0e89c6139855a9c8d149d33b5da4a9b",
+        canonical_digest="4c0cd2a11e247b16f3ffe4e922e9aae9a120fb719b9d1697773aca07a102a11a",
         local_references=frozenset({"./"}),
     ),
     "ci.yml": WorkflowPolicy(

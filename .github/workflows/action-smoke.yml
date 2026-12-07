@@ -6,12 +6,18 @@ on:
     paths:
       - action.yml
       - scripts/container/github_action.py
+      - examples/local-conversion.env
+      - toolchain/document-engines/chrome-seccomp.json
+      - examples/quickstart-source.md
       - .github/workflows/action-smoke.yml
   push:
     branches: [main]
     paths:
       - action.yml
       - scripts/container/github_action.py
+      - examples/local-conversion.env
+      - toolchain/document-engines/chrome-seccomp.json
+      - examples/quickstart-source.md
       - .github/workflows/action-smoke.yml
 
 permissions:
