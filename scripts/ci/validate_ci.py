@@ -201,6 +201,7 @@ class WorkflowPolicy:
     job_conditions: Mapping[str, str]
     step_conditions: Mapping[tuple[str, str], str]
     canonical_digest: str
+    local_references: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -243,6 +244,20 @@ PRODUCTION_RELEASE_CANONICAL_DIGEST = (
 
 
 READ_ONLY_WORKFLOW_POLICIES = {
+    "action-smoke.yml": WorkflowPolicy(
+        triggers=frozenset({"pull_request", "push"}),
+        jobs={"action-smoke": 10},
+        actions=frozenset({"actions/checkout", "actions/download-artifact"}),
+        concurrency_group="action-smoke-${{ github.ref }}",
+        cancel_in_progress=True,
+        job_fields={
+            "action-smoke": frozenset({"name", "runs-on", "steps", "timeout-minutes"})
+        },
+        job_conditions={},
+        step_conditions={},
+        canonical_digest="4c0cd2a11e247b16f3ffe4e922e9aae9a120fb719b9d1697773aca07a102a11a",
+        local_references=frozenset({"./"}),
+    ),
     "ci.yml": WorkflowPolicy(
         triggers=frozenset(
             {
@@ -843,14 +858,14 @@ def _validate_action_allowlist(
     workflow: Mapping[str, Any],
     *,
     allowed_actions: frozenset[str],
-    allowed_local_workflows: frozenset[str] = frozenset(),
+    allowed_local_references: frozenset[str] = frozenset(),
 ) -> list[str]:
     errors: list[str] = []
     for reference in _action_references(workflow):
         if not isinstance(reference, str):
             errors.append("every action reference must be a string")
             continue
-        if reference in allowed_local_workflows:
+        if reference in allowed_local_references:
             continue
         match = ACTION_REFERENCE.fullmatch(reference)
         if match is None:
@@ -919,7 +934,13 @@ def _validate_read_only_workflow(
         )
     )
     errors.extend(_validate_jobs(workflow, policy=policy))
-    errors.extend(_validate_action_allowlist(workflow, allowed_actions=policy.actions))
+    errors.extend(
+        _validate_action_allowlist(
+            workflow,
+            allowed_actions=policy.actions,
+            allowed_local_references=policy.local_references,
+        )
+    )
     errors.extend(_validate_checkout_credentials(workflow))
     return errors
 
@@ -2499,7 +2520,7 @@ def validate_release_qualification_dry_run_workflow_text(text: str) -> list[str]
         _validate_action_allowlist(
             workflow,
             allowed_actions=frozenset({"actions/checkout", "actions/setup-python"}),
-            allowed_local_workflows=frozenset(
+            allowed_local_references=frozenset(
                 {"./.github/workflows/container-qualify.yml"}
             ),
         )
@@ -3023,7 +3044,7 @@ def validate_production_release_workflow_text(  # noqa: PLR0912, PLR0915
                     "pypa/gh-action-pypi-publish",
                 }
             ),
-            allowed_local_workflows=frozenset(
+            allowed_local_references=frozenset(
                 {
                     "./.github/workflows/container-qualify.yml",
                     "./.github/workflows/container-release.yml",

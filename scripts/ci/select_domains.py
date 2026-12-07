@@ -29,6 +29,9 @@ COMPOSE_PATTERNS = (
 )
 
 CONTAINER_PATTERNS = (
+    "action.yml",
+    ".pre-commit-hooks.yaml",
+    "scripts/validate-pre-commit.sh",
     "toolchain/document-engines/**",
     "LICENSE",
     "README.md",
@@ -52,12 +55,14 @@ CONTAINER_PATTERNS = (
     "src/markweave/conversion/raster_headers.py",
     "src/markweave/cli/commands/recovery.py",
     "src/markweave/cli/commands/local_conversion.py",
+    "src/markweave/cli/commands/validation.py",
     "src/markweave/cli/local_outputs.py",
     "src/markweave/conversion/engine_versions.py",
     "src/markweave/conversion/local.py",
     "src/markweave/conversion/local_settings.py",
     "examples/local-conversion.env",
     "tests/e2e/local-conversion-final-image.sh",
+    "tests/e2e/github_action_final_image.py",
     "tests/e2e/fixtures/local-publication-sync/**",
     "src/markweave/recovery*.py",
     "src/markweave/reversions/**",

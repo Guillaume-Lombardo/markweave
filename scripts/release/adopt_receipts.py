@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 PIN_FILES = {
+    "action.yml": (1, 0),
     "compose.yaml": (1, 2),
     "scripts/quickstart.sh": (1, 1),
     "scripts/quickstart-simple.sh": (1, 1),

@@ -20,6 +20,7 @@ from markweave.cli.commands import (
     recovery,
     runtime,
     templates,
+    validation,
 )
 from markweave.cli.errors import CliError
 from markweave.cli.output import OutputWriter
@@ -77,6 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
     runtime.register(subparsers)
     recovery.register(subparsers)
     mcp.register(subparsers)
+    validation.register(subparsers)
     return parser
 
 

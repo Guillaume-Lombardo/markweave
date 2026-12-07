@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, TextIO
 
 from markweave.api_token_format import API_TOKEN_RE
@@ -44,14 +44,30 @@ class OutputWriter:
 
     def error(self, error: CliError) -> None:
         """Write one safe error envelope without a traceback or error details."""
-        code = error.code if isinstance(error.code, str) else "command_failed"
-        message = error.message if isinstance(error.message, str) else "Command failed."
+        payload = self._error_payload(error)
         if self._output_format is OutputFormat.JSON:
+            self._write_json(self._stderr, {"error": payload})
+        else:
+            self._stderr.write(
+                API_TOKEN_RE.sub("[redacted]", f"error: {payload['message']}\n")
+            )
+
+    def errors(self, errors: Sequence[CliError]) -> None:
+        """Report all failures in input order, keeping the single-error envelope."""
+        if self._output_format is OutputFormat.JSON and len(errors) > 1:
             self._write_json(
-                self._stderr, {"error": {"code": code, "message": message}}
+                self._stderr,
+                {"errors": [self._error_payload(error) for error in errors]},
             )
         else:
-            self._stderr.write(API_TOKEN_RE.sub("[redacted]", f"error: {message}\n"))
+            for error in errors:
+                self.error(error)
+
+    @staticmethod
+    def _error_payload(error: CliError) -> dict[str, str]:
+        code = error.code if isinstance(error.code, str) else "command_failed"
+        message = error.message if isinstance(error.message, str) else "Command failed."
+        return {"code": code, "message": message}
 
     @staticmethod
     def _write_json(stream: TextIO, payload: Mapping[str, Any]) -> None:

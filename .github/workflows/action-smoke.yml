@@ -1,0 +1,54 @@
+name: Markdown conversion Action smoke test
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - action.yml
+      - scripts/container/github_action.py
+      - examples/local-conversion.env
+      - toolchain/document-engines/chrome-seccomp.json
+      - examples/quickstart-source.md
+      - .github/workflows/action-smoke.yml
+  push:
+    branches: [main]
+    paths:
+      - action.yml
+      - scripts/container/github_action.py
+      - examples/local-conversion.env
+      - toolchain/document-engines/chrome-seccomp.json
+      - examples/quickstart-source.md
+      - .github/workflows/action-smoke.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: action-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  action-smoke:
+    name: Convert and download an artifact
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Convert the quickstart fixture
+        uses: ./
+        with:
+          source-directory: .
+          source: examples/quickstart-source.md
+          artifact-name: markweave-action-smoke
+      - name: Download the converted artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: markweave-action-smoke
+          path: ${{ runner.temp }}/markweave-action-smoke
+      - name: Verify the document and traceability manifest
+        run: |
+          test -s "$RUNNER_TEMP/markweave-action-smoke/quickstart-source.docx"
+          test -s "$RUNNER_TEMP/markweave-action-smoke/quickstart-source.traceability.json"

@@ -953,6 +953,7 @@ def test_all_committed_workflows_have_explicit_policies() -> None:
     """The entrypoint cannot silently leave a newly committed workflow unchecked."""
     workflows = discover_workflow_paths(Path(".github/workflows"))
     assert [path.name for path in workflows] == [
+        "action-smoke.yml",
         "ci.yml",
         "container-qualify.yml",
         "container-release.yml",
@@ -961,6 +962,27 @@ def test_all_committed_workflows_have_explicit_policies() -> None:
         "release.yml",
     ]
     assert validate_workflow_files(workflows) == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("before", "after", "diagnostic"),
+    [
+        ("uses: ./\n", "uses: ./another-action\n", "must be pinned"),
+        ("pull_request:", "pull_request_target:", "triggers do not match"),
+        ("contents: read", "contents: write", "permissions must be exactly"),
+        ("      - action.yml\n", "", "canonical policy"),
+    ],
+)
+def test_action_smoke_policy_guards_local_action_and_workflow_scope(
+    before: str, after: str, diagnostic: str
+) -> None:
+    workflow = Path(".github/workflows/action-smoke.yml").read_text(encoding="utf-8")
+    assert before in workflow
+    errors = validate_workflow_text(
+        workflow.replace(before, after, 1), workflow_name="action-smoke.yml"
+    )
+    assert any(diagnostic in error for error in errors)
 
 
 def _release_qualification_dry_run_workflow() -> str:

@@ -32,6 +32,7 @@ MARKWEAVE_T70_PODMAN_TEST_IMAGE="$reverse_attempt_image" \
 bash scripts/container/smoke.sh "$final_image"
 bash tests/e2e/runtime-operations-final-image.sh "$final_image"
 bash tests/e2e/local-conversion-final-image.sh "$final_image"
+uv run python -m tests.e2e.github_action_final_image "$final_image"
 bash scripts/container/api-smoke.sh "$final_image"
 bash scripts/container/distributed-api-smoke.sh "$final_image"
 bash scripts/container/recovery-cli-smoke.sh "$final_image"

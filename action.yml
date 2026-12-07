@@ -1,0 +1,33 @@
+name: Convert Markdown with Markweave
+description: Convert Markdown to DOCX or PDF offline and upload the results.
+inputs:
+  source-directory:
+    description: Real directory to mount, relative to the checkout root. Use . for the root.
+    required: true
+  source:
+    description: File, directory, or glob relative to source-directory.
+    required: true
+  formats:
+    description: Comma-separated output formats (docx, pdf, or docx,pdf).
+    default: docx
+  artifact-name:
+    description: Name of the uploaded GitHub Actions artifact.
+    default: markweave-documents
+runs:
+  using: composite
+  steps:
+    - name: Convert without network access
+      id: convert
+      shell: bash
+      env:
+        MARKWEAVE_ACTION_SOURCE_DIRECTORY: ${{ inputs.source-directory }}
+        MARKWEAVE_ACTION_SOURCE: ${{ inputs.source }}
+        MARKWEAVE_ACTION_FORMATS: ${{ inputs.formats }}
+        MARKWEAVE_ACTION_IMAGE: ghcr.io/guillaume-lombardo/md-converter:0.9.1@sha256:e2a334fb49b7ed10970c9909a4e35d438359614ffe715703076ee131487e0e6c
+      run: python3 "$GITHUB_ACTION_PATH/scripts/container/github_action.py"
+    - name: Upload converted documents
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.convert.outputs.directory }}/
+        if-no-files-found: error

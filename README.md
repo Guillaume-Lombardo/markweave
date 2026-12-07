@@ -87,6 +87,9 @@ with a Linux/AMD64 Podman environment. It also works on Linux and supplies the a
 Local conversion records engine versions in `out/doc.traceability.json` and warns when one
 differs from the approved pin. Use `--require-pinned` to fail on a version mismatch.
 
+Use the [GitHub Action and pre-commit hook](docs/github-action-pre-commit.md) to build DOCX/PDF
+artifacts in CI and check Markdown before committing.
+
 ## Use and operate Markweave
 
 - [Command-line interface](docs/cli.md)
