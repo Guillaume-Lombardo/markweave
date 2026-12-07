@@ -215,6 +215,7 @@ class ProductionTemplateAwareProcessor:
                 manifest = json.dumps(
                     {
                         **asdict(self._traceability_context(job, template)),
+                        "document_options": job.document_options.as_dict(),
                         "schema_version": 3,
                         "output_format": "docx",
                         "output_docx_sha256": hashlib.sha256(docx).hexdigest(),
@@ -234,6 +235,7 @@ class ProductionTemplateAwareProcessor:
                 job.source_kind is SourceKind.ARCHIVE and job.large_archive_confirmed
             ),
         )
+        warnings += artifact.warnings
         manifest = artifact.manifest.canonical_json()
         progress(JobStep.PDF, 90)
         self._require_active(cancelled)

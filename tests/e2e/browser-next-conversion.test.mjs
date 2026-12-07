@@ -174,6 +174,9 @@ test(
       });
       assert.equal(dropped, 0);
       await alicePage.getByText("browser-source.md").waitFor();
+      await alicePage.getByText("PDF", { exact: true }).click();
+      await alicePage.getByText("Advanced", { exact: true }).click();
+      await alicePage.getByLabel("PDF output").selectOption("tagged");
 
       let failFirstAccepted = true;
       let failedAcceptedResponses = 0;
@@ -233,6 +236,7 @@ test(
       );
       await alicePage.getByRole("button", { name: "Convert" }).click();
       const submittedJob = await (await submissionAccepted).json();
+      assert.equal(submittedJob.document_options.pdf_profile, "tagged");
       await alicePage
         .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
         .waitFor({
@@ -259,6 +263,7 @@ test(
       assert.ok(completed);
       assert.equal(completed.state, "succeeded");
       assert.equal(completed.template_mode, "pandoc-default");
+      assert.equal(completed.warnings?.length ?? 0, 0);
       assert.equal(typeof completed.expires_at, "string");
 
       const downloadResponse = await alicePage.evaluate(async (jobId) => {
@@ -277,7 +282,7 @@ test(
       assert.equal(downloadResponse.status, 200);
       assert.equal(
         downloadResponse.disposition,
-        'attachment; filename="browser-source.docx"',
+        'attachment; filename="browser-source.pdf"',
       );
       assert.equal(downloadResponse.cache, "private, no-store");
       assert.equal(downloadResponse.nosniff, "nosniff");
@@ -288,7 +293,7 @@ test(
           .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
           .click(),
       ]);
-      assert.equal(browserDownload.suggestedFilename(), "browser-source.docx");
+      assert.equal(browserDownload.suggestedFilename(), "browser-source.pdf");
 
       await alicePage.reload({ waitUntil: "networkidle" });
       const desktop = alicePage.viewportSize();
@@ -327,7 +332,7 @@ test(
         true,
         "The long filename truncates inside the card",
       );
-      const fits = await card.getByRole("button", { name: "Download .docx" }).evaluate((button) => {
+      const fits = await card.getByRole("button", { name: "Download .pdf" }).evaluate((button) => {
         const card = button.closest(".ui-card");
         const bounds = card.getBoundingClientRect();
         const padding = parseFloat(getComputedStyle(card).paddingRight);
@@ -339,7 +344,7 @@ test(
       const convert = alicePage.getByRole("button", { name: "Convert", exact: true });
       await convert.waitFor();
       assert.equal(await convert.getAttribute("data-variant"), "secondary");
-      await alicePage.getByText("PDF", { exact: true }).click();
+      await alicePage.getByText("DOCX", { exact: true }).click();
       assert.equal(await convert.getAttribute("data-variant"), "primary");
       await alicePage.getByRole("button", { name: "Open source in Composer" }).waitFor();
       assert.equal(await card.getByRole("button", { name: "Open result in Composer" }).count(), 0);

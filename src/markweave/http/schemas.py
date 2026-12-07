@@ -7,7 +7,11 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from markweave.auth.models import Role
-from markweave.conversion.document_options import MAX_TOC_DEPTH, DocumentOptions
+from markweave.conversion.document_options import (
+    MAX_TOC_DEPTH,
+    DocumentOptions,
+    PdfProfile,
+)
 from markweave.jobs.models import JobOutput, TemplateMode
 from markweave.presentations.models import PresentationOptions
 from markweave.reversion_jobs.models import ReversionJobState, ReversionJobStep
@@ -396,9 +400,12 @@ class DocumentOptionsRequest(BaseModel):
     toc: Annotated[bool, Field(strict=True)] | None = None
     toc_depth: Annotated[int, Field(strict=True, ge=1, le=MAX_TOC_DEPTH)] | None = None
     number_sections: Annotated[bool, Field(strict=True)] | None = None
+    pdf_profile: PdfProfile | None = None
 
     def to_domain(self) -> DocumentOptions:
-        return DocumentOptions(self.toc, self.toc_depth, self.number_sections)
+        return DocumentOptions(
+            self.toc, self.toc_depth, self.number_sections, self.pdf_profile
+        )
 
 
 class TemplateMetadataRequest(BaseModel):

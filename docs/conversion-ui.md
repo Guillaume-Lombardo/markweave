@@ -28,6 +28,15 @@ Under **Advanced**, use **Document structure** to enable a table of contents or 
 on **Use template default** to inherit it. See the [Markdown guide](pandoc-docx.md#table-of-contents-section-numbering-and-page-breaks)
 for explicit page breaks and how to refresh a DOCX table of contents.
 
+When the output includes PDF, open **Advanced** and choose **PDF output**. **PDF/A-2b** is for
+archival use. **Tagged PDF** includes document structure such as headings and table cells for
+assistive technology. Use semantic Markdown headings and meaningful image descriptions to improve
+the result. Tagged export carries no PDF/UA conformance claim. **Standard PDF** overrides a
+template's profile, and **Use template default** inherits it. If the requested profile cannot be
+applied, the job can still return a validated PDF with a `pdf_profile_unavailable` warning,
+including when **Fail on input warnings** is selected. Automation that requires the selected
+profile should check that `pdf_profile_applied` is `true` in the traceability manifest.
+
 ## Markdown with local images
 
 The 2docx and 2pptx workspaces accept several files, a selected folder, or a dropped folder. The

@@ -87,6 +87,9 @@ identifiers and request correlation.
   `false` to disable it even when the template enables it. Omit the field to inherit the default.
 - `toc_depth` is an optional integer from 1 through 6, applied when a table of contents is enabled.
   Omit it to inherit the template depth, or 3 when the template has no depth setting.
+- `pdf_profile` is an optional choice for the PDF output. Use `pdf-a-2b` for archival export,
+  `tagged` for structural tags, or `standard` to override a template's profile. Omit the field to
+  inherit. The profile does not affect the DOCX artifact.
 
 An `Idempotency-Key` header makes retries owner-scoped and payload-sensitive. Reusing a key with the
 same canonical request returns the existing submission; reusing it with different input is a
@@ -108,10 +111,17 @@ them. Filters apply before `offset` and `limit`, and `total` counts only matchin
 filters preserves the complete owner-scoped history. Use `GET /api/v1/conversions/{job_id}` for one
 job. `DELETE` on the job requests cancellation.
 Completed output is available from `/result`; `/result/manifest` returns its traceability manifest.
-Word and PDF jobs expose the effective `document_options` in the job response and in version 3
-of the traceability manifest. Retrying the same idempotent request returns its original values,
-even after a template settings change. Jobs submitted before these options were introduced may
-omit the field and use the earlier manifest contract.
+Word and PDF jobs expose the effective `document_options` in the job response and traceability
+manifest. PDF/A-2b and tagged PDF use a version 4 manifest with a `pdf_profile_applied` boolean.
+If the worker cannot apply the profile and can produce a safe PDF, it returns the PDF with a job
+warning (`pdf_profile_unavailable`) and records `false`, including when the request uses
+`strict=true`. Strict mode applies to input warnings. Automation that requires the selected
+profile should check that `pdf_profile_applied` is `true` before using the PDF.
+A `true` value indicates the worker observed the requested PDF
+features and font embedding. CI uses veraPDF to validate PDF/A-2b fixtures. Tagged export carries
+no PDF/UA conformance claim. Retrying the same idempotent request returns its original values,
+even after a template settings change. Earlier jobs and standard exports use the earlier manifest
+contracts.
 The result download filename preserves the uploaded source stem and uses `.docx`, `.pdf`, or `.zip`
 for the requested output. Jobs without persisted source metadata use `conversion-<job-id>` as the
 filename stem. Result downloads use the `application/octet-stream` media type. Poll no faster than
@@ -484,9 +494,9 @@ compact metadata; fetch one ID to read complete draft text or frozen revision va
 
 ## Templates
 
-Word template uploads accept the optional multipart settings `toc`, `toc_depth`, and
-`number_sections`. Send `document_options` as an object with those fields in the template
-metadata `PATCH` request to replace the defaults. Omit the object to preserve existing
+Word template uploads accept the optional multipart settings `toc`, `toc_depth`,
+`number_sections`, and `pdf_profile`. Send an object with those fields as `document_options`
+in the template metadata `PATCH` request to replace the defaults. Omit the object to preserve existing
 defaults, or send an empty object to restore the built-in defaults. The usual `If-Match`
 requirement applies. Template responses include the configured defaults when present.
 

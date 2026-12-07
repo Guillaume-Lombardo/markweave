@@ -318,8 +318,10 @@ export function ConversionWorkspace({
   const changed =
     (presentation
       ? Number(dialect !== "auto") + Number(slideLevel !== 2)
-      : Object.values(documentOptions ?? {}).filter((value) => value != null)
-          .length) + Number(state.strict ?? false);
+      : Object.entries(documentOptions ?? {}).filter(
+          ([name, value]) =>
+            value != null && (name !== "pdf_profile" || output !== "docx"),
+        ).length) + Number(state.strict ?? false);
   const recent = state.recent.slice(0, 8);
   const actionError = state.actionError;
   const errorInJobCard =
@@ -672,6 +674,7 @@ export function ConversionWorkspace({
                       controller.setDocumentOptions(options)
                     }
                     options={documentOptions}
+                    showPdfProfile={output !== "docx"}
                   />
                 )}
                 <label className="flex items-center gap-2 text-sm">

@@ -259,3 +259,5 @@ Keep status, scope, acceptance criteria, dependencies, and progress aligned with
 - Align Users and Account sections, move the default .pptx download into the Templates header,
   and use a confirmation when disabling API tokens.
 - Capture the complete round 5 matrix, including a 320 px mobile header and settled ReDoc.
+- Integrate T118's PDF profile controls into the shared Advanced section and template form.
+  Show the conversion override when the selected output includes PDF.

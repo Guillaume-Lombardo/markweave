@@ -14,12 +14,15 @@ import zipfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 
 import pypdfium2 as pdfium
 import pytest
 from PIL import Image
+from pypdf import PdfReader
 
+from markweave.conversion.document_options import DocumentOptions, PdfProfile
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.conversion.libreoffice import (
     LibreOfficeConfig,
@@ -32,6 +35,12 @@ from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter
 from markweave.conversion.validation import ApprovedMarkdown
 from tests.golden.limits import RasterLimits
 from tests.golden.pdf import render_pdf
+from tests.golden.pdf_profiles import (
+    PDF_CUSTOM_STYLE,
+    PDF_PROFILE_CORPUS,
+    _structure_roles,
+    assert_exported_pdf_profile,
+)
 from tests.golden.raster import RasterPage, RasterTolerance, compare_pdf_rasters
 from tests.golden.reference import normalize_reference_docx
 from tests.process_exit import wait_for_process_exit
@@ -169,6 +178,28 @@ def test_real_libreoffice_converts_docx_with_isolated_traceability(
 
 @pytest.mark.requires_pandoc
 @pytest.mark.requires_libreoffice
+@pytest.mark.parametrize("profile", list(PdfProfile))
+def test_real_pdf_preserves_a_custom_style_named_like_an_action(
+    tmp_path: Path, profile: PdfProfile
+) -> None:
+    workspace = _workspace(tmp_path)
+    reference = _reference_docx()
+    options = DocumentOptions(pdf_profile=profile)
+    artifact = _converter(workspace).convert(
+        _docx(workspace, reference, PDF_CUSTOM_STYLE),
+        replace(_trace(reference), document_options=options),
+    )
+    reader = PdfReader(io.BytesIO(artifact.pdf), strict=True)
+    assert "Styled paragraph." in reader.pages[0].extract_text()
+    assert "/Sound" in _structure_roles(reader.root_object["/StructTreeRoot"])
+    assert artifact.warnings == ()
+    assert artifact.manifest.pdf_profile_applied is (
+        None if profile is PdfProfile.STANDARD else True
+    )
+
+
+@pytest.mark.requires_pandoc
+@pytest.mark.requires_libreoffice
 def test_concurrent_real_conversions_use_unique_profiles(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
     reference = _reference_docx()
@@ -187,25 +218,39 @@ def test_concurrent_real_conversions_use_unique_profiles(tmp_path: Path) -> None
 @pytest.mark.requires_pandoc
 @pytest.mark.requires_libreoffice
 @pytest.mark.parametrize(
-    ("markdown_path", "golden_root"),
+    ("markdown_path", "golden_root", "profile"),
     (
-        (Path("tests/corpus/pdf/document.md"), Path("tests/corpus/pdf/golden")),
+        (Path(PDF_PROFILE_CORPUS), Path("tests/corpus/pdf/golden"), None),
+        (
+            Path(PDF_PROFILE_CORPUS),
+            Path("tests/corpus/pdf/golden"),
+            PdfProfile.PDF_A_2B,
+        ),
+        (Path(PDF_PROFILE_CORPUS), Path("tests/corpus/pdf/golden"), PdfProfile.TAGGED),
         (
             Path("tests/corpus/math/document.md"),
             Path("tests/corpus/math/golden/pdf"),
+            None,
         ),
     ),
-    ids=("structures", "math"),
+    ids=("structures", "pdf-a-2b", "tagged", "math"),
 )
 def test_real_pdf_matches_locked_structural_raster_golden(
-    tmp_path: Path, markdown_path: Path, golden_root: Path
+    tmp_path: Path, markdown_path: Path, golden_root: Path, profile: PdfProfile | None
 ) -> None:
     workspace = _workspace(tmp_path)
     reference = _reference_docx()
     markdown = markdown_path.read_bytes()
+    trace = _trace(reference)
+    if profile is not None:
+        trace = replace(trace, document_options=DocumentOptions(pdf_profile=profile))
     artifact = _converter(workspace).convert(
-        _docx(workspace, reference, markdown.decode("utf-8")), _trace(reference)
+        _docx(workspace, reference, markdown.decode("utf-8")), trace
     )
+    if profile is not None:
+        assert artifact.warnings == ()
+        assert artifact.manifest.pdf_profile_applied is True
+        assert_exported_pdf_profile(artifact.pdf, profile)
     manifest = json.loads((golden_root / "manifest.json").read_text(encoding="utf-8"))
     assert set(manifest) == {
         "dpi",

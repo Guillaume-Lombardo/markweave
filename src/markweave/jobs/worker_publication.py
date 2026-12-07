@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
+from markweave.conversion.document_options import PdfProfile
 from markweave.jobs.models import (
     SHA256_CHARACTERS,
     ConversionJob,
@@ -26,6 +27,7 @@ from markweave.storage import ObjectKey, ObjectScope, ObjectStore
 _TRACEABILITY_SCHEMA_V1 = 1
 _TRACEABILITY_SCHEMA_V2 = 2
 _TRACEABILITY_SCHEMA_V3 = 3
+_TRACEABILITY_SCHEMA_V4 = 4
 _TRACEABILITY_V1_KEYS = frozenset(
     {
         "schema_version",
@@ -50,6 +52,7 @@ _TRACEABILITY_V1_KEYS = frozenset(
 )
 _TRACEABILITY_V2_KEYS = _TRACEABILITY_V1_KEYS | {"template_mode"}
 _TRACEABILITY_V3_KEYS = _TRACEABILITY_V2_KEYS | {"document_options"}
+_TRACEABILITY_V4_KEYS = _TRACEABILITY_V3_KEYS | {"pdf_profile_applied"}
 _DOCX_TRACEABILITY_KEYS = _TRACEABILITY_V3_KEYS - {
     "export_filter",
     "libreoffice_version",
@@ -87,7 +90,11 @@ def _has_valid_template_traceability(
             and template_sha256 == result.template_sha256
             and _is_sha256(result.template_sha256)
         )
-    if schema_version not in {_TRACEABILITY_SCHEMA_V2, _TRACEABILITY_SCHEMA_V3}:
+    if schema_version not in {
+        _TRACEABILITY_SCHEMA_V2,
+        _TRACEABILITY_SCHEMA_V3,
+        _TRACEABILITY_SCHEMA_V4,
+    }:
         return False
     template_mode = decoded.get("template_mode")
     if template_mode == "pandoc-default":
@@ -131,16 +138,27 @@ def _is_canonical_traceability_manifest(  # noqa: PLR0911
             if job.output is JobOutput.DOCX
             else _TRACEABILITY_V3_KEYS
         ),
+        _TRACEABILITY_SCHEMA_V4: _TRACEABILITY_V4_KEYS,
     }.get(schema_version)
     if expected_keys is None or frozenset(decoded) != expected_keys:
         return False
-    if schema_version == _TRACEABILITY_SCHEMA_V3:
+    options = job.document_options
+    has_requested_profile = (
+        job.output in {JobOutput.PDF, JobOutput.BOTH}
+        and options is not None
+        and options.pdf_profile not in {None, PdfProfile.STANDARD}
+    )
+    if has_requested_profile != (schema_version == _TRACEABILITY_SCHEMA_V4):
+        return False
+    if has_requested_profile and type(decoded.get("pdf_profile_applied")) is not bool:
+        return False
+    if schema_version in {_TRACEABILITY_SCHEMA_V3, _TRACEABILITY_SCHEMA_V4}:
         if (
-            job.document_options is None
+            options is None
             or json.dumps(
                 decoded["document_options"], sort_keys=True, separators=(",", ":")
             )
-            != job.document_options.canonical_json()
+            != options.canonical_json()
         ):
             return False
     elif job.document_options is not None:

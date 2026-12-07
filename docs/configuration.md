@@ -130,6 +130,11 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_CONVERSION_FONT_MANIFEST_PATH` | Required path | Both; image's locked font manifest |
 | `MARKWEAVE_CONVERSION_RETRY_AFTER_SECONDS` | Required positive integer | API responses in both profiles |
 
+PDF export profiles are selected on the job or inherited from a Word template. Both profiles
+use the existing LibreOffice executable, deadline, and PDF validation limits. The published image
+uses the bundled fonts and LibreOffice. The separately pinned veraPDF image runs in CI to validate
+the PDF/A-2b fixture.
+
 ## Reverse-conversion admission
 
 | Environment variable | Requirement | Applies to / constraint |
