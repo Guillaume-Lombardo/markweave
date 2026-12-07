@@ -159,3 +159,15 @@ test("authentication keeps authority and secrets outside browser persistence", a
     ["composer-preview/route.ts", "foundation-response/route.ts"],
   );
 });
+
+test("application sources use the shared border tokens", async () => {
+  for (const root of ["app", "components", "src"]) {
+    const files = await readdir(root, { recursive: true, withFileTypes: true });
+    for (const file of files) {
+      if (!file.isFile() || !/\.(?:css|[jt]sx?|mjs)$/.test(file.name)) continue;
+      const path = join(file.parentPath, file.name);
+      const source = await readFile(path, "utf8");
+      assert.doesNotMatch(source, /border-muted/, path);
+    }
+  }
+});

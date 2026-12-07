@@ -58,7 +58,7 @@ test("create in the browser, convert through the API, use the installed CLI, and
     const page = await context.newPage();
     await login(page, baseUrl, alice, password);
     await openAccountMenu(page);
-    await page.getByRole("link", { name: "Account / API tokens", exact: true }).click();
+    await page.getByRole("link", { name: "Account", exact: true }).click();
     await page.getByRole("button", { name: "New token" }).click();
     const name = "Final image conversion token";
     await page.getByLabel("Token name").fill(name);

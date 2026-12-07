@@ -1,7 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { AccessDenied, AppShell, ItemList } from "../../components/primitives";
+import {
+  AccessDenied,
+  AppShell,
+  Chevron,
+  ItemList,
+} from "../../components/primitives";
 import { Protected, useAuth } from "../../src/auth/context";
 
 const sections = [
@@ -48,14 +53,18 @@ function AuthenticatedAdmin() {
             {sections.map(([title, meta, href]) => (
               <li key={href}>
                 <Link
-                  className="group grid gap-1 px-4 py-3 hover:bg-subtle"
+                  className="group flex items-center justify-between gap-4 px-4 py-3 hover:bg-subtle"
                   href={href}
                 >
-                  <span className="flex items-center justify-between font-medium group-hover:text-accent">
-                    {title}
-                    <span aria-hidden="true">›</span>
+                  <span className="grid gap-1">
+                    <span className="font-medium group-hover:text-accent">
+                      {title}
+                    </span>
+                    <span className="text-[13px]/[18px] text-muted">
+                      {meta}
+                    </span>
                   </span>
-                  <span className="text-[13px]/[18px] text-muted">{meta}</span>
+                  <Chevron className="-rotate-90 text-muted group-hover:text-accent" />
                 </Link>
               </li>
             ))}

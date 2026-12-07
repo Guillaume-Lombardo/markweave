@@ -269,12 +269,9 @@ test(
             templatesServed = resolve;
           });
           await page.reload();
-          const history = page.getByRole("button", {
-            name: `${name} · succeeded`,
-            exact: true,
-          });
+          const history = page.getByTitle(job.id, { exact: true });
           await history.waitFor();
-          assert.equal(await history.getAttribute("title"), job.id);
+          assert.ok((await history.getAttribute("aria-label")).startsWith(`${name} · succeeded · `));
           await history.click();
           if (!ready) {
             const progress = page.getByRole("progressbar");

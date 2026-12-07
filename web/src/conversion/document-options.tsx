@@ -35,11 +35,13 @@ export function DocumentOptionFields({
   options,
   disabled,
   inheritLabel,
+  legendClassName = "mb-2 text-sm font-medium",
   onChange,
 }: {
   options?: DocumentOptions;
   disabled: boolean;
   inheritLabel: string;
+  legendClassName?: string;
   onChange?: (options: DocumentOptions) => void;
 }) {
   const selection = (value: boolean | number | null | undefined) =>
@@ -47,8 +49,8 @@ export function DocumentOptionFields({
       ? { value: value == null ? "" : String(value) }
       : { defaultValue: value == null ? "" : String(value) };
   return (
-    <fieldset className="grid gap-2" disabled={disabled}>
-      <legend className="font-semibold">Document structure</legend>
+    <fieldset className="grid gap-5" disabled={disabled}>
+      <legend className={legendClassName}>Document structure</legend>
       {BOOLEAN_OPTIONS.map(([name, label]) => (
         <label className="grid gap-1" key={name}>
           {label}

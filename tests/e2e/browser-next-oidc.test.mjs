@@ -65,7 +65,7 @@ test("Keycloak login, Link SSO, replay, group removal and local deactivation", a
     const first = await newPage();
     await login(first, origin, "sso-e2e-local", "oidc-e2e-local-password");
     await openAccountMenu(first);
-    await first.getByRole("link", { name: "Account / API tokens", exact: true }).click();
+    await first.getByRole("link", { name: "Account", exact: true }).click();
     await first.getByRole("button", { name: "Link SSO" }).click();
     await first.locator("#kc-login").waitFor();
     const browserBinding = (await first.context().cookies(origin))

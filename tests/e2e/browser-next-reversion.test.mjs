@@ -410,7 +410,8 @@ test(
           );
           await page.goto(`${baseURL}/revert`);
           await page
-            .getByRole("heading", { name: "Revert is unavailable" })
+            .getByRole("alert")
+            .filter({ hasText: "2md is unavailable. Try again or contact your administrator." })
             .waitFor();
           assert.equal(
             await page

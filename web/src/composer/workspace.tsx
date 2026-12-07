@@ -1598,13 +1598,12 @@ function ComposerWorkspaceInner({
       )}
       <section
         aria-label="Choose a draft"
-        className="flex flex-wrap items-end gap-3"
+        className="flex flex-wrap items-end gap-2"
       >
         <label className="grid gap-1">
           Saved drafts
           <select
             aria-label="Saved drafts"
-            className="rounded-control border border-muted p-2"
             value={draft?.id ?? ""}
             onChange={(event) => {
               selectionCounter.current += 1;
@@ -1645,7 +1644,7 @@ function ComposerWorkspaceInner({
           </button>
         )}
         <div
-          className="grid gap-1 rounded-control border border-muted p-2"
+          className="grid min-w-0 gap-1 rounded-card border border-line bg-surface p-2 wrap-anywhere"
           onDragOver={(event) => event.preventDefault()}
           onDragEnter={(event) => {
             event.preventDefault();
@@ -1695,15 +1694,17 @@ function ComposerWorkspaceInner({
             aria-label="Composer conversation"
             className="min-w-0 space-y-5"
           >
-            <div className="rounded-control border border-muted p-4">
+            <div className="rounded-card border border-line bg-surface p-4">
               <p className="text-sm text-muted">
-                Draft <span className="font-mono break-all">{draft.id}</span> ·{" "}
-                {draft.source_media_type}
+                Draft{" "}
+                <span className="font-mono text-xs wrap-anywhere text-muted">
+                  {draft.id}
+                </span>{" "}
+                · {draft.source_media_type}
               </p>
               <label className="grid gap-1">
                 Draft title{" "}
                 <input
-                  className="rounded-control border border-muted p-2"
                   value={draftTitle}
                   onChange={(event) => {
                     setDraftTitle(event.target.value);
@@ -1718,7 +1719,7 @@ function ComposerWorkspaceInner({
               <label className="mt-3 grid gap-1">
                 {publishableMarkdown ? "Editable Markdown" : "Draft notes"}{" "}
                 <textarea
-                  className="min-h-24 rounded-control border border-muted p-2"
+                  className="min-h-24"
                   value={draftContent}
                   onChange={(event) => {
                     setDraftContent(event.target.value);
@@ -1784,7 +1785,7 @@ function ComposerWorkspaceInner({
                 </button>
               )}
             </div>
-            <div className="rounded-control border border-muted p-4">
+            <div className="rounded-card border border-line bg-surface p-4">
               <h2 className="text-xl font-semibold">Conversation</h2>
               <ol
                 className="max-h-80 space-y-3 overflow-y-auto"
@@ -1813,7 +1814,7 @@ function ComposerWorkspaceInner({
               <label className="mt-3 grid gap-1">
                 Message or answer
                 <textarea
-                  className="min-h-24 rounded-control border border-muted p-2"
+                  className="min-h-24"
                   value={message}
                   onDragOver={(event) => event.preventDefault()}
                   onDrop={(event) => void dropConversation(event)}
@@ -1854,7 +1855,7 @@ function ComposerWorkspaceInner({
                 Save message
               </button>
             </div>
-            <div className="rounded-control border border-muted p-4">
+            <div className="rounded-card border border-line bg-surface p-4">
               <h2 className="text-xl font-semibold">Ask a model</h2>
               <p className="text-sm">
                 Only the text below is sent. Review the destination and model
@@ -1943,7 +1944,7 @@ function ComposerWorkspaceInner({
               <label className="mt-3 grid gap-1">
                 Exact approved text for transmission
                 <textarea
-                  className="min-h-32 rounded-control border border-muted p-2"
+                  className="min-h-32"
                   value={modelContent}
                   onChange={(event) => {
                     setModelContent(event.target.value);
@@ -1984,7 +1985,7 @@ function ComposerWorkspaceInner({
                   <p>No authorized author entries are available.</p>
                 ) : (
                   availableAuthors.map((author) => (
-                    <label className="block" key={author.id}>
+                    <label key={author.id}>
                       <input
                         checked={modelAuthorIds.includes(author.id)}
                         onChange={(event) =>
@@ -2017,7 +2018,7 @@ function ComposerWorkspaceInner({
                     Only selected excerpts you may read are added to the prompt
                     as reference data. Preview the exact text before sending.
                   </p>
-                  <div className="flex flex-wrap items-end gap-3">
+                  <div className="flex flex-wrap items-end gap-2">
                     <label className="grid gap-1">
                       Search the library
                       <input
@@ -2161,7 +2162,7 @@ function ComposerWorkspaceInner({
                   {currentPromptPreview ? (
                     <div className="space-y-2">
                       <p>Exact text selected for transmission:</p>
-                      <pre className="max-h-64 overflow-auto rounded-control border border-muted p-3 whitespace-pre-wrap">
+                      <pre className="max-h-64 overflow-auto rounded-card border border-line bg-surface p-3 whitespace-pre-wrap">
                         {currentPromptPreview.transmitted_content}
                       </pre>
                     </div>
@@ -2235,7 +2236,7 @@ function ComposerWorkspaceInner({
               </button>
               {step?.draft_id === draft.id && (
                 <details
-                  className="mt-3 rounded-control border border-muted p-3"
+                  className="mt-3 rounded-card border border-line bg-surface p-3"
                   open={!settled.has(step.status)}
                 >
                   <summary>
@@ -2291,7 +2292,7 @@ function ComposerWorkspaceInner({
               {view.questions.map((question) => (
                 <details
                   key={question.id}
-                  className="rounded-control border border-muted p-4"
+                  className="rounded-card border border-line bg-surface p-4"
                   open={question.state === "pending"}
                 >
                   <summary>
@@ -2304,7 +2305,7 @@ function ComposerWorkspaceInner({
                       <label className="mt-3 grid gap-1">
                         Your answer
                         <textarea
-                          className="min-h-24 rounded-control border border-muted p-2"
+                          className="min-h-24"
                           value={answerFor(question)}
                           onChange={(event) => {
                             setQuestionAnswers((previous) => ({
@@ -2394,7 +2395,7 @@ function ComposerWorkspaceInner({
               {view.proposals.map((proposal) => (
                 <details
                   key={proposal.id}
-                  className="rounded-control border border-muted p-4"
+                  className="rounded-card border border-line bg-surface p-4"
                 >
                   <summary>
                     Suggestion · {proposal.state} · version{" "}
@@ -2428,7 +2429,7 @@ function ComposerWorkspaceInner({
                         <label className="grid gap-1">
                           Corrected value
                           <textarea
-                            className="min-h-24 rounded-control border border-muted p-2"
+                            className="min-h-24"
                             value={correctionFor(proposal)}
                             onChange={(event) => {
                               setEditing((previous) => ({
@@ -2443,7 +2444,7 @@ function ComposerWorkspaceInner({
                             }}
                           />
                         </label>
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap items-end gap-2">
                           <button
                             type="button"
                             disabled={busy}
@@ -2608,7 +2609,7 @@ function ComposerWorkspaceInner({
               </button>
             </div>
             {publishableMarkdown && (
-              <div className="space-y-3 rounded-control border border-muted p-4">
+              <div className="space-y-3 rounded-card border border-line bg-surface p-4">
                 <h3 className="font-semibold">
                   Generate from approved content
                 </h3>
@@ -2617,7 +2618,7 @@ function ComposerWorkspaceInner({
                   source. Generation runs in the background; the current
                   revision remains available until the new one is ready.
                 </p>
-                <div className="flex flex-wrap gap-3">
+                <div className="flex flex-wrap items-end gap-2">
                   <label className="grid gap-1">
                     Output format
                     <select
@@ -2666,7 +2667,7 @@ function ComposerWorkspaceInner({
                   </label>
                 </div>
                 {output === "pptx" && (
-                  <div className="flex flex-wrap gap-3">
+                  <div className="flex flex-wrap items-end gap-2">
                     <label className="grid gap-1">
                       Markdown format
                       <select
@@ -2741,7 +2742,7 @@ function ComposerWorkspaceInner({
                 </button>
                 {generation && generation.draft_id === draft.id && (
                   <details
-                    className="rounded-control border border-muted p-3"
+                    className="rounded-card border border-line bg-surface p-3"
                     open={
                       !generationSettled.has(generation.status) ||
                       (generation.status === "succeeded" &&
@@ -2866,7 +2867,7 @@ function ComposerWorkspaceInner({
             )}
             {revision ? (
               <>
-                <p>
+                <p className="font-mono text-xs wrap-anywhere text-muted">
                   Selected revision {revision.number} · {revision.id} ·{" "}
                   {revision.provenance}
                 </p>
@@ -2899,7 +2900,7 @@ function ComposerWorkspaceInner({
                     onDownload={downloadActiveRevision}
                   />
                 ) : activeTextPreview !== null ? (
-                  <pre className="max-h-[40rem] overflow-auto rounded-control border border-muted p-3 whitespace-pre-wrap">
+                  <pre className="max-h-[40rem] overflow-auto rounded-card border border-line bg-surface p-3 whitespace-pre-wrap">
                     {activeTextPreview}
                   </pre>
                 ) : (
@@ -2908,7 +2909,7 @@ function ComposerWorkspaceInner({
                     the exact revision to inspect it.
                   </p>
                 )}
-                <div className="flex flex-wrap gap-3">
+                <div className="flex flex-wrap items-end gap-2">
                   {!format && (
                     <button
                       type="button"
@@ -2946,7 +2947,7 @@ function ComposerWorkspaceInner({
                     Restore as new revision
                   </button>
                 </div>
-                <details className="rounded-control border border-muted p-3">
+                <details className="rounded-card border border-line bg-surface p-3">
                   <summary>Changes and source details</summary>
                   <p>Operation: {revision.operation}</p>
                   <p>Source SHA-256: {revision.source_sha256}</p>

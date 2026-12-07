@@ -100,7 +100,7 @@ test("Next authentication shell uses FastAPI authority for three identities", as
     await Promise.all([adminPage.waitForURL("**/admin"), adminLink.click()]);
     await adminPage.getByRole("link", { name: /^Users and sessions/ }).click();
     await adminPage
-      .getByRole("heading", { name: "Users", exact: true })
+      .getByRole("heading", { name: "Users and sessions", exact: true })
       .waitFor();
     const policyLink = adminPage.getByRole("link", {
       name: "Session policy",

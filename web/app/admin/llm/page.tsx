@@ -21,7 +21,7 @@ function AuthenticatedLlm() {
   if (state.phase !== "authenticated") return null;
   return (
     <AppShell
-      current="Admin"
+      current="LLM settings"
       onLogout={() => void controller.logout()}
       pending={state.pending}
       user={state.user}

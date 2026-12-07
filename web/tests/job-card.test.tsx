@@ -119,3 +119,38 @@ test("combines multiple warnings in a list and suppresses slide hints shown in t
   );
   expect(screen.queryByText(/slide overflow/)).toBeNull();
 });
+
+test("constrains a long filename and preserves its full value and download", () => {
+  const filename =
+    "quarterly-report-for-all-offices-and-international-partners.md";
+  render(
+    <JobCard
+      cancelling={false}
+      job={{ ...job, source_filename: filename, state: "succeeded" }}
+      onCancel={vi.fn()}
+      onDownload={vi.fn()}
+    />,
+  );
+  const source = screen.getByText(filename);
+  expect(source).toHaveClass("min-w-0", "truncate");
+  expect(source).toHaveAttribute("title", filename);
+  expect(source.closest("[aria-live]")).toHaveClass(
+    "grid-cols-[minmax(0,1fr)]",
+  );
+  expect(screen.getByRole("button", { name: "Download .pdf" })).toBeVisible();
+});
+
+test("uses recovery instructions for a source integrity failure", () => {
+  render(
+    <JobCard
+      cancelling={false}
+      job={{ ...job, error_code: "source_integrity", state: "failed" }}
+      onCancel={vi.fn()}
+      onDownload={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Couldn't verify the uploaded file. Choose it again and retry.",
+  );
+  expect(screen.queryByRole("progressbar")).toBeNull();
+});

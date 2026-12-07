@@ -94,7 +94,7 @@ test(
       assert.equal(job.template_mode, "pandoc-default");
       assert.equal(job.output, "pptx");
       await page
-        .getByText("Your conversion is ready to download.")
+        .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
         .waitFor({ timeout: 60000 });
       const resultWarning = page
         .getByRole("group", { name: "Conversion warnings" })
@@ -165,7 +165,7 @@ test(
       assert.ok(selected.template_id);
       assert.ok(selected.template_version_id);
       await page
-        .getByText("Your conversion is ready to download.")
+        .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
         .waitFor({ timeout: 60000 });
       const documentHistory = page.waitForRequest((request) => {
         const url = new URL(request.url());

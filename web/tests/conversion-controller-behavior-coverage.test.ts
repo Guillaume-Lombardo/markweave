@@ -147,7 +147,9 @@ test("a rejected draft upload can be retried, while an authoritative 401 expires
   const controller = new ConversionController(api, expire);
   await controller.load();
   expect(await controller.createComposerDraft()).toBeUndefined();
-  expect(controller.snapshot().error).toMatch(/Choose a Markdown or ZIP file/);
+  expect(controller.snapshot().error).toMatch(
+    /Choose a Markdown file, ZIP, or folder/,
+  );
   expect(multipartWithMetadata).not.toHaveBeenCalled();
 
   const source = new File(["# Draft"], "draft.md");

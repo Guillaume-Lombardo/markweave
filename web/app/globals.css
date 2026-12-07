@@ -69,7 +69,7 @@
   --color-danger: var(--danger);
   --font-sans: var(--plex-sans, system-ui), system-ui, sans-serif;
   --font-mono: var(--plex-mono, ui-monospace), ui-monospace, monospace;
-  --font-serif: var(--source-serif, Georgia), Georgia, serif;
+  --font-serif: var(--source-serif, ui-serif), Georgia, serif;
   --radius-control: 6px;
   --radius-card: 10px;
   --radius-dialog: 12px;
@@ -77,7 +77,7 @@
 
 @layer base {
   body {
-    @apply min-h-screen bg-canvas text-[15px]/[22px] text-ink tabular-nums antialiased;
+    @apply min-h-screen bg-canvas font-sans text-[15px]/[22px] text-ink tabular-nums antialiased;
   }
 
   h1 {
@@ -120,6 +120,37 @@
     font-size: 16px;
   }
 
+  select {
+    appearance: none;
+    padding-right: 2.25rem;
+    background-image: url("/select-chevron.svg");
+    background-position: right 0.625rem center;
+    background-repeat: no-repeat;
+    background-size: 1rem;
+  }
+
+  details > summary {
+    list-style: none;
+  }
+
+  details > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  details:not([data-row-menu], [data-template-picker]) > summary {
+    @apply flex min-h-10 items-center gap-2 text-sm font-medium text-muted hover:text-ink;
+  }
+
+  details:not([data-row-menu], [data-template-picker]) > summary::before {
+    @apply size-4 shrink-0 content-[''];
+    background: url("/select-chevron.svg") center / contain no-repeat;
+    transition: transform 120ms;
+  }
+
+  details[open] > summary::before {
+    transform: rotate(180deg);
+  }
+
   @media (min-width: 640px) {
     input:not(
       [type="checkbox"],
@@ -145,6 +176,10 @@
     outline: 2px solid transparent;
     outline-offset: 0;
     box-shadow: 0 0 0 3px var(--accent-wash);
+  }
+
+  label:has(> input[type="checkbox"]:not(.sr-only)) {
+    @apply flex items-center gap-2 text-sm;
   }
 
   button,
@@ -241,18 +276,40 @@
     background: var(--danger-wash);
   }
 
+  @media (min-width: 1024px) {
+    .conversion-submit[data-variant="secondary"] {
+      border-color: transparent;
+      background: var(--accent);
+      color: var(--accent-text);
+    }
+
+    .conversion-submit[data-variant="secondary"]:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+  }
+
   .ui-card {
     @apply rounded-card border border-line bg-surface;
     box-shadow: var(--shadow-card);
   }
 
   .ui-dialog {
-    @apply fixed inset-0 h-dvh max-h-[100dvh] w-full max-w-none overflow-auto border border-line bg-surface p-4 text-ink sm:h-fit sm:max-h-[calc(100dvh-2rem)] sm:w-[calc(100%-2rem)] sm:max-w-[30rem] sm:rounded-dialog sm:p-6;
+    @apply fixed inset-0 h-fit max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[30rem] overflow-hidden rounded-dialog border border-line bg-surface p-0 text-ink;
     box-shadow: var(--shadow-overlay);
   }
 
   .dialog-actions {
-    @apply sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-line bg-surface py-3;
+    @apply flex flex-wrap justify-end gap-2 border-t border-line bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6;
+  }
+
+  .dialog-body {
+    @apply grid min-h-0 content-start gap-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6;
+  }
+
+  .ui-dialog[data-size="confirmation"]:not([data-side-sheet])
+    .dialog-actions
+    > button {
+    @apply max-sm:flex-1;
   }
 
   .ui-dialog form label {
@@ -264,6 +321,7 @@
   }
 
   .ui-dialog[open] {
+    @apply grid grid-rows-[auto_minmax(0,1fr)_auto];
     animation: enter-overlay 180ms ease-out;
   }
 
@@ -272,7 +330,7 @@
   }
 
   .ui-alert {
-    @apply rounded-control border border-line px-3 py-2;
+    @apply rounded-control border border-line px-3 py-2 wrap-anywhere;
     background: var(--accent-wash);
   }
 
@@ -316,12 +374,26 @@
     @apply inline-block rounded-control border border-current px-1 py-px text-[10px]/[14px] font-medium tracking-wide text-muted uppercase;
   }
 
-  .nav-tab {
-    @apply inline-flex min-h-9 items-center gap-1.5 border-b-2 border-transparent px-2 text-muted hover:text-ink;
+  .menu-item {
+    @apply flex min-h-9 w-full items-center justify-start gap-2 rounded-control px-2.5 text-left text-sm font-medium text-ink hover:bg-subtle;
+  }
+
+  .menu-item[aria-current="page"] {
+    @apply bg-subtle;
   }
 
   .nav-tab[aria-current="page"] {
-    @apply border-accent font-semibold text-ink;
+    @apply bg-accent-wash text-ink;
+  }
+
+  @media (min-width: 1024px) {
+    .nav-tab {
+      @apply w-auto gap-1.5 rounded-none border-b-2 border-transparent bg-transparent px-2 text-muted hover:bg-transparent hover:text-ink;
+    }
+
+    .nav-tab[aria-current="page"] {
+      @apply border-b-accent bg-transparent font-semibold;
+    }
   }
 
   .nav-panel {
@@ -362,16 +434,19 @@
   }
 
   .segmented > :is(a, span, label) {
-    @apply rounded-control px-2 py-1 whitespace-nowrap;
+    @apply relative rounded-control px-2 py-1 whitespace-nowrap;
   }
 
   .segmented > :is(a:hover, label:hover) {
     @apply text-ink;
   }
 
-  .segmented > :is([aria-current="page"], label:has(:checked)) {
+  .segmented > :is([data-active="true"], label:has(:checked)) {
     @apply bg-surface text-ink;
-    box-shadow: inset 0 -2px var(--accent);
+  }
+
+  .segmented > :is([data-active="true"], label:has(:checked))::after {
+    @apply absolute inset-x-1.5 bottom-0 h-0.5 rounded-full bg-accent content-[''];
   }
 
   .segmented > label:has(:focus-visible) {
@@ -399,6 +474,12 @@
 
 dialog.ui-dialog {
   margin: auto;
+}
+
+@media (max-width: 639px) {
+  dialog.ui-dialog:is([data-size="form"], [data-side-sheet]) {
+    @apply h-dvh max-h-[100dvh] w-full max-w-none rounded-none;
+  }
 }
 
 @media (min-width: 640px) {

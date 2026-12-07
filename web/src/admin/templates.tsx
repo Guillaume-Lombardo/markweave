@@ -4,6 +4,7 @@ import {
   type FormEvent,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -67,6 +68,7 @@ export function TemplatesWorkspace({
   const managementTrigger = useRef<HTMLElement | null>(null);
   const searchField = useRef<HTMLInputElement>(null);
   const expireSession = useStableVoidCallback(expire);
+  const createFormId = useId();
   const [templates, setTemplates] = useState<TemplateResponse[]>([]);
   const [context, setContext] =
     useState<TemplateAdministrationContextResponse>();
@@ -421,6 +423,23 @@ export function TemplatesWorkspace({
       {error && !creating && !managed && <Alert tone="danger">{error}</Alert>}
       {notice && <Alert tone="success">{notice}</Alert>}
       <Dialog
+        closeDisabled={pending}
+        size="form"
+        footer={
+          <>
+            <Button disabled={pending} onClick={() => setCreating(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={pending}
+              form={createFormId}
+              type="submit"
+              variant="primary"
+            >
+              {pending ? "Saving…" : "Create template"}
+            </Button>
+          </>
+        }
         onClose={() => {
           if (!pending) setCreating(false);
         }}
@@ -429,6 +448,7 @@ export function TemplatesWorkspace({
       >
         {error && creating && <Alert tone="danger">{error}</Alert>}
         <form
+          id={createFormId}
           className="grid gap-4"
           onSubmit={(event) => void createTemplate(event)}
         >
@@ -457,7 +477,8 @@ export function TemplatesWorkspace({
           </label>
           <TextField
             disabled={pending}
-            label="Expected fonts (comma separated)"
+            label="Expected fonts"
+            placeholder="Comma separated"
             name="expected-fonts"
           />
           <FilePick
@@ -477,6 +498,7 @@ export function TemplatesWorkspace({
               <DocumentOptionFields
                 disabled={pending}
                 inheritLabel="Use built-in default"
+                legendClassName="sr-only"
               />
             </details>
           )}
@@ -485,14 +507,6 @@ export function TemplatesWorkspace({
               Maximum upload: {formatBytes(context.template_max_archive_bytes)}.
             </p>
           )}
-          <div className="dialog-actions">
-            <Button disabled={pending} onClick={() => setCreating(false)}>
-              Cancel
-            </Button>
-            <Button disabled={pending} type="submit" variant="primary">
-              {pending ? "Saving…" : "Create template"}
-            </Button>
-          </div>
         </form>
       </Dialog>
       <section className="space-y-4" aria-labelledby="library-title">
@@ -532,7 +546,7 @@ export function TemplatesWorkspace({
                 setStatus(event.target.value as typeof status)
               }
             >
-              <option value="all">All</option>
+              <option value="all">All statuses</option>
               <option value="active">Active</option>
               <option value="archived">Archived</option>
             </select>
@@ -552,6 +566,7 @@ export function TemplatesWorkspace({
             <ItemList label="Visible templates">
               {visible.map((template) => (
                 <ListRow
+                  reserveMenuSlot
                   key={template.id}
                   title={<h3 className="font-semibold">{template.name}</h3>}
                   meta={
@@ -697,6 +712,32 @@ export function TemplatesWorkspace({
         Download default PowerPoint template
       </a>
       <Dialog
+        closeDisabled={savingManagement}
+        footer={
+          managed &&
+          canManage &&
+          (managed.template.status === "active" ? (
+            <Button
+              className="mr-auto"
+              disabled={pending}
+              onClick={() => setConfirmation("archive")}
+              variant="danger-outline"
+              type="button"
+            >
+              Archive template
+            </Button>
+          ) : (
+            <Button
+              className="mr-auto"
+              disabled={pending}
+              onClick={() => setConfirmation("delete")}
+              variant="danger-outline"
+              type="button"
+            >
+              Delete template permanently
+            </Button>
+          ))
+        }
         onClose={closeManagement}
         open={Boolean(canManage)}
         title={managed ? `Manage ${managed.template.name}` : "Manage template"}
@@ -759,7 +800,7 @@ export function TemplatesWorkspace({
                 />
               </>
             )}
-            <h3 className="dialog-group">Version history</h3>
+            <h3 className="dialog-group">Versions</h3>
             <ItemList label="Template versions">
               {managed.versions.map((version) => (
                 <li
@@ -804,34 +845,45 @@ export function TemplatesWorkspace({
                 </li>
               ))}
             </ItemList>
-            <div className="dialog-actions">
-              {managed.template.status === "active" ? (
-                <Button
-                  disabled={pending}
-                  onClick={() => setConfirmation("archive")}
-                  variant="danger-outline"
-                  type="button"
-                >
-                  Archive template
-                </Button>
-              ) : (
-                <Button
-                  disabled={pending}
-                  onClick={() => setConfirmation("delete")}
-                  variant="danger-outline"
-                  type="button"
-                >
-                  Delete template permanently
-                </Button>
-              )}
-              <Button disabled={savingManagement} onClick={closeManagement}>
-                Close management
-              </Button>
-            </div>
           </div>
         )}
       </Dialog>
       <Dialog
+        closeDisabled={pending}
+        footer={
+          <>
+            <Button
+              data-initial-focus
+              disabled={pending}
+              onClick={() => setConfirmation(undefined)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              disabled={pending}
+              onClick={() => {
+                if (!managed || !confirmation) return;
+                void mutation(
+                  (signal) =>
+                    confirmation === "delete"
+                      ? api.delete(managed.template.id, managed.etag, signal)
+                      : api.archive(managed.template.id, managed.etag, signal),
+                  confirmation === "delete"
+                    ? "Template deleted."
+                    : "Template archived.",
+                  undefined,
+                  "management",
+                );
+              }}
+              type="button"
+            >
+              {confirmation === "delete"
+                ? "Delete permanently"
+                : "Archive template"}
+            </Button>
+          </>
+        }
         open={confirmation !== undefined}
         onClose={() => {
           if (!pending) setConfirmation(undefined);
@@ -848,38 +900,6 @@ export function TemplatesWorkspace({
             : `Archive ${managed?.template.name}? Archived templates cannot be selected for new conversions.`}
         </p>
         {error && confirmation && <Alert tone="danger">{error}</Alert>}
-        <div className="dialog-actions">
-          <Button
-            data-initial-focus
-            disabled={pending}
-            onClick={() => setConfirmation(undefined)}
-          >
-            Cancel
-          </Button>
-          <Button
-            variant="danger"
-            disabled={pending}
-            onClick={() => {
-              if (!managed || !confirmation) return;
-              void mutation(
-                (signal) =>
-                  confirmation === "delete"
-                    ? api.delete(managed.template.id, managed.etag, signal)
-                    : api.archive(managed.template.id, managed.etag, signal),
-                confirmation === "delete"
-                  ? "Template deleted."
-                  : "Template archived.",
-                undefined,
-                "management",
-              );
-            }}
-            type="button"
-          >
-            {confirmation === "delete"
-              ? "Delete permanently"
-              : "Archive template"}
-          </Button>
-        </div>
       </Dialog>
     </section>
   );
@@ -917,12 +937,12 @@ function MetadataForm({
     >
       <TextField
         defaultValue={managed.template.name}
-        label="Template name"
+        label="Name"
         name="metadata-name"
         required
       />
       <label className="grid gap-2 font-medium">
-        Template description
+        Description
         <textarea
           defaultValue={managed.template.description}
           name="metadata-description"
@@ -933,10 +953,17 @@ function MetadataForm({
         <DocumentOptionFields
           disabled={disabled}
           inheritLabel="Use built-in default"
+          legendClassName="dialog-group mb-3"
           options={managed.template.document_options ?? undefined}
         />
       )}
-      <Button disabled={disabled} type="submit">
+      <Button
+        className="justify-self-end"
+        disabled={disabled}
+        size="sm"
+        type="submit"
+        variant="secondary"
+      >
         Save details
       </Button>
     </form>
@@ -979,7 +1006,8 @@ function ReplacementForm({
     >
       <TextField
         defaultValue={current?.declared_fonts.join(", ") ?? ""}
-        label="Replacement expected fonts (comma separated)"
+        label="Expected fonts"
+        placeholder="Comma separated"
         name="replacement-fonts"
       />
       <FilePick
@@ -991,7 +1019,13 @@ function ReplacementForm({
         required
         showFilename
       />
-      <Button disabled={disabled} type="submit">
+      <Button
+        className="justify-self-end"
+        disabled={disabled}
+        size="sm"
+        type="submit"
+        variant="secondary"
+      >
         Replace content
       </Button>
     </form>

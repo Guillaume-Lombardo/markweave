@@ -175,7 +175,7 @@ export function LibraryWorkspace({
       </section>
       <section aria-label="Search the library" className="space-y-3">
         <h2>Search</h2>
-        <form className="flex flex-wrap gap-3" onSubmit={search}>
+        <form className="flex flex-wrap items-end gap-2" onSubmit={search}>
           <label className="grid gap-1">
             Search terms
             <input
@@ -217,7 +217,7 @@ export function LibraryWorkspace({
             </ul>
           ))}
         {excerpt && (
-          <figure className="rounded-control border border-muted p-3">
+          <figure className="rounded-card border border-line bg-surface p-3">
             <blockquote className="whitespace-pre-wrap">
               {excerpt.text}
             </blockquote>
@@ -231,7 +231,7 @@ export function LibraryWorkspace({
       <section aria-label="Library documents" className="space-y-3">
         <h2>Documents</h2>
         <form
-          className="flex flex-wrap gap-3"
+          className="flex flex-wrap items-end gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             void run(async () => {
@@ -353,7 +353,9 @@ export function LibraryWorkspace({
                 <ul className="space-y-1">
                   {selected.shared_with.map((userId) => (
                     <li className="flex items-center gap-3" key={userId}>
-                      {userId}
+                      <span className="font-mono text-xs wrap-anywhere text-muted">
+                        {userId}
+                      </span>
                       <button
                         disabled={busy}
                         onClick={() =>

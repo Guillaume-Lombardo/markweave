@@ -570,7 +570,7 @@ export function ComposerFillPanel({
   return (
     <section
       aria-label="Typed document filling"
-      className="space-y-4 rounded-control border border-muted p-4"
+      className="space-y-4 rounded-card border border-line bg-surface p-4"
     >
       <h2 className="text-xl font-semibold">Fill a typed DOCX template</h2>
       <p>
@@ -725,7 +725,7 @@ export function ComposerFillPanel({
               : [];
             return (
               <fieldset
-                className="space-y-3 border border-muted p-3"
+                className="space-y-3 rounded-card border border-line bg-surface p-3"
                 key={repeat.name}
               >
                 <legend>
@@ -741,7 +741,7 @@ export function ComposerFillPanel({
                 )}
                 {rows.map((row, index) => (
                   <div
-                    className="space-y-2 border-l-2 border-muted pl-3"
+                    className="space-y-2 border-l-2 border-line pl-3"
                     key={index}
                   >
                     <h4>Row {index + 1}</h4>
@@ -832,7 +832,7 @@ export function ComposerFillPanel({
             ))}
           </ul>
           {plan.state === "pending" && (
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap items-end gap-2">
               <button
                 disabled={busy}
                 onClick={() => void saveAnswers()}
@@ -862,7 +862,7 @@ export function ComposerFillPanel({
           )}
         </div>
       )}
-      <div className="space-y-2 border-t border-muted pt-3">
+      <div className="space-y-2 border-t border-line pt-3">
         <h3>Deterministic regeneration</h3>
         <p>
           Recreate a filled revision from its frozen template version and

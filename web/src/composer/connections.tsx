@@ -198,7 +198,10 @@ export function ComposerConnectionsWorkspace({
       {notice && <Alert>{notice}</Alert>}
       {capabilities && (
         <Alert>
-          Composer status: <Badge>{capabilities.status}</Badge>
+          Composer status:{" "}
+          <Badge tone={capabilities.status === "ready" ? "success" : "info"}>
+            {capabilities.status}
+          </Badge>
           {capabilities.status_message
             ? ` — ${capabilities.status_message}`
             : ""}
@@ -275,7 +278,7 @@ function PersonalPermissions({
 }) {
   return (
     <section
-      className="space-y-3 rounded-control border border-muted p-4"
+      className="space-y-3 rounded-card border border-line bg-surface p-4"
       aria-labelledby="personal-permissions-title"
     >
       <h2 id="personal-permissions-title">Personal connection permissions</h2>
@@ -291,10 +294,15 @@ function PersonalPermissions({
               className="flex items-center justify-between gap-3"
               key={permission.user_id}
             >
-              <span>
-                {permission.username} ({permission.user_id}) —{" "}
-                {permission.allowed ? "Allowed" : "Denied"}
-              </span>
+              <div className="grid min-w-0 gap-1">
+                <span className="wrap-anywhere">{permission.username}</span>
+                <span className="font-mono text-xs wrap-anywhere text-muted">
+                  {permission.user_id}
+                </span>
+                <Badge tone={permission.allowed ? "success" : "info"}>
+                  {permission.allowed ? "Allowed" : "Denied"}
+                </Badge>
+              </div>
               <button
                 disabled={pending}
                 onClick={() =>
@@ -378,14 +386,13 @@ function ConnectionForm({
   );
   return (
     <form
-      className="grid gap-4 rounded-control border border-muted p-4"
+      className="grid gap-4 rounded-card border border-line bg-surface p-4"
       onSubmit={onSubmit}
     >
       <h2>Add a connection</h2>
       <label className="grid gap-2 font-medium">
         Scope
         <select
-          className="rounded-control border border-muted bg-surface px-3 py-2"
           name="scope"
           onChange={(event) =>
             setScope(event.currentTarget.value as "instance" | "personal")
@@ -407,10 +414,7 @@ function ConnectionForm({
       {scope === "instance" && (
         <label className="grid gap-2 font-medium">
           Identity mode
-          <select
-            className="rounded-control border border-muted bg-surface px-3 py-2"
-            name="identity_mode"
-          >
+          <select name="identity_mode">
             <option value="shared">Shared server identity</option>
             <option value="individual">Individual user credentials</option>
           </select>
@@ -437,7 +441,7 @@ function ConnectionForm({
 function SecretFields() {
   const apiKeyId = useId();
   return (
-    <fieldset className="grid gap-3 rounded-control border border-muted p-3">
+    <fieldset className="grid gap-3 rounded-card border border-line bg-surface p-3">
       <legend>Write-only credentials</legend>
       <TextField
         autoComplete="off"
@@ -448,24 +452,15 @@ function SecretFields() {
       />
       <label className="grid gap-2 font-medium">
         Client certificate (PEM)
-        <textarea
-          className="rounded-control border border-muted bg-surface p-2"
-          name="client_certificate"
-        />
+        <textarea name="client_certificate" />
       </label>
       <label className="grid gap-2 font-medium">
         Client private key (PEM)
-        <textarea
-          className="rounded-control border border-muted bg-surface p-2"
-          name="client_private_key"
-        />
+        <textarea name="client_private_key" />
       </label>
       <label className="grid gap-2 font-medium">
         Internal CA bundle (PEM)
-        <textarea
-          className="rounded-control border border-muted bg-surface p-2"
-          name="internal_ca"
-        />
+        <textarea name="internal_ca" />
       </label>
     </fieldset>
   );
@@ -521,14 +516,16 @@ function ConnectionCard({
 }) {
   const catalog = catalogs[connection.id];
   return (
-    <article className="space-y-3 rounded-control border border-muted p-4">
+    <article className="space-y-3 rounded-card border border-line bg-surface p-4">
       <div>
         <h2>{connection.name}</h2>
         <p>
           {connection.scope} · {connection.identity_mode} ·{" "}
-          <Badge>{connection.status}</Badge>
+          <Badge tone={connection.status === "ready" ? "success" : "info"}>
+            {connection.status}
+          </Badge>
         </p>
-        <p>{connection.endpoint}</p>
+        <p className="wrap-anywhere">{connection.endpoint}</p>
         {connection.status_message && (
           <p role="status">{connection.status_message}</p>
         )}
@@ -547,7 +544,7 @@ function ConnectionCard({
         <dt>Selected model</dt>
         <dd>{connection.selected_model ?? "None"}</dd>
       </dl>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-end gap-2">
         <button
           disabled={pending || !connection.enabled}
           onClick={() =>
@@ -598,6 +595,7 @@ function ConnectionCard({
       </div>
       {catalog && (
         <form
+          className="flex flex-wrap items-end gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             const selected = String(
@@ -615,11 +613,7 @@ function ConnectionCard({
         >
           <label className="grid gap-2 font-medium">
             Authorized model
-            <select
-              className="rounded-control border border-muted bg-surface px-3 py-2"
-              name="model"
-              defaultValue={connection.selected_model ?? ""}
-            >
+            <select name="model" defaultValue={connection.selected_model ?? ""}>
               <option disabled value="">
                 Select a model
               </option>

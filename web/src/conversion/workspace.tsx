@@ -5,6 +5,7 @@ import {
   type DragEvent,
   type FormEvent,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -26,7 +27,11 @@ import {
 import { formatBytes, formatRecent } from "../format";
 import { JobCard, StatusPill, jobFilename } from "./job-card";
 import { useAuth } from "../auth/context";
-import { ConversionController, isJobPending } from "./controller";
+import {
+  ConversionController,
+  isJobPending,
+  SOURCE_REQUIRED,
+} from "./controller";
 import { droppedFiles, selectedFiles } from "./packaging";
 import {
   ownerStorageEpoch,
@@ -99,9 +104,21 @@ export function ConversionWorkspace({
     dialect,
     slideLevel,
     documentOptions,
+    inputsChanged,
     active,
   } = state;
   const activeJobId = active?.id;
+  const sourceErrorId = useId();
+  const sourceRequired = state.error === SOURCE_REQUIRED;
+  const hasComposerResult =
+    !state.submitting &&
+    (!inputsChanged || !source) &&
+    active?.state === "succeeded" &&
+    ["docx", "pdf", "pptx"].includes(active.output);
+  const mobileActionSecondary =
+    active &&
+    !inputsChanged &&
+    ["queued", "running", "succeeded"].includes(active.state);
   const [query, setQuery] = useState("");
   const [dragging, setDragging] = useState(false);
   const [restored, setRestored] = useState(false);
@@ -180,6 +197,7 @@ export function ConversionWorkspace({
             dialect,
             slideLevel,
             documentOptions,
+            inputsChanged,
             activeJobId,
           },
           query,
@@ -201,6 +219,7 @@ export function ConversionWorkspace({
     dialect,
     slideLevel,
     documentOptions,
+    inputsChanged,
     activeJobId,
     query,
   ]);
@@ -221,6 +240,7 @@ export function ConversionWorkspace({
             dialect,
             slideLevel,
             documentOptions,
+            inputsChanged,
             activeJobId,
           },
           query,
@@ -362,14 +382,16 @@ export function ConversionWorkspace({
               void submit();
             }}
           >
-            {state.error && <Alert tone="danger">{state.error}</Alert>}
+            {state.error && !sourceRequired && (
+              <Alert tone="danger">{state.error}</Alert>
+            )}
             {actionError && !errorInJobCard && !errorInRecent && (
               <Alert tone="danger">{actionError.message}</Alert>
             )}
             <section className="grid gap-2" aria-labelledby="source-heading">
               <h2 id="source-heading">Source</h2>
               <div
-                className={`grid gap-2 rounded-card border-[1.5px] border-dashed p-4 ${dragging ? "border-accent bg-accent-wash" : "border-control-line bg-surface"} ${source ? "" : "min-h-36 content-center"}`}
+                className={`grid gap-2 rounded-card border-[1.5px] border-dashed p-4 ${sourceRequired ? "border-danger bg-surface" : dragging ? "border-accent bg-accent-wash" : "border-control-line bg-surface"} ${source ? "" : "min-h-36 content-center"}`}
                 data-source-dropzone
                 onDragEnter={(event) => {
                   event.preventDefault();
@@ -404,7 +426,7 @@ export function ConversionWorkspace({
                       <p className="font-mono text-sm wrap-anywhere">
                         {source.name}
                       </p>
-                      <p className="text-[13px]/[18px] text-muted">
+                      <p className="font-mono text-xs text-muted">
                         {formatBytes(source.size)}
                       </p>
                     </>
@@ -424,6 +446,10 @@ export function ConversionWorkspace({
                 <div className="flex flex-wrap gap-2">
                   <FilePick
                     accept={SOURCE_ACCEPT}
+                    aria-describedby={
+                      sourceRequired ? sourceErrorId : undefined
+                    }
+                    aria-invalid={sourceRequired || undefined}
                     aria-label="Source file"
                     aria-required="true"
                     choose={source ? "Change" : "Choose files"}
@@ -432,6 +458,10 @@ export function ConversionWorkspace({
                     onChange={pickFiles}
                   />
                   <FilePick
+                    aria-describedby={
+                      sourceRequired ? sourceErrorId : undefined
+                    }
+                    aria-invalid={sourceRequired || undefined}
                     aria-label="Markdown folder"
                     choose="Choose folder"
                     multiple
@@ -441,6 +471,15 @@ export function ConversionWorkspace({
                   />
                 </div>
               </div>
+              {sourceRequired && (
+                <p
+                  className="text-sm text-danger"
+                  id={sourceErrorId}
+                  role="alert"
+                >
+                  {SOURCE_REQUIRED}
+                </p>
+              )}
             </section>
             <fieldset className="space-y-2">
               <legend className="text-sm font-semibold">Output</legend>
@@ -480,6 +519,7 @@ export function ConversionWorkspace({
                 Template
               </h2>
               <details
+                data-template-picker
                 className="rounded-control border border-control-line bg-surface"
                 onToggle={(event) => {
                   if (event.currentTarget.open)
@@ -592,14 +632,13 @@ export function ConversionWorkspace({
               </span>
             </section>
             <details>
-              <summary className="flex min-h-10 list-none items-center gap-2 text-sm font-medium text-muted hover:text-ink">
-                <Chevron className="disclosure-chevron" />
+              <summary>
                 <span>Advanced</span>
                 {changed > 0 && (
                   <span className="text-muted">{changed} changed</span>
                 )}
               </summary>
-              <div className="space-y-4 border-t border-line p-3">
+              <div className="grid gap-5 border-t border-line py-3 [&_label]:text-sm [&_label]:font-medium">
                 {presentation ? (
                   <PresentationControls controller={controller} state={state} />
                 ) : (
@@ -628,42 +667,40 @@ export function ConversionWorkspace({
             {state.archiveConfirmation && (
               <Alert tone="warning">{state.archiveConfirmation}</Alert>
             )}
-            {source && (
-              <Button
-                disabled={state.composerPending || storageError || !restored}
-                onClick={() =>
-                  void openComposer(() => controller.createComposerDraft())
-                }
-                size="sm"
-                variant="ghost"
-                aria-label={
-                  state.composerPending
-                    ? undefined
-                    : "Open in Composer (selected source)"
-                }
-              >
-                {state.composerPending
-                  ? "Creating Composer draft…"
-                  : "Open in Composer"}
-              </Button>
-            )}
-            <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-canvas px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:sticky lg:bottom-4 lg:w-fit lg:rounded-control lg:border-0 lg:bg-transparent lg:p-0">
-              {state.archiveConfirmation ? (
+            <div className="flex items-center gap-3 lg:sticky lg:bottom-4">
+              <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-canvas px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:static lg:w-fit lg:rounded-control lg:border-0 lg:bg-transparent lg:p-0">
+                {state.archiveConfirmation ? (
+                  <Button
+                    className="h-11 w-full lg:h-10 lg:w-auto"
+                    onClick={() => void submit(true)}
+                    variant="primary"
+                  >
+                    Confirm and start conversion
+                  </Button>
+                ) : (
+                  <Button
+                    className="conversion-submit h-11 w-full lg:h-10 lg:w-auto"
+                    disabled={state.submitting || state.packaging}
+                    type="submit"
+                    variant={mobileActionSecondary ? "secondary" : "primary"}
+                  >
+                    {presentation ? "Create slides" : "Convert"}
+                  </Button>
+                )}
+              </div>
+              {source && !hasComposerResult && (
                 <Button
-                  className="h-11 w-full lg:h-10 lg:w-auto"
-                  onClick={() => void submit(true)}
-                  variant="primary"
+                  className="-ml-2.5 lg:ml-0"
+                  disabled={state.composerPending || storageError || !restored}
+                  onClick={() =>
+                    void openComposer(() => controller.createComposerDraft())
+                  }
+                  size="sm"
+                  variant="ghost"
                 >
-                  Confirm and start conversion
-                </Button>
-              ) : (
-                <Button
-                  className="h-11 w-full lg:h-10 lg:w-auto"
-                  disabled={state.submitting || state.packaging}
-                  type="submit"
-                  variant="primary"
-                >
-                  {presentation ? "Create slides" : "Convert"}
+                  {state.composerPending
+                    ? "Creating Composer draft…"
+                    : "Open source in Composer"}
                 </Button>
               )}
             </div>
@@ -680,8 +717,7 @@ export function ConversionWorkspace({
               actionError={errorInJobCard ? actionError : undefined}
               hideSlideLayout={Boolean(state.plan)}
               composerAction={
-                active &&
-                ["docx", "pdf", "pptx"].includes(active.output) && (
+                hasComposerResult && (
                   <Button
                     disabled={
                       state.composerPending ||
@@ -691,15 +727,10 @@ export function ConversionWorkspace({
                       void openComposer(() => controller.handoffActiveResult())
                     }
                     variant="ghost"
-                    aria-label={
-                      state.composerPending
-                        ? undefined
-                        : "Open in Composer (result)"
-                    }
                   >
                     {state.composerPending
                       ? "Creating Composer draft…"
-                      : "Open in Composer"}
+                      : "Open result in Composer"}
                   </Button>
                 )
               }
@@ -711,28 +742,31 @@ export function ConversionWorkspace({
             <section aria-labelledby="recent-heading" className="space-y-2">
               <h2 id="recent-heading">Recent</h2>
               {recent.length ? (
-                <ItemList label="Recent conversions">
+                <ItemList
+                  className="grid grid-cols-[minmax(0,1fr)_4.75rem_3.5rem_2rem] gap-x-2"
+                  label="Recent conversions"
+                >
                   {recent.map((job) => (
                     <li
-                      className={`grid min-h-10 grid-cols-[minmax(0,1fr)_auto_4.5rem_2rem] items-center gap-3 px-2 ${job.id === activeJobId ? "bg-accent-wash" : ""}`}
+                      className={`col-span-full grid min-h-10 grid-cols-subgrid items-center px-2 focus-within:bg-subtle hover:bg-subtle ${job.id === activeJobId ? "bg-accent-wash" : ""}`}
                       key={job.id}
                     >
                       <Button
-                        aria-label={`${jobFilename(job)} · ${job.state}`}
+                        aria-label={`${jobFilename(job)} · ${job.state} · ${formatRecent(job.created_at)}`}
                         aria-pressed={job.id === activeJobId}
-                        className="col-span-3 grid min-w-0 grid-cols-subgrid items-center px-0 text-left"
+                        className="col-span-3 grid min-w-0 grid-cols-subgrid items-center px-0 text-left hover:bg-transparent"
                         onClick={() => void controller.openJob(job.id)}
                         size="sm"
                         title={job.id}
                         variant="ghost"
                       >
                         <span
-                          className="min-w-0 flex-1 truncate font-mono text-xs"
+                          className="line-clamp-2 min-w-0 text-sm wrap-anywhere"
                           title={jobFilename(job)}
                         >
                           {jobFilename(job)}
                         </span>
-                        <StatusPill state={job.state} />
+                        <StatusPill compact state={job.state} />
                         <time
                           className="text-right text-xs whitespace-nowrap text-muted tabular-nums"
                           dateTime={job.created_at}
@@ -743,7 +777,7 @@ export function ConversionWorkspace({
                       {job.state === "succeeded" ? (
                         <Button
                           aria-label={`Download ${jobFilename(job)}`}
-                          className="self-center"
+                          className="self-center hover:bg-transparent"
                           onClick={() => void download(job.id)}
                           size="sm"
                           variant="ghost"

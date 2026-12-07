@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { undefined_ } from "valibot";
 import {
   Alert,
@@ -42,6 +42,7 @@ export function ApiTokensWorkspace({
   expire: () => void;
   transport?: ApiTransport;
 }) {
+  const createFormId = useId();
   const [creating, setCreating] = useState(false);
   const [revocation, setRevocation] = useState<{
     id?: string;
@@ -228,7 +229,7 @@ export function ApiTokensWorkspace({
           ) : (
             <p className="text-muted">No API tokens.</p>
           )}
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {catalog.tokens.some((token) => !token.revoked_at) && (
               <Button
                 disabled={pending}
@@ -236,8 +237,9 @@ export function ApiTokensWorkspace({
                   setProblem(undefined);
                   setRevocation({});
                 }}
+                className="order-last ml-auto text-muted"
                 size="sm"
-                variant="danger-outline"
+                variant="ghost"
               >
                 Revoke all
               </Button>
@@ -264,13 +266,30 @@ export function ApiTokensWorkspace({
         </>
       )}
       <Dialog
+        closeDisabled={pending}
+        size="form"
+        footer={
+          <>
+            <Button disabled={pending} onClick={() => setCreating(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={pending || scopes.length === 0}
+              form={createFormId}
+              type="submit"
+              variant="primary"
+            >
+              Create token
+            </Button>
+          </>
+        }
         onClose={() => {
           if (!pending) setCreating(false);
         }}
         open={creating}
         title="New token"
       >
-        <form className="space-y-4" onSubmit={create}>
+        <form id={createFormId} className="space-y-4" onSubmit={create}>
           {problem && creating && <Alert tone="danger">{problem}</Alert>}
           <TextField name="name" label="Token name" required maxLength={100} />
           <TextField
@@ -304,7 +323,7 @@ export function ApiTokensWorkspace({
                 .map((scope) => (
                   <label
                     key={scope}
-                    className="flex cursor-pointer items-center gap-1.5 rounded-full bg-subtle px-2 py-1 font-mono text-xs"
+                    className="flex cursor-pointer items-center gap-2 rounded-full bg-subtle px-2 py-1 font-mono text-sm"
                   >
                     <input
                       type="checkbox"
@@ -322,21 +341,24 @@ export function ApiTokensWorkspace({
                 ))}
             </div>
           </fieldset>
-          <div className="dialog-actions">
-            <Button disabled={pending} onClick={() => setCreating(false)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={pending || scopes.length === 0}
-              type="submit"
-              variant="primary"
-            >
-              Create token
-            </Button>
-          </div>
         </form>
       </Dialog>
       <Dialog
+        closeDisabled={pending}
+        footer={
+          <>
+            <Button
+              data-initial-focus
+              disabled={pending}
+              onClick={() => setRevocation(undefined)}
+            >
+              Cancel
+            </Button>
+            <Button disabled={pending} onClick={revoke} variant="danger">
+              {revocation?.id ? "Revoke token" : "Revoke all tokens"}
+            </Button>
+          </>
+        }
         onClose={() => {
           if (!pending) setRevocation(undefined);
         }}
@@ -349,18 +371,6 @@ export function ApiTokensWorkspace({
             ? `Requests using ${revocation.name} will lose access immediately.`
             : "Requests using your tokens will lose access immediately."}
         </p>
-        <div className="dialog-actions">
-          <Button
-            data-initial-focus
-            disabled={pending}
-            onClick={() => setRevocation(undefined)}
-          >
-            Cancel
-          </Button>
-          <Button disabled={pending} onClick={revoke} variant="danger">
-            {revocation?.id ? "Revoke token" : "Revoke all tokens"}
-          </Button>
-        </div>
       </Dialog>
     </section>
   );

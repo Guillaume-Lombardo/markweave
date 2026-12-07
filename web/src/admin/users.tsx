@@ -2,8 +2,10 @@
 
 import {
   type FormEvent,
+  type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -32,16 +34,20 @@ export function UsersWorkspace({
   api = defaultAdministrationApi,
   expire,
   headingLevel = "h1",
+  settingsLinks,
   user,
 }: {
   api?: AdministrationApi;
   expire: () => void;
   headingLevel?: "h1" | "h2";
+  settingsLinks?: ReactNode;
   user: EffectiveUser;
 }) {
   const Heading = headingLevel;
   const fence = useRef(new RequestFence());
   const expireSession = useStableVoidCallback(expire);
+  const createFormId = useId();
+  const resetFormId = useId();
   const [users, setUsers] = useState<UserResponse[]>([]);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(user.role === "admin");
@@ -164,7 +170,7 @@ export function UsersWorkspace({
   return (
     <section className="space-y-5" aria-labelledby="users-title">
       <div className="flex items-center justify-between gap-3">
-        <Heading id="users-title">Users</Heading>
+        <Heading id="users-title">Users and sessions</Heading>
         <Button
           disabled={pending}
           onClick={() => {
@@ -176,11 +182,29 @@ export function UsersWorkspace({
           New user
         </Button>
       </div>
+      {settingsLinks}
       {error && !creating && !resetTarget && (
         <Alert tone="danger">{error}</Alert>
       )}
       {notice && <Alert tone="success">{notice}</Alert>}
       <Dialog
+        closeDisabled={pending}
+        size="form"
+        footer={
+          <>
+            <Button disabled={pending} onClick={() => setCreating(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={pending}
+              form={createFormId}
+              type="submit"
+              variant="primary"
+            >
+              {pending ? "Saving…" : "Create account"}
+            </Button>
+          </>
+        }
         onClose={() => {
           if (!pending) setCreating(false);
         }}
@@ -188,7 +212,11 @@ export function UsersWorkspace({
         title="New user"
       >
         {error && creating && <Alert tone="danger">{error}</Alert>}
-        <form className="grid gap-4" onSubmit={(event) => void create(event)}>
+        <form
+          id={createFormId}
+          className="grid gap-4"
+          onSubmit={(event) => void create(event)}
+        >
           <TextField
             autoComplete="off"
             disabled={pending}
@@ -204,18 +232,10 @@ export function UsersWorkspace({
             required
             type="password"
           />
-          <label>
+          <label className="flex items-center gap-2 text-sm">
             <input disabled={pending} name="renewal" type="checkbox" /> Require
             password change at next sign-in
           </label>
-          <div className="dialog-actions">
-            <Button disabled={pending} onClick={() => setCreating(false)}>
-              Cancel
-            </Button>
-            <Button disabled={pending} type="submit" variant="primary">
-              {pending ? "Saving…" : "Create account"}
-            </Button>
-          </div>
         </form>
       </Dialog>
       <section className="space-y-4" aria-labelledby="account-list-title">
@@ -223,7 +243,10 @@ export function UsersWorkspace({
           Local accounts
         </h2>
         <TextField
-          label="Search by username"
+          hideLabel
+          label="Search users"
+          placeholder="Search users"
+          type="search"
           name="user-search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -235,10 +258,20 @@ export function UsersWorkspace({
             <ItemList label="Local accounts">
               {visible.map((account) => (
                 <ListRow
+                  reserveMenuSlot
                   key={account.id}
                   title={<h3 className="font-semibold">{account.username}</h3>}
-                  meta={`${account.role === "admin" ? "Administrator" : "User"} · Password renewal ${account.password_change_required ? "required" : "not required"}`}
-                  tag={!account.active && <Badge>Inactive</Badge>}
+                  meta={account.role === "admin" ? "Administrator" : "User"}
+                  tag={
+                    (account.password_change_required || !account.active) && (
+                      <>
+                        {account.password_change_required && (
+                          <Badge tone="warning">Renewal required</Badge>
+                        )}
+                        {!account.active && <Badge>Inactive</Badge>}
+                      </>
+                    )
+                  }
                   actions={
                     <Button
                       aria-label={`Reset password for ${account.username}`}
@@ -314,6 +347,27 @@ export function UsersWorkspace({
         </LoadingStatus>
       </section>
       <Dialog
+        closeDisabled={pending}
+        size="form"
+        footer={
+          <>
+            <Button
+              data-initial-focus
+              disabled={pending}
+              onClick={() => setResetTarget(undefined)}
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={pending}
+              form={resetFormId}
+              type="submit"
+              variant="danger"
+            >
+              Reset password
+            </Button>
+          </>
+        }
         onClose={() => {
           if (!pending) setResetTarget(undefined);
         }}
@@ -326,6 +380,7 @@ export function UsersWorkspace({
       >
         {error && resetTarget && <Alert tone="danger">{error}</Alert>}
         <form
+          id={resetFormId}
           key={resetTarget?.id ?? "closed"}
           className="grid gap-4"
           onSubmit={(event) => {
@@ -351,22 +406,10 @@ export function UsersWorkspace({
             required
             type="password"
           />
-          <label>
+          <label className="flex items-center gap-2 text-sm">
             <input name="renewal" type="checkbox" /> Require password change at
             next sign-in
           </label>
-          <div className="dialog-actions">
-            <Button
-              data-initial-focus
-              disabled={pending}
-              onClick={() => setResetTarget(undefined)}
-            >
-              Cancel
-            </Button>
-            <Button disabled={pending} type="submit" variant="danger">
-              Reset password
-            </Button>
-          </div>
         </form>
       </Dialog>
     </section>

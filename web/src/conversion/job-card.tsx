@@ -1,4 +1,10 @@
-import { Alert, Button, Card, Progress } from "../../components/primitives";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Progress,
+} from "../../components/primitives";
 import type { ConversionResponse } from "../api/generated/types.gen";
 import { ConversionWarnings } from "./warnings";
 import {
@@ -16,9 +22,15 @@ const tones = {
   expired: "info",
 } as const;
 
-export function StatusPill({ state }: { state: string }) {
+export function StatusPill({
+  state,
+  compact = false,
+}: {
+  state: ConversionResponse["state"];
+  compact?: boolean;
+}) {
   const tone = tones[state as keyof typeof tones];
-  return (
+  return compact ? (
     <span
       className="inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap text-muted"
       data-tone={tone}
@@ -26,6 +38,10 @@ export function StatusPill({ state }: { state: string }) {
       <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
       <span className="capitalize">{state}</span>
     </span>
+  ) : (
+    <Badge tone={tone}>
+      <span className="capitalize">{state}</span>
+    </Badge>
   );
 }
 
@@ -54,9 +70,12 @@ export function JobCard({
 }) {
   if (submittingFilename !== undefined) {
     return (
-      <Card className="grid gap-3 p-4">
+      <Card className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 p-4">
         <h2>Conversion status</h2>
-        <div aria-live="polite" className="grid gap-2">
+        <div
+          aria-live="polite"
+          className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2"
+        >
           <span
             className="min-w-0 truncate font-mono text-sm"
             title={submittingFilename}
@@ -71,12 +90,15 @@ export function JobCard({
   const inProgress = job?.state === "queued" || job?.state === "running";
   const failed = job && ["failed", "cancelled", "expired"].includes(job.state);
   return (
-    <Card className="grid gap-3 p-4">
+    <Card className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 p-4">
       <h2>Conversion status</h2>
-      <div aria-live="polite" className="grid gap-2">
+      <div
+        aria-live="polite"
+        className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2"
+      >
         {job ? (
           <>
-            <div className="flex items-start justify-between gap-2">
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
               <span
                 className="min-w-0 truncate font-mono text-sm"
                 title={jobFilename(job)}
@@ -85,11 +107,16 @@ export function JobCard({
               </span>
               <StatusPill state={job.state} />
             </div>
-            {failed ? (
+            {failed && (
               <Alert tone={job.state === "failed" ? "danger" : "info"}>
                 {statusPresentation(job)}
               </Alert>
-            ) : (
+            )}
+            {job.state === "succeeded" && (
+              <p className="sr-only">{statusPresentation(job)}</p>
+            )}
+            {(job.state === "running" ||
+              (job.state === "queued" && job.cancel_requested)) && (
               <p className="text-[13px]/[18px] text-muted">
                 {statusPresentation(job)}
               </p>
@@ -124,7 +151,7 @@ export function JobCard({
         hideSlideLayout={hideSlideLayout}
       />
       {job?.state === "succeeded" && (
-        <div className="grid gap-1.5">
+        <div className="grid min-w-0 gap-1.5">
           <Button onClick={onDownload} variant="primary">
             Download .
             {job.output === "both" || job.output === "pptx-bundle"

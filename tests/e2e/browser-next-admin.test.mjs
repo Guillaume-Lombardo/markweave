@@ -151,15 +151,15 @@ async function manage(page, name) {
   const row = templateCard(page, name);
   await row.getByLabel(`More actions for ${name}`).click();
   await row.getByRole("button", { name: "Manage", exact: true }).click();
-  await page
-    .getByRole("heading", { name: `Manage ${name}`, exact: true })
-    .waitFor();
+  const dialog = page.getByRole("dialog", { name: `Manage ${name}`, exact: true });
+  await dialog.waitFor();
+  return dialog;
 }
 
 async function replace(page, name, fonts) {
-  await manage(page, name);
-  await page
-    .getByRole("textbox", { name: /Replacement expected fonts/ })
+  const dialog = await manage(page, name);
+  await dialog
+    .getByRole("textbox", { name: "Expected fonts", exact: true })
     .fill(fonts);
   await page
     .getByLabel("Replacement DOCX", { exact: true })
@@ -521,7 +521,7 @@ test(
       };
       adminPage.on("request", countUserLists);
       await adminPage
-        .getByRole("textbox", { name: "Search by username", exact: true })
+        .getByRole("searchbox", { name: "Search users", exact: true })
         .fill(alice.username);
       await userCard(adminPage, alice.username).waitFor();
       assert.equal(await userCard(adminPage, bob.username).count(), 0);
@@ -673,7 +673,7 @@ test(
         200,
       );
       await alicePage
-        .getByRole("textbox", { name: "Template name", exact: true })
+        .getByRole("textbox", { name: "Name", exact: true })
         .fill(renamedTemplate);
       let metadataPatches = 0;
       const countMetadataPatches = (request) => {
@@ -696,17 +696,17 @@ test(
       await staleResponse;
       await alicePage.getByText(/changed on the server/).waitFor();
       await alicePage
-        .getByRole("textbox", { name: "Template name", exact: true })
+        .getByRole("textbox", { name: "Name", exact: true })
         .waitFor();
       assert.equal(
         await alicePage
-          .getByRole("textbox", { name: "Template name", exact: true })
+          .getByRole("textbox", { name: "Name", exact: true })
           .inputValue(),
         templateName,
       );
       assert.equal(
         await alicePage
-          .getByRole("textbox", { name: "Template description", exact: true })
+          .getByRole("textbox", { name: "Description", exact: true })
           .inputValue(),
         "Concurrent body",
       );
@@ -716,7 +716,7 @@ test(
         "stale metadata was automatically replayed",
       );
       await alicePage
-        .getByRole("textbox", { name: "Template name", exact: true })
+        .getByRole("textbox", { name: "Name", exact: true })
         .fill(renamedTemplate);
       await alicePage
         .getByRole("button", { name: "Save details", exact: true })
@@ -796,14 +796,34 @@ test(
         .getByRole("button", { name: "Set system fallback", exact: true })
         .click();
       await adminPage.getByText("System fallback updated.").waitFor();
-      await manage(adminPage, renamedTemplate);
-      await adminPage
-        .getByRole("button", { name: "Archive template", exact: true })
-        .click();
+      const desktop = adminPage.viewportSize();
+      await adminPage.setViewportSize({ width: 390, height: 844 });
+      const management = await manage(adminPage, renamedTemplate);
+      const archive = management.getByRole("button", { name: "Archive template", exact: true });
+      const footer = await archive.evaluate(async (action) => {
+        const dialog = action.closest("dialog");
+        await Promise.all(dialog.getAnimations().map((animation) => animation.finished));
+        const body = dialog.querySelector(".dialog-body");
+        const footer = action.closest("footer");
+        body.scrollTop = body.scrollHeight;
+        return {
+          scrolls: body.scrollTop > 0,
+          separate: footer.parentElement === dialog,
+          inView: footer.getBoundingClientRect().bottom <= innerHeight,
+          noOverlap: body.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top,
+        };
+      });
+      assert.deepEqual(footer, { scrolls: true, separate: true, inView: true, noOverlap: true });
+      await archive.click();
       let confirmation = adminPage.getByRole("dialog", {
         name: "Archive template?",
         exact: true,
       });
+      await confirmation.waitFor();
+      const confirmationBounds = await confirmation.boundingBox();
+      assert.ok(confirmationBounds.x >= 15 && confirmationBounds.width <= 360);
+      assert.ok(confirmationBounds.height < 422);
+      if (desktop) await adminPage.setViewportSize(desktop);
       const archiveResponse = adminPage.waitForResponse(
         (response) =>
           response.url().endsWith(`/api/v1/templates/${template.id}/archive`) &&
@@ -892,7 +912,7 @@ test(
 
       await adminPage.goto(`${baseURL}/users`, { waitUntil: "networkidle" });
       await adminPage
-        .getByRole("textbox", { name: "Search by username", exact: true })
+        .getByRole("searchbox", { name: "Search users", exact: true })
         .fill(alice.username);
       await userCard(adminPage, alice.username)
         .getByRole("button", {
@@ -943,7 +963,7 @@ test(
       alicePage.off("request", countExpiredDownloads);
 
       await adminPage
-        .getByRole("textbox", { name: "Search by username", exact: true })
+        .getByRole("searchbox", { name: "Search users", exact: true })
         .fill(bob.username);
       await userCard(adminPage, bob.username)
         .getByLabel(`More actions for ${bob.username}`)

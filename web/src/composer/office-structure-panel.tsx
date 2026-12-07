@@ -181,7 +181,7 @@ export function ComposerOfficeStructurePanel({
   return (
     <section
       aria-label="Office structure editing"
-      className="space-y-3 rounded-control border border-muted p-4"
+      className="space-y-3 rounded-card border border-line bg-surface p-4"
     >
       <h3 className="font-semibold">Edit document structure</h3>
       <p>
@@ -242,7 +242,7 @@ export function ComposerOfficeStructurePanel({
             {order.map((slideId, index) => {
               const title = titles.get(slideId) || `Slide ${slideId}`;
               return (
-                <li key={slideId} className="flex flex-wrap items-center gap-2">
+                <li key={slideId} className="flex flex-wrap items-end gap-2">
                   <span>
                     {index + 1}. {title}
                   </span>

@@ -33,6 +33,7 @@ const TERMINAL_STATES = new Set([
 ]);
 const POLL_START_MS = 1_000;
 const POLL_MAX_MS = 10_000;
+export const SOURCE_REQUIRED = "Choose a Markdown file, ZIP, or folder.";
 const SAFE_FAILURE = "The request could not be completed. Try again.";
 
 export type TemplateSelection = {
@@ -65,6 +66,7 @@ export type ConversionState = {
   recent: ConversionResponse[];
   active?: ConversionResponse;
   submitting: boolean;
+  inputsChanged: boolean;
   cancelling: boolean;
   composerPending: boolean;
   error?: string;
@@ -292,6 +294,7 @@ export class ConversionController {
       dialect: inputs.dialect,
       slideLevel: inputs.slideLevel,
       documentOptions: inputs.documentOptions,
+      inputsChanged: inputs.inputsChanged ?? false,
     });
     if (inputs.activeJobId) void this.openJob(inputs.activeJobId);
     return true;
@@ -645,6 +648,7 @@ export class ConversionController {
         ...this.state,
         submitting: false,
         active: job,
+        inputsChanged: false,
         recent: upsertRecent(this.state.recent, job),
         notice: undefined,
       });
@@ -883,6 +887,7 @@ export class ConversionController {
     this.state = {
       ...this.state,
       archiveConfirmation: undefined,
+      inputsChanged: true,
       plan: undefined,
       planConfirmation: undefined,
       planning: false,
@@ -919,7 +924,7 @@ export function validateSource(
   file: File | undefined,
   maximumBytes: number | undefined,
 ): string | undefined {
-  if (!file) return "Choose a Markdown or ZIP file.";
+  if (!file) return SOURCE_REQUIRED;
   if (!/\.(md|markdown|mkd|zip)$/i.test(file.name))
     return "Choose a .md, .markdown, .mkd, or .zip file.";
   if (file.size < 1) return "The selected file is empty.";
@@ -933,8 +938,12 @@ export function nextPollDelay(currentMilliseconds: number): number {
 }
 
 export function statusPresentation(job: ConversionResponse): string {
-  if (job.state === "failed")
+  if (job.state === "failed") {
+    if (job.error_code === "source_integrity") {
+      return "Couldn't verify the uploaded file. Choose it again and retry.";
+    }
     return job.error_message || "The conversion failed.";
+  }
   if (job.state === "cancelled") return "The conversion was cancelled.";
   if (job.state === "expired")
     return "This conversion has expired and its files are no longer available.";
@@ -965,6 +974,7 @@ function initialState(presentation = false): ConversionState {
     searching: false,
     recent: [],
     submitting: false,
+    inputsChanged: false,
     cancelling: false,
     composerPending: false,
   };

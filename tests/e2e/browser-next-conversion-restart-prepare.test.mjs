@@ -73,7 +73,7 @@ test(
       assert.match(job.id, /^[0-9a-f-]{36}$/);
       assert.equal(job.template_mode, "pandoc-default");
       await page
-        .getByText("Your conversion is ready to download.")
+        .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
         .waitFor({ timeout: 180_000 });
       const authoritative = await page.evaluate(async (jobId) => {
         const response = await fetch(`/api/v1/conversions/${jobId}`, {

@@ -60,7 +60,7 @@ function MarkweaveIcon({
 
 export function Wordmark({ version = false }: { version?: boolean }) {
   return (
-    <span className="flex shrink-0 items-center gap-2">
+    <span className="flex shrink-0 items-center gap-1.5 sm:gap-2">
       <MarkweaveIcon loading="eager" size="small" />
       <span className="text-[15px] font-semibold whitespace-nowrap">
         Markweave
@@ -106,6 +106,7 @@ export function AppShell({
     | (typeof composerLinks)[number][0]
     | "Password"
     | "Admin"
+    | "LLM settings"
     | "Users"
     | "API tokens";
   nativeNavigation?: boolean;
@@ -122,7 +123,12 @@ export function AppShell({
   const accountId = useId();
   const composer = composerLinks.some(([key]) => current === key);
   const unlocked = user && !user.password_change_required;
-  const accountActive = ["Admin", "Users", "API tokens"].includes(current);
+  const accountActive = [
+    "Admin",
+    "LLM settings",
+    "Users",
+    "API tokens",
+  ].includes(current);
   const closePanels = () => {
     setMobileOpen(false);
     setAccountOpen(false);
@@ -136,7 +142,7 @@ export function AppShell({
       <header className="relative z-30 border-b border-line bg-surface">
         <nav
           aria-label="Primary"
-          className="relative mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-1 px-4 text-sm/5 lg:gap-x-5 lg:px-8"
+          className="relative mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-2.5 px-4 text-sm/5 lg:gap-x-5 lg:px-8"
           onKeyDown={(event) => {
             if (event.key !== "Escape") return;
             if (mobileOpen) mobileTrigger.current?.focus();
@@ -151,17 +157,21 @@ export function AppShell({
             role="group"
           >
             <NavigationLink
-              aria-current={
-                ["Convert", "Presentations", "Revert"].includes(current)
-                  ? "page"
-                  : undefined
+              aria-current={current === "Convert" ? "page" : undefined}
+              data-active={
+                ["Convert", "Presentations", "Revert"].includes(current) ||
+                undefined
               }
               href="/convert"
             >
               Convert
             </NavigationLink>
             {unlocked ? (
-              <a aria-current={composer ? "page" : undefined} href="/composer">
+              <a
+                aria-current={current === "Composer" ? "page" : undefined}
+                data-active={composer || undefined}
+                href="/composer"
+              >
                 Composer
               </a>
             ) : (
@@ -171,27 +181,31 @@ export function AppShell({
           <button
             aria-controls={mobileId}
             aria-expanded={mobileOpen}
-            aria-label="Menu"
+            aria-label={mobileOpen ? "Close menu" : "Menu"}
             className="ui-button ml-auto size-11 px-0 lg:hidden"
             data-variant="ghost"
             onClick={() => setMobileOpen((value) => !value)}
             ref={mobileTrigger}
             type="button"
           >
-            <svg
-              aria-hidden="true"
-              width="20"
-              height="20"
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-            >
-              <path d="M3 5h14M3 10h14M3 15h14" />
-            </svg>
+            {mobileOpen ? (
+              <CloseIcon />
+            ) : (
+              <svg
+                aria-hidden="true"
+                width="20"
+                height="20"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+              >
+                <path d="M3 5h14M3 10h14M3 15h14" />
+              </svg>
+            )}
           </button>
           <div
-            className={`${mobileOpen ? "nav-panel absolute inset-x-0 top-full grid gap-2 border-b border-line bg-surface p-4" : "hidden"} lg:static lg:flex lg:min-w-0 lg:flex-1 lg:animate-none lg:items-center lg:gap-3 lg:border-0 lg:p-0 lg:shadow-none`}
+            className={`${mobileOpen ? "nav-panel absolute inset-x-0 top-full grid max-h-[calc(100dvh-3.5rem)] gap-2 overflow-y-auto border-b border-line bg-surface p-4" : "hidden"} lg:static lg:flex lg:min-w-0 lg:flex-1 lg:animate-none lg:items-center lg:gap-3 lg:overflow-visible lg:border-0 lg:p-0 lg:shadow-none`}
             id={mobileId}
           >
             <div
@@ -217,7 +231,7 @@ export function AppShell({
                       aria-label={
                         experimental ? "2md, Experimental" : undefined
                       }
-                      className={`nav-tab whitespace-nowrap ${key === "Templates" ? "lg:ml-2 lg:border-l lg:border-l-line lg:pl-3" : ""}`}
+                      className={`menu-item nav-tab whitespace-nowrap ${key === "Templates" ? "lg:ml-2 lg:border-l lg:border-l-line lg:pl-3" : ""}`}
                       href={href}
                       key={key}
                       onClick={closePanels}
@@ -225,7 +239,11 @@ export function AppShell({
                       {content}
                     </SectionLink>
                   ) : (
-                    <span aria-disabled="true" className="nav-tab" key={key}>
+                    <span
+                      aria-disabled="true"
+                      className="menu-item nav-tab"
+                      key={key}
+                    >
                       {content}
                     </span>
                   );
@@ -258,36 +276,33 @@ export function AppShell({
                       aria-current={
                         current === "API tokens" ? "page" : undefined
                       }
-                      className="nav-tab"
+                      className="menu-item"
                       href="/tokens"
                       onClick={closePanels}
                     >
-                      Account / API tokens
+                      Account
                     </NavigationLink>
                   )}
                   {unlocked && user.role === "admin" && (
                     <NavigationLink
-                      aria-current={
-                        current === "Admin" || current === "Users"
-                          ? "page"
-                          : undefined
-                      }
-                      className="nav-tab"
+                      aria-current={current === "Admin" ? "page" : undefined}
+                      className="menu-item"
                       href="/admin"
                       onClick={closePanels}
                     >
                       Administration
                     </NavigationLink>
                   )}
-                  <Button
-                    className="justify-start"
-                    disabled={pending}
-                    onClick={onLogout}
-                    size="sm"
-                    variant="ghost"
-                  >
-                    Sign out
-                  </Button>
+                  <div className="mt-1 border-t border-line pt-1">
+                    <button
+                      className="menu-item"
+                      disabled={pending}
+                      onClick={onLogout}
+                      type="button"
+                    >
+                      Sign out
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -342,6 +357,22 @@ export function Chevron({ className }: { className?: string }) {
   );
 }
 
+function CloseIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+    >
+      <path d="m4 4 8 8m0-8-8 8" />
+    </svg>
+  );
+}
+
 export function RowMenu({
   label,
   children,
@@ -353,6 +384,7 @@ export function RowMenu({
   return (
     <details
       className="relative"
+      data-row-menu
       onKeyDown={(event) => {
         if (event.key === "Escape" && event.currentTarget.open) {
           event.stopPropagation();
@@ -396,12 +428,14 @@ export function ListRow({
   tag,
   actions,
   menu,
+  reserveMenuSlot = false,
 }: {
   title: ReactNode;
   meta?: ReactNode;
   tag?: ReactNode;
   actions?: ReactNode;
   menu?: ReactNode;
+  reserveMenuSlot?: boolean;
 }) {
   return (
     <li className="grid min-h-16 grid-cols-1 items-start gap-3 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
@@ -415,9 +449,12 @@ export function ListRow({
       </div>
       <div className="flex max-w-full flex-wrap items-center justify-between gap-2 sm:justify-end">
         {tag && <div className="flex flex-wrap items-center gap-2">{tag}</div>}
-        <div className="ml-auto grid max-w-full grid-cols-[8rem_2rem] items-center gap-2">
+        <div
+          className={`ml-auto grid max-w-full items-center gap-2 ${menu || reserveMenuSlot ? "grid-cols-[8rem_2rem]" : ""}`}
+        >
           <div className="min-w-0 justify-self-end">{actions}</div>
-          {menu ?? <span aria-hidden="true" className="w-8" />}
+          {menu ??
+            (reserveMenuSlot && <span aria-hidden="true" className="w-8" />)}
         </div>
       </div>
     </li>
@@ -555,14 +592,20 @@ export function Progress({ label, value }: { label: string; value?: number }) {
 
 export function Dialog({
   children,
+  closeDisabled = false,
+  footer,
   onClose,
   open,
+  size = "confirmation",
   title,
   wide = false,
 }: {
   children: ReactNode;
+  closeDisabled?: boolean;
+  footer?: ReactNode;
   onClose: () => void;
   open: boolean;
+  size?: "confirmation" | "form";
   title: string;
   wide?: boolean;
 }) {
@@ -595,28 +638,31 @@ export function Dialog({
     <dialog
       aria-labelledby={titleId}
       className="ui-dialog"
+      data-size={size}
       data-side-sheet={wide ? "" : undefined}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (!closeDisabled) onClose();
       }}
       ref={dialogRef}
     >
-      <header className="flex items-start justify-between gap-3">
+      <header className="flex items-center justify-between gap-3 px-4 pt-4 sm:px-6 sm:pt-6">
         <h2 className="min-w-0 wrap-anywhere" id={titleId}>
           {title}
         </h2>
         <Button
           aria-label="Close"
-          className="size-8 shrink-0"
+          className="size-11 shrink-0 sm:size-8"
+          disabled={closeDisabled}
           onClick={onClose}
           size="sm"
           variant="ghost"
         >
-          ×
+          <CloseIcon />
         </Button>
       </header>
-      <div className="mt-4 grid gap-5">{children}</div>
+      <div className="dialog-body">{children}</div>
+      {footer && <footer className="dialog-actions">{footer}</footer>}
     </dialog>
   );
 }
@@ -640,13 +686,19 @@ export function DataTable({
 
 export function ItemList({
   children,
+  className = "",
   label,
 }: {
   children: ReactNode;
+  className?: string;
   label: string;
 }) {
   return (
-    <ul aria-label={label} className="ui-card divide-y divide-line" role="list">
+    <ul
+      aria-label={label}
+      className={`ui-card divide-y divide-line ${className}`}
+      role="list"
+    >
       {children}
     </ul>
   );

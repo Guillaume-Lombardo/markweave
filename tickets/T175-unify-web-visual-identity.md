@@ -207,7 +207,8 @@ Keep status, scope, acceptance criteria, dependencies, and progress aligned with
 | --- | ---: | ---: | ---: |
 | 1 | 3.5 | 6.8 | 3.2 |
 | 2 | 7.0 | 8.3 | 7.7 |
-| 3 | Pending | Pending | Pending |
+| 3 | 8.0 | 8.8 | 8.6 |
+| 4 | Pending | Pending | Pending |
 
 - Stack management rows on mobile with wrapping text and a stable trailing action grid. Keep
   Download, Reset password, and Revoke visible. Put other actions in a keyboard-accessible menu.
@@ -232,3 +233,13 @@ Keep status, scope, acceptance criteria, dependencies, and progress aligned with
 - Verify the original capture matrix at 1440 × 900 and 390 × 844 in both palettes. Include
   the settled conversion failure, selected history job, loaded LLM settings, both navigation
   menus, and the Convert and Slides action bars. Check for horizontal overflow at 390 px.
+
+
+## Design council round 3 follow-up
+
+- Constrain conversion filenames and Recent rows, and keep the download action inside the card at 390 px.
+- Give native dialogs a separate scrolling body and footer, compact mobile confirmations, and a template management sheet ordered by details, document structure, replacement, and versions.
+- Consolidate the desktop conversion actions, update the mobile primary action when inputs change, and put the missing-source feedback beside the picker.
+- Apply shared controls and panels to Composer, LLM settings, and 2md under D15/D16. Preserve the production CSP and existing behavior.
+- Unify navigation and account menus, highlight only the exact current page for assistive technology, and align action-only lists and Users controls.
+- Re-capture the full desktop/mobile, light/dark matrix with settled states, the long-filename job card, compact mobile confirmation, and template versions.

@@ -148,7 +148,7 @@ test(
       await alicePage.getByRole("button", { name: "Convert" }).click();
       await alicePage
         .getByRole("alert")
-        .getByText(/Choose a Markdown or ZIP file/)
+        .filter({ hasText: "Choose a Markdown file, ZIP, or folder." })
         .waitFor();
       const dropped = await alicePage.evaluate(() => {
         const input = document.querySelector('input[name="source"]');
@@ -234,7 +234,7 @@ test(
       await alicePage.getByRole("button", { name: "Convert" }).click();
       const submittedJob = await (await submissionAccepted).json();
       await alicePage
-        .getByText("Your conversion is ready to download.")
+        .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
         .waitFor({
           timeout: 180_000,
         });
@@ -293,6 +293,7 @@ test(
       await alicePage.reload({ waitUntil: "networkidle" });
       const desktop = alicePage.viewportSize();
       await alicePage.setViewportSize({ width: 390, height: 844 });
+      const filename = "quarterly-report-for-all-offices-and-international-partners.md";
       const imagePath = `assets/${"harbor-map".repeat(18)}.png`;
       const reference = `${imagePath.slice(0, 80)}…`;
       const warning = `[image_resize] Image '${reference}' resized from 2600×1000 to 2000×769.`;
@@ -303,20 +304,47 @@ test(
           const conversion = await response.json();
           await route.fulfill({
             response,
-            json: { ...conversion, warnings: [warning] },
+            json: { ...conversion, source_filename: filename, warnings: [warning] },
           });
         },
         { times: 1 },
       );
       await alicePage.locator(`button[title="${completed.id}"]`).click();
       await alicePage
-        .getByText("Your conversion is ready to download.")
+        .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
         .waitFor();
       const resized = alicePage.getByText(
         `${reference} was resized from 2600 × 1000 to 2000 × 769 px.`,
       );
       await resized.waitFor();
       assert.equal(await resized.getAttribute("title"), "image_resize");
+      const card = alicePage.locator(".ui-card").filter({
+        has: alicePage.getByRole("heading", { name: "Conversion status", exact: true }),
+      });
+      const jobTitle = card.getByTitle(filename, { exact: true });
+      assert.equal(
+        await jobTitle.evaluate((node) => node.scrollWidth > node.clientWidth),
+        true,
+        "The long filename truncates inside the card",
+      );
+      const fits = await card.getByRole("button", { name: "Download .docx" }).evaluate((button) => {
+        const card = button.closest(".ui-card");
+        const bounds = card.getBoundingClientRect();
+        const padding = parseFloat(getComputedStyle(card).paddingRight);
+        return button.getBoundingClientRect().right <= bounds.right - padding;
+      });
+      assert.equal(fits, true, "The download button fits inside the card padding");
+      await card.getByRole("button", { name: "Open result in Composer" }).waitFor();
+      assert.equal(await alicePage.getByRole("button", { name: "Open source in Composer" }).count(), 0);
+      const convert = alicePage.getByRole("button", { name: "Convert", exact: true });
+      await convert.waitFor();
+      assert.equal(await convert.getAttribute("data-variant"), "secondary");
+      await alicePage.getByText("PDF", { exact: true }).click();
+      assert.equal(await convert.getAttribute("data-variant"), "primary");
+      await alicePage.getByRole("button", { name: "Open source in Composer" }).waitFor();
+      assert.equal(await card.getByRole("button", { name: "Open result in Composer" }).count(), 0);
+      await alicePage.locator(`button[title="${completed.id}"]`).click();
+      assert.equal(await convert.getAttribute("data-variant"), "primary");
       assert.equal(
         await alicePage.evaluate(
           () => document.documentElement.scrollWidth <= window.innerWidth,

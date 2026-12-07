@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import {
   Alert,
   Badge,
@@ -62,7 +62,8 @@ test.each([
   ["Templates", "Templates"],
   ["Admin", "Administration"],
   ["Users", "Administration"],
-  ["API tokens", "Account / API tokens"],
+  ["LLM settings", "Administration"],
+  ["API tokens", "Account"],
   ["Composer", "Drafts"],
   ["Composer connections", "My connections"],
 ] as const)("%s identifies the current page and workspace", (current, name) => {
@@ -71,27 +72,26 @@ test.each([
       Work
     </AppShell>,
   );
-  expect(screen.getByRole("link", { name })).toHaveAttribute(
-    "aria-current",
-    "page",
+  expect(screen.getByRole("link", { name }).getAttribute("aria-current")).toBe(
+    ["Users", "LLM settings"].includes(current) ? null : "page",
   );
-  expect(
-    screen
-      .getByRole("link", {
-        name: current.startsWith("Composer") ? "Composer" : "Convert",
-      })
-      .getAttribute("aria-current"),
-  ).toBe(
+  const workspace = screen.getByRole("link", {
+    name: current.startsWith("Composer") ? "Composer" : "Convert",
+  });
+  expect(workspace.getAttribute("aria-current")).toBe(
+    ["Convert", "Composer"].includes(current) ? "page" : null,
+  );
+  expect(workspace.getAttribute("data-active")).toBe(
     ["Convert", "Presentations", "Revert"].includes(current) ||
       current.startsWith("Composer")
-      ? "page"
+      ? "true"
       : null,
   );
   expect(
     screen
       .getByRole("button", { name: "Admin" })
       .classList.contains("bg-subtle"),
-  ).toBe(["Admin", "Users", "API tokens"].includes(current));
+  ).toBe(["Admin", "LLM settings", "Users", "API tokens"].includes(current));
   const groups = screen.getAllByRole("group");
   for (const group of groups) {
     expect(
@@ -113,6 +113,7 @@ test("mobile and account menus expose actions and close with Escape", () => {
   const menu = screen.getByRole("button", { name: "Menu" });
   fireEvent.click(menu);
   expect(menu).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("button", { name: "Close menu" })).toBe(menu);
   expect(
     screen.getByRole("link", { name: "2md, Experimental" }),
   ).toHaveAttribute("href", "/revert");
@@ -151,9 +152,10 @@ test("renewal and standard accounts retain navigation restrictions", () => {
     </AppShell>,
   );
   expect(screen.queryByRole("link", { name: "Administration" })).toBeNull();
-  expect(
-    screen.getByRole("link", { name: "Account / API tokens" }),
-  ).toHaveAttribute("href", "/tokens");
+  expect(screen.getByRole("link", { name: "Account" })).toHaveAttribute(
+    "href",
+    "/tokens",
+  );
 });
 
 test("form and status primitives retain accessible names", () => {
@@ -232,7 +234,11 @@ test("row menus share an action column and return focus when dismissed", () => {
   const manage = vi.fn();
   render(
     <ItemList label="Templates">
-      <ListRow title="Shared" actions={<Button>Download shared</Button>} />
+      <ListRow
+        title="Shared"
+        actions={<Button>Download shared</Button>}
+        reserveMenuSlot
+      />
       <ListRow
         title="Owned"
         actions={<Button>Download owned</Button>}
@@ -319,4 +325,61 @@ test("shared controls retain variants, names and file selection", () => {
   expect(choose).toHaveBeenCalledOnce();
   expect(screen.getByText("Choose file")).toHaveAttribute("for", input.id);
   expect(screen.getByText("Archived")).toHaveAttribute("data-tone", "warning");
+});
+
+test("dialog footer submits its form outside the scrollport", () => {
+  const submitted = vi.fn();
+  render(
+    <Dialog
+      footer={
+        <Button form="edit" type="submit">
+          Save changes
+        </Button>
+      }
+      onClose={vi.fn()}
+      open
+      size="form"
+      title="Edit"
+    >
+      <form
+        id="edit"
+        onSubmit={(event) => {
+          event.preventDefault();
+          submitted();
+        }}
+      >
+        <TextField label="Name" name="name" />
+      </form>
+    </Dialog>,
+  );
+  const dialog = screen.getByRole("dialog", { name: "Edit" });
+  const button = within(dialog).getByRole<HTMLButtonElement>("button", {
+    name: "Save changes",
+  });
+  expect(dialog).toHaveAttribute("data-size", "form");
+  expect(button.closest("footer")?.parentElement).toBe(dialog);
+  expect(button.form?.parentElement).toHaveClass("dialog-body");
+  fireEvent.click(button);
+  expect(submitted).toHaveBeenCalledOnce();
+});
+
+test("only list rows that need a menu keep space after the trailing action", () => {
+  render(
+    <ItemList label="Records">
+      <ListRow title="Token" actions={<Button>Revoke</Button>} />
+      <ListRow
+        title="Template"
+        actions={<Button>Download</Button>}
+        reserveMenuSlot
+      />
+    </ItemList>,
+  );
+  expect(
+    screen.getByRole("button", { name: "Revoke" }).parentElement
+      ?.nextElementSibling,
+  ).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Download" }).parentElement
+      ?.nextElementSibling,
+  ).toHaveAttribute("aria-hidden", "true");
 });

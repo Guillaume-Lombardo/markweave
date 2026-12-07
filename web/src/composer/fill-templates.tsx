@@ -76,7 +76,7 @@ function FieldEditor({
   );
 
   return (
-    <fieldset className="grid gap-2 rounded-control border border-muted p-3">
+    <fieldset className="grid gap-2 rounded-card border border-line bg-surface p-3">
       <legend>{label}</legend>
       <label className="grid gap-1">
         Field name
@@ -226,7 +226,7 @@ function SchemaEditor({
       </div>
       {schema.repeats.map((repeat, repeatIndex) => (
         <fieldset
-          className="space-y-3 rounded-control border border-muted p-3"
+          className="space-y-3 rounded-card border border-line bg-surface p-3"
           key={editorId(repeat)}
         >
           <legend>Repeat {repeatIndex + 1}</legend>
@@ -243,7 +243,7 @@ function SchemaEditor({
               }
             />
           </label>
-          <div className="flex gap-3">
+          <div className="flex flex-wrap items-end gap-2">
             {(["min_items", "max_items"] as const).map((key) => (
               <label className="grid gap-1" key={key}>
                 {key === "min_items" ? "Minimum rows" : "Maximum rows"}
@@ -285,7 +285,7 @@ function SchemaEditor({
               }
             />
           ))}
-          <div className="flex gap-3">
+          <div className="flex flex-wrap items-end gap-2">
             <button
               onClick={() =>
                 updateRepeat(repeatIndex, {
@@ -677,7 +677,9 @@ export function FillTemplatesWorkspace({
             <ul>
               {selected.shared_with.map((userId) => (
                 <li className="flex items-center gap-3" key={userId}>
-                  <span>{userId}</span>
+                  <span className="font-mono text-xs wrap-anywhere text-muted">
+                    {userId}
+                  </span>
                   <button
                     disabled={busy}
                     onClick={() => void changeGrant(userId, false)}

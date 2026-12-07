@@ -245,7 +245,7 @@ test("a failed final source save blocks Composer upload while retaining the sour
     ),
   );
   const open = screen.getByRole("button", {
-    name: "Open in Composer (selected source)",
+    name: "Open source in Composer",
   });
   expect(open).toBeEnabled();
   vi.mocked(writeConversionInputs).mockRejectedValueOnce(
@@ -288,11 +288,11 @@ test("a recent unnamed result can hand off once despite browser storage failure"
       jsonWithMetadata as unknown as ApiTransport["jsonWithMetadata"],
   });
   const recent = await screen.findByRole("button", {
-    name: "Untitled document · succeeded",
+    name: /^Untitled document · succeeded · /,
   });
   fireEvent.click(recent);
   const open = await screen.findByRole("button", {
-    name: "Open in Composer (result)",
+    name: "Open result in Composer",
   });
   fireEvent.click(open);
   await waitFor(() => expect(jsonWithMetadata).toHaveBeenCalledOnce());

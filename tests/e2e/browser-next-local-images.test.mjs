@@ -60,7 +60,7 @@ async function convertAndDownload(page, expectedName, mediaPrefix) {
   const job = await response.json();
   assert.equal(job.source_filename, expectedName.replace(/\.[^.]+$/, ".zip"));
   await page
-    .getByText("Your conversion is ready to download.")
+    .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
     .waitFor({ timeout: 180_000 });
   const downloadEvent = page.waitForEvent("download");
   await page

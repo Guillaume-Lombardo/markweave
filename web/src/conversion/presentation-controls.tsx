@@ -14,7 +14,7 @@ export function PresentationControls({
   state: ConversionState;
 }) {
   return (
-    <div className="space-y-3">
+    <div className="grid gap-5">
       <label className="grid gap-2">
         Markdown format
         <select
@@ -51,6 +51,7 @@ export function PresentationControls({
       </label>
       <Button
         type="button"
+        className="justify-self-start"
         disabled={state.planning}
         onClick={() => void controller.preview()}
       >

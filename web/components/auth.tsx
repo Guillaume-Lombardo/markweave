@@ -154,9 +154,10 @@ export function PasswordRenewalPage() {
         </Button>
       </form>
       <Button
+        className="justify-self-start"
         disabled={state.pending}
         onClick={() => void controller.logout()}
-        variant="ghost"
+        variant="secondary"
       >
         Sign out
       </Button>

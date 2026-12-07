@@ -292,7 +292,7 @@ export function AuthorDirectory({
           <h3>Named facts and provenance</h3>
           {fields.map((field, index) => (
             <fieldset
-              className="grid gap-2 rounded-control border border-muted p-3"
+              className="grid gap-2 rounded-card border border-line bg-surface p-3"
               disabled={!editable || busy}
               key={index}
             >
@@ -402,7 +402,7 @@ export function AuthorDirectory({
             </fieldset>
           ))}
           {editable && (
-            <div className="flex gap-3">
+            <div className="flex flex-wrap items-end gap-2">
               <button
                 disabled={busy}
                 onClick={() =>
@@ -442,7 +442,9 @@ export function AuthorDirectory({
             <ul>
               {selected.shared_with.map((userId) => (
                 <li className="flex items-center gap-3" key={userId}>
-                  <span>{userId}</span>
+                  <span className="font-mono text-xs wrap-anywhere text-muted">
+                    {userId}
+                  </span>
                   <button
                     disabled={busy || !etag}
                     onClick={() => void changeGrant(userId, false)}

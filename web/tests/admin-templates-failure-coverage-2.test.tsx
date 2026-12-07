@@ -131,18 +131,26 @@ test("closing management does not cancel an independent template creation or res
   const { expire } = show(api);
   await manageReport();
   fireEvent.click(screen.getByRole("button", { name: "New template" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+  const createDialog = within(
+    screen.getByRole("dialog", { name: "New template" }),
+  );
+  const management = within(
+    screen.getByRole("dialog", { name: "Manage Classic report" }),
+  );
+  fireEvent.change(createDialog.getByRole("textbox", { name: "Name" }), {
     target: { value: "Board memo" },
   });
-  fireEvent.change(screen.getByRole("textbox", { name: "Description" }), {
+  fireEvent.change(createDialog.getByRole("textbox", { name: "Description" }), {
     target: { value: "Approved board style" },
   });
   const file = new File(["document"], "memo.docx");
-  fireEvent.change(screen.getByLabelText("DOCX file"), {
+  fireEvent.change(createDialog.getByLabelText("DOCX file"), {
     target: { files: [file] },
   });
   fireEvent.submit(
-    screen.getByRole("button", { name: "Create template" }).closest("form")!,
+    createDialog.getByRole<HTMLButtonElement>("button", {
+      name: "Create template",
+    }).form!,
   );
   await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
   expect(api.create.mock.calls[0]?.[0]).toMatchObject({
@@ -150,12 +158,12 @@ test("closing management does not cancel an independent template creation or res
     kind: "docx",
     name: "Board memo",
   });
-  fireEvent.click(screen.getByRole("button", { name: "Close management" }));
+  fireEvent.click(management.getByRole("button", { name: "Close" }));
   expect(createSignal?.aborted).toBe(false);
-  expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(
+  expect(createDialog.getByRole("textbox", { name: "Name" })).toHaveValue(
     "Board memo",
   );
-  expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  expect(createDialog.getByRole("button", { name: "Saving…" })).toBeDisabled();
   expect(
     screen.queryByRole("heading", { name: "Manage Classic report" }),
   ).toBeNull();
@@ -191,7 +199,7 @@ test.each([
       within(item).getByRole("button", { name: "Set system fallback" }),
     );
     await waitFor(() => expect(api.setFallback).toHaveBeenCalledOnce());
-    fireEvent.click(screen.getByRole("button", { name: "Close management" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(fallbackSignal?.aborted).toBe(false);
     expect(screen.getByRole("button", { name: "New template" })).toBeDisabled();
     expect(
@@ -245,7 +253,7 @@ test("closing management leaves a current-library download pending until its ver
     undefined,
     expect.any(AbortSignal),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Close management" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(downloadSignal?.aborted).toBe(false);
   expect(screen.getByRole("button", { name: "New template" })).toBeDisabled();
   expect(anchorClick).not.toHaveBeenCalled();
@@ -292,7 +300,7 @@ test("a historical download canceled by Close cannot save a late response or exp
   await manageReport();
   fireEvent.click(screen.getByRole("button", { name: "Download version 1" }));
   await waitFor(() => expect(api.templateContent).toHaveBeenCalledOnce());
-  fireEvent.click(screen.getByRole("button", { name: "Close management" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(historicalSignal?.aborted).toBe(true);
   expect(screen.getByRole("button", { name: "New template" })).toBeEnabled();
 
@@ -370,9 +378,7 @@ test("Escape cannot leave a template write or its catalog refresh halfway throug
   await manageReport();
   const dialog = screen.getByRole("dialog", { name: "Manage Classic report" });
   fireEvent.click(within(dialog).getByRole("button", { name: "Save details" }));
-  expect(
-    within(dialog).getByRole("button", { name: "Close management" }),
-  ).toBeDisabled();
+  expect(within(dialog).getByRole("button", { name: "Close" })).toBeDisabled();
   fireEvent(dialog, new Event("cancel", { cancelable: true }));
   expect(dialog).toHaveAttribute("open");
   await act(async () => write.resolve());
@@ -412,7 +418,7 @@ test("a rejected archive closes confirmation before fetching the replacement rev
   await waitFor(() => expect(api.template).toHaveBeenCalledTimes(2));
   expect(confirm).not.toHaveAttribute("open");
   expect(
-    within(management).getByRole("button", { name: "Close management" }),
+    within(management).getByRole("button", { name: "Close" }),
   ).toBeEnabled();
   fireEvent(management, new Event("cancel", { cancelable: true }));
   expect(management).not.toHaveAttribute("open");

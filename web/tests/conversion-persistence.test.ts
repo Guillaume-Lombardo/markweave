@@ -110,6 +110,7 @@ test("ZIP bytes and unsent settings survive storage and stay scoped to owner and
       source: "selected",
     },
     activeJobId: "job",
+    inputsChanged: true,
   } satisfies Omit<SavedConversionInputs, "query">;
   await writeConversionInputs(
     "alice",
@@ -121,6 +122,7 @@ test("ZIP bytes and unsent settings survive storage and stay scoped to owner and
   const restored = await readConversionInputs("alice", true);
   expect(restored).toMatchObject({
     activeJobId: "job",
+    inputsChanged: true,
     output: "pptx-bundle",
     dialect: "marp",
     slideLevel: 3,

@@ -203,11 +203,11 @@ export function ReversionWorkspace({
       )}
       {state.phase === "unavailable" && (
         <section aria-labelledby="reversion-unavailable" className="space-y-3">
-          <h2 id="reversion-unavailable">Revert is unavailable</h2>
+          <h2 className="sr-only" id="reversion-unavailable">
+            2md is unavailable
+          </h2>
           <Alert tone="danger">
-            The reverse-conversion service is unavailable or its configuration
-            could not be loaded. Try again or contact your administrator.
-            Submission is disabled.
+            2md is unavailable. Try again or contact your administrator.
           </Alert>
           <button type="button" onClick={() => void controller.load()}>
             Try again
@@ -235,14 +235,14 @@ export function ReversionWorkspace({
             {state.error && <Alert tone="danger">{state.error}</Alert>}
             <form
               aria-busy={state.submitting}
-              className="space-y-5"
+              className="space-y-5 rounded-card border border-line bg-surface p-4"
               onSubmit={(event: FormEvent) => {
                 event.preventDefault();
                 void controller.submit();
               }}
             >
               <label
-                className="grid gap-2 rounded-control border border-muted p-4 font-medium focus-within:outline-2 focus-within:outline-accent"
+                className="grid gap-2 rounded-card border border-line bg-surface p-4 font-medium focus-within:outline-2 focus-within:outline-accent"
                 onDragEnter={(event) => {
                   event.preventDefault();
                   setDragging(true);
@@ -278,13 +278,15 @@ export function ReversionWorkspace({
                 </span>
                 <span
                   aria-hidden="true"
-                  className="w-fit cursor-pointer rounded-control border border-muted px-2 py-1 text-xs font-normal text-muted"
+                  className="ui-button w-fit"
+                  data-size="sm"
+                  data-variant="secondary"
                 >
                   {state.source ? "Change file" : "Choose file"}
                 </span>
               </label>
               {supportsStructuredSource && state.options && (
-                <fieldset className="space-y-3 rounded-control border border-muted p-4">
+                <fieldset className="space-y-3 rounded-card border border-line bg-surface p-4">
                   <legend className="px-1 font-medium">
                     PowerPoint extraction
                   </legend>

@@ -59,6 +59,7 @@ export type SavedConversionInputs = {
   slideLevel: number;
   documentOptions?: DocumentOptions;
   query: string;
+  inputsChanged?: boolean;
   activeJobId?: string;
 };
 
@@ -168,6 +169,7 @@ export function writeConversionInputs(
       ? { documentOptions: state.documentOptions }
       : {}),
     ...(state.activeJobId ? { activeJobId: state.activeJobId } : {}),
+    ...(state.inputsChanged ? { inputsChanged: true } : {}),
     ...(state.source
       ? {
           sourceBytes: state.source,

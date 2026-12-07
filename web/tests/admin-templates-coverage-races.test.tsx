@@ -171,9 +171,9 @@ test("PowerPoint creation rejects empty, wrong-kind, and oversized files before 
   fireEvent.change(screen.getByRole("combobox", { name: "Template format" }), {
     target: { value: "pptx" },
   });
-  const form = screen
-    .getByRole("button", { name: "Create template" })
-    .closest("form")!;
+  const form = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Create template",
+  }).form!;
   fireEvent.submit(form);
   expect(screen.getByRole("alert")).toHaveTextContent("non-empty PPTX");
   const fileInput = screen.getByLabelText("PPTX file");
@@ -258,7 +258,7 @@ test("a missing revision during 412 recovery closes stale management and allows 
   ).closest("li")!;
   fireEvent.click(within(item).getByRole("button", { name: "Manage" }));
   await screen.findByRole("heading", { name: "Manage Shared slides" });
-  fireEvent.change(screen.getByRole("textbox", { name: "Template name" }), {
+  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
     target: { value: "My update" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Save details" }));
@@ -332,7 +332,7 @@ test("PowerPoint replacement uses the managed ETag and rejects invalid files bef
   fireEvent.change(input, { target: { files: [accepted] } });
   fireEvent.change(
     screen.getByRole("textbox", {
-      name: "Replacement expected fonts (comma separated)",
+      name: "Expected fonts",
     }),
     { target: { value: "Aptos, Carlito" } },
   );
@@ -374,12 +374,12 @@ test.each(["success", "401"] as const)(
     ).closest("li")!;
     fireEvent.click(within(item).getByRole("button", { name: "Manage" }));
     await screen.findByRole("heading", { name: "Manage Shared slides" });
-    fireEvent.change(screen.getByRole("textbox", { name: "Template name" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
       target: { value: "Old edit" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save details" }));
     await waitFor(() => expect(api.template).toHaveBeenCalledTimes(2));
-    fireEvent.click(screen.getByRole("button", { name: "Close management" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(staleSignal?.aborted).toBe(true);
     expect(screen.getByRole("button", { name: "New template" })).toBeEnabled();
     const otherItem = screen
@@ -457,7 +457,7 @@ test("closing management preserves an unrelated pending library preference throu
   await waitFor(() => expect(api.setPreferred).toHaveBeenCalledOnce());
   expect(preferenceSignal?.aborted).toBe(false);
   expect(screen.getByRole("button", { name: "New template" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Close management" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(preferenceSignal?.aborted).toBe(false);
   expect(
     screen.queryByRole("heading", { name: "Manage Shared slides" }),

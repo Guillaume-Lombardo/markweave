@@ -191,7 +191,7 @@ export function AdminComposerPolicyWorkspace({
         </button>
       )}
       {policy && (
-        <div className="space-y-4 rounded-control border border-muted p-4">
+        <div className="space-y-4 rounded-card border border-line bg-surface p-4">
           <h2>1. Destination policy</h2>
           <p>
             Policy mode: <strong>{policy.mode}</strong>. Composer egress:{" "}
@@ -212,10 +212,11 @@ export function AdminComposerPolicyWorkspace({
           {policy.editable_destinations ? (
             <>
               <form
-                className="grid gap-3"
+                className="flex flex-wrap items-end gap-2"
                 onSubmit={(event) => void resolve(event)}
               >
                 <TextField
+                  className="w-full sm:w-68"
                   id="admin-policy-endpoint"
                   label="OpenAI-compatible endpoint URL"
                   name="endpoint"
@@ -233,7 +234,7 @@ export function AdminComposerPolicyWorkspace({
                 </button>
               </form>
               {preview && (
-                <div className="space-y-2 rounded-control border border-accent p-4">
+                <div className="space-y-2 rounded-card border border-line bg-surface p-4">
                   <h3>Review exact destination</h3>
                   <p>
                     Destination: <strong>{preview.destination}</strong>

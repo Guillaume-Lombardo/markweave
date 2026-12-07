@@ -454,14 +454,10 @@ test("unavailable capabilities fail closed and retry without leaking details", a
     .mockResolvedValueOnce({ items: [], limit: 10, offset: 0, total: 0 });
   renderWorkspace({ json });
   expect(
-    await screen.findByRole("heading", { name: "Revert is unavailable" }),
+    await screen.findByRole("heading", { name: "2md is unavailable" }),
   ).toBeVisible();
-  expect(screen.getByText(/Submission is disabled/)).toBeVisible();
   expect(screen.getByRole("alert")).toHaveTextContent(
-    "The reverse-conversion service is unavailable",
-  );
-  expect(screen.getByRole("alert")).toHaveTextContent(
-    "Try again or contact your administrator.",
+    "2md is unavailable. Try again or contact your administrator.",
   );
   expect(document.body).not.toHaveTextContent("private host");
   expect(screen.queryByRole("button", { name: "Start conversion" })).toBeNull();

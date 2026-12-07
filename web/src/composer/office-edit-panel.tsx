@@ -235,7 +235,7 @@ export function ComposerOfficeEditPanel({
   return (
     <section
       aria-label="Office text editing"
-      className="space-y-3 rounded-control border border-muted p-4"
+      className="space-y-3 rounded-card border border-line bg-surface p-4"
     >
       <h3 className="font-semibold">
         Edit {format === "pptx" ? "slide and notes" : "document"} text
@@ -307,13 +307,13 @@ export function ComposerOfficeEditPanel({
           <label className="grid gap-1">
             Instruction for the model
             <textarea
-              className="min-h-16 rounded-control border border-muted p-2"
+              className="min-h-16"
               disabled={busy}
               value={instruction}
               onChange={(event) => setInstruction(event.target.value)}
             />
           </label>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-end gap-2">
             <button
               type="button"
               disabled={busy || !request}
@@ -332,7 +332,7 @@ export function ComposerOfficeEditPanel({
           {currentPreview && (
             <>
               <p>Exact text selected for transmission:</p>
-              <pre className="max-h-64 overflow-auto rounded-control border border-muted p-2 whitespace-pre-wrap">
+              <pre className="max-h-64 overflow-auto rounded-card border border-line bg-surface p-2 whitespace-pre-wrap">
                 {currentPreview.transmitted_content}
               </pre>
             </>

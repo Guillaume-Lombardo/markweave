@@ -251,7 +251,8 @@ test("template creation validates files, prevents duplicates, and reloads after 
   await screen.findByText("Fallback body");
   fireEvent.click(screen.getByRole("button", { name: "New template" }));
   fireEvent.submit(
-    screen.getByRole("button", { name: "Create template" }).closest("form")!,
+    screen.getByRole<HTMLButtonElement>("button", { name: "Create template" })
+      .form!,
   );
   expect(screen.getByRole("alert")).toHaveTextContent("non-empty DOCX");
   const file = new File(["docx"], "owned.docx", {
@@ -267,9 +268,11 @@ test("template creation validates files, prevents duplicates, and reloads after 
   fireEvent.change(screen.getByRole("textbox", { name: /Expected fonts/ }), {
     target: { value: " Carlito, Caladea " },
   });
-  const submit = screen.getByRole("button", { name: "Create template" });
-  fireEvent.submit(submit.closest("form")!);
-  fireEvent.submit(submit.closest("form")!);
+  const submit = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Create template",
+  });
+  fireEvent.submit(submit.form!);
+  fireEvent.submit(submit.form!);
   expect(api.create).toHaveBeenCalledOnce();
   expect(api.create.mock.calls[0]![0]).toMatchObject({
     expectedFonts: " Carlito, Caladea ",
@@ -279,7 +282,7 @@ test("template creation validates files, prevents duplicates, and reloads after 
   await waitFor(() => expect(api.allTemplates).toHaveBeenCalledTimes(2));
   expect(screen.queryByText("Template created.")).toBeNull();
   expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
-  fireEvent.submit(submit.closest("form")!);
+  fireEvent.submit(submit.form!);
   expect(api.create).toHaveBeenCalledOnce();
   expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Owned");
   expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
@@ -315,7 +318,8 @@ test("template creation enforces the authoritative upload bound", async () => {
   });
   await interaction.upload(screen.getByLabelText("DOCX file"), oversized);
   fireEvent.submit(
-    screen.getByRole("button", { name: "Create template" }).closest("form")!,
+    screen.getByRole<HTMLButtonElement>("button", { name: "Create template" })
+      .form!,
   );
   expect(screen.getByText(/exceeds the configured 1 KB limit/)).toBeVisible();
   expect(api.create).not.toHaveBeenCalled();
@@ -339,7 +343,7 @@ test("template management uses server ETag, edits and explicitly clears replacem
   expect(
     await screen.findByRole("heading", { name: "Manage Preferred template" }),
   ).toBeVisible();
-  fireEvent.change(screen.getByRole("textbox", { name: "Template name" }), {
+  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
     target: { value: "Renamed" },
   });
   const settings = within(
@@ -379,10 +383,9 @@ test("template management uses server ETag, edits and explicitly clears replacem
   );
   expect(screen.getByText(/\.docx extension/)).toBeVisible();
   expect(api.replace).not.toHaveBeenCalled();
-  fireEvent.change(
-    screen.getByRole("textbox", { name: /Replacement expected fonts/ }),
-    { target: { value: "   " } },
-  );
+  fireEvent.change(screen.getByRole("textbox", { name: "Expected fonts" }), {
+    target: { value: "   " },
+  });
   const replacement = new File(["new"], "new.docx", {
     type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   });
@@ -452,31 +455,29 @@ test("stale template metadata resets every field to the authoritative snapshot a
       { name: "Manage" },
     ),
   );
-  const name = await screen.findByRole("textbox", { name: "Template name" });
+  const name = await screen.findByRole("textbox", { name: "Name" });
   fireEvent.change(name, { target: { value: "Stale local name" } });
-  fireEvent.change(
-    screen.getByRole("textbox", { name: "Template description" }),
-    { target: { value: "Stale local description" } },
-  );
-  fireEvent.change(
-    screen.getByRole("textbox", { name: /Replacement expected fonts/ }),
-    { target: { value: "Stale Local Font" } },
-  );
+  fireEvent.change(screen.getByRole("textbox", { name: "Description" }), {
+    target: { value: "Stale local description" },
+  });
+  fireEvent.change(screen.getByRole("textbox", { name: "Expected fonts" }), {
+    target: { value: "Stale Local Font" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Save details" }));
 
   expect(await screen.findByText(/changed on the server/)).toBeVisible();
   expect(
     screen.getByRole("heading", { name: "Manage Authoritative template" }),
   ).toBeVisible();
-  expect(screen.getByRole("textbox", { name: "Template name" })).toHaveValue(
+  expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(
     "Authoritative template",
   );
-  expect(
-    screen.getByRole("textbox", { name: "Template description" }),
-  ).toHaveValue("Authoritative description");
-  expect(
-    screen.getByRole("textbox", { name: /Replacement expected fonts/ }),
-  ).toHaveValue("Aptos, Carlito");
+  expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue(
+    "Authoritative description",
+  );
+  expect(screen.getByRole("textbox", { name: "Expected fonts" })).toHaveValue(
+    "Aptos, Carlito",
+  );
   expect(screen.getByText(/Version 9 · 120 B/)).toBeVisible();
   expect(api.updateMetadata).toHaveBeenCalledOnce();
 
@@ -612,7 +613,7 @@ test("template preference, fallback, restore, confirmation, stale writes, and se
     ),
   );
   await screen.findByRole("heading", { name: "Manage Preferred template" });
-  fireEvent.change(screen.getByRole("textbox", { name: "Template name" }), {
+  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
     target: { value: "Stale edit" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Save details" }));
@@ -939,10 +940,9 @@ test("administrator account workflows filter, guard duplicates, and reload", asy
   );
   expect(await screen.findByRole("heading", { name: "Alice" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "New user" }));
-  fireEvent.change(
-    screen.getByRole("textbox", { name: "Search by username" }),
-    { target: { value: "Ali" } },
-  );
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search users" }), {
+    target: { value: "Ali" },
+  });
   expect(screen.queryByRole("heading", { name: "Admin" })).toBeNull();
   fireEvent.change(screen.getByRole("textbox", { name: "Username" }), {
     target: { value: "Bob" },
@@ -955,7 +955,9 @@ test("administrator account workflows filter, guard duplicates, and reload", asy
       name: /Require password change at next sign-in/,
     }),
   );
-  const create = screen.getByRole("button", { name: "Create account" });
+  const create = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Create account",
+  });
   fireEvent.click(create);
   fireEvent.click(create);
   expect(api.createUser).toHaveBeenCalledOnce();
@@ -963,7 +965,7 @@ test("administrator account workflows filter, guard duplicates, and reload", asy
   await waitFor(() => expect(api.users).toHaveBeenCalledTimes(2));
   expect(screen.queryByText("Account created.")).toBeNull();
   expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
-  fireEvent.submit(create.closest("form")!);
+  fireEvent.submit(create.form!);
   expect(api.createUser).toHaveBeenCalledOnce();
   expect(screen.getByRole("textbox", { name: "Username" })).toHaveValue("Bob");
   expect(screen.getByRole("textbox", { name: "Username" })).toBeDisabled();
@@ -1088,12 +1090,9 @@ test("administrator handles inactive accounts, renewal cancellation, empty searc
   expect(
     await screen.findByText("Password renewal cancelled and sessions revoked."),
   ).toBeVisible();
-  fireEvent.change(
-    screen.getByRole("textbox", { name: "Search by username" }),
-    {
-      target: { value: "nobody" },
-    },
-  );
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search users" }), {
+    target: { value: "nobody" },
+  });
   expect(screen.getByText("No accounts match this search.")).toBeVisible();
 });
 

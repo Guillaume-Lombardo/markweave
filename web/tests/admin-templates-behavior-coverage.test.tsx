@@ -306,9 +306,9 @@ test("PowerPoint creation rejects a Word file and submits only the selected form
     target: { value: "pptx" },
   });
   const fileInput = screen.getByLabelText("PPTX file");
-  const createForm = screen
-    .getByRole("button", { name: "Create template" })
-    .closest("form")!;
+  const createForm = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Create template",
+  }).form!;
   await interaction.upload(fileInput, new File(["word"], "wrong.docx"));
   fireEvent.submit(createForm);
   expect(
