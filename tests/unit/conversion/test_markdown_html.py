@@ -16,8 +16,10 @@ from typing import Any
 
 import pytest
 from markdown_it import MarkdownIt
+from markdown_it.common import html_re
 from markdown_it.common.html_re import HTML_TAG_RE, open_tag
-from markdown_it.rules_block import html_block
+from markdown_it.rules_block import StateBlock, html_block
+from markdown_it.rules_block.html_block import HTML_SEQUENCES
 from markdown_it.rules_inline import html_inline
 from markdown_it.token import Token
 from pytest_mock import MockerFixture
@@ -202,6 +204,99 @@ def test_linear_block_rule_requires_the_known_markdown_it_sequences(
 
     with pytest.raises(RuntimeError, match="sequences changed"):
         markdown_html._earlier_sequences()
+
+
+# The markdown-it-py patterns the automaton and the block rule were verified
+# against (T174). A markdown-it-py update that changes any of them fails here, so
+# the update is reviewed before the linear rules silently diverge (T183).
+_VERIFIED_OPEN_TAG = (
+    r"<[A-Za-z][A-Za-z0-9\-]*"
+    r"(?:\s+[a-zA-Z_:][a-zA-Z0-9:._-]*"
+    r"""(?:\s*=\s*(?:[^"'=<>`\x00-\x20]+|'[^']*'|"[^"]*"))?)*"""
+    r"\s*\/?>"
+)
+_VERIFIED_CLOSE_TAG = r"<\/[A-Za-z][A-Za-z0-9\-]*\s*>"
+_VERIFIED_BLOCK_NAMES = (
+    "address|article|aside|base|basefont|blockquote|body|caption|center|col|"
+    "colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|"
+    "form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|"
+    "link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|"
+    "section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul"
+)
+_IGNORECASE = re.IGNORECASE | re.UNICODE
+_VERIFIED_HTML_SEQUENCES = [
+    (
+        (r"^<(?a:(script|pre|style|textarea))(?=(\s|>|$))", _IGNORECASE),
+        (r"<\/(?a:(script|pre|style|textarea))>", _IGNORECASE),
+        True,
+    ),
+    ((r"^<!--", re.UNICODE), (r"-->", re.UNICODE), True),
+    ((r"^<\?", re.UNICODE), (r"\?>", re.UNICODE), True),
+    ((r"^<![A-Za-z]", re.UNICODE), (r">", re.UNICODE), True),
+    ((r"^<!\[CDATA\[", re.UNICODE), (r"\]\]>", re.UNICODE), True),
+    (
+        (rf"^</?(?a:({_VERIFIED_BLOCK_NAMES}))(?=(\s|/?>|$))", _IGNORECASE),
+        (r"^$", re.UNICODE),
+        True,
+    ),
+    (
+        (
+            rf"^(?:{_VERIFIED_OPEN_TAG}|{_VERIFIED_CLOSE_TAG})\s*$",
+            re.UNICODE,
+        ),
+        (r"^$", re.UNICODE),
+        False,
+    ),
+]
+
+
+def test_markdown_it_html_patterns_match_the_verified_literals() -> None:
+    sequences = [
+        ((start.pattern, start.flags), (end.pattern, end.flags), terminates)
+        for start, end, terminates in HTML_SEQUENCES
+    ]
+
+    assert html_re.open_tag == _VERIFIED_OPEN_TAG
+    assert html_re.close_tag == _VERIFIED_CLOSE_TAG
+    open_or_close = f"^(?:{_VERIFIED_OPEN_TAG}|{_VERIFIED_CLOSE_TAG})"
+    assert open_or_close == html_re.HTML_OPEN_CLOSE_TAG_STR
+    assert sequences == _VERIFIED_HTML_SEQUENCES
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "x <\n\n<b c=x>\nmore",
+        "<\n\n<b c=x>\nmore",
+        "<b a='\n\n<b c='x'>\nmore",
+        'a <b c="\n\n</b>\nmore\n\n"> after',
+        "> <b a='\n>\n> <b c='x'>\n> more",
+        "- <b a='\n\n  <b c='x'>\n  more\nlazy",
+        "<b a=x\u00a0\n\n<b c=x\u00a0d>\nmore",
+    ],
+)
+def test_linear_block_rule_reads_only_the_copied_line(source: str) -> None:
+    # A ``<`` earlier in the source must not start or extend the type-7 match.
+    tokens = _linear().parse(source)
+    blocks = [token for token in tokens if token.type == "html_block"]
+
+    assert _tokens(_linear(), source) == _tokens(_stock(), source)
+    assert len(blocks) == 1
+    assert blocks[0].content.lstrip().startswith(("<b c=", "</b>"))
+
+
+def test_linear_block_rule_starts_after_an_earlier_angle_bracket() -> None:
+    source = "t <b a='x\n\n<b c='y'>\nmore\n\nafter"
+    parser = _linear()
+    state = StateBlock(source, parser, {}, [])
+    start_line = 2
+    assert state.src[: state.bMarks[start_line]].count("<") == 1
+
+    assert html_block_linear(state, start_line, state.lineMax, False)
+    assert state.line == 4
+    assert [(token.type, token.map, token.content) for token in state.tokens] == [
+        ("html_block", [2, 4], "<b c='y'>\nmore\n")
+    ]
 
 
 def _module_parsers() -> list[tuple[str, MarkdownIt]]:
