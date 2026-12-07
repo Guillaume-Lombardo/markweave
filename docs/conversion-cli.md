@@ -168,8 +168,12 @@ reports/
 ```
 
 `markweave convert reports --local --batch -o out/` packages each summary with the shared logo.
-The client keeps the Markdown file's position relative to the highest directory its images reach,
-for example `q1/document.md` and `shared/logo.png`, so the service sees the references unchanged.
+The client keeps the Markdown file's depth below the highest directory its images reach, for
+example `markweave-directory-1/document.md` and `shared/logo.png`, so the service sees the
+references unchanged. The Markdown file's own directories get these placeholder names, so local
+folder names never reach the service and never make the package invalid. A reference through a
+real directory with a placeholder name, such as `../markweave-directory-1/logo.png`, fails its
+document. An absolute image path fails with a message that names it.
 Bibliographies stay beside or below their Markdown file. The batch boundary rules apply to every
 shared image. Paths are opened from the batch root descriptor without following symbolic links,
 separately mounted directories are refused, and directories that alias the output directory are

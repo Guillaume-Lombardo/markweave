@@ -21,7 +21,7 @@ Users need not build that ZIP by hand. The 2docx and 2pptx browser workspaces an
 layout before upload (specification section 3.7, decision D2): root `document.md` plus each
 referenced image at its referenced path, stored without compression. In a CLI batch, a document
 whose images climb above its directory with `..` inside the batch root is packaged as the
-archive's only Markdown file at a subdirectory, such as `q1/document.md` beside
+archive's only Markdown file under placeholder directories, such as `markweave-directory-1/document.md` beside
 `shared/logo.png`, so the sole-Markdown entrypoint rule selects it. The CLI finds references
 with `markweave.conversion.image_references`, the module this validation uses; the browser uses
 markdown-it, the original of the service's markdown-it-py parser, configured like the service and

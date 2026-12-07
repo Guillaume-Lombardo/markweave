@@ -1422,7 +1422,7 @@ def test_local_batch_packages_shared_assets_and_rejects_escapes(
     (converter,) = FakeConverter.instances
     assert converter.requests[0].source_kind is SourceKind.ARCHIVE
     assert _archive_members(converter.requests[0].source) == {
-        "a/document.md": b"![Logo](../shared/logo.png)",
+        "markweave-directory-1/document.md": b"![Logo](../shared/logo.png)",
         "shared/logo.png": b"\x89PNG shared",
     }
 

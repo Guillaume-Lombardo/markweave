@@ -20,7 +20,7 @@ import unicodedata
 import zipfile
 from collections.abc import Callable
 from contextlib import AbstractContextManager, ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from types import ModuleType
 
@@ -35,6 +35,8 @@ from markweave.conversion.source_format import decode_markdown
 
 ENTRYPOINT = "document.md"
 _ENTRYPOINT_PATH = PurePosixPath(ENTRYPOINT)
+# Batch packages name the Markdown file's directories with these placeholders.
+_PLACEHOLDER = "markweave-directory-"
 SUPPORTED_IMAGE_SUFFIXES = frozenset(
     {
         ".gif",
@@ -140,24 +142,39 @@ class _Layout:
 
     ``base`` is the directory, relative to the batch root, that images are read
     below; it is ``None`` without a batch scope. ``directory`` is the Markdown
-    file's directory relative to the batch root.
+    file's directory relative to the batch root. ``sources`` maps each package
+    path to the path it is read from below ``base`` when they differ, because
+    the package names the Markdown file's directories with placeholders.
     """
 
     entrypoint: PurePosixPath
     images: list[PurePosixPath]
     base: PurePosixPath | None = None
     directory: PurePosixPath | None = None
+    sources: dict[PurePosixPath, PurePosixPath] = field(default_factory=dict)
+
+    def place(self, relative: PurePosixPath) -> PurePosixPath:
+        """Return the package path of a path below the Markdown file's directory."""
+        path = self.entrypoint.parent / relative
+        if self.base is not None and self.directory is not None:
+            below = self.directory.parts[len(self.base.parts) :]
+            self.sources[path] = PurePosixPath(*below) / relative
+        return path
+
+    def source(self, path: PurePosixPath) -> PurePosixPath:
+        """Return the path, below ``base``, that a package path is read from."""
+        return self.sources.get(path, path)
 
     def scoped(self, path: PurePosixPath) -> PurePosixPath:
-        """Return a package path relative to the batch root when scoped."""
-        return path if self.base is None else self.base / path
+        """Return a package path's source relative to the batch root when scoped."""
+        return path if self.base is None else self.base / self.source(path)
 
     def name(self, path: PurePosixPath) -> str:
         """Name a package path relative to the Markdown file for diagnostics."""
         if self.base is None or self.directory is None:
             return path.as_posix()
         return posixpath.relpath(
-            (self.base / path).as_posix(), self.directory.as_posix()
+            self.scoped(path).as_posix(), self.directory.as_posix()
         )
 
 
@@ -183,8 +200,8 @@ def package_markdown(  # noqa: PLR0913 - explicit batch boundary hooks
     With a batch ``scope``, an image may also leave the Markdown file's
     directory as long as it stays inside the batch root, such as
     ``../shared/logo.png``. The package then keeps the Markdown file's position
-    relative to the shared directory, and images are read below that ancestor,
-    opened from the batch root. Paths passed to ``observe_assets`` and
+    relative to the shared directory under placeholder directory names, and
+    images are read below that ancestor, opened from the batch root. Paths passed to ``observe_assets`` and
     ``check_asset`` are then relative to the batch root instead of
     ``directory``.
     """
@@ -202,7 +219,7 @@ def package_markdown(  # noqa: PLR0913 - explicit batch boundary hooks
     paths = layout.images
     bibliography = _selected_bibliography(text) if observe_assets is not None else None
     if bibliography is not None:
-        bibliography = layout.entrypoint.parent / bibliography
+        bibliography = layout.place(bibliography)
     if observe_assets is not None:
         observe_assets(
             [
@@ -213,10 +230,11 @@ def package_markdown(  # noqa: PLR0913 - explicit batch boundary hooks
     if not paths and bibliography is None:
         return None
     limit = upload_limit() if upload_limit is not None else None
+    base_path = layout.base
     verify = (
         check_asset
-        if check_asset is None or layout.base is None
-        else lambda descriptor, path: check_asset(descriptor, layout.scoped(path))
+        if check_asset is None or base_path is None
+        else lambda descriptor, path: check_asset(descriptor, base_path / path)
     )
     with ExitStack() as cleanup:
         base = _open_base(cleanup, directory, layout, scope)
@@ -224,7 +242,7 @@ def package_markdown(  # noqa: PLR0913 - explicit batch boundary hooks
         if bibliography is not None:
             assets[bibliography] = _read_asset(
                 base,
-                bibliography,
+                layout.source(bibliography),
                 limit,
                 len(markdown) + sum(map(len, assets.values())),
                 missing="The bibliography file is unavailable.",
@@ -242,10 +260,12 @@ def _layout(references: ModuleType, text: str, scope: AssetScope | None) -> _Lay
     """Place the Markdown so that every image reference stays inside the package."""
 
     entrypoint = PurePosixPath(ENTRYPOINT)
+    destinations = _local_destinations(references, text)
     if scope is None:
-        return _Layout(entrypoint, _referenced_paths(references, text, entrypoint))
+        paths = _referenced_paths(references, destinations, entrypoint)
+        return _Layout(entrypoint, list(paths))
     levels = 0
-    for destination in _local_destinations(references, text):
+    for destination in destinations:
         above = _levels_above(destination, references)
         if above > len(scope.directory.parts):
             asset = reference_preview(destination)
@@ -255,12 +275,19 @@ def _layout(references: ModuleType, text: str, scope: AssetScope | None) -> _Lay
             )
         levels = max(levels, above)
     depth = len(scope.directory.parts) - levels
-    entrypoint = PurePosixPath(*scope.directory.parts[depth:], ENTRYPOINT)
+    # Local directory names never reach the package: they may be invalid
+    # archive member names, and only the depth matters to the references.
+    entrypoint = PurePosixPath(
+        *(f"{_PLACEHOLDER}{level}" for level in range(1, levels + 1)), ENTRYPOINT
+    )
+    source = PurePosixPath(*scope.directory.parts[depth:], ENTRYPOINT)
+    sources = _referenced_paths(references, destinations, entrypoint, source)
     return _Layout(
         entrypoint,
-        _referenced_paths(references, text, entrypoint),
+        list(sources),
         PurePosixPath(*scope.directory.parts[:depth]),
         scope.directory,
+        sources,
     )
 
 
@@ -285,7 +312,8 @@ def _levels_above(destination: str, references: ModuleType) -> int:
     try:
         relative = references.decoded_local_path(destination)
     except ConversionError as error:
-        raise PackageError(str(error)) from None
+        message = str(error).removesuffix(".")
+        raise PackageError(f"{message}: {reference_preview(destination)!r}.") from None
     depth = lowest = 0
     for part in relative.parts:
         if part == "..":
@@ -368,20 +396,37 @@ def build_package(
 
 
 def _referenced_paths(
-    references: ModuleType, text: str, entrypoint: PurePosixPath
-) -> list[PurePosixPath]:
+    references: ModuleType,
+    destinations: list[str],
+    entrypoint: PurePosixPath,
+    source: PurePosixPath | None = None,
+) -> dict[PurePosixPath, PurePosixPath]:
+    """Map each referenced package path to the path it is read from.
+
+    ``source`` is where the Markdown actually is when the package places it
+    elsewhere; both are at the same depth, so a reference resolves under both.
+    """
+
     from markweave.conversion.errors import ConversionError  # noqa: PLC0415
 
-    paths: list[PurePosixPath] = []
+    paths: dict[PurePosixPath, PurePosixPath] = {}
     try:
-        for destination in references.image_destinations(text):
-            if references.is_remote_destination(destination):
-                continue
+        for destination in destinations:
             path = references.resolve_local_image_path(destination, entrypoint)
             if not path.parts:
                 raise PackageError(references.missing_image_message(destination))
-            if path not in paths:
-                paths.append(path)
+            read = (
+                path
+                if source is None
+                else references.resolve_local_image_path(destination, source)
+            )
+            if paths.setdefault(path, read) != read:
+                asset = reference_preview(destination)
+                raise PackageError(
+                    f"Referenced asset {asset!r} is in a directory named like a "
+                    f"batch packaging placeholder ({_PLACEHOLDER}N). Rename "
+                    "that directory."
+                )
     except ConversionError as error:
         # The shared parser raises the service's stable validation messages.
         raise PackageError(str(error)) from None
@@ -411,7 +456,7 @@ def _read_images(  # noqa: PLR0913, PLR0917 - explicit asset budget and boundary
             raise PackageError(missing)
         content = _read_asset(
             directory,
-            path,
+            layout.source(path),
             limit,
             total,
             missing=missing,

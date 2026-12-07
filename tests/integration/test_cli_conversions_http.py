@@ -411,7 +411,7 @@ def test_http_batch_uploads_a_shared_asset_and_rejects_a_root_escape(
         "Move it inside the batch root or select a batch root that contains it.",
     }
     (document,) = approved
-    assert document.entrypoint == PurePosixPath("a/document.md")
+    assert document.entrypoint == PurePosixPath("markweave-directory-1/document.md")
     assert [resource.path for resource in document.resources] == [
         PurePosixPath("shared/pixel.png")
     ]

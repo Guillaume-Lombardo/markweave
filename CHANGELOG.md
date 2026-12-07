@@ -16,7 +16,8 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 - Let local and HTTP CLI batches package images anywhere inside the batch root, such as
   `../shared/logo.png`, with the same symbolic-link, mount, and output-alias checks. Images
-  outside the batch root fail their document with a message naming the reference. Watch mode
+  outside the batch root fail their document with a message naming the reference. The uploaded
+  package names the Markdown file's directories with placeholders, never local folder names. Watch mode
   regenerates documents when a shared image changes. Single-document conversion keeps its
   directory boundary.
 

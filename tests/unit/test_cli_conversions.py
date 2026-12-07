@@ -1330,7 +1330,7 @@ def test_http_batch_uploads_shared_assets_and_rejects_root_escapes(
     upload = client.submit.call_args.args[0]
     with zipfile.ZipFile(io.BytesIO(upload)) as archive:
         assert {info.filename: archive.read(info) for info in archive.infolist()} == {
-            "a/document.md": b"![Logo](../shared/logo.png)",
+            "markweave-directory-1/document.md": b"![Logo](../shared/logo.png)",
             "shared/logo.png": b"\x89PNG shared",
         }
     assert client.submit.call_count == 1

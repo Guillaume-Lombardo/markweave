@@ -415,7 +415,7 @@ def test_ancestor_swapped_for_a_symlink_after_resolution_is_refused(
     (outside / "logo.png").write_bytes(b"\x89PNG outside secret")
     resolve = markdown_package._referenced_paths
 
-    def swap_after_resolution(*arguments: object) -> list[PurePosixPath]:
+    def swap_after_resolution(*arguments: object) -> dict[PurePosixPath, PurePosixPath]:
         paths = resolve(*arguments)  # ty: ignore[invalid-argument-type]
         (root / "assets").rename(root / "moved")
         (root / "assets").symlink_to(outside, target_is_directory=True)
@@ -759,8 +759,8 @@ def test_batch_scope_packages_a_shared_asset_inside_the_batch_root(
     assert package is not None
     assert package.image_count == 2
     assert _members(package.content) == {
-        "a/document.md": markdown,
-        "a/local.png": b"\x89PNG local",
+        "markweave-directory-1/document.md": markdown,
+        "markweave-directory-1/local.png": b"\x89PNG local",
         "shared/logo.png": PNG,
     }
     assert observed == [
@@ -778,9 +778,9 @@ def test_batch_scope_packages_a_shared_asset_inside_the_batch_root(
         ImageLimits(100_000, 1_000, 1_000, 1_000_000, 10_000, 64),
         image_normalizer=lambda path, content, _limits: content,
     )
-    assert approved.entrypoint == PurePosixPath("a/document.md")
+    assert approved.entrypoint == PurePosixPath("markweave-directory-1/document.md")
     assert {resource.path for resource in approved.resources} == {
-        PurePosixPath("a/local.png"),
+        PurePosixPath("markweave-directory-1/local.png"),
         PurePosixPath("shared/logo.png"),
     }
 
@@ -817,8 +817,8 @@ def test_batch_scope_places_a_bibliography_beside_the_nested_markdown(
 
     assert package is not None
     assert set(_members(package.content)) == {
-        "a/document.md",
-        "a/refs.bib",
+        "markweave-directory-1/document.md",
+        "markweave-directory-1/refs.bib",
         "shared/logo.png",
     }
     assert observed == [
@@ -947,15 +947,89 @@ def test_batch_scope_reports_an_unopenable_shared_directory(
     assert raised.value.message == message
 
 
+@pytest.mark.parametrize("reference", ["../%2e%2e/logo.png", "/etc/logo.png"])
 def test_batch_scope_rejects_invalid_references_before_reading(
-    tmp_path: Path,
+    tmp_path: Path, reference: str
 ) -> None:
     _shared_tree(tmp_path)
 
     with pytest.raises(PackageError) as raised:
-        _scoped_package(tmp_path, "docs/a/report.md", b"![x](../%2e%2e/logo.png)")
+        _scoped_package(tmp_path, "docs/a/report.md", f"![x]({reference})".encode())
 
-    assert raised.value.message == INVALID_IMAGE_PATH
+    assert raised.value.message == (
+        f"{INVALID_IMAGE_PATH.removesuffix('.')}: {reference!r}."
+    )
+
+
+@pytest.mark.parametrize(
+    "directory", ["2026-12-07T10:30", "._draft", "__MACOSX", os.fsdecode(b"\xff")]
+)
+def test_batch_scope_never_puts_local_directory_names_in_the_package(
+    tmp_path: Path, directory: str
+) -> None:
+    (tmp_path / directory).mkdir()
+    (tmp_path / directory / "local.png").write_bytes(b"\x89PNG local")
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "shared" / "logo.png").write_bytes(PNG)
+    observed: list[list[PurePosixPath]] = []
+
+    package = _scoped_package(
+        tmp_path,
+        f"{directory}/report.md",
+        b"![Logo](../shared/logo.png)\n\n![Local](local.png)",
+        observe_assets=observed.append,
+    )
+
+    assert package is not None
+    assert observed == [
+        [PurePosixPath("shared/logo.png"), PurePosixPath(directory, "local.png")]
+    ]
+    approved = archive.prepare_archive(
+        package.content,
+        ArchiveLimits(200_000, 20, 100_000, 150_000, 100.0, 50_000, 5),
+        ImageLimits(100_000, 1_000, 1_000, 1_000_000, 10_000, 64),
+        image_normalizer=lambda path, content, _limits: content,
+    )
+    assert approved.entrypoint == PurePosixPath("markweave-directory-1/document.md")
+    assert {resource.path: resource.content for resource in approved.resources} == {
+        PurePosixPath("markweave-directory-1/local.png"): b"\x89PNG local",
+        PurePosixPath("shared/logo.png"): PNG,
+    }
+
+
+def test_batch_scope_reads_a_real_directory_and_its_placeholder_alike(
+    tmp_path: Path,
+) -> None:
+    _shared_tree(tmp_path)
+
+    package = _scoped_package(
+        tmp_path,
+        "docs/a/report.md",
+        b"![x](local.png)\n\n![y](../a/local.png)\n\n![z](../shared/logo.png)",
+    )
+
+    assert package is not None
+    members = _members(package.content)
+    assert members["markweave-directory-1/local.png"] == b"\x89PNG local"
+    assert members["a/local.png"] == b"\x89PNG local"
+
+
+def test_batch_scope_rejects_a_reference_through_a_placeholder_name(
+    tmp_path: Path,
+) -> None:
+    _shared_tree(tmp_path)
+    (tmp_path / "docs" / "markweave-directory-1").mkdir()
+    (tmp_path / "docs" / "markweave-directory-1" / "local.png").write_bytes(PNG)
+    markdown = b"![x](local.png)\n\n![y](../markweave-directory-1/local.png)"
+
+    with pytest.raises(PackageError) as raised:
+        _scoped_package(tmp_path, "docs/a/report.md", markdown)
+
+    assert raised.value.message == (
+        "Referenced asset '../markweave-directory-1/local.png' is in a directory "
+        "named like a batch packaging placeholder (markweave-directory-N). Rename "
+        "that directory."
+    )
 
 
 def test_batch_scope_detects_an_output_alias_on_the_shared_path(
