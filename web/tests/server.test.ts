@@ -474,6 +474,14 @@ const m = {"clientModules":{"fixture":e(1,[s[0]])},"ssrModuleMapping":{"1":{"*":
     "while (true) {}\n",
     'globalThis.__RSC_MANIFEST["/convert/page"] = { get chunks() { for (;;); } };\n',
     "JSON.stringify = () => ({});\n",
+    ...[
+      'process.constructor.constructor("return process")()',
+      '__RSC_MANIFEST.constructor.constructor("return 1")()',
+      'this.constructor.constructor("return 1")()',
+    ].map(
+      (escape) =>
+        `${escape};\nglobalThis.__RSC_MANIFEST["/convert/page"] = {};\n`,
+    ),
   ]) {
     await writeFile(manifest, invalid);
     await expect(createBuildIntegrity(root)).rejects.toThrow(

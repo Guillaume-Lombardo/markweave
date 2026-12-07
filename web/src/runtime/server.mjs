@@ -150,10 +150,12 @@ async function assetFiles(directory) {
   return files;
 }
 
+function digestBytes(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
 async function digest(path) {
-  return createHash("sha256")
-    .update(await readFile(path))
-    .digest("hex");
+  return digestBytes(await readFile(path));
 }
 
 function strings(value) {
@@ -167,18 +169,25 @@ function strings(value) {
 // Next.js emits each client-reference manifest as a script that registers
 // itself on `globalThis.__RSC_MANIFEST`; since 16.5 the script builds the
 // manifest from a deduplicated string table instead of a JSON literal. Run it
-// the way Next.js loads it, in a fresh context with only that registry and an
-// empty `process.env`, and serialize the registered entries inside the same
-// time-limited context, microtasks included, so no manifest code runs outside
-// that limit.
+// the way Next.js loads it, with only that registry and an empty `process.env`,
+// in a fresh context whose objects all belong to that context and which cannot
+// compile code from strings. The time limit, microtasks included, bounds
+// accidental non-termination of trusted build output; node:vm is not a
+// sandbox. The registered entries are serialized inside the context, so the
+// server reads back only a string.
 function evaluateClientReferenceManifest(source, filename) {
-  const context = createContext(
-    { __RSC_MANIFEST: {}, process: { env: {} } },
-    { microtaskMode: "afterEvaluate" },
-  );
+  const context = createContext(Object.create(null), {
+    microtaskMode: "afterEvaluate",
+    codeGeneration: { strings: false, wasm: false },
+  });
   const options = { filename, timeout: MANIFEST_EVALUATION_TIMEOUT_MS };
   let entries;
   try {
+    runInContext(
+      "globalThis.__RSC_MANIFEST = {}; globalThis.process = { env: {} };",
+      context,
+      options,
+    );
     runInContext(source, context, options);
     const serialized = runInContext(
       'JSON.stringify(Object.values(globalThis.__RSC_MANIFEST ?? ""))',
@@ -199,7 +208,7 @@ function evaluateClientReferenceManifest(source, filename) {
 }
 
 async function clientReferences(nextRoot, routeFiles) {
-  const manifests = [];
+  const manifests = new Map();
   const references = [];
   for (const routeFile of routeFiles) {
     const manifest = join(
@@ -207,11 +216,13 @@ async function clientReferences(nextRoot, routeFiles) {
       "server",
       routeFile.replace(/\.js$/, "_client-reference-manifest.js"),
     );
+    // Read once: the evaluated bytes are the bytes whose digest is the baseline.
+    const bytes = await readFile(manifest);
     const parsed = evaluateClientReferenceManifest(
-      await readFile(manifest, "utf8"),
+      bytes.toString("utf8"),
       manifest,
     );
-    manifests.push(manifest);
+    manifests.set(manifest, digestBytes(bytes));
     for (const path of strings(parsed)) {
       if (path.startsWith("/_next/static/"))
         references.push(join(nextRoot, path.slice("/_next/".length)));
@@ -277,16 +288,19 @@ export async function createBuildIntegrity(root, options = {}) {
     ...new Set([
       ...required.map((item) => join(nextRoot, item)),
       ...referenced,
-      ...client.manifests,
       ...client.references,
       ...staticFiles.sort(),
     ]),
-  ];
-  const expected = new Map(
-    await Promise.all(
+  ].filter((path) => !client.manifests.has(path));
+  const expected = new Map([
+    ...[...client.manifests].map(([path, manifestDigest]) => [
+      relative(nextRoot, path),
+      manifestDigest,
+    ]),
+    ...(await Promise.all(
       paths.map(async (path) => [relative(nextRoot, path), await digest(path)]),
-    ),
-  );
+    )),
+  ]);
   if (!(await readFile(join(nextRoot, "BUILD_ID"), "utf8")).trim())
     throw new Error("Empty build identifier");
 
