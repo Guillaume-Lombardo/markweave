@@ -18,12 +18,15 @@ from markweave.cli.batch import (
     output_conflicts,
     report,
 )
+from markweave.cli.errors import CliError
 from markweave.cli.local_outputs import OutputIdentities
 from markweave.cli.output import OutputWriter
 from markweave.cli.types import ExitCode
 
 _POLL_SECONDS = 0.25
 _DEBOUNCE_SECONDS = 0.35
+_MAX_POLL_SECONDS = 3.0
+_MAX_TRACKED_ASSETS = 256
 
 AssetObserver = Callable[[list[PurePosixPath]], None]
 FileFingerprint = tuple[int, ...] | None
@@ -38,7 +41,7 @@ class _Document:
     assets: dict[Path, FileFingerprint] = field(default_factory=dict)
 
 
-def watch(  # noqa: PLR0913 - explicit watch inputs and shared cancellation
+def watch(  # noqa: PLR0913, PLR0915 - shared watch lifecycle
     selection: Selection,
     root: int,
     writer: OutputWriter,
@@ -46,7 +49,7 @@ def watch(  # noqa: PLR0913 - explicit watch inputs and shared cancellation
     convert: Callable[[Path, AssetObserver, OutputIdentities], dict[str, Any]],
     *,
     workers: int,
-    template: Path | None,
+    template: Callable[[], FileFingerprint] | None,
     mounts: InputMounts | None = None,
 ) -> ExitCode:
     """Convert new or changed sources after their source and assets settle."""
@@ -60,19 +63,44 @@ def watch(  # noqa: PLR0913 - explicit watch inputs and shared cancellation
             raise output_collision()
 
         def observe(paths: list[PurePosixPath]) -> None:
+            if len(paths) > _MAX_TRACKED_ASSETS and mounts is not None:
+                mounts.warn(path, "watch: referenced asset tracking limit reached")
             document.assets = {
                 asset: fingerprint(root, asset, mounts)
-                for asset in (path.parent / item for item in paths)
+                for asset in (
+                    path.parent / item for item in paths[:_MAX_TRACKED_ASSETS]
+                )
             }
 
         return convert(path, observe, rendered.setdefault(path, {}))
 
     while not cancelled.is_set():
-        paths = selection.sources(root, mounts)
+        started = time.monotonic()
+        try:
+            paths = selection.sources(root, mounts)
+        except CliError as error:
+            if error.code != "output_input_boundary_unavailable":
+                raise
+            if mounts is not None:
+                mounts.warn(
+                    Path(),
+                    "skipped: output safety check incomplete for this watch cycle",
+                )
+                notices = mounts.notices()
+                warnings = mounts.warnings()
+                if notices or warnings:
+                    report(
+                        writer,
+                        [],
+                        mode="watch",
+                        mount_warnings=warnings,
+                        notices=notices,
+                    )
+                    writer.flush()
+            cancelled.wait(_POLL_SECONDS)
+            continue
         conflicts = output_conflicts(paths)
-        template_version = (
-            fingerprint(root, template, mounts) if template is not None else None
-        )
+        template_version = template() if template is not None else None
         now = time.monotonic()
         ready: list[Path] = []
         current: dict[Path, _Document] = {}
@@ -105,11 +133,21 @@ def watch(  # noqa: PLR0913 - explicit watch inputs and shared cancellation
         if ready and not cancelled.is_set():
             results = convert_batch(ready, run, workers=workers, cancelled=cancelled)
         warnings = mounts.warnings() if mounts is not None else []
-        if results or warnings:
+        notices = mounts.notices() if mounts is not None else []
+        if results or warnings or notices:
             failed |= (
-                report(writer, results, mode="watch", mount_warnings=warnings)
+                report(
+                    writer,
+                    results,
+                    mode="watch",
+                    mount_warnings=warnings,
+                    notices=notices,
+                )
                 == ExitCode.FAILURE
             )
             writer.flush()
-        cancelled.wait(_POLL_SECONDS)
+        elapsed = time.monotonic() - started
+        cancelled.wait(
+            min(_MAX_POLL_SECONDS, max(_POLL_SECONDS, len(paths) / 256, elapsed * 2))
+        )
     return ExitCode.FAILURE if failed else ExitCode.SUCCESS

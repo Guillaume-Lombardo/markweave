@@ -16,7 +16,7 @@ import threading
 import time
 import unicodedata
 from collections.abc import Callable, Sequence
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -264,7 +264,8 @@ class _BatchInput:
     output: int
     mounts: batch.InputMounts
     observe_assets: watch.AssetObserver
-    template: Path | None  # Relative to the root for watch mode.
+    template: Path | None
+    template_fd: int | None
     watched_outputs: OutputIdentities | None = None
 
 
@@ -278,24 +279,25 @@ def _local_batch(
     watching = getattr(namespace, "local_watch", False)
     workers = getattr(namespace, "concurrency", 1)
     output_value = getattr(namespace, "local_output_dir", None)
-    output = batch.absolute_path(output_value or ".")
+    output = batch.resolved_path(output_value or ".")
     template_value = getattr(namespace, "local_template", None)
-    watch_template = None
+    template = (
+        batch.resolved_path(template_value) if template_value is not None else None
+    )
+    if template is not None and template.is_relative_to(selection.root):
+        template = template.relative_to(selection.root)
+    external_template = (
+        template if template is not None and template.is_absolute() else None
+    )
     replacing = watching or getattr(namespace, "local_overwrite", False)
     if replacing and output.is_relative_to(selection.root):
         raise _usage(
             "Local batch replacements require an output directory outside the input tree."
         )
-    if watching:
-        if not output_value:
-            raise _usage("--watch requires an explicit --output-dir.")
-        if template_value is not None:
-            template = batch.absolute_path(template_value)
-            if not template.is_relative_to(selection.root):
-                raise _usage("A watch template must be inside the input tree.")
-            watch_template = template.relative_to(selection.root)
+    if watching and not output_value:
+        raise _usage("--watch requires an explicit --output-dir.")
 
-    def convert(root: int, output_fd: int) -> ExitCode:
+    def convert(root: int, output_fd: int, template_fd: int | None) -> ExitCode:
         input_mounts = batch.InputMounts(root, output=output_fd if replacing else None)
         if replacing and os.path.samestat(os.fstat(root), os.fstat(output_fd)):
             raise _usage(
@@ -317,10 +319,18 @@ def _local_batch(
                     output_fd,
                     input_mounts,
                     observe,
-                    watch_template,
+                    template,
+                    template_fd,
                     watched_outputs,
                 ),
             )
+
+        def template_fingerprint() -> tuple[int, ...] | None:
+            if template is None:
+                return None
+            if template_fd is not None:
+                return batch.fingerprint(template_fd, Path(template.name))
+            return batch.fingerprint(root, template, input_mounts)
 
         if watching:
             return watch.watch(
@@ -330,12 +340,25 @@ def _local_batch(
                 cancelled,
                 run,
                 workers=workers,
-                template=watch_template,
+                template=template_fingerprint,
                 mounts=input_mounts,
             )
-        sources = selection.sources(root, input_mounts)
+        try:
+            sources = selection.sources(root, input_mounts)
+        except CliError:
+            notices = input_mounts.notices()
+            if notices:
+                batch.report(
+                    writer,
+                    [],
+                    mode="local",
+                    notices=notices,
+                    mount_warnings=input_mounts.warnings(),
+                )
+            raise
         initial_warnings = input_mounts.warnings()
-        if not sources and not initial_warnings:
+        initial_notices = input_mounts.notices()
+        if not sources and not (initial_warnings or initial_notices):
             raise batch.no_sources()
         conflicts = batch.output_conflicts(sources)
 
@@ -352,24 +375,39 @@ def _local_batch(
             results,
             mode="local",
             mount_warnings=[*initial_warnings, *input_mounts.warnings()],
+            notices=[*initial_notices, *input_mounts.notices()],
         )
 
-    return _run_local_batch(selection, output, convert)
+    return _run_local_batch(selection, output, external_template, convert)
 
 
 def _run_local_batch(
-    selection: batch.Selection, output: Path, convert: Callable[[int, int], ExitCode]
+    selection: batch.Selection,
+    output: Path,
+    external_template: Path | None,
+    convert: Callable[[int, int, int | None], ExitCode],
 ) -> ExitCode:
-    try:
-        with batch.OpenDirectory(output) as output_fd:
-            return batch.with_selection(
-                selection, lambda root: convert(root, output_fd)
+    with ExitStack() as cleanup:
+        try:
+            output_fd = cleanup.enter_context(batch.OpenDirectory(output))
+        except OSError:
+            raise CliError(
+                "output_directory_invalid",
+                "The output directory must be an existing real directory.",
+            ) from None
+        try:
+            template_fd = (
+                cleanup.enter_context(batch.OpenDirectory(external_template.parent))
+                if external_template is not None
+                else None
             )
-    except OSError:
-        raise CliError(
-            "output_directory_invalid",
-            "The output directory must be an existing real directory.",
-        ) from None
+        except OSError:
+            raise CliError(
+                "template_unavailable", "The local template is unavailable."
+            ) from None
+        return batch.with_selection(
+            selection, lambda root: convert(root, output_fd, template_fd)
+        )
 
 
 def _convert_document(  # noqa: PLR0915 - shared local pipeline and publication
@@ -437,7 +475,12 @@ def _convert_document(  # noqa: PLR0915 - shared local pipeline and publication
     )
     try:
         if template_path is not None and template_parent is not None:
-            _protect_template(directory, names, template_path, template_parent)
+            protected_template = (
+                batch_input.template if batch_input is not None else None
+            )
+            _protect_template(
+                directory, names, protected_template or template_path, template_parent
+            )
         for name in (*names, manifest_name):
             check_destination(directory, name, overwrite=overwrite)
         deadline = (
@@ -520,7 +563,9 @@ def _local_source(
                 limit,
                 "source",
                 directory=directory,
-                check=lambda descriptor: batch_input.mounts.check(descriptor, path),
+                check=lambda descriptor: batch_input.mounts.check_source(
+                    descriptor, path
+                ),
             )
             if path.suffix.casefold() not in MARKDOWN_SUFFIXES:
                 return source, False
@@ -532,7 +577,7 @@ def _local_source(
                 observe_assets=batch_input.observe_assets,
                 check_asset=check_asset,
             )
-    except batch.SeparateFilesystem:
+    except batch.SkippedInput:
         raise
     except OSError:
         raise CliError(
@@ -553,21 +598,25 @@ def _local_template(
         return None, None
     if batch_input is None:
         return _read_file(path, limit, "template"), None
-    relative = batch_input.template
-    target = relative if relative is not None else path
-    mounts = batch_input.mounts if relative is not None else None
-    root = batch_input.root if relative is not None else None
+    target = batch_input.template or path
+    mounts = batch_input.mounts
     try:
-        with batch.OpenDirectory(target.parent, root=root, mounts=mounts) as directory:
+        if batch_input.template_fd is not None:
+            batch.checkpoint(cancelled)
+            directory = batch_input.template_fd
+            return _read_file(target, limit, "template", directory=directory), os.fstat(
+                directory
+            )
+        with batch.OpenDirectory(
+            target.parent, root=batch_input.root, mounts=mounts
+        ) as directory:
             batch.checkpoint(cancelled)
             template = _read_file(
                 target,
                 limit,
                 "template",
                 directory=directory,
-                check=(lambda descriptor: mounts.check(descriptor, target))
-                if mounts is not None
-                else None,
+                check=lambda descriptor: mounts.check(descriptor, target),
             )
             return template, os.fstat(directory)
     except OSError:
@@ -682,17 +731,17 @@ def _read_file(
             if not stat.S_ISREG(metadata.st_mode):
                 raise CliError(f"{kind}_unsafe", f"The local {kind} is unsafe.")
             content = stream.read(limit + 1)
-    except CliError, batch.SeparateFilesystem:
+    except CliError, batch.SkippedInput:
         raise
     except OSError as error:
         if (
-            isinstance(error, PermissionError)
+            (isinstance(error, PermissionError) or error.errno == errno.ELOOP)
             and directory is not None
             and check is not None
         ):
             try:
                 batch.check_path_descriptor(directory, path.name, check)
-            except batch.SeparateFilesystem:
+            except batch.SkippedInput:
                 raise
             except OSError:
                 pass

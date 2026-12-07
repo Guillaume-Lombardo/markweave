@@ -788,7 +788,7 @@ def test_local_batch_reports_collisions_and_invalid_sources_and_continues(
 
     assert (status, err) == (1, "")
     report = json.loads(stdout)
-    assert (report["mode"], report["succeeded"], report["failed"]) == ("local", 2, 4)
+    assert (report["mode"], report["succeeded"], report["failed"]) == ("local", 2, 3)
     failures = {
         item["source"]: item["error"]["code"]
         for item in report["items"]
@@ -798,8 +798,10 @@ def test_local_batch_reports_collisions_and_invalid_sources_and_continues(
         "Duplicate.markdown": "batch_output_collision",
         "duplicate.md": "batch_output_collision",
         "empty.md": "source_empty",
-        "link.md": "source_unsafe",
     }
+    assert report["warnings"] == [
+        {"path": "link.md", "message": "skipped: symbolic link"}
+    ]
     assert {item.requests[0].source_kind for item in FakeConverter.instances} == {
         SourceKind.MARKDOWN,
         SourceKind.ARCHIVE,
@@ -840,8 +842,8 @@ def test_local_batch_never_replaces_its_template(local: Path, capsys) -> None:
         (("--batch", "-o", "missing"), ("output_directory_invalid", 1)),
         (("--watch",), ("invalid_request", 2)),
         (
-            ("--watch", "-o", "sibling", "--template", "external.docx"),
-            ("invalid_request", 2),
+            ("--watch", "-o", "sibling", "--template", "missing/external.docx"),
+            ("template_unavailable", 1),
         ),
     ],
 )
@@ -881,7 +883,7 @@ def test_watch_invocation_packages_a_bibliography_and_reloads_template(
         "---\nbibliography: references.bib\n---\n\nSee [@note].", encoding="utf-8"
     )
     (root / "references.bib").write_text("@book{note,title={Sample}}", encoding="utf-8")
-    template = root / "style.docx"
+    template = local / "external-style.docx"
     template.write_bytes(b"first template")
     current = 0.0
     mocker.patch.object(watch.time, "monotonic", side_effect=lambda: current)
@@ -1298,7 +1300,10 @@ def test_local_batch_refuses_replacements_if_alias_scan_is_incomplete(
         str(local / "out"),
     )
 
-    assert (status, stdout) == (1, "")
+    assert status == 1
+    assert json.loads(stdout)["warnings"] == [
+        {"path": "uninspected", "message": "skipped: unreadable directory"},
+    ]
     assert json.loads(err)["error"]["code"] == "output_input_boundary_unavailable"
     source_read.assert_not_called()
     assert list((local / "out").iterdir()) == []
@@ -1339,3 +1344,26 @@ def test_unreadable_source_becoming_a_mount_after_discovery_is_skipped(
     assert (report["succeeded"], report["failed"]) == (0, 0)
     assert report["items"] == [{"source": "doc.md", "status": "skipped"}]
     assert [warning["path"] for warning in report["skipped_mounts"]] == ["doc.md"]
+
+
+def test_batch_resolves_symlinked_parent_and_output(local: Path, capsys) -> None:
+    root = local / "documents"
+    root.mkdir()
+    (local / "doc.md").rename(root / "doc.md")
+    alias = local / "documents-alias"
+    alias.symlink_to(root, target_is_directory=True)
+    output = local / "output-alias"
+    output.symlink_to(local / "out", target_is_directory=True)
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(alias / "*.md"),
+        "--local",
+        "--batch",
+        "-o",
+        str(output),
+    )
+    assert (status, err) == (0, "")
+    assert json.loads(stdout)["items"][0]["source"] == "doc.md"
+    assert (local / "out" / "doc.docx").is_file()

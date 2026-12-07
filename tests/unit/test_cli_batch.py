@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
+import os
 from pathlib import Path, PurePosixPath
 from threading import Barrier, Event, Lock
 
@@ -217,10 +219,174 @@ def test_mount_policy_skips_a_different_device_and_deduplicates_warnings(
     with batch.OpenDirectory(tmp_path) as root, batch.OpenDirectory(child) as mounted:
         mounts = batch.InputMounts(root)
         stat_result = batch.os.fstat(mounted)
-        device = mocker.Mock(st_dev=stat_result.st_dev + 1)
+        device = mocker.Mock(st_dev=stat_result.st_dev + 1, st_mode=stat_result.st_mode)
         mocker.patch.object(batch.os, "fstat", return_value=device)
         for _ in range(2):
             with pytest.raises(batch.SeparateFilesystem):
                 mounts.check(mounted, Path("mount"))
         assert [warning["path"] for warning in mounts.warnings()] == ["mount"]
         assert mounts.warnings() == []
+
+
+def test_discovery_skips_vanished_entries_and_warns_when_capped(
+    tmp_path: Path, mocker
+) -> None:
+    visible = tmp_path / "visible.md"
+    visible.touch()
+    (tmp_path / "gone").mkdir()
+    (tmp_path / "nested" / "deep").mkdir(parents=True)
+    (tmp_path / "nested" / "deep" / "skip.md").touch()
+    original_open = os.open
+
+    def open_path(path, flags, *args, **kwargs):
+        if path == "gone":
+            raise FileNotFoundError(errno.ENOENT, "removed after listing")
+        return original_open(path, flags, *args, **kwargs)
+
+    mocker.patch.object(batch.os, "open", side_effect=open_path)
+    mocker.patch.object(batch, "_MAX_SCAN_DEPTH", 1)
+    selection = batch.Selection.parse(str(tmp_path))
+    with batch.OpenDirectory(tmp_path) as root:
+        mounts = batch.InputMounts(root)
+        assert selection.sources(root, mounts) == [Path(visible.name)]
+        assert mounts.notices() == [
+            {"path": "nested/deep", "message": "skipped: directory depth limit"}
+        ]
+
+
+def test_batch_root_error_does_not_mask_failed_stdout(tmp_path: Path) -> None:
+    selection = batch.Selection.parse(str(tmp_path))
+
+    def fail(_root: int) -> ExitCode:
+        raise BrokenPipeError
+
+    with pytest.raises(BrokenPipeError):
+        batch.with_selection(selection, fail)
+
+
+def test_human_batch_report_escapes_server_warning_controls() -> None:
+    err = io.StringIO()
+    writer = OutputWriter(OutputFormat.HUMAN, stdout=io.StringIO(), stderr=err)
+    batch.report(
+        writer,
+        [
+            {
+                "source": "doc.md",
+                "status": "succeeded",
+                "result": {"warnings": ["line\n\x1b[31m"]},
+            }
+        ],
+        mode="http",
+    )
+    assert err.getvalue() == "warning: 'doc.md': line\\n\\x1b[31m\n"
+
+
+def test_watch_recovers_from_an_incomplete_scan(tmp_path: Path, mocker) -> None:
+    source = tmp_path / "doc.md"
+    source.touch()
+    selection = batch.Selection.parse(str(tmp_path))
+    current = 0.0
+    cancellation = Event()
+    out = io.StringIO()
+
+    def advance(seconds: float) -> None:
+        nonlocal current
+        current += seconds
+        if current >= 1.0:
+            cancellation.set()
+
+    mocker.patch.object(watch.time, "monotonic", side_effect=lambda: current)
+    mocker.patch.object(cancellation, "wait", side_effect=advance)
+    boundary = CliError(
+        "output_input_boundary_unavailable", "Cannot verify the input tree."
+    )
+    mocker.patch.object(
+        batch.Selection, "sources", side_effect=[boundary, *[[Path("doc.md")]] * 3]
+    )
+    with batch.OpenDirectory(tmp_path) as root:
+        assert (
+            watch.watch(
+                selection,
+                root,
+                OutputWriter(OutputFormat.JSON, stdout=out),
+                cancellation,
+                lambda *_args: {"verified": True},
+                workers=1,
+                template=None,
+                mounts=batch.InputMounts(root),
+            )
+            == ExitCode.SUCCESS
+        )
+
+    warning, converted = map(json.loads, out.getvalue().splitlines())
+    assert warning["warnings"] == [
+        {
+            "path": ".",
+            "message": "skipped: output safety check incomplete for this watch cycle",
+        }
+    ]
+    assert converted["items"][0]["source"] == "doc.md"
+
+
+def test_nonreplacing_discovery_warns_and_continues_after_unreadable_directory(
+    tmp_path: Path, mocker
+) -> None:
+    (tmp_path / "blocked").mkdir()
+    (tmp_path / "visible.md").touch()
+    original = os.scandir
+
+    def scan(directory):
+        if Path(os.readlink(f"/proc/self/fd/{directory}")).name == "blocked":
+            raise OSError(errno.EMFILE, "descriptor limit")
+        return original(directory)
+
+    mocker.patch.object(batch.os, "scandir", side_effect=scan)
+    with batch.OpenDirectory(tmp_path) as root:
+        mounts = batch.InputMounts(root)
+        assert batch.Selection.parse(str(tmp_path)).sources(root, mounts) == [
+            Path("visible.md")
+        ]
+        assert mounts.notices() == [
+            {"path": "blocked", "message": "skipped: unreadable directory"}
+        ]
+
+
+def test_watch_reports_when_asset_tracking_is_capped(tmp_path: Path, mocker) -> None:
+    (tmp_path / "doc.md").touch()
+    cancellation = Event()
+    current = 0.0
+    stdout = io.StringIO()
+
+    def advance(seconds: float) -> None:
+        nonlocal current
+        current += seconds
+
+    def convert(_path, observe, _published):
+        observe([PurePosixPath("one.png"), PurePosixPath("two.png")])
+        cancellation.set()
+        return {}
+
+    mocker.patch.object(watch, "_MAX_TRACKED_ASSETS", 1)
+    mocker.patch.object(watch.time, "monotonic", side_effect=lambda: current)
+    mocker.patch.object(cancellation, "wait", side_effect=advance)
+    spy = mocker.spy(watch, "fingerprint")
+    with batch.OpenDirectory(tmp_path) as root:
+        assert (
+            watch.watch(
+                batch.Selection.parse(str(tmp_path)),
+                root,
+                OutputWriter(OutputFormat.JSON, stdout=stdout),
+                cancellation,
+                convert,
+                workers=1,
+                template=None,
+                mounts=batch.InputMounts(root),
+            )
+            == ExitCode.SUCCESS
+        )
+
+    paths = [call.args[1] for call in spy.call_args_list]
+    assert Path("one.png") in paths and Path("two.png") not in paths
+    assert json.loads(stdout.getvalue())["warnings"] == [
+        {"path": "doc.md", "message": "watch: referenced asset tracking limit reached"}
+    ]

@@ -30,6 +30,7 @@ from markweave.cli.commands.document_options import (
 from markweave.cli.credentials import resolve_credentials
 from markweave.cli.errors import CliError
 from markweave.cli.markdown_package import (
+    AssetCheck,
     MarkdownPackage,
     PackageError,
     open_markdown_directory,
@@ -281,7 +282,7 @@ def _convert(
     if "concurrency" in request.values:
         raise CliError(
             "invalid_request",
-            "--concurrency requires --batch or --watch.",
+            "--concurrency requires --batch for HTTP conversion.",
             ExitCode.USAGE,
         )
     source_kind, source, packaged_images = _prepared_source(
@@ -334,8 +335,11 @@ def _remote_batch(
         backoff = ServerBackoff(cancelled)
 
         def run(root: int) -> ExitCode:
-            sources = selection.sources(root)
-            if not sources:
+            mounts = batch.InputMounts(root)
+            sources = selection.sources(root, mounts)
+            mount_warnings = mounts.warnings()
+            notices = mounts.notices()
+            if not sources and not (mount_warnings or notices):
                 raise batch.no_sources()
 
             def convert(path: Path) -> dict[str, Any]:
@@ -344,7 +348,12 @@ def _remote_batch(
                 ).hexdigest()
                 values = {**request.values, "idempotency_key": key}
                 return _remote_document(
-                    context, _Request(request.command, values), root, path, backoff
+                    context,
+                    _Request(request.command, values),
+                    root,
+                    path,
+                    backoff,
+                    mounts,
                 )
 
             results = batch.convert_batch(
@@ -353,17 +362,24 @@ def _remote_batch(
                 workers=request.values.get("concurrency", 1),
                 cancelled=cancelled,
             )
-            return batch.report(writer, results, mode="http")
+            return batch.report(
+                writer,
+                results,
+                mode="http",
+                mount_warnings=[*mount_warnings, *mounts.warnings()],
+                notices=[*notices, *mounts.notices()],
+            )
 
         return batch.with_selection(selection, run)
 
 
-def _remote_document(
+def _remote_document(  # noqa: PLR0913, PLR0917 - explicit batch and request boundaries
     context: CommandContext,
     request: _Request,
     root: int,
     path: Path,
     backoff: ServerBackoff,
+    mounts: batch.InputMounts,
 ) -> dict[str, Any]:
     deadline = time.monotonic() + (context.timeout_seconds or 0)
 
@@ -380,17 +396,26 @@ def _remote_document(
         return backoff.request(deadline, request_action)
 
     try:
-        with batch.OpenDirectory(path.parent, root=root) as directory:
+        with batch.OpenDirectory(path.parent, root=root, mounts=mounts) as directory:
             limit = _upload_limit(
                 context, request, response=send(lambda client: client.options())
             )
             backoff.wait(0)
-            source_kind, source = _read_source(path, directory=directory, limit=limit)
+            source_kind, source = _read_source(
+                path, directory=directory, limit=limit, mounts=mounts
+            )
             packaged = (
-                _package_source(directory, source, lambda: limit)
+                _package_source(
+                    directory,
+                    source,
+                    lambda: limit,
+                    check_asset=lambda fd, asset: mounts.check(fd, path.parent / asset),
+                )
                 if source_kind == "md" and not request.values.get("no_package")
                 else None
             )
+    except batch.SkippedInput:
+        raise
     except OSError:
         raise CliError(
             "source_unavailable", "The conversion source is unavailable."
@@ -401,7 +426,7 @@ def _remote_document(
     job_id = submitted["id"]
     job = submitted
     try:
-        interval = submitted["poll_after_seconds"]
+        interval = max(1.0, submitted["poll_after_seconds"])
         while job["state"] not in _TERMINAL_STATES:
             remaining = deadline - time.monotonic()
             if remaining <= interval:
@@ -547,10 +572,16 @@ def _prepared_source(
 
 
 def _package_source(
-    directory: int, source: bytes, limit: Callable[[], int]
+    directory: int,
+    source: bytes,
+    limit: Callable[[], int],
+    *,
+    check_asset: AssetCheck | None = None,
 ) -> MarkdownPackage | None:
     try:
-        return package_markdown(directory, source, upload_limit=limit)
+        return package_markdown(
+            directory, source, upload_limit=limit, check_asset=check_asset
+        )
     except PackageError as error:
         raise CliError(error.code, error.message) from None
 
@@ -718,8 +749,12 @@ def _client(
     )
 
 
-def _read_source(
-    path: Path, *, directory: int | None = None, limit: int | None = None
+def _read_source(  # noqa: PLR0912 - shared source validation and mount handling
+    path: Path,
+    *,
+    directory: int | None = None,
+    limit: int | None = None,
+    mounts: batch.InputMounts | None = None,
 ) -> tuple[str, bytes]:
     suffix = path.suffix.casefold()
     if suffix not in MARKDOWN_SUFFIXES | {".zip"}:
@@ -735,6 +770,8 @@ def _read_source(
         )
         with os.fdopen(descriptor, "rb") as stream:
             descriptor = -1
+            if mounts is not None:
+                mounts.check_source(stream.fileno(), path)
             metadata = os.fstat(stream.fileno())
             if not stat.S_ISREG(metadata.st_mode):
                 raise CliError("source_unsafe", "The conversion source is unsafe.")
@@ -746,9 +783,15 @@ def _read_source(
                     "The conversion source exceeds the server's hard upload limit.",
                 )
             content = stream.read() if limit is None else stream.read(limit + 1)
-    except CliError:
+    except CliError, batch.SkippedInput:
         raise
     except OSError as error:
+        if (
+            mounts is not None
+            and directory is not None
+            and error.errno in {errno.ELOOP, errno.EACCES}
+        ):
+            batch.check_file_mount(directory, path.name, path, mounts)
         if error.errno in {errno.ELOOP, errno.ENODEV, errno.ENXIO}:
             raise CliError(
                 "source_unsafe", "The conversion source is unsafe."

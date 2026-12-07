@@ -557,13 +557,15 @@ podman rm --force "$first_name" "$second_name" >/dev/null
 mkdir -p "$work/input/batch"
 printf '# Good batch document\n' >"$work/input/batch/good.md"
 printf '![Missing](missing.png)\n' >"$work/input/batch/missing.md"
+ln -s good.md "$work/input/batch/link.md"
+ln -s batch "$work/input/batch-alias"
 mkdir -p "$work/input/batch/mounted" "$work/batch-mounted"
 printf '# Separately mounted document\n' >"$work/batch-mounted/skip.md"
 batch_output="$(new_output batch)"
 batch_status=0
 local_run "$batch_output" \
   --volume "$work/batch-mounted:/work/input/batch/mounted:ro,Z" \
-  "$image" --json convert /work/input/batch \
+  "$image" --json convert /work/input/batch-alias \
   --local --batch --concurrency 2 --require-pinned -o /work/output \
   >"$work/batch.out" 2>"$work/batch.err" || batch_status=$?
 test "$batch_status" = 1 || fail "batch did not report mixed outcomes"
@@ -582,10 +584,28 @@ assert report["skipped_mounts"] == [{
     "path": "mounted",
     "message": "skipped: separate filesystem; run a batch with it as its own root",
 }]
+assert report["warnings"] == [{"path": "link.md", "message": "skipped: symbolic link"}]
 assert not (Path(sys.argv[2]) / "skip.docx").exists()
 with zipfile.ZipFile(Path(sys.argv[2]) / "good.docx") as document:
     assert b"Good batch document" in document.read("word/document.xml")
 assert not (Path(sys.argv[2]) / "missing.docx").exists()
+PY
+
+# HTTP batch discovery also skips a mounted subtree before contacting the service.
+mkdir -p "$work/input/http-mount/mounted"
+local_run "$batch_output" \
+  --volume "$work/batch-mounted:/work/input/http-mount/mounted:ro,Z" \
+  "$image" --json --timeout 5 convert /work/input/http-mount --batch \
+  >"$work/http-mount.out"
+uv run python - "$work/http-mount.out" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+report = json.loads(Path(sys.argv[1]).read_bytes())
+assert (report["mode"], report["succeeded"], report["failed"]) == ("http", 0, 0)
+assert report["items"] == []
+assert [item["path"] for item in report["skipped_mounts"]] == ["mounted"]
 PY
 
 # A separate output path can be a second mount of an input directory.
@@ -607,11 +627,16 @@ test "$(cat "$work/input/alias/team/doc.traceability.json")" = \
 
 # Watch must reject an escaping asset and recover after it becomes a real file.
 mkdir -p "$work/input/watch"
+base64 --decode "$repository/examples/quickstart-template.docx.base64" \
+  >"$work/input/watch-reference.docx"
+ln -s watch-reference.docx "$work/input/watch-reference-link.docx"
 printf '# Initial text\n\n![Pixel](pixel.png)\n' >"$work/input/watch/document.md"
 printf 'Outside the watched input tree\n' >"$work/input/external.png"
 ln -s ../external.png "$work/input/watch/pixel.png"
 watch_output="$(new_output watch)"
-local_run "$watch_output" --name "$watch_name" "$image" --json convert /work/input/watch   --local --watch --require-pinned -o /work/output   >"$work/watch.out" 2>"$work/watch.err" &
+local_run "$watch_output" --name "$watch_name" "$image" --json convert /work/input/watch \
+  --local --watch --require-pinned --template /work/input/watch-reference-link.docx -o /work/output \
+  >"$work/watch.out" 2>"$work/watch.err" &
 watch_pid=$!
 
 wait_watch_results() {

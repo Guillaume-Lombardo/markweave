@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import errno
 import glob
 import os
 import re
 import signal
 import stat
+import sys
 import threading
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,11 +26,21 @@ from markweave.conversion.source_format import MARKDOWN_SUFFIXES
 
 _DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _SOURCE_SUFFIXES = MARKDOWN_SUFFIXES | {".zip"}
+_MAX_SCAN_DEPTH = 64
+_VANISHED = {errno.ENOENT, errno.ENOTDIR}
+_BOUNDARY_UNAVAILABLE = "output_input_boundary_unavailable"
+_UNREADABLE_DIRECTORY = "skipped: unreadable directory"
+_INCOMPLETE_SCAN = "Cannot verify that the output directory is outside the input tree."
 
 
 def absolute_path(path: str | Path) -> Path:
     """Normalize Linux's equivalent single- and double-slash roots."""
     return Path("/" + os.path.abspath(path).lstrip("/"))
+
+
+def resolved_path(path: str | Path) -> Path:
+    """Resolve operator-selected paths once before opening their descriptors."""
+    return absolute_path(os.path.realpath(path))
 
 
 class Cancellation:
@@ -63,7 +75,11 @@ def checkpoint(cancelled: threading.Event | None) -> None:
         raise cancelled_error()
 
 
-class SeparateFilesystem(OSError):
+class SkippedInput(OSError):
+    """An input intentionally excluded from batch conversion."""
+
+
+class SeparateFilesystem(SkippedInput):
     """The input path reaches a mount beneath the selected root."""
 
 
@@ -81,10 +97,12 @@ class InputMounts:
 
     def __init__(self, root: int, *, output: int | None = None) -> None:
         self._device = os.fstat(root).st_dev
-        self._mount = _mount_id(root)
+        self._mount = _mount_id(root) if sys.platform == "linux" else None
         self._output = os.fstat(output) if output is not None else None
         self._seen: set[Path] = set()
         self._pending: set[Path] = set()
+        self._notices: set[tuple[Path, str]] = set()
+        self._reported: set[tuple[Path, str]] = set()
         self._lock = threading.Lock()
 
     @property
@@ -93,7 +111,12 @@ class InputMounts:
 
     def check(self, descriptor: int, relative: Path) -> None:
         metadata = os.fstat(descriptor)
-        if metadata.st_dev == self._device and _mount_id(descriptor) == self._mount:
+        same_device = (
+            not stat.S_ISDIR(metadata.st_mode) or metadata.st_dev == self._device
+        )
+        if same_device and (
+            self._mount is None or _mount_id(descriptor) == self._mount
+        ):
             if self._output is not None and os.path.samestat(metadata, self._output):
                 raise CliError(
                     "output_input_conflict",
@@ -106,6 +129,30 @@ class InputMounts:
                 self._seen.add(relative)
                 self._pending.add(relative)
         raise SeparateFilesystem
+
+    def warn(self, relative: Path, message: str) -> None:
+        with self._lock:
+            key = (relative, message)
+            if key not in self._reported:
+                self._reported.add(key)
+                self._notices.add(key)
+
+    def skip_symlink(self, relative: Path) -> None:
+        self.warn(relative, "skipped: symbolic link")
+        raise SkippedInput
+
+    def check_source(self, descriptor: int, relative: Path) -> None:
+        if stat.S_ISLNK(os.fstat(descriptor).st_mode):
+            self.skip_symlink(relative)
+        self.check(descriptor, relative)
+
+    def notices(self) -> list[dict[str, str]]:
+        with self._lock:
+            notices = sorted(self._notices)
+            self._notices.clear()
+        return [
+            {"path": path.as_posix(), "message": message} for path, message in notices
+        ]
 
     def warnings(self) -> list[dict[str, str]]:
         with self._lock:
@@ -131,73 +178,99 @@ class Selection:
     @classmethod
     def parse(cls, source: str) -> Selection:
         path = absolute_path(source)
-        if not path.is_symlink() and path.is_dir():
-            return cls(path, re.compile(".*", re.DOTALL), True)
+        if path.is_dir():
+            return cls(resolved_path(path), re.compile(".*", re.DOTALL), True)
         parts = path.parts
         for index, part in enumerate(parts):
             if glob.has_magic(part):
                 pattern = "/".join(parts[index:])
                 return cls(
-                    Path(*parts[:index]),
+                    resolved_path(Path(*parts[:index])),
                     re.compile(
                         glob.translate(pattern, recursive=True, include_hidden=True)
                     ),
                     "/" in pattern or pattern == "**",
                 )
-        return cls(path.parent, re.compile(re.escape(path.name)), False)
+        return cls(resolved_path(path.parent), re.compile(re.escape(path.name)), False)
 
     def sources(self, root: int, mounts: InputMounts | None = None) -> list[Path]:
         """Enumerate candidates without traversing symbolic-link directories."""
-        return sorted(self._scan(root, Path(), mounts))
+        return sorted(self._scan(root, mounts))
 
-    def _scan(
-        self, directory: int, relative: Path, mounts: InputMounts | None
-    ) -> Iterator[Path]:
+    def _scan(self, root: int, mounts: InputMounts | None) -> Iterator[Path]:
         descend = self.recursive or (mounts is not None and mounts.protects_output)
-        try:
-            with os.scandir(directory) as entries:
-                for entry in entries:
-                    path = relative / entry.name
-                    if entry.is_dir(follow_symlinks=False):
-                        if descend:
-                            try:
-                                with OpenDirectory(
-                                    path.name,
-                                    root=directory,
-                                    mounts=mounts,
-                                    prefix=relative,
-                                ) as child:
-                                    yield from self._scan(child, path, mounts)
-                            except SeparateFilesystem:
-                                continue
-                            except OSError:
-                                if mounts is not None and mounts.protects_output:
-                                    raise
-                    elif (
-                        path.suffix.casefold() in _SOURCE_SUFFIXES
-                        and self.pattern.fullmatch(path.as_posix())
-                    ):
-                        if mounts is not None and entry.is_file(follow_symlinks=False):
-                            with suppress(OSError):
-                                check_file_mount(directory, path.name, path, mounts)
-                                yield path
-                        else:
+        pending = [Path()]
+        while pending:
+            relative = pending.pop()
+            try:
+                with (
+                    OpenDirectory(relative, root=root, mounts=mounts) as directory,
+                    os.scandir(directory) as entries,
+                ):
+                    for entry in entries:
+                        path = relative / entry.name
+                        if entry.is_dir(follow_symlinks=False):
+                            if descend:
+                                if len(path.parts) > _MAX_SCAN_DEPTH:
+                                    _skip_directory(
+                                        mounts,
+                                        path,
+                                        "skipped: directory depth limit",
+                                    )
+                                else:
+                                    pending.append(path)
+                        elif self._is_source(entry, directory, path, mounts):
                             yield path
-        except OSError:
-            if mounts is not None and mounts.protects_output:
-                raise CliError(
-                    "output_input_boundary_unavailable",
-                    "Cannot verify that the output directory is outside the input tree.",
-                ) from None
-            return
+            except SkippedInput:
+                continue
+            except OSError as error:
+                if error.errno not in _VANISHED:
+                    _skip_directory(mounts, relative, _UNREADABLE_DIRECTORY)
+
+    def _is_source(
+        self,
+        entry: os.DirEntry[str],
+        directory: int,
+        path: Path,
+        mounts: InputMounts | None,
+    ) -> bool:
+        if path.suffix.casefold() not in _SOURCE_SUFFIXES or not self.pattern.fullmatch(
+            path.as_posix()
+        ):
+            return False
+        if entry.is_symlink():
+            if mounts is not None:
+                mounts.warn(path, "skipped: symbolic link")
+            return False
+        if mounts is not None and entry.is_file(follow_symlinks=False):
+            try:
+                check_file_mount(directory, path.name, path, mounts)
+            except SkippedInput:
+                return False
+            except OSError as error:
+                if error.errno in _VANISHED:
+                    return False
+                mounts.warn(path, "skipped: unreadable source")
+                return False
+        return True
+
+
+def _skip_directory(mounts: InputMounts | None, path: Path, message: str) -> None:
+    if mounts is not None:
+        mounts.warn(path, message)
+        if mounts.protects_output:
+            raise CliError(_BOUNDARY_UNAVAILABLE, _INCOMPLETE_SCAN)
 
 
 def check_file_mount(
     directory: int, name: str, relative: Path, mounts: InputMounts
 ) -> None:
-    check_path_descriptor(
-        directory, name, lambda descriptor: mounts.check(descriptor, relative)
-    )
+    if hasattr(os, "O_PATH"):
+        check_path_descriptor(
+            directory,
+            name,
+            lambda descriptor: mounts.check_source(descriptor, relative),
+        )
 
 
 def check_path_descriptor(
@@ -222,10 +295,8 @@ class OpenDirectory:
         *,
         root: int | None = None,
         mounts: InputMounts | None = None,
-        prefix: Path = Path(),
     ) -> None:
         self.mounts = mounts
-        self.prefix = prefix
         relative = Path(path)
         if root is not None and (relative.is_absolute() or ".." in relative.parts):
             raise OSError("A path relative to the batch root is required.")
@@ -238,7 +309,7 @@ class OpenDirectory:
             os.open("/", _DIRECTORY_FLAGS) if self.root is None else os.dup(self.root)
         )
         try:
-            relative = self.prefix
+            relative = Path()
             for part in self.parts:
                 relative /= part
                 try:
@@ -264,14 +335,15 @@ class OpenDirectory:
 def with_selection(
     selection: Selection, operation: Callable[[int], ExitCode]
 ) -> ExitCode:
-    try:
-        with OpenDirectory(selection.root) as root:
-            return operation(root)
-    except OSError as error:
-        raise CliError(
-            "batch_root_unavailable",
-            "The batch input directory is unavailable or unsafe.",
-        ) from error
+    with ExitStack() as cleanup:
+        try:
+            root = cleanup.enter_context(OpenDirectory(selection.root))
+        except OSError as error:
+            raise CliError(
+                "batch_root_unavailable",
+                "The batch input directory is unavailable or unsafe.",
+            ) from error
+        return operation(root)
 
 
 def output_name_key(name: str) -> str:
@@ -300,7 +372,7 @@ def no_sources() -> CliError:
 def capture(path: Path, convert: Callable[[Path], dict[str, Any]]) -> dict[str, Any]:
     try:
         result = convert(path)
-    except SeparateFilesystem:
+    except SkippedInput:
         return {"source": path.as_posix(), "status": "skipped"}
     except CliError as exception:
         error = exception
@@ -341,6 +413,7 @@ def report(
     *,
     mode: str,
     mount_warnings: Sequence[dict[str, str]] = (),
+    notices: Sequence[dict[str, str]] = (),
 ) -> ExitCode:
     failures = sum(item["status"] == "failed" for item in results)
     successes = sum(item["status"] == "succeeded" for item in results)
@@ -356,10 +429,10 @@ def report(
             result = item["result"]
             job_id = result.get("id")
             for warning in result.get("warnings", []):
-                writer.warning(f"{label}: {warning}")
+                writer.warning(f"{label}: {escape_controls(warning)}")
             message = "succeeded"
         lines.append(f"{label}: {message}" + (f" (job {job_id})" if job_id else ""))
-    for warning in mount_warnings:
+    for warning in (*mount_warnings, *notices):
         writer.warning(f"{warning['path']!r}: {warning['message']}")
     lines.append(f"{successes} succeeded, {failures} failed.")
     writer.success(
@@ -370,9 +443,15 @@ def report(
             "failed": failures,
             "items": list(results),
             **({"skipped_mounts": list(mount_warnings)} if mount_warnings else {}),
+            **({"warnings": list(notices)} if notices else {}),
         },
     )
     return ExitCode.FAILURE if failures else ExitCode.SUCCESS
+
+
+def escape_controls(message: str) -> str:
+    """Keep terminal text on one line and escape control characters."""
+    return "".join(char if char.isprintable() else repr(char)[1:-1] for char in message)
 
 
 def fingerprint(

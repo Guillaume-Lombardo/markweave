@@ -1189,20 +1189,43 @@ def test_http_batch_validates_options(options, error, status, capsys) -> None:
     assert json.loads(capsys.readouterr().err)["error"]["code"] == error
 
 
-def test_http_batch_rejects_empty_selection_and_symlink_root(
-    tmp_path: Path, capsys
+def test_http_batch_resolves_explicit_symlink_root_and_reports_mounts(
+    tmp_path: Path, mocker, capsys
 ) -> None:
-    command = ("--json", "--timeout", "2", "convert")
+    command = ("--json", "--timeout", "4", "convert")
     assert main((*command, str(tmp_path / "*.md"), "--batch")) == 1
     assert json.loads(capsys.readouterr().err)["error"]["code"] == "batch_empty"
-    outside = tmp_path / "outside"
+    outside = tmp_path / "notes [draft]"
     outside.mkdir()
-    link = tmp_path / "link"
-    link.symlink_to(outside, target_is_directory=True)
-    assert main((*command, str(link / "*.md"), "--batch")) == 1
-    assert (
-        json.loads(capsys.readouterr().err)["error"]["code"] == "batch_root_unavailable"
+    (outside / "doc.md").write_text("# Real source", encoding="utf-8")
+    (outside / "link.md").symlink_to(outside / "doc.md")
+    mounted = outside / "mounted"
+    mounted.mkdir()
+    (mounted / "external.md").touch()
+    alias = tmp_path / "link"
+    alias.symlink_to(outside, target_is_directory=True)
+    client = _batch_client(mocker)
+    client.submit.return_value = _response(
+        202, _job("succeeded", progress=100), headers={"retry-after": "1"}
     )
+    mocker.patch.object(
+        batch,
+        "_mount_id",
+        side_effect=lambda fd: (
+            "mount"
+            if Path(os.readlink(f"/proc/self/fd/{fd}")).is_relative_to(mounted)
+            else "root"
+        ),
+    )
+
+    assert main((*command, str(alias), "--batch")) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert [item["source"] for item in report["items"]] == ["doc.md"]
+    assert report["skipped_mounts"][0]["path"] == "mounted"
+    assert report["warnings"] == [
+        {"path": "link.md", "message": "skipped: symbolic link"}
+    ]
+    assert client.submit.call_count == 1
 
 
 def test_http_batch_cancellation_prevents_rate_limit_retry_and_new_requests(

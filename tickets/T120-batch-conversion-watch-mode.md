@@ -34,7 +34,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 
 - Continue after each document failure, report the outcome, and return a nonzero batch status if any document fails.
 - Honor HTTP 429 and Retry-After using the existing authenticated API. Local watch mode debounces changes, confines reads to the watched root without following symlinks, and protects inputs from output writes.
-- Skip mounted subtrees in local input trees, including bind mounts, and report each relative mount path once. Skips alone do not fail a batch. A mount may be selected as the input root.
+- Skip mounted subtrees in local and HTTP batch input trees, including bind mounts, and report each relative mount path once. Skips alone do not fail a batch. A mount may be selected as the input root.
 - Keep the web UI outside this change.
 
 ## Progress
@@ -42,6 +42,8 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
 - 2026-12-07: Started from main after verifying the delivery dependencies and green CI.
 - 2026-12-07: Implemented and independently reviewed local and HTTP batches and debounced local watch. Verified mount exclusion and output alias protection, 393 focused Python tests, and rootless final-image scenarios for local and HTTP conversion in both storage profiles.
+
+- Security review follow-up on PR #406 covers resilient discovery and watch scans, equivalent mount boundaries for HTTP batches, and explicit path resolution before descriptor-relative input walks.
 
 ## Synchronization
 
