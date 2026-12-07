@@ -1195,3 +1195,75 @@ def test_markdown_assets_cannot_cross_the_mount_boundary(
     assert [warning["path"] for warning in report["skipped_mounts"]] == ["assets"]
     assert report["items"][1]["error"]["code"] == "validation"
     assert (local / "out" / "doc.docx").is_file()
+
+
+def test_local_source_becoming_a_mount_after_discovery_is_skipped(
+    local: Path, mocker, capsys
+) -> None:
+    other = local / "other.md"
+    other.write_text("# Other", encoding="utf-8")
+    opened_source = False
+
+    def mount_id(descriptor: int) -> str:
+        nonlocal opened_source
+        if Path(os.readlink(f"/proc/self/fd/{descriptor}")).name == "doc.md":
+            if opened_source:
+                return "new-mount"
+            opened_source = True
+        return "root"
+
+    mocker.patch.object(batch, "_mount_id", side_effect=mount_id)
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (0, "")
+    report = json.loads(stdout)
+    assert (report["succeeded"], report["failed"]) == (1, 0)
+    assert report["items"][0] == {"source": "doc.md", "status": "skipped"}
+    assert [warning["path"] for warning in report["skipped_mounts"]] == ["doc.md"]
+    assert not (local / "out" / "doc.docx").exists()
+    assert (local / "out" / "other.docx").is_file()
+
+
+def test_local_batch_detects_an_output_alias_below_a_nonrecursive_glob(
+    local: Path, mocker, capsys
+) -> None:
+    inputs = local / "input"
+    team = inputs / "team"
+    team.mkdir(parents=True)
+    (local / "doc.md").rename(inputs / "doc.md")
+    bibliography = team / "doc.traceability.json"
+    bibliography.write_bytes(b"[]")
+    output = local / "out"
+    real_fstat = os.fstat
+
+    def aliased_fstat(descriptor: int):
+        if Path(os.readlink(f"/proc/self/fd/{descriptor}")) == output:
+            return team.stat()
+        return real_fstat(descriptor)
+
+    mocker.patch.object(batch.os, "fstat", side_effect=aliased_fstat)
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(inputs / "*.md"),
+        "--local",
+        "--batch",
+        "--overwrite",
+        "-o",
+        str(output),
+    )
+
+    assert (status, stdout) == (2, "")
+    assert json.loads(err)["error"]["code"] == "output_input_conflict"
+    assert bibliography.read_bytes() == b"[]"
+    assert list(output.iterdir()) == []

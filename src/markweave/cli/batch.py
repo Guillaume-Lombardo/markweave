@@ -79,18 +79,27 @@ def _mount_id(descriptor: int) -> str:
 class InputMounts:
     """Compare opened input paths with the root and report each mount once."""
 
-    def __init__(self, root: int) -> None:
+    def __init__(self, root: int, *, output: int | None = None) -> None:
         self._device = os.fstat(root).st_dev
         self._mount = _mount_id(root)
+        self._output = os.fstat(output) if output is not None else None
         self._seen: set[Path] = set()
         self._pending: set[Path] = set()
         self._lock = threading.Lock()
 
+    @property
+    def protects_output(self) -> bool:
+        return self._output is not None
+
     def check(self, descriptor: int, relative: Path) -> None:
-        if (
-            os.fstat(descriptor).st_dev == self._device
-            and _mount_id(descriptor) == self._mount
-        ):
+        metadata = os.fstat(descriptor)
+        if metadata.st_dev == self._device and _mount_id(descriptor) == self._mount:
+            if self._output is not None and os.path.samestat(metadata, self._output):
+                raise CliError(
+                    "output_input_conflict",
+                    "The local output directory aliases a directory in the input tree.",
+                    ExitCode.USAGE,
+                )
             return
         with self._lock:
             if relative not in self._seen:
@@ -144,12 +153,13 @@ class Selection:
     def _scan(
         self, directory: int, relative: Path, mounts: InputMounts | None
     ) -> Iterator[Path]:
+        descend = self.recursive or (mounts is not None and mounts.protects_output)
         try:
             with os.scandir(directory) as entries:
                 for entry in entries:
                     path = relative / entry.name
                     if entry.is_dir(follow_symlinks=False):
-                        if self.recursive:
+                        if descend:
                             with (
                                 suppress(OSError),
                                 OpenDirectory(path.name, root=directory) as child,
@@ -264,6 +274,8 @@ def no_sources() -> CliError:
 def capture(path: Path, convert: Callable[[Path], dict[str, Any]]) -> dict[str, Any]:
     try:
         result = convert(path)
+    except SeparateFilesystem:
+        return {"source": path.as_posix(), "status": "skipped"}
     except CliError as exception:
         error = exception
     except Exception:
@@ -305,9 +317,11 @@ def report(
     mount_warnings: Sequence[dict[str, str]] = (),
 ) -> ExitCode:
     failures = sum(item["status"] == "failed" for item in results)
-    successes = len(results) - failures
+    successes = sum(item["status"] == "succeeded" for item in results)
     lines = []
     for item in results:
+        if item["status"] == "skipped":
+            continue
         label = repr(item["source"])
         job_id = item.get("job_id")
         if item["status"] == "failed":

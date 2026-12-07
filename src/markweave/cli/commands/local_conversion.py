@@ -296,7 +296,7 @@ def _local_batch(
             watch_template = template.relative_to(selection.root)
 
     def convert(root: int, output_fd: int) -> ExitCode:
-        input_mounts = batch.InputMounts(root)
+        input_mounts = batch.InputMounts(root, output=output_fd if replacing else None)
         if replacing and os.path.samestat(os.fstat(root), os.fstat(output_fd)):
             raise _usage(
                 "Local batch replacements require a separate input and output directory."
@@ -532,6 +532,8 @@ def _local_source(
                 observe_assets=batch_input.observe_assets,
                 check_asset=check_asset,
             )
+    except batch.SeparateFilesystem:
+        raise
     except OSError:
         raise CliError(
             "source_unavailable", "The local source is unavailable."
@@ -680,7 +682,7 @@ def _read_file(
             if not stat.S_ISREG(metadata.st_mode):
                 raise CliError(f"{kind}_unsafe", f"The local {kind} is unsafe.")
             content = stream.read(limit + 1)
-    except CliError:
+    except CliError, batch.SeparateFilesystem:
         raise
     except OSError as error:
         if error.errno in {errno.EISDIR, errno.ELOOP, errno.ENODEV, errno.ENXIO}:

@@ -561,7 +561,11 @@ mkdir -p "$work/input/batch/mounted" "$work/batch-mounted"
 printf '# Separately mounted document\n' >"$work/batch-mounted/skip.md"
 batch_output="$(new_output batch)"
 batch_status=0
-local_run "$batch_output" "$image" --json convert /work/input/batch   --local --batch --concurrency 2 --require-pinned -o /work/output   >"$work/batch.out" 2>"$work/batch.err" || batch_status=$?
+local_run "$batch_output" \
+  --volume "$work/batch-mounted:/work/input/batch/mounted:ro,Z" \
+  "$image" --json convert /work/input/batch \
+  --local --batch --concurrency 2 --require-pinned -o /work/output \
+  >"$work/batch.out" 2>"$work/batch.err" || batch_status=$?
 test "$batch_status" = 1 || fail "batch did not report mixed outcomes"
 test ! -s "$work/batch.err" || fail "batch emitted an unexpected error"
 reclaim "$batch_output"
@@ -583,6 +587,23 @@ with zipfile.ZipFile(Path(sys.argv[2]) / "good.docx") as document:
     assert b"Good batch document" in document.read("word/document.xml")
 assert not (Path(sys.argv[2]) / "missing.docx").exists()
 PY
+
+# A separate output path can be a second mount of an input directory.
+mkdir -p "$work/input/alias/team"
+printf '%s\n' '---' 'bibliography: team/doc.traceability.json' '---' 'See [@sample].' \
+  >"$work/input/alias/doc.md"
+printf '%s\n' '[{"id":"sample","type":"book","title":"Sample"}]' \
+  >"$work/input/alias/team/doc.traceability.json"
+alias_status=0
+local_run "$work/input/alias/team" "$image" --json convert "/work/input/alias/*.md" \
+  --local --batch --overwrite -o /work/output \
+  >"$work/alias.out" 2>"$work/alias.err" || alias_status=$?
+test "$alias_status" = 2 || fail "batch did not reject an alias of an input directory"
+test ! -s "$work/alias.out" || fail "aliased output emitted a result"
+grep -Fq '"code":"output_input_conflict"' "$work/alias.err" \
+  || fail "aliased output was not identified"
+test "$(cat "$work/input/alias/team/doc.traceability.json")" = \
+  '[{"id":"sample","type":"book","title":"Sample"}]' || fail "batch changed its bibliography"
 
 # Watch must reject an escaping asset and recover after it becomes a real file.
 mkdir -p "$work/input/watch"
