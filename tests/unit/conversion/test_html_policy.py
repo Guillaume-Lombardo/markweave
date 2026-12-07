@@ -541,6 +541,8 @@ def test_html_and_markdown_badge_have_the_same_safe_destination() -> None:
         ("> $a<c+ <!---->onx$", "> $a<c+ onx$"),
         # A quote marker is not the end of a tag.
         ("> $$a<<!---->b- c\n> d$$", "> $$a<b- c\n> d$$"),
+        # A quote mark that cannot open an attribute value.
+        ("$$a<b- c' <!---->d$$", "$$a<b- c' d$$"),
     ],
 )
 def test_math_comparisons_are_not_escaped_or_rejected(
@@ -566,6 +568,11 @@ def test_math_comparisons_are_not_escaped_or_rejected(
         # A comparison that a removed comment joins to a tag on the next line.
         ("$$x<b-\n<!---->c> $$", "$$x&lt;b-\nc> $$"),
         ("> $$x<b-\n> <!---->c> $$", "> $$x&lt;b-\n> c> $$"),
+        ("-   > $$x<b-\n    > <!---->c> $$", "-   > $$x&lt;b-\n    > c> $$"),
+        # A ``>`` after the quote markers belongs to the equation.
+        ("> $$a<<!---->b- c\n> \t  > d$$", "> $$a&lt;b- c\n> \t  > d$$"),
+        ("> $$a<<!-- x -->b\n>     > $$", "> $$a&lt;b\n>     > $$"),
+        ("$$a<<!-- x -->script\n    > $$", "$$a&lt;script\n    > $$"),
     ],
 )
 def test_joined_math_angles_before_markup_are_escaped(

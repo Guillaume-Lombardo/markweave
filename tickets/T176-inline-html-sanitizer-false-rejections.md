@@ -55,11 +55,16 @@ automaton and rules) and the HTML policy sanitizer used by forward conversion.
   text, so the `>` quote marker closed it and its remaining attributes leaked into the text.
 - 2026-12-07: Implemented. Inside math, `<name` followed by a math operator is a comparison
   unless markdown-it or the service grammar reads a complete tag there, which is still validated.
-  The joined-angle check after comment removal mirrors the last-operand rule using the edited
-  position of the closing delimiter. In a blockquote, tags are read from the inline text and their
+  The joined-angle check after comment removal mirrors the last-operand rule. In a blockquote, tags are read from the inline text and their
   end is mapped back to the document, and HTML code content drops the quote markers. Unit,
   security, and linearity tests; Pandoc integration tests; a blockquote case in the HTML policy
   golden corpus; and a final-image E2E conversion of the reported cases.
+- 2026-12-07: Review round 1 fixes. The last-operand rule now compares with the end of the
+  equation's last content, computed once per equation on the inline text and mapped through the
+  edits, so an indented `>` is no longer read as a quote marker and many joined angles in one
+  equation stay linear. A literal comparison that a removed comment joins to a tag on the next
+  line is escaped instead of rejected, and quote markers of continuation lines no longer end a
+  tag when a joined angle is classified.
 
 ## Synchronization
 

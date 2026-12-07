@@ -131,11 +131,10 @@ _AFTER_ANGLE = re.compile(_TAG_LIKE_LEAD)
 _ANGLE_DESTINATION = re.compile(r"[^<>\s]+(?=>)")
 _ANGLE_CONTENT = re.compile(r"[^<>\s]*$")
 _ANGLE_REACH = re.compile(r"[^<>]*$")
-_QUOTE_CONTINUATION = re.compile(r"\n(?:[ \t]{0,3}>[ \t]?)+")
 _INDENT_MARGIN = re.compile(r"[ \t]+")
 _MATH_END_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*")
 _MATH_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*(?=[$+*^_=,.)}\]\\-])")
-_QUOTE_MARK = re.compile("[\"']")
+_VALUE_QUOTE = re.compile(r"=\s*[\"']")
 _INLINE_MATH = math_inline_dollar(allow_space=False, allow_double=True)
 _ESCAPED_PIPE = re.compile(r"\\(?=\|)")
 _ENTITY_PUNCTUATION = re.compile(r"[!-/:-@\[-`{-~]")
@@ -176,6 +175,7 @@ class _SourceMarkup:
     quote_prefixes: dict[int, tuple[int, list[int]]] = field(default_factory=dict)
     math_ranges: list[tuple[int, int]] = field(default_factory=list)
     math_content_ends: dict[tuple[int, int], int] = field(default_factory=dict)
+    math_line_starts: dict[int, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,7 +288,21 @@ def _track_math(state: StateInline, silent: bool) -> bool:
         last = positions[base + content_end - 1] if content_end > begin else None
         if last is not None:
             state.env["math_content_ends"][(start, finish + 1)] = last + 1
+        _track_math_lines(state, begin, end)
     return False
+
+
+def _track_math_lines(state: StateInline, begin: int, end: int) -> None:
+    """Record where the inline text resumes after a quoted line's prefix."""
+    positions = state.env["inline_positions"]
+    base = state.env["inline_offset"]
+    prefixes = state.env["quote_prefixes"]
+    newline = state.src.find("\n", begin, end)
+    while newline >= 0:
+        line_end, resume = positions[base + newline], positions[base + newline + 1]
+        if line_end is not None and resume is not None and line_end + 1 in prefixes:
+            state.env["math_line_starts"][line_end] = resume
+        newline = state.src.find("\n", newline + 1, end)
 
 
 def _mask_comment_dollars(inline: str) -> tuple[str, dict[int, int]]:
@@ -872,6 +886,7 @@ def _source_environment(
         "quote_prefixes": source.quote_prefixes,
         "math_ranges": source.math_ranges,
         "math_content_ends": source.math_content_ends,
+        "math_line_starts": source.math_line_starts,
         "math_end": {},
         "math_operand_end": {},
         "math_sources": {},
@@ -935,7 +950,7 @@ def _apply_edits(
         # spaces or lines: ``$$x<b-\n<!---->c>$$`` joins into a tag.
         if angle >= 0 and (
             _ANGLE_CONTENT.fullmatch(gap, angle + 1)
-            or _reaches_math_edit(source, gap[angle + 1 :], cursor + angle, start)
+            or _reaches_math_edit(source, text, cursor + angle, start)
         ):
             angles.append((size + angle, cursor + angle))
         pieces.extend((gap, replacement))
@@ -947,6 +962,14 @@ def _apply_edits(
     # to a tag or autolink after a literal angle bracket. Go from right to
     # left: escaping a later angle can extend the text an earlier one reaches.
     literal: set[int] = set()
+    # Where each quoted math line resumes after its prefix, in the result.
+    line_starts = {}
+    if angles:
+        for line_end, resume in source.math_line_starts.items():
+            mapped = shifts.result_offset(line_end)
+            last = shifts.result_offset(resume - 1)
+            if mapped is not None and last is not None:
+                line_starts[mapped] = last + 1
     for angle, original in reversed(angles):
         equation = _enclosing_math(source.math_ranges, original, original + 1)
         context = None
@@ -955,9 +978,7 @@ def _apply_edits(
             last = (
                 None if content_end is None else shifts.result_offset(content_end - 1)
             )
-            context = _MathContext(
-                None if last is None else last + 1, _is_quoted(source, original)
-            )
+            context = _MathContext(None if last is None else last + 1, line_starts)
         if _tag_or_autolink_after_angle(
             result, angle, math=context, literal=literal
         ) and not _is_escaped(result, angle):
@@ -1164,25 +1185,33 @@ def _keep_code_boundaries(
             anchor = None
 
 
-def _reaches_math_edit(source: _SourceMarkup, tail: str, angle: int, edit: int) -> bool:
+def _reaches_math_edit(source: _SourceMarkup, text: str, angle: int, edit: int) -> bool:
     if not _math_contains(source.math_ranges, angle, edit):
         return False
-    if _is_quoted(source, angle):
-        # Quote markers of continuation lines are not text of the paragraph.
-        tail = _QUOTE_CONTINUATION.sub("\n", tail)
+    # Quote markers of continuation lines are not text of the paragraph.
+    tail = _inline_text(text, angle + 1, edit, source.math_line_starts)
     return _ANGLE_REACH.fullmatch(tail) is not None
 
 
-def _is_quoted(source: _SourceMarkup, offset: int) -> bool:
-    return source.lines[bisect_right(source.lines, offset) - 1] in source.quote_prefixes
+def _inline_text(text: str, start: int, stop: int, line_starts: dict[int, int]) -> str:
+    """Drop the line prefixes that the inline parser does not read."""
+    pieces = []
+    cursor = start
+    newline = text.find("\n", start, stop)
+    while newline >= 0:
+        pieces.append(text[cursor : newline + 1])
+        cursor = min(max(line_starts.get(newline, newline + 1), newline + 1), stop)
+        newline = text.find("\n", cursor, stop)
+    pieces.append(text[cursor:stop])
+    return "".join(pieces)
 
 
 @dataclass(frozen=True, slots=True)
 class _MathContext:
-    """Where the equation's last operand ends, and whether it is quoted."""
+    """Where the equation's last operand ends, and where quoted lines resume."""
 
     content_end: int | None
-    quoted: bool
+    line_starts: dict[int, int]
 
 
 def _tag_or_autolink_after_angle(
@@ -1216,13 +1245,13 @@ def _tag_after_math_angle(
     next_angle = text.find("<", angle + 1)
     if next_angle in literal:
         return True
-    window = text[angle : len(text) if next_angle == -1 else next_angle]
-    if math.quoted:
-        # The inline rule reads a quoted paragraph without its quote markers.
-        window = _QUOTE_CONTINUATION.sub("\n", window)
+    # The inline rule reads a quoted paragraph without its quote markers.
+    window = _inline_text(
+        text, angle, len(text) if next_angle == -1 else next_angle, math.line_starts
+    )
     head = _TAG_START.match(window)
     # A quoted value could cross the next '<'.
-    if head is None or not _MATH_OPERAND.match(window) or _QUOTE_MARK.search(window):
+    if head is None or not _MATH_OPERAND.match(window) or _VALUE_QUOTE.search(window):
         return True
     # Without quotes, both parsers read exactly the window. Keep the
     # comparison unless the service parser raises on a complete tag, or
