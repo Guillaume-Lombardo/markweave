@@ -13,18 +13,15 @@ project: Markdown to DOCX and PDF Converter
 
 T174 removed an exponential-time backtracking issue in markdown-it-py's open-tag regex inside
 Markweave. Its acceptance criteria included reporting the issue upstream, and an issue text is
-prepared in the description of PR #398. Filing it would post on the owner's behalf in an external
-project, so the owner decides.
-
-**Owner decision needed.** Do not post anything upstream before that decision.
+prepared in the description of PR #398. Filing it posts on the owner's behalf in an external
+project, so the owner decided the channel on 2026-12-07: private security advisories, one with
+markdown-it-py and a separate one with markdown-it (JavaScript). No public issue.
 
 ## Acceptance criteria
 
-- The owner's decision is recorded in this ticket: file, file as a private security advisory, or
-  do not file.
-- If approved, the report is filed through the channel the owner chose, and its link is recorded
-  here and in T174.
-- If declined, the reason is recorded here and in T174.
+- The owner's decision is recorded in this ticket.
+- Two separate private security advisories are filed, one with markdown-it-py and one with
+  markdown-it (JavaScript), and both links are recorded here and in T174.
 
 ## Dependencies
 

@@ -29,7 +29,9 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 ## Blocking points
 
 - Requires a published image that includes T106.
-- PPTX output requires local PPTX conversion (T196, decision D22).
+- PPTX output requires local PPTX conversion (T196, decision D22). This ticket closes only after
+  release adoption pins a published image that contains T196 and the Action smoke workflow builds
+  PPTX with that digest.
 - Sequencing: start only after the in-progress Composer iterations T89, T90 and T91 are Done (work-in-progress limit accepted on 2026-10-09). This is an ordering rule, not a Linear blocking relation.
 
 ## Progress

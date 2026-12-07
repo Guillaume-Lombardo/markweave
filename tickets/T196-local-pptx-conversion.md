@@ -34,6 +34,9 @@ files, not for untrusted input.
 - The traceability manifest records the PPTX output and the actual engine versions;
   `--require-pinned` fails on an engine version mismatch.
 - The GitHub Action's `formats` input accepts `pptx`, and the Action uploads the PPTX artifact.
+  The Action keeps its verified published-image pin: its PPTX path is tested against the candidate
+  image here, and T121 closes only after release adoption pins a published image that contains
+  this ticket and the Action smoke workflow builds PPTX with that digest.
   Documentation (`docs/conversion-cli.md`, `docs/github-action-pre-commit.md`,
   `docs/powerpoint.md`) is updated.
 - Tests: unit tests for option parsing, template-type checks, and manifest content; integration

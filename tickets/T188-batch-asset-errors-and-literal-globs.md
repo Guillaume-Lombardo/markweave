@@ -48,7 +48,7 @@ Catch `SeparateFilesystem` in `_read_asset`; `lstat` the argument before treatin
 - 2026-12-07: Independent review approved the implementation after the permission-denied mount
   case was fixed and verified on a real Linux mount.
 - 2026-12-07: Merged in PR #427 (`c959785e`) after required checks; Done in Linear. The notice for
-  a file literally named like a glob is tracked with T187.
+  a file literally named like a glob is assigned to T187 (recorded in a G1L-958 comment).
 
 ## Synchronization
 

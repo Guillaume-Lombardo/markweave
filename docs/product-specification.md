@@ -771,7 +771,8 @@ day. On 2026-12-07 the owner amended D8 (T177) and added D22 (T190).
     that need SAML or LDAP.
   - Bound pending SSO flows globally and replace the oldest pending flows when the bound is
     reached (amended 2026-12-07, T177). Markweave applies no per-client bound because it trusts
-    no proxy headers, so behind the documented TLS proxy every browser shares one peer address. The operator rate-limits the SSO start endpoint per client at the ingress. A
+    no proxy headers, so behind the documented TLS proxy every browser shares one peer address. The operator rate-limits the unauthenticated SSO sign-in start per client at the
+    ingress. A
     per-client bound or a stateless flow cookie needs a new owner decision.
 - **D9 – Webhooks (T116, amended 2026-12-06).**
   - Keep forward-job completion webhooks disabled by default. When enabled, default to public HTTPS

@@ -12,9 +12,9 @@ project: Markdown to DOCX and PDF Converter
 ## Objective
 
 markdown-it-py parses some blockquote shapes in quadratic time. Measured during the T176 security
-review (PR #417): `"> x\n> -\n-x\n" * 4000` (44 KB) takes about 24 s to parse, and about 78 s
-through the inline HTML sanitizer at 120 KB; `"$$" + "<<\n>>\n" * n` takes about 66 s at 48 KB. The
-issue is pre-existing. Verify whether the request size and worker time limits bound it, and mitigate
+review (PR #417): an input of about 44 KB took about 24 s to parse, about 78 s through the inline
+HTML sanitizer at 120 KB, and a math-delimited variant about 66 s at 48 KB. The reproduction inputs
+are kept in the Linear issue, not in this mirror. The issue is pre-existing. Verify whether the request size and worker time limits bound it, and mitigate
 it where they do not.
 
 ## Acceptance criteria
@@ -26,7 +26,7 @@ it where they do not.
   time, or the path enforces an explicit, configurable time or size bound that fails with a safe,
   content-free error under D17/D20.
 - No request handler or API process blocks for longer than the configured bound on these payloads.
-- Security tests with time bounds cover the measured payloads; integration tests with the real
+- Security tests with time bounds cover the measured payload shapes; integration tests with the real
   engines cover the successful path and the bounded failure; a final-image E2E test submits one
   payload and observes a bounded outcome.
 - Canonical checks pass.

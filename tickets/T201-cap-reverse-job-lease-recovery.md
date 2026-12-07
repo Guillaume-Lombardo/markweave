@@ -19,8 +19,10 @@ cap to reverse jobs.
 
 - Reverse lease recovery counts attempts per job and fails the job with a stable, content-free error
   code once a configurable cap is reached, like T184.
-- The reverse broker termination-proof contract (T70/T71) is preserved: no job is requeued or failed
-  before its attempt unit's termination proof is durably recorded.
+- The reverse broker termination-proof contract (T70/T71) is preserved: an expired attempt with a
+  committed create intent is neither requeued nor failed before its termination proof is durable,
+  and an attempt without a create intent recovers without a proof, as today. Tests cover both
+  recovery branches.
 - Logs separate exhausted-job failures from requeues.
 - Unit tests, SQLite and PostgreSQL integration tests (including a persistent repository error), and
   a final-image E2E recovery test cover the cap.
