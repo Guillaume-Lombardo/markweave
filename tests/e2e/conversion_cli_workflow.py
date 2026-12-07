@@ -20,6 +20,7 @@ _REVERSE_RESULT = "/tmp/markweave-t71-result.md"  # noqa: S108 - container tmpfs
 _RESULT = "/tmp/markweave-t33-result.zip"  # noqa: S108 - container tmpfs
 _MANIFEST = "/tmp/markweave-t33-manifest.json"  # noqa: S108 - container tmpfs
 _LOCAL_IMAGES = "/tmp/markweave-t104"  # noqa: S108 - container tmpfs
+_BATCH_ROOT = "/tmp/markweave-t120"  # noqa: S108 - container tmpfs
 _MISSING_IMAGE = "Markdown image is missing or unapproved."
 _ESCAPING_IMAGE = "Markdown image path escapes the archive."
 _WIDE_IMAGE_WARNING = "[image_resize] Image 'assets/wide.png' resized from 2500\u00d71000 to 2000\u00d7800."
@@ -223,6 +224,9 @@ def main() -> int:  # noqa: PLR0911, PLR0912, PLR0915 - bounded E2E driver
     local_images = _exercise_local_images(prefix, arguments.container)
     if local_images is not None:
         return _failure(local_images, 1)
+    batch_failure = _exercise_batch(prefix, arguments.container)
+    if batch_failure is not None:
+        return _failure(batch_failure, 1)
     logout = _run([*prefix, "logout"])
     if logout.returncode != 0:
         return _failure("logout", logout.returncode)
@@ -231,6 +235,7 @@ def main() -> int:  # noqa: PLR0911, PLR0912, PLR0915 - bounded E2E driver
         "import shutil; from pathlib import Path; "
         f"shutil.rmtree({_STATE_HOME!r}, ignore_errors=True); "
         f"shutil.rmtree({_LOCAL_IMAGES!r}, ignore_errors=True); "
+        f"shutil.rmtree({_BATCH_ROOT!r}, ignore_errors=True); "
         f"[Path(path).unlink(missing_ok=True) for path in "
         f"{[_SOURCE, _REVERSE_SOURCE, _REVERSE_RESULT, _RESULT, _MANIFEST]!r}]",
     )
@@ -238,6 +243,54 @@ def main() -> int:  # noqa: PLR0911, PLR0912, PLR0915 - bounded E2E driver
         return _failure("cleanup", cleanup.returncode)
     print(f"Conversion CLI final-image E2E passed for {arguments.profile}.")
     return 0
+
+
+def _exercise_batch(prefix: list[str], container: str) -> str | None:
+    """Wait for real final-image jobs and keep their identities in the summary."""
+    setup = _inside(
+        container,
+        "from pathlib import Path; "
+        f"root = Path({_BATCH_ROOT!r}); root.mkdir(); "
+        "(root / 'first.md').write_text('# First batch document'); "
+        "(root / 'invalid.md').write_text('<script>invalid</script>'); "
+        "(root / 'last.markdown').write_text('# Last batch document')",
+    )
+    if setup.returncode != 0:
+        return "batch source setup"
+    command = [
+        *prefix,
+        "--json",
+        "--timeout",
+        "60",
+        "convert",
+        _BATCH_ROOT,
+        "--batch",
+        "--concurrency",
+        "2",
+    ]
+    completed = _run(command, timeout=100)
+    if completed.returncode != 1 or completed.stderr:
+        return "batch mixed exit status"
+    try:
+        summary = json.loads(completed.stdout)
+    except ValueError:
+        return "batch summary payload"
+    if (summary.get("mode"), summary.get("succeeded"), summary.get("failed")) != (
+        "http",
+        2,
+        1,
+    ):
+        return "batch mixed outcomes"
+    items = summary["items"]
+    if (
+        [item["source"] for item in items]
+        != ["first.md", "invalid.md", "last.markdown"]
+        or items[1]["error"]["code"] != "validation"
+        or not items[1].get("job_id")
+        or any(items[index]["result"]["state"] != "succeeded" for index in (0, 2))
+    ):
+        return "batch terminal outcomes"
+    return None
 
 
 def _exercise_local_images(  # noqa: PLR0911 - bounded E2E assertions

@@ -26,7 +26,7 @@ from markweave.cli.output import OutputWriter
 from markweave.cli.types import CommandContext, ExitCode, OutputFormat
 from markweave.version import VERSION
 
-CommandHandler = Callable[[CommandContext, OutputWriter, Any], None]
+CommandHandler = Callable[[CommandContext, OutputWriter, Any], ExitCode | None]
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -97,7 +97,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     )
     handler: CommandHandler = namespace.command_handler
     try:
-        handler(context, writer, getattr(namespace, "command_name", namespace))
+        result = handler(context, writer, getattr(namespace, "command_name", namespace))
     except CliError as error:
         writer.error(error)
         return error.exit_code
@@ -111,7 +111,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             CliError("internal_error", "An internal error occurred.", ExitCode.FAILURE)
         )
         return ExitCode.FAILURE
-    return ExitCode.SUCCESS
+    return result if isinstance(result, ExitCode) else ExitCode.SUCCESS
 
 
 def _positive_timeout(value: str) -> float:
