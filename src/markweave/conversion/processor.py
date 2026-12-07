@@ -62,7 +62,10 @@ from markweave.storage import (
     ObjectStore,
     ObjectStoreError,
 )
-from markweave.templates.errors import TemplateValidationError
+from markweave.templates.errors import (
+    TemplateValidationError,
+    TemplateValidationErrorCode,
+)
 from markweave.templates.models import TemplateVersion
 from markweave.templates.runtime import template_limits
 from markweave.templates.validation import (
@@ -74,6 +77,25 @@ from markweave.templates.validation import (
 from markweave.version import VERSION
 
 CONVERSION_CONTRACT_VERSION = "2"
+# Job errors are shown to conversion and Composer authors who need not own the
+# template, so they carry fixed summaries rather than template-derived names.
+_TEMPLATE_FAILURE_SUMMARIES: dict[TemplateValidationErrorCode, str] = {
+    TemplateValidationErrorCode.INVALID_PACKAGE: "Template package is invalid.",
+    TemplateValidationErrorCode.LIMIT_EXCEEDED: "Template exceeds configured limits.",
+    TemplateValidationErrorCode.ACTIVE_CONTENT: "Template contains active content.",
+    TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP: (
+        "Template contains a disallowed external relationship."
+    ),
+    TemplateValidationErrorCode.REQUIRED_STYLES: (
+        "Template is missing required styles or layouts."
+    ),
+    TemplateValidationErrorCode.FONT_CONTRACT: "Template font contract is invalid.",
+    TemplateValidationErrorCode.ENGINE_UNAVAILABLE: (
+        "Template validation engine is unavailable."
+    ),
+    TemplateValidationErrorCode.ENGINE_TIMEOUT: "Template validation timed out.",
+    TemplateValidationErrorCode.ENGINE_FAILURE: "Template validation failed.",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,7 +157,7 @@ class ProductionTemplateAwareProcessor:
             except TemplateValidationError as error:
                 raise ConversionError(
                     ConversionErrorCode.TEMPLATE_INTEGRITY,
-                    f"[{error.code.value}] {error}",
+                    f"[{error.code.value}] {_TEMPLATE_FAILURE_SUMMARIES[error.code]}",
                 ) from None
             template_content = validated.engine_content or template_content
             warnings = validated.warnings

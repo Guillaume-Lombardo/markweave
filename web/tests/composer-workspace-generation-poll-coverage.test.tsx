@@ -72,6 +72,7 @@ const generation = {
   status: "succeeded",
   error_code: null as string | null,
   error_message: null as string | null,
+  error_detail: null as string | null,
   output: "docx" as const,
   template_id: null,
   template_version_id: null,
@@ -372,22 +373,26 @@ test("a generation poll reaching publishable success protects the old revision o
   expect(api.startGeneration).not.toHaveBeenCalled();
 });
 
+const rawHtmlGuidance =
+  "Remove the HTML or put literal angle-bracket text in a code span.";
+const markdownGuidance = "Review the Markdown and generate again.";
+
 test.each([
   [
     "validation",
+    "raw_html",
     "Markdown input contains raw HTML. [html_active_markup at 3:1]",
-    "Remove the HTML or put literal angle-bracket text in a code span.",
+    rawHtmlGuidance,
   ],
-  [
-    "validation",
-    "Markdown is empty.",
-    "Review the Markdown and generate again.",
-  ],
-  ["pandoc_failed", "Pandoc could not convert the document.", null],
-  [null, null, null],
+  // Guidance follows the stable detail, not the wording of the message.
+  ["validation", "raw_html", "Reworded raw markup failure.", rawHtmlGuidance],
+  ["validation", null, "Markdown input contains raw HTML.", markdownGuidance],
+  ["validation", null, "Markdown is empty.", markdownGuidance],
+  ["pandoc_failed", "raw_html", "Pandoc could not convert the document.", null],
+  [null, null, null, null],
 ])(
-  "a failed generation (%s) shows its reason and keeps the previous revision",
-  async (code, message, guidance) => {
+  "a failed generation (%s, %s) shows its reason and keeps the previous revision",
+  async (code, detail, message, guidance) => {
     vi.useFakeTimers();
     const api = setup({
       savedGeneration: generation.id,
@@ -398,6 +403,7 @@ test.each([
           status: "failed",
           error_code: code,
           error_message: message,
+          error_detail: detail,
         },
       ],
     });
@@ -413,7 +419,10 @@ test.each([
       .closest('[role="alert"]');
     expect(alert).toBeVisible();
     expect(alert).toHaveTextContent(message ?? "Generation failed.");
-    if (guidance) expect(alert).toHaveTextContent(guidance);
+    for (const text of [rawHtmlGuidance, markdownGuidance]) {
+      if (text === guidance) expect(alert).toHaveTextContent(text);
+      else expect(alert).not.toHaveTextContent(text);
+    }
     expect(
       screen.getByRole("textbox", { name: "Editable Markdown" }),
     ).toHaveValue(draft.content);
@@ -476,6 +485,7 @@ test.each([
         status: "failed",
         error_code: "validation",
         error_message: message,
+        error_detail: "raw_html",
       },
       generationListError: failure,
     });

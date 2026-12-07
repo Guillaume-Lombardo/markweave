@@ -9,8 +9,12 @@ import pytest
 import yaml
 
 from markweave.conversion import html_policy
-from markweave.conversion.errors import ConversionError, ConversionErrorCode
-from markweave.conversion.html_policy import sanitize_html
+from markweave.conversion.errors import (
+    ConversionError,
+    ConversionErrorCode,
+    ConversionErrorDetail,
+)
+from markweave.conversion.html_policy import raw_html_error, sanitize_html
 from markweave.conversion.image_references import MARKDOWN, walk
 from markweave.conversion.validation import (
     ApprovedMarkdown,
@@ -451,8 +455,19 @@ def test_final_ast_is_validated_through_metadata(
     ],
 )
 def test_final_ast_requires_pandoc_document_shape(ast: bytes) -> None:
-    with pytest.raises(ConversionError, match="raw HTML"):
+    with pytest.raises(ConversionError, match="raw HTML") as captured:
         validate_pandoc_ast(ijson.basic_parse(ast), ApprovedMarkdown("safe"))
+    assert captured.value.detail is ConversionErrorDetail.RAW_HTML
+
+
+def test_raw_html_error_keeps_its_detail_with_any_diagnostic() -> None:
+    located = raw_html_error(category="markdown_html", location=(3, None))
+    assert str(located) == "[markdown_html at 3] Markdown input contains raw HTML."
+    assert located.code is ConversionErrorCode.VALIDATION
+    assert located.detail is ConversionErrorDetail.RAW_HTML
+    marked = raw_html_error(" [html_rejected at 1:2]")
+    assert str(marked) == "Markdown input contains raw HTML. [html_rejected at 1:2]"
+    assert marked.detail is ConversionErrorDetail.RAW_HTML
 
 
 def test_final_ast_validates_destinations_with_reordered_object_keys() -> None:

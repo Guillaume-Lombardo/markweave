@@ -98,6 +98,7 @@ test("generation recovery lists only the selected draft's typed jobs and rejects
     status: "failed",
     error_code: "validation",
     error_message: "Markdown input contains raw HTML.",
+    error_detail: "raw_html",
   };
   const fetcher = vi
     .fn<typeof fetch>()

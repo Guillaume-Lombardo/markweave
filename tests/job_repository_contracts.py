@@ -241,10 +241,15 @@ def exercise_job_repository_contract(  # noqa: PLR0915
             "Conversion failed safely. " + "Long diagnostic. " * 120,
             NOW,
             RETENTION_END,
+            detail="raw_html",
         )
     )
     assert failure.state is JobState.FAILED
     assert failure.error_code == "safe_failure"
+    assert failure.error_detail == "raw_html"
+    persisted_failure = repository.get(failed.id)
+    assert persisted_failure is not None
+    assert persisted_failure.error_detail == "raw_html"
     assert failure.error_message is not None
     assert failure.error_message.startswith("Conversion failed safely.")
     assert len(failure.error_message) == 1024
@@ -327,6 +332,7 @@ def exercise_job_repository_contract(  # noqa: PLR0915
     abandoned = repository.get(abandoned.id)
     assert abandoned is not None and abandoned.state is JobState.FAILED
     assert abandoned.error_code == "source_upload_incomplete"
+    assert abandoned.error_detail is None
 
     expired_objects = repository.expire_terminal(
         "cleanup-a",
@@ -344,6 +350,10 @@ def exercise_job_repository_contract(  # noqa: PLR0915
         RETENTION_END + timedelta(seconds=31),
         20,
     )
+    expired_failure = repository.get(failed.id)
+    assert expired_failure is not None
+    assert expired_failure.state is JobState.EXPIRED
+    assert expired_failure.error_detail is None
 
     prior_document_total = repository.list_owner(
         owner_id,

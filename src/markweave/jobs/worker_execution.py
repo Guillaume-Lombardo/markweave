@@ -371,6 +371,7 @@ class JobFailureService:
                 message=str(error),
                 now=finished_at,
                 expires_at=self._expires_at(finished_at),
+                detail=None if error.detail is None else error.detail.value,
             )
         )
         if self.metrics is not None:

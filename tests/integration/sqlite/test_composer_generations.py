@@ -226,6 +226,7 @@ def test_generation_queues_exact_approved_source_and_publishes_native_result(  #
             assert generation["publishable"] is False
             assert generation["error_code"] is None
             assert generation["error_message"] is None
+            assert generation["error_detail"] is None
             request = jobs.submit.call_args.args[0]
             assert scanner.scan.call_args.args[0] == request.source
             if archive:
@@ -379,6 +380,7 @@ def test_generation_failed_or_stale_job_never_replaces_current_revision(
             state=JobState.FAILED,
             error_code="validation",
             error_message="Markdown input contains raw HTML.",
+            error_detail="raw_html",
             template_id=None,
             template_version_id=None,
         )
@@ -410,6 +412,7 @@ def test_generation_failed_or_stale_job_never_replaces_current_revision(
             assert started.status_code == 202
             assert started.json()["error_code"] == job.error_code
             assert started.json()["error_message"] == job.error_message
+            assert started.json()["error_detail"] == job.error_detail
             generation_id = started.json()["id"]
             publish_url = f"{base}/generations/{generation_id}/publish"
             publish_headers = {

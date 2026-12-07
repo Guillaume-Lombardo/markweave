@@ -15,6 +15,7 @@ from pytest_mock import MockerFixture
 
 from markweave.conversion.document_options import DocumentOptions, PdfProfile
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
+from markweave.conversion.html_policy import raw_html_error
 from markweave.jobs.errors import JobLeaseLostError, JobProcessingCancelled
 from markweave.jobs.models import (
     ConversionJob,
@@ -617,6 +618,13 @@ def test_worker_handles_empty_queue_cancellation_and_safe_conversion_failure(
     failure = repository.fail.call_args.args[0]
     assert failure.code == "invalid_pdf"
     assert failure.message == "Conversion output is invalid."
+    assert failure.detail is None
+
+    processor.process.side_effect = raw_html_error(" [html_active_markup at 3:1]")
+    assert instance.run_once()
+    failure = repository.fail.call_args.args[0]
+    assert failure.code == "validation"
+    assert failure.detail == "raw_html"
 
 
 def test_worker_does_not_publish_after_late_cancel_or_lost_lease(
