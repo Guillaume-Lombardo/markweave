@@ -274,13 +274,18 @@ test(
           await history
             .and(
               page.getByRole("button", {
-                name: reverseRoute
-                  ? statusName
-                  : new RegExp(`^${RegExp.escape(statusName)} · .+$`),
-                exact: true,
+                name: statusName,
+                exact: reverseRoute,
               }),
             )
             .waitFor();
+          if (!reverseRoute) {
+            assert.ok(
+              (await history.getAttribute("aria-label"))?.startsWith(
+                `${statusName} · `,
+              ),
+            );
+          }
           await history.click();
           if (!ready) {
             const progress = page.getByRole("progressbar");
