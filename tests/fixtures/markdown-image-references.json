@@ -658,6 +658,67 @@
       ]
     },
     {
+      "markdown": "<span title=x>![a](nbsp-inline.png)</span>",
+      "destinations": [
+        "nbsp-inline.png"
+      ]
+    },
+    {
+      "markdown": "<span title=x　y>![a](ideographic-inline.png)</span>",
+      "destinations": [
+        "ideographic-inline.png"
+      ]
+    },
+    {
+      "markdown": "<img src=\"nbsp-tag.png\">",
+      "destinations": [
+        "nbsp-tag.png"
+      ]
+    },
+    {
+      "markdown": "<img src=\"ideographic-tag.png\"　width=\"10\">",
+      "destinations": [
+        "ideographic-tag.png"
+      ]
+    },
+    {
+      "markdown": "t <b a=x y a=x y zz=foo=bar> ![a](after-nbsp.png)",
+      "destinations": [
+        "after-nbsp.png"
+      ]
+    },
+    {
+      "markdown": "t <b a=x　y a=x　y zz=foo=bar> ![a](after-ideographic.png)",
+      "destinations": [
+        "after-ideographic.png"
+      ]
+    },
+    {
+      "markdown": "<b a=x y >\n![a](nbsp-block.png)\n\n![b](after-nbsp-block.png)",
+      "destinations": [
+        "nbsp-block.png",
+        "after-nbsp-block.png"
+      ]
+    },
+    {
+      "markdown": "<b a=x　y=\n![a](ideographic-paragraph.png)",
+      "destinations": [
+        "ideographic-paragraph.png"
+      ]
+    },
+    {
+      "markdown": "[<b a=x y zz=foo=bar>](u) ![a](nbsp-label.png)",
+      "destinations": [
+        "nbsp-label.png"
+      ]
+    },
+    {
+      "markdown": "---\nlogo: '<b a=x　y zz=foo=bar> ![m](ideographic-meta.png)'\n---\n",
+      "destinations": [
+        "ideographic-meta.png"
+      ]
+    },
+    {
       "markdown": "---\nimage: ![x](meta.png)\n---\n# t",
       "destinations": []
     },

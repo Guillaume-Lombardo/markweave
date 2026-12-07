@@ -50,6 +50,20 @@ T182.
 
 - 2026-12-07: Created in Linear (G1L-969) from the 2026-12-07 owner-decision and follow-up
   tracking sync. Not started.
+- 2026-12-07: Implemented on `fix/t197-web-open-tag-backtracking`.
+  `web/src/conversion/markdown-html.ts` ports the service's T174 automaton: it replaces
+  `html_inline` for tags that start with a letter and the type-7 start condition of `html_block`,
+  keeps markdown-it's own matching for closing tags, comments, processing instructions,
+  declarations, CDATA, and the earlier block conditions, and keeps the block termination chains.
+  Every packaging parser (`resourceParser`) uses it. `web/tests/markdown-html.test.ts` checks token
+  parity with stock markdown-it on listed cases and seeded fuzz, the automaton against the
+  `open_tag` pattern, link levels, disabled HTML, and the rule chains; it fails when the installed
+  markdown-it version, `open_tag`, `close_tag`, block names, or the HTML rule sources differ from
+  the verified 15.0.3 literals. Time-bounded tests run `imageReferences` on the inline, block,
+  link-label, and metadata payloads at n=26 with U+00A0 and U+3000; before the fix each took 11-36 s
+  under Vitest, after it each stays under the 1 s bound. The service-generated parity fixture gained
+  ten tags with no-break and ideographic spaces. The final-image local-images browser E2E packages
+  and converts a Markdown file with n=28 payloads and an image within 15 s.
 
 ## Synchronization
 
