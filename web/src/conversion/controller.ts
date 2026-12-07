@@ -691,10 +691,10 @@ export class ConversionController {
     }
   }
 
-  async openJob(jobId: string): Promise<void> {
+  async openJob(jobId: string): Promise<ConversionResponse | undefined> {
     this.inputGeneration += 1;
     this.activateJob(jobId);
-    await this.poll(jobId, this.jobGeneration);
+    return this.poll(jobId, this.jobGeneration);
   }
 
   async cancel(): Promise<void> {
@@ -797,26 +797,32 @@ export class ConversionController {
     this.clearPoll();
   }
 
-  private async poll(jobId: string, generation: number): Promise<void> {
+  private async poll(
+    jobId: string,
+    generation: number,
+  ): Promise<ConversionResponse | undefined> {
     if (generation !== this.jobGeneration) return;
     this.clearPoll();
     this.jobRequest?.abort();
     const request = new AbortController();
     this.jobRequest = request;
+    const isCurrent = () =>
+      generation === this.jobGeneration && !request.signal.aborted;
     try {
       const job = await this.api.json(
         `/api/v1/conversions/${jobId}`,
         vGetConversionApiV1ConversionsJobIdGetResponse,
         { signal: request.signal },
       );
-      if (generation !== this.jobGeneration) return;
+      if (!isCurrent()) return;
       this.publishJob(job, { error: undefined });
       if (!isTerminal(job)) {
         this.pollDelay = nextPollDelay(this.pollDelay);
         this.schedulePoll(jobId, generation);
       }
+      return job;
     } catch (error) {
-      if (generation !== this.jobGeneration || isAbort(error)) return;
+      if (!isCurrent() || isAbort(error)) return;
       if (this.authoritativeExpiry(error)) return;
       const willRetry =
         !(error instanceof ApiError) || ![401, 404].includes(error.status);

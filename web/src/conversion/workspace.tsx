@@ -135,7 +135,9 @@ export function ConversionWorkspace({
   const [reading, setReading] = useState(false);
   const [readAttempt, setReadAttempt] = useState(0);
   const [storageError, setStorageError] = useState(false);
+  const [recentSelection, setRecentSelection] = useState<{ jobId: string }>();
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const recentRequest = useRef(0);
   const queryVersion = useRef(0);
   const initialInputVersion = useRef(0);
   const initialQueryVersion = useRef(0);
@@ -152,6 +154,14 @@ export function ConversionWorkspace({
   useEffect(() => {
     if (state.plan) scrollMobile(outlinePanel.current);
   }, [state.plan]);
+
+  useEffect(() => {
+    if (
+      recentSelection &&
+      controller.snapshot().active?.id === recentSelection.jobId
+    )
+      scrollMobile(jobPanel.current);
+  }, [controller, recentSelection]);
 
   useEffect(() => {
     folderInput.current?.setAttribute("webkitdirectory", "");
@@ -313,6 +323,12 @@ export function ConversionWorkspace({
   async function download(id?: string) {
     const result = await controller.download(id);
     if (result) saveDownload(result);
+  }
+
+  async function openRecent(jobId: string) {
+    const request = ++recentRequest.current;
+    const job = await controller.openJob(jobId);
+    if (job && request === recentRequest.current) setRecentSelection({ jobId });
   }
 
   const changed =
@@ -799,10 +815,7 @@ export function ConversionWorkspace({
                         aria-label={`${jobFilename(job)} · ${job.state} · ${formatRecent(job.created_at)}`}
                         aria-pressed={job.id === activeJobId}
                         className="col-span-2 grid min-w-0 grid-cols-subgrid items-center px-0 text-left hover:bg-transparent"
-                        onClick={() => {
-                          void controller.openJob(job.id);
-                          scrollMobile(jobPanel.current);
-                        }}
+                        onClick={() => void openRecent(job.id)}
                         size="sm"
                         title={job.id}
                         variant="ghost"

@@ -395,7 +395,7 @@ export function ComposerPreview({
           </strong>
           {loading && <span role="status">Preparing revision…</span>}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="mt-2 flex min-w-0 flex-wrap items-end gap-2">
           <Button
             size="sm"
             type="button"
@@ -404,7 +404,9 @@ export function ComposerPreview({
           >
             −
           </Button>
-          <span aria-live="polite">{Math.round(zoom * 100)}%</span>
+          <span aria-live="polite" className="self-center">
+            {Math.round(zoom * 100)}%
+          </span>
           <Button
             size="sm"
             type="button"

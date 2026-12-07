@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach } from "vitest";
 import { AuthProvider } from "../src/auth/context";
 import { AuthController } from "../src/auth/controller";
@@ -124,6 +124,136 @@ test("workspace loads authoritative defaults and exposes accessible conversion c
   expect(screen.getByText("No recent conversions.")).toBeVisible();
   expect(screen.getByText(/Up to 1 MB/)).toBeVisible();
 });
+
+test("mobile Recent scrolls after rendering the selected job details and stays put on polls", async () => {
+  vi.spyOn(window, "matchMedia").mockReturnValue({
+    matches: true,
+  } as MediaQueryList);
+  const updated = {
+    ...conversionJob,
+    warnings: ["The background poll finished."],
+  };
+  let releaseDetails!: (job: typeof updated) => void;
+  const details = new Promise<typeof updated>((resolve) => {
+    releaseDetails = resolve;
+  });
+  let jobReads = 0;
+  const json = vi.fn(async (path: string) => {
+    if (path === accepted.location) return ++jobReads === 1 ? details : updated;
+    if (path.startsWith("/api/v1/conversion-options")) {
+      return {
+        conversion_upload_max_bytes: 1_000_000,
+        resolved_template: null,
+        selection_source: "pandoc_default",
+        template_version_id: null,
+      };
+    }
+    const items = path.startsWith("/api/v1/conversions?")
+      ? [{ ...conversionJob, state: "queued", progress: 0 }]
+      : [];
+    return { items, total: items.length, offset: 0, limit: 10 };
+  });
+  renderWorkspace({ json });
+  const row = await screen.findByRole("button", {
+    name: /report\.md · queued/,
+  });
+  const panel = document.getElementById(row.getAttribute("aria-controls")!)!;
+  const scroll = vi.fn(() => {
+    expect(
+      within(panel).getByText("The selected job details arrived."),
+    ).toBeVisible();
+  });
+  Object.defineProperty(panel, "scrollIntoView", { value: scroll });
+  row.focus();
+  fireEvent.click(row);
+  expect(scroll).not.toHaveBeenCalled();
+  releaseDetails({
+    ...updated,
+    state: "running",
+    warnings: ["The selected job details arrived."],
+  });
+  await vi.waitFor(() =>
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: "nearest" }),
+  );
+  await within(panel).findByText("The background poll finished.", undefined, {
+    timeout: 4_000,
+  });
+  expect(scroll).toHaveBeenCalledTimes(1);
+  expect(row).toHaveFocus();
+});
+
+test.each(["fulfills", "rejects"] as const)(
+  "mobile Recent does not scroll when an interrupted detail request later %s",
+  async (outcome) => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({
+      matches: true,
+    } as MediaQueryList);
+    let detailSignal: AbortSignal | undefined;
+    const {
+      promise: details,
+      resolve: releaseDetails,
+      reject: rejectDetails,
+    } = Promise.withResolvers<typeof conversionJob>();
+    const json = vi.fn(
+      async (
+        path: string,
+        _schema: unknown,
+        options?: { signal?: AbortSignal },
+      ) => {
+        if (path === accepted.location) {
+          detailSignal = options?.signal;
+          return details;
+        }
+        if (path.startsWith("/api/v1/conversion-options")) {
+          return {
+            conversion_upload_max_bytes: 1_000_000,
+            resolved_template: null,
+            selection_source: "pandoc_default",
+            template_version_id: null,
+          };
+        }
+        const items = path.startsWith("/api/v1/conversions?")
+          ? [{ ...conversionJob, state: "queued", progress: 0 }]
+          : [];
+        return { items, total: items.length, offset: 0, limit: 10 };
+      },
+    );
+    const { conversion } = renderWorkspace({
+      json,
+      cancel: vi
+        .fn()
+        .mockResolvedValue({ ...conversionJob, state: "cancelled" }),
+    });
+    const open = vi.spyOn(conversion, "openJob");
+    const row = await screen.findByRole("button", {
+      name: /report\.md · queued/,
+    });
+    const panel = document.getElementById(row.getAttribute("aria-controls")!)!;
+    const scroll = vi.fn();
+    Object.defineProperty(panel, "scrollIntoView", { value: scroll });
+
+    fireEvent.click(row);
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "Cancel conversion" }),
+    );
+    expect(detailSignal?.aborted).toBe(true);
+    await act(async () => {
+      if (outcome === "fulfills") releaseDetails(conversionJob);
+      else
+        rejectDetails(
+          new ApiError(
+            200,
+            "UNEXPECTED_RESPONSE",
+            "The service returned an unexpected response.",
+          ),
+        );
+      await open.mock.results[0]!.value;
+    });
+    expect(within(panel).getByText("cancelled", { exact: true })).toBeVisible();
+    expect(conversion.snapshot().error).toBeUndefined();
+    expect(scroll).not.toHaveBeenCalled();
+  },
+);
 
 test("template search displays text safely and supports selection and reset", async () => {
   const selected = {

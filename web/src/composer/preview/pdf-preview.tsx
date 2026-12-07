@@ -275,12 +275,12 @@ export function PdfPreview({
   }, [document, pageNumber, maxBytes]);
 
   return (
-    <div className="rounded border border-slate-300 bg-slate-100 p-3">
+    <div className="rounded-card border border-line bg-surface p-3">
       {loading && <p role="status">Preparing PDF revision…</p>}
       {error && <p role="alert">{error}</p>}
       {document && (
         <>
-          <div className="mb-3 flex items-center gap-3">
+          <div className="mt-2 mb-3 flex flex-wrap items-end gap-2">
             <Button
               size="sm"
               type="button"
@@ -289,7 +289,7 @@ export function PdfPreview({
             >
               Previous page
             </Button>
-            <span>
+            <span className="self-center">
               Page {pageNumber} of {document.numPages}
             </span>
             <Button
