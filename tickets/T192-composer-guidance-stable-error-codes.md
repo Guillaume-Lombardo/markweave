@@ -2,7 +2,7 @@
 ticket: T192
 linear_id: G1L-963
 linear_url: https://linear.app/g1lom/issue/G1L-963/t192-key-composer-failure-guidance-on-stable-error-codes
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -49,6 +49,7 @@ existing job error contract rather than a Composer-only field.
   per-category template failure summaries, so template content such as font names never reaches
   Composer authors. Unit, repository contract, T131 integration and final-image assertions cover
   both.
+- 2026-12-07: Merged in PR #429 (`47e7c59a`) after required checks; Done in Linear.
 
 ## Synchronization
 

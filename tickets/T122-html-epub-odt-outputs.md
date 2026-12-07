@@ -2,7 +2,7 @@
 ticket: T122
 linear_id: G1L-653
 linear_url: https://linear.app/g1lom/issue/G1L-653/t122-add-html-epub-and-odt-outputs
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -52,6 +52,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   elements. Regression coverage includes the pinned engines and embedded LibreOffice equations.
 - 2026-12-07: On narrow screens the version sits below the wordmark so the longer `0.10.0` label
   fits beside the workspace switcher and menu within the header row.
+- 2026-12-07: Merged in PR #411 (`f62d4acc`) after required checks and an approved security re-review; released in 0.10.0. Done in Linear. Remaining nits are tracked as follow-ups: the ODT validator should allow only empty directories under `Configurations2/` and inspect members without a manifest type, and the `lang` example should use `en-US`.
 
 ## Synchronization
 

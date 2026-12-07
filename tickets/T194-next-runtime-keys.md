@@ -2,7 +2,7 @@
 ticket: T194
 linear_id: G1L-965
 linear_url: https://linear.app/g1lom/issue/G1L-965/t194-keep-nextjs-deployment-keys-out-of-the-web-image
-status: In Progress
+status: Done
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -56,6 +56,9 @@ None.
 - 2026-12-07: Documented key provisioning, upgrades, rotation, and recovery. Added quickstart
   override validation and an actionable startup error for a mismatched temporary directory.
   The existing Kubernetes Secret requirement stays in place pending the owner decision.
+- 2026-12-07: Owner decision: the Kubernetes Secret `md-converter-frontend` stays required, and the
+  deployment fails closed without it.
+- 2026-12-07: Merged in PR #419 (`1342489a`) after required checks; Done in Linear.
 
 ## Synchronization
 
