@@ -297,6 +297,26 @@ def test_canonical_environment_loads_without_legacy_aliases(
     assert settings.host == "127.0.0.1"
     assert settings.port == 8000
     assert settings.session_cookie_name == "md_converter_session"
+    assert settings.worker_max_lease_recoveries == 3
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value", ["0", "2", "1000"])
+def test_forward_recovery_cap_loads_from_environment(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    _set_environment_configuration(monkeypatch, worker_max_lease_recoveries=value)
+    assert Settings.load().worker_max_lease_recoveries == int(value)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value", ["-1", "1.5", "1001", "2147483647"])
+def test_invalid_forward_recovery_cap_fails_configuration(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    _set_environment_configuration(monkeypatch, worker_max_lease_recoveries=value)
+    with pytest.raises(ConfigurationError):
+        Settings.load()
 
 
 @pytest.mark.unit
