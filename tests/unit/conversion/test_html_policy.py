@@ -539,6 +539,8 @@ def test_html_and_markdown_badge_have_the_same_safe_destination() -> None:
         ("> $$a<<!---->b\n> $$", "> $$a<b\n> $$"),
         ("> > $$a<<!---->b\n> > $$", "> > $$a<b\n> > $$"),
         ("> $a<c+ <!---->onx$", "> $a<c+ onx$"),
+        # A quote marker is not the end of a tag.
+        ("> $$a<<!---->b- c\n> d$$", "> $$a<b- c\n> d$$"),
     ],
 )
 def test_math_comparisons_are_not_escaped_or_rejected(
@@ -559,6 +561,11 @@ def test_math_comparisons_are_not_escaped_or_rejected(
         # Text after the last operand is not a closing delimiter.
         ("$$a<<!---->b $ c$$", "$$a&lt;b $ c$$"),
         ("> $$a<<!---->b\n>c $$", "> $$a&lt;b\n>c $$"),
+        # An indented ``>`` is text, not a quote marker.
+        ("$$a<<!---->b\n    > $$", "$$a&lt;b\n    > $$"),
+        # A comparison that a removed comment joins to a tag on the next line.
+        ("$$x<b-\n<!---->c> $$", "$$x&lt;b-\nc> $$"),
+        ("> $$x<b-\n> <!---->c> $$", "> $$x&lt;b-\n> c> $$"),
     ],
 )
 def test_joined_math_angles_before_markup_are_escaped(
@@ -763,5 +770,20 @@ def test_blockquote_tags_scale_linearly(unit: str) -> None:
     # about sixty-four times when each tag rescans the paragraph.
     small = min(_quoted_seconds(unit, 1_000) for _ in range(2))
     large = _quoted_seconds(unit, 8_000)
+
+    assert large < small * 24 + 0.5
+
+
+def _equation_seconds(count: int) -> float:
+    source = "$$a" + "<<!---->b+x " * count + "$$"
+    started = time.perf_counter()
+    validate_markdown(source)
+    return time.perf_counter() - started
+
+
+@pytest.mark.slow
+def test_joined_angles_in_one_equation_scale_linearly() -> None:
+    small = min(_equation_seconds(1_000) for _ in range(2))
+    large = _equation_seconds(8_000)
 
     assert large < small * 24 + 0.5

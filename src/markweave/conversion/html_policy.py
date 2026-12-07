@@ -130,6 +130,8 @@ _HTML_START = re.compile(rf"<(?={_TAG_LIKE_LEAD})")
 _AFTER_ANGLE = re.compile(_TAG_LIKE_LEAD)
 _ANGLE_DESTINATION = re.compile(r"[^<>\s]+(?=>)")
 _ANGLE_CONTENT = re.compile(r"[^<>\s]*$")
+_ANGLE_REACH = re.compile(r"[^<>]*$")
+_QUOTE_CONTINUATION = re.compile(r"\n(?:[ \t]{0,3}>[ \t]?)+")
 _INDENT_MARGIN = re.compile(r"[ \t]+")
 _MATH_END_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*")
 _MATH_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*(?=[$+*^_=,.)}\]\\-])")
@@ -173,6 +175,7 @@ class _SourceMarkup:
     line_indents: dict[int, int] = field(default_factory=dict)
     quote_prefixes: dict[int, tuple[int, list[int]]] = field(default_factory=dict)
     math_ranges: list[tuple[int, int]] = field(default_factory=list)
+    math_content_ends: dict[tuple[int, int], int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,9 +281,13 @@ def _track_math(state: StateInline, silent: bool) -> bool:
         state.env["math_ranges"].append((start, finish + 1))
         state.env["math_end"][scope] = end
         closing = end - len("$$" if inline.startswith("$$", begin) else "$")
-        state.env["math_operand_end"][scope] = _last_math_content(
-            inline, closing, comment_ends
-        )
+        content_end = _last_math_content(inline, closing, comment_ends)
+        state.env["math_operand_end"][scope] = content_end
+        # Comments inside math are removed, so this is also where the last
+        # operand ends in the sanitized text.
+        last = positions[base + content_end - 1] if content_end > begin else None
+        if last is not None:
+            state.env["math_content_ends"][(start, finish + 1)] = last + 1
     return False
 
 
@@ -864,6 +871,7 @@ def _source_environment(
         "line_indents": source.line_indents,
         "quote_prefixes": source.quote_prefixes,
         "math_ranges": source.math_ranges,
+        "math_content_ends": source.math_content_ends,
         "math_end": {},
         "math_operand_end": {},
         "math_sources": {},
@@ -923,7 +931,12 @@ def _apply_edits(
     for start, end, replacement in ordered:
         gap = text[cursor:start]
         angle = gap.rfind("<")
-        if angle >= 0 and _ANGLE_CONTENT.fullmatch(gap, angle + 1):
+        # In math, a comparison kept literal can also reach the edit across
+        # spaces or lines: ``$$x<b-\n<!---->c>$$`` joins into a tag.
+        if angle >= 0 and (
+            _ANGLE_CONTENT.fullmatch(gap, angle + 1)
+            or _reaches_math_edit(source, gap[angle + 1 :], cursor + angle, start)
+        ):
             angles.append((size + angle, cursor + angle))
         pieces.extend((gap, replacement))
         size += len(gap) + len(replacement)
@@ -936,16 +949,17 @@ def _apply_edits(
     literal: set[int] = set()
     for angle, original in reversed(angles):
         equation = _enclosing_math(source.math_ranges, original, original + 1)
-        closing = None
+        context = None
         if equation is not None:
-            delimiter = "$$" if text.startswith("$$", equation[0]) else "$"
-            closing = shifts.result_offset(equation[1] - len(delimiter))
+            content_end = source.math_content_ends.get(equation)
+            last = (
+                None if content_end is None else shifts.result_offset(content_end - 1)
+            )
+            context = _MathContext(
+                None if last is None else last + 1, _is_quoted(source, original)
+            )
         if _tag_or_autolink_after_angle(
-            result,
-            angle,
-            in_math=equation is not None,
-            literal=literal,
-            closing=closing,
+            result, angle, math=context, literal=literal
         ) and not _is_escaped(result, angle):
             literal.add(angle)
     cursor = 0
@@ -1150,16 +1164,32 @@ def _keep_code_boundaries(
             anchor = None
 
 
+def _reaches_math_edit(source: _SourceMarkup, tail: str, angle: int, edit: int) -> bool:
+    if not _math_contains(source.math_ranges, angle, edit):
+        return False
+    if _is_quoted(source, angle):
+        # Quote markers of continuation lines are not text of the paragraph.
+        tail = _QUOTE_CONTINUATION.sub("\n", tail)
+    return _ANGLE_REACH.fullmatch(tail) is not None
+
+
+def _is_quoted(source: _SourceMarkup, offset: int) -> bool:
+    return source.lines[bisect_right(source.lines, offset) - 1] in source.quote_prefixes
+
+
+@dataclass(frozen=True, slots=True)
+class _MathContext:
+    """Where the equation's last operand ends, and whether it is quoted."""
+
+    content_end: int | None
+    quoted: bool
+
+
 def _tag_or_autolink_after_angle(
-    text: str,
-    angle: int,
-    *,
-    in_math: bool,
-    literal: set[int],
-    closing: int | None = None,
+    text: str, angle: int, *, math: _MathContext | None, literal: set[int]
 ) -> bool:
     if _AFTER_ANGLE.match(text, angle + 1) and (
-        not in_math or _tag_after_math_angle(text, angle, literal, closing)
+        math is None or _tag_after_math_angle(text, angle, literal, math)
     ):
         return True
     match = _ANGLE_DESTINATION.match(text, angle + 1)
@@ -1170,21 +1200,15 @@ def _tag_or_autolink_after_angle(
 
 
 def _tag_after_math_angle(
-    text: str, angle: int, literal: set[int], closing: int | None
+    text: str, angle: int, literal: set[int], math: _MathContext
 ) -> bool:
     """Classify a joined angle in math without searching for a terminator."""
     if text.startswith(("<!", "<?", "</"), angle):
         return True
-    # Mirror the inline rule: the last operand before the closing delimiter is
-    # a comparison, as in ``$$a<b $$``. Only spaces and the blockquote markers
-    # of continuation lines may separate them.
+    # Mirror the inline rule: the last operand of the equation is a
+    # comparison, as in ``$$a<b $$``.
     operand = _MATH_END_OPERAND.match(text, angle)
-    if (
-        operand is not None
-        and closing is not None
-        and operand.end() <= closing
-        and _is_math_end_gap(text[operand.end() : closing])
-    ):
+    if operand is not None and operand.end() == math.content_end:
         return False
     # Every candidate is a literal '<', so windows ending at the next '<' never
     # overlap and the whole pass stays linear, even when no '>' follows. An
@@ -1193,6 +1217,9 @@ def _tag_after_math_angle(
     if next_angle in literal:
         return True
     window = text[angle : len(text) if next_angle == -1 else next_angle]
+    if math.quoted:
+        # The inline rule reads a quoted paragraph without its quote markers.
+        window = _QUOTE_CONTINUATION.sub("\n", window)
     head = _TAG_START.match(window)
     # A quoted value could cross the next '<'.
     if head is None or not _MATH_OPERAND.match(window) or _QUOTE_MARK.search(window):
@@ -1208,13 +1235,6 @@ def _tag_after_math_angle(
     while attribute := _TAG_ATTRIBUTE.match(window, offset):
         offset = attribute.end()
     return _TAG_END.match(window, offset) is not None or is_open_tag(window, 0)
-
-
-def _is_math_end_gap(gap: str) -> bool:
-    first, *continuations = gap.split("\n")
-    return not first.strip() and all(
-        not line.replace(">", " ").strip() for line in continuations
-    )
 
 
 def _is_escaped(text: str, offset: int) -> bool:
