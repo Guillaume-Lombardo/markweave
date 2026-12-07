@@ -2,7 +2,7 @@
 ticket: T181
 linear_id: G1L-952
 linear_url: https://linear.app/g1lom/issue/G1L-952/t181-make-the-e2e-mock-oidc-claims-helper-stop-on-sigterm
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -39,6 +39,10 @@ Seen in main CI run 47671163589 (the third T149 verification run). The helper is
 
 - 2026-12-07: Created in Linear (G1L-952) from the post-merge follow-up review of the
   2026-12-06/07 deliveries. Not started.
+- 2026-12-07: Confirmed that the helper runs directly as PID 1 and ignores SIGTERM without
+  a handler. Registered a handler that exits cleanly and added a Podman regression test to
+  the hosted OIDC phase. The test exceeded the two-second deadline before the fix and passed
+  after it against a local rootless backend image. Full hosted E2E verification is pending.
 
 ## Synchronization
 
