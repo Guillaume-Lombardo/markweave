@@ -720,12 +720,13 @@ export function FillTemplatesWorkspace({
                     {userId}
                   </span>
                   <Button
+                    aria-label={`Revoke ${userId}`}
                     size="sm"
                     disabled={busy}
                     onClick={() => void changeGrant(userId, false)}
                     type="button"
                   >
-                    Revoke {userId}
+                    Revoke
                   </Button>
                 </li>
               ))}

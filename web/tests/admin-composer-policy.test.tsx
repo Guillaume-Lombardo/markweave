@@ -109,16 +109,11 @@ test("LLM setup keeps policy, connection, and credential labels bound to unique 
     </>,
   );
 
-  const addForm = (
-    await screen.findByRole("heading", {
-      name: "Add a connection",
-    })
-  ).closest("form");
-  expect(addForm).not.toBeNull();
+  const addForm = await screen.findByRole("form", { name: "Add a connection" });
   const policyEndpoint = screen.getByRole("textbox", {
     name: "OpenAI-compatible endpoint URL",
   });
-  const connectionEndpoint = within(addForm!).getByRole("textbox", {
+  const connectionEndpoint = within(addForm).getByRole("textbox", {
     name: /^Endpoint URL$/,
   });
   expect(policyEndpoint).not.toBe(connectionEndpoint);

@@ -400,9 +400,13 @@ function ConnectionForm({
     canCreatePersonal ? "personal" : "instance",
   );
   return (
-    <section aria-labelledby="create-connection-title" className="space-y-2">
+    <div className="space-y-2">
       <h2 id="create-connection-title">Add a connection</h2>
-      <form className="ui-card grid gap-4 p-4" onSubmit={onSubmit}>
+      <form
+        aria-labelledby="create-connection-title"
+        className="ui-card grid gap-4 p-4"
+        onSubmit={onSubmit}
+      >
         <label className="grid gap-2 font-medium">
           Scope
           <select
@@ -453,7 +457,7 @@ function ConnectionForm({
           {pending ? "Saving…" : "Create connection"}
         </Button>
       </form>
-    </section>
+    </div>
   );
 }
 

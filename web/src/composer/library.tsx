@@ -405,6 +405,7 @@ export function LibraryWorkspace({
                         {userId}
                       </span>
                       <Button
+                        aria-label={`Revoke ${userId}`}
                         size="sm"
                         disabled={busy}
                         onClick={() =>
@@ -414,7 +415,7 @@ export function LibraryWorkspace({
                         }
                         type="button"
                       >
-                        Revoke {userId}
+                        Revoke
                       </Button>
                     </li>
                   ))}

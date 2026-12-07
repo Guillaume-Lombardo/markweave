@@ -270,7 +270,12 @@ export function UsersWorkspace({
                         {account.role === "admin" ? "Administrator" : "User"}
                       </span>
                       {account.password_change_required && (
-                        <Badge tone="warning">Renewal required</Badge>
+                        <Badge
+                          className="max-w-full whitespace-normal"
+                          tone="warning"
+                        >
+                          Renewal required
+                        </Badge>
                       )}
                       {!account.active && <Badge>Inactive</Badge>}
                     </div>

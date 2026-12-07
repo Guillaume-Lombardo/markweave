@@ -262,9 +262,7 @@ async function createConnection(
       waitUntil: "networkidle",
     },
   );
-  const createForm = page.locator("form").filter({
-    has: page.getByRole("heading", { name: "Add a connection" }),
-  });
+  const createForm = page.getByRole("form", { name: "Add a connection" });
   await createForm.waitFor();
   assert.equal(await createForm.count(), 1);
   await createForm.getByLabel("Scope").selectOption(scope);

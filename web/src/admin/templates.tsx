@@ -53,6 +53,19 @@ interface ManagedTemplate {
 type Confirmation = "archive" | "delete" | undefined;
 const defaultAdministrationApi = new AdministrationApi();
 
+function DefaultPresentationLink({ className }: { className: string }) {
+  return (
+    <a
+      className={`ui-button ${className}`}
+      data-size="sm"
+      data-variant="ghost"
+      href="/api/v1/presentation-reference"
+    >
+      Default .pptx
+    </a>
+  );
+}
+
 export function TemplatesWorkspace({
   api = defaultAdministrationApi,
   expire,
@@ -411,15 +424,8 @@ export function TemplatesWorkspace({
     <section className="space-y-6" aria-labelledby="templates-title">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 id="templates-title">Templates</h1>
-        <div className="flex flex-wrap items-center gap-2 max-sm:flex-row-reverse max-sm:justify-end">
-          <a
-            className="ui-button"
-            data-size="sm"
-            data-variant="ghost"
-            href="/api/v1/presentation-reference"
-          >
-            Default .pptx
-          </a>
+        <div className="flex flex-wrap items-center gap-2">
+          <DefaultPresentationLink className="hidden sm:inline-flex" />
           <Button
             disabled={pending || managing}
             onClick={() => {
@@ -430,6 +436,7 @@ export function TemplatesWorkspace({
           >
             New template
           </Button>
+          <DefaultPresentationLink className="sm:hidden" />
         </div>
       </div>
       {error && !creating && !managed && <Alert tone="danger">{error}</Alert>}

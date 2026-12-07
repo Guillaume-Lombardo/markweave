@@ -476,12 +476,13 @@ export function AuthorDirectory({
                     {userId}
                   </span>
                   <Button
+                    aria-label={`Revoke ${userId}`}
                     size="sm"
                     disabled={busy || !etag}
                     onClick={() => void changeGrant(userId, false)}
                     type="button"
                   >
-                    Revoke {userId}
+                    Revoke
                   </Button>
                 </li>
               ))}

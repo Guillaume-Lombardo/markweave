@@ -347,13 +347,15 @@ export function Card({
 
 export function Badge({
   children,
+  className = "",
   tone = "info",
 }: {
   children: ReactNode;
+  className?: string;
   tone?: Tone;
 }) {
   return (
-    <span className="ui-badge" data-tone={tone}>
+    <span className={`ui-badge ${className}`} data-tone={tone}>
       {children}
     </span>
   );

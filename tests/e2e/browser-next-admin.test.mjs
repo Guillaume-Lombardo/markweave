@@ -607,6 +607,18 @@ test(
           .getAttribute("href"),
         "/api/v1/presentation-reference",
       );
+      const templateViewport = alicePage.viewportSize();
+      await alicePage.setViewportSize({ width: 390, height: 844 });
+      await alicePage.getByRole("button", { name: "New template" }).focus();
+      await alicePage.keyboard.press("Tab");
+      assert.equal(
+        await alicePage
+          .getByRole("link", { name: "Default .pptx", exact: true })
+          .evaluate((link) => link === document.activeElement),
+        true,
+        "Mobile keyboard order follows the visible header actions",
+      );
+      if (templateViewport) await alicePage.setViewportSize(templateViewport);
       await alicePage.getByRole("button", { name: "New template" }).click();
       await alicePage
         .getByRole("textbox", { name: "Name", exact: true })
@@ -1013,6 +1025,16 @@ test(
       await adminPage
         .getByText("Password reset and sessions revoked.")
         .waitFor();
+      await adminPage.setViewportSize({ width: 320, height: 844 });
+      const renewedAccount = userCard(adminPage, alice.username);
+      const renewal = renewedAccount.getByText("Renewal required", { exact: true });
+      await renewal.waitFor();
+      const renewalBounds = await renewal.boundingBox();
+      const resetBounds = await renewedAccount.getByRole("button", {
+        name: `Reset password for ${alice.username}`,
+        exact: true,
+      }).boundingBox();
+      assert.ok(renewalBounds.x + renewalBounds.width <= resetBounds.x);
       if (resetViewport) await adminPage.setViewportSize(resetViewport);
       let expiredDownloads = 0;
       const countExpiredDownloads = (request) => {

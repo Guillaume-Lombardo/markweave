@@ -88,6 +88,7 @@ test(
       });
       const aliceContext = await browser.newContext({
         baseURL,
+        reducedMotion: "reduce",
         serviceWorkers: "block",
       });
       const bobContext = await browser.newContext({
@@ -344,6 +345,7 @@ test(
       assert.equal(await alicePage.getByRole("button", { name: "Open source in Composer" }).count(), 0);
       const convert = alicePage.getByRole("button", { name: "Convert", exact: true });
       await convert.waitFor();
+      await alicePage.mouse.move(-1, -1);
       for (const width of [390, 1280]) {
         await alicePage.setViewportSize({ width, height: 844 });
         assert.equal(await convert.getAttribute("data-variant"), "secondary");
