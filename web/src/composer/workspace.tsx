@@ -750,10 +750,10 @@ function ComposerWorkspaceInner({
                     return restoreRecent().catch((failure) => {
                       if (
                         failure instanceof ApiError &&
-                        (failure.status === 0 || failure.status >= 500)
+                        [401, 403, 404].includes(failure.status)
                       )
-                        return restored;
-                      throw failure;
+                        throw failure;
+                      return restored;
                     });
                   },
                   (failure) => {

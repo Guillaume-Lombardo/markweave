@@ -146,7 +146,7 @@ function setup({
   savedStep?: string;
   generationError?: ApiError;
   generationList?: object[];
-  generationListError?: ApiError;
+  generationListError?: Error;
   generationResponse?: typeof generation;
   stepError?: ApiError;
   revisionBarrier?: Promise<typeof generatedRevision>;
@@ -453,9 +453,21 @@ test.each([false, true])(
   },
 );
 
-test.each([503, 401])(
-  "a recovered failure stays visible only when the generation list error is transient (%i)",
-  async (status) => {
+test.each([
+  [
+    "service outage",
+    new ApiError(503, "UNAVAILABLE", "List unavailable."),
+    true,
+  ],
+  ["network outage", new TypeError("Failed to fetch"), true],
+  [
+    "expired session",
+    new ApiError(401, "AUTHENTICATION_REQUIRED", "Sign in again."),
+    false,
+  ],
+])(
+  "a generation list failure preserves the known reason when access still holds (%s)",
+  async (_scenario, failure, visible) => {
     const message = "Markdown input contains raw HTML.";
     setup({
       savedGeneration: generation.id,
@@ -465,14 +477,10 @@ test.each([503, 401])(
         error_code: "validation",
         error_message: message,
       },
-      generationListError: new ApiError(
-        status,
-        "UNAVAILABLE",
-        "List unavailable.",
-      ),
+      generationListError: failure,
     });
     await settleInitial();
-    if (status === 503) {
+    if (visible) {
       expect(screen.getByText(message)).toBeVisible();
       expect(screen.getByText(/put literal angle-bracket text/)).toBeVisible();
     } else {
