@@ -217,7 +217,7 @@ export function AppShell({
               aria-controls={mobileId}
               aria-expanded={mobileOpen}
               aria-label={mobileOpen ? "Close menu" : `Open menu, ${workflow}`}
-              className="ml-auto min-h-11 w-14 min-w-0 shrink-0 flex-col gap-0 px-0 lg:hidden"
+              className="ml-auto min-h-11 w-14 min-w-0 shrink-0 flex-col gap-0 border-0 px-0 lg:hidden"
               onClick={() => setMobileOpen((value) => !value)}
               ref={mobileTrigger}
               variant="ghost"
