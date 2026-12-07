@@ -149,6 +149,7 @@ class JobService:
                 document_options=request.document_options,
                 size_override=request.size_override,
                 strict=request.strict,
+                citation_style=request.citation_style,
             )
         )
         if replayed:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, and_, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session as DatabaseSession
 
@@ -48,7 +48,7 @@ class _TemplateIdentityRepository(_SqlTemplateStore):
                         id=str(template.id),
                         owner_id=str(template.owner_id),
                         name=template.name,
-                        kind=template.kind.value,
+                        kind=str(template.kind),
                         normalized_name=template.normalized_name,
                         description=template.description,
                         normalized_description=template.normalized_description,
@@ -120,6 +120,19 @@ class _TemplateIdentityRepository(_SqlTemplateStore):
             template_id, expected_revision, {"status": status}, audit
         )
 
+    @staticmethod
+    def _references_template(template_id: UUID) -> ColumnElement[bool]:
+        style_versions = select(TemplateVersionRow.id).where(
+            TemplateVersionRow.template_id == str(template_id)
+        )
+        return or_(
+            ConversionJobRow.template_id == str(template_id),
+            and_(
+                ConversionJobRow.state != "expired",
+                ConversionJobRow.citation_style_version_id.in_(style_versions),
+            ),
+        )
+
     def delete_guarded(
         self,
         template_id: UUID,
@@ -155,7 +168,7 @@ class _TemplateIdentityRepository(_SqlTemplateStore):
                         ),
                         database.scalar(
                             select(ConversionJobRow.id)
-                            .where(ConversionJobRow.template_id == str(template_id))
+                            .where(self._references_template(template_id))
                             .limit(1)
                         ),
                     )
@@ -227,7 +240,7 @@ class _TemplateIdentityRepository(_SqlTemplateStore):
                             ),
                             database.scalar(
                                 select(ConversionJobRow.id)
-                                .where(ConversionJobRow.template_id == str(template_id))
+                                .where(self._references_template(template_id))
                                 .limit(1)
                             ),
                         )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
+from copy import copy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -28,6 +29,7 @@ from markweave.templates.errors import (
     TemplateUnavailableError,
 )
 from markweave.templates.models import (
+    TemplateAssetKind,
     TemplateAuditRecord,
     TemplateCreate,
     TemplateIdentity,
@@ -70,7 +72,7 @@ class TemplateAuthorization:
     template_id: UUID
     operation: TemplateOperation
     administrator_intervention: bool
-    kind: TemplateKind
+    kind: TemplateAssetKind
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,22 +101,35 @@ class TemplateService:
         objects: ObjectStore | None = None,
         validate_content: Callable[[bytes, TemplateFontDeclaration], ValidatedTemplate]
         | None = None,
+        validate_csl: Callable[[bytes], ValidatedTemplate] | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         new_id: Callable[[], UUID] = uuid4,
         new_token: Callable[[], UUID] = uuid4,
         recovery_policy: TemplateRecoveryPolicy | None = None,
     ) -> None:
         self._catalog = catalog
+        self._citation_styles = False
         self._selections = selections
         self._objects = objects
         self._validate_content = validate_content
+        self._validate_csl = validate_csl
         self._clock = clock
         self._new_id = new_id
         self._new_token = new_token
         self._recovery_policy = recovery_policy
 
+    def for_citation_styles(self) -> TemplateService:
+        """Share the publication runtime with the dedicated CSL catalogue."""
+        service = copy(self)
+        service._citation_styles = True
+        return service
+
     def create(self, actor: User, request: TemplateCreate) -> TemplateIdentity:
         """Create an identity whose immutable owner is always the authenticated actor."""
+        if self._citation_styles != (request.kind == "csl"):
+            raise TemplateRequestError
+        if self._citation_styles:
+            AuthorizationService.require_admin(actor)
         template = TemplateIdentity(
             id=request.id,
             owner_id=actor.id,
@@ -137,6 +152,10 @@ class TemplateService:
         recheck_actor: Callable[[], User] | None = None,
     ) -> tuple[TemplateIdentity, TemplateVersion]:
         """Validate and atomically publish the initial immutable content version."""
+        if self._citation_styles != (request.kind == "csl"):
+            raise TemplateRequestError
+        if self._citation_styles:
+            AuthorizationService.require_admin(actor)
         objects, validator = self._runtime()
         version_id = self._new_id()
         template = TemplateIdentity(
@@ -150,11 +169,15 @@ class TemplateService:
             request.kind,
             request.document_options,
         )
-        validated = validator(content, TemplateFontDeclaration(expected_fonts))
+        validated = self._validate_version_content(
+            template.kind, content, expected_fonts, validator
+        )
         if validated.kind is not template.kind:
             raise TemplateRequestError("Template content must match its immutable type")
         if recheck_actor is not None:
             actor = recheck_actor()
+            if request.kind == "csl":
+                AuthorizationService.require_admin(actor)
         version = self._new_version(
             actor,
             template,
@@ -169,6 +192,8 @@ class TemplateService:
             self._put(objects, key, content)
             if recheck_actor is not None:
                 actor = recheck_actor()
+                if request.kind == "csl":
+                    AuthorizationService.require_admin(actor)
             persisted = self._catalog.finalize_version(
                 template.id,
                 expected_revision=1,
@@ -234,7 +259,9 @@ class TemplateService:
         authorization = self.authorize_mutation(actor, template_id)
         if template.status is not TemplateStatus.ACTIVE:
             raise TemplateConflictError
-        validated = validator(content, TemplateFontDeclaration(expected_fonts))
+        validated = self._validate_version_content(
+            template.kind, content, expected_fonts, validator
+        )
         if validated.kind is not template.kind:
             raise TemplateRequestError("Template content must match its immutable type")
 
@@ -371,16 +398,42 @@ class TemplateService:
             raise TemplateUnavailableError
         return version, self._verified_get(objects, version)
 
+    def _validate_version_content(
+        self,
+        kind: TemplateAssetKind,
+        content: bytes,
+        expected_fonts: tuple[str, ...],
+        office_validator: Callable[[bytes, TemplateFontDeclaration], ValidatedTemplate],
+    ) -> ValidatedTemplate:
+        if kind == "csl":
+            if expected_fonts:
+                raise TemplateRequestError("CSL styles cannot declare fonts")
+            if self._validate_csl is None:
+                raise TemplateStorageError
+            return self._validate_csl(content)
+        return office_validator(content, TemplateFontDeclaration(expected_fonts))
+
+    def resolve_csl_style(self, template_id: UUID, version_id: UUID) -> bytes:
+        """Resolve a published style version already pinned by job admission."""
+        template = self._catalog.get(template_id)
+        if template is None or template.kind != "csl":
+            raise TemplateUnavailableError
+        return self.resolve_frozen_version(template_id, version_id)[1]
+
     def search(self, actor: User, query: TemplateSearch) -> TemplatePage:
         return self._catalog.search(
-            query,
+            replace(query, kind="csl") if self._citation_styles else query,
             viewer_id=actor.id,
             viewer_is_admin=actor.role is Role.ADMIN,
         )
 
     def get_visible(self, actor: User, template_id: UUID) -> TemplateIdentity:
         template = self._catalog.get(template_id)
-        if template is None or not self._is_visible(actor, template):
+        if (
+            template is None
+            or (template.kind == "csl") != self._citation_styles
+            or not self._is_visible(actor, template)
+        ):
             raise TemplateUnavailableError
         return template
 
@@ -388,9 +441,12 @@ class TemplateService:
         self, actor: User, template_id: UUID
     ) -> TemplateAuthorization:
         template = self._catalog.get(template_id)
-        if template is None:
+        if template is None or (template.kind == "csl") != self._citation_styles:
             raise TemplateUnavailableError
-        AuthorizationService.require_owner_or_admin(actor, template.owner_id)
+        if self._citation_styles:
+            AuthorizationService.require_admin(actor)
+        else:
+            AuthorizationService.require_owner_or_admin(actor, template.owner_id)
         return self._authorization(actor, template, TemplateOperation.MUTATE)
 
     def set_preferred(self, actor: User, template_id: UUID) -> None:
@@ -534,11 +590,9 @@ class TemplateService:
             None,
             validated.declared_fonts,
             validated.resolved_fonts,
-            (
-                "static_ooxml",
-                "pandoc_blank_conversion",
-                "libreoffice_open_save",
-            ),
+            ("static_csl", "pandoc_citeproc")
+            if template.kind == "csl"
+            else ("static_ooxml", "pandoc_blank_conversion", "libreoffice_open_save"),
             TemplatePublicationState.PENDING,
             self._new_token(),
             created_at + timedelta(seconds=policy.pending_publication_stale_seconds),

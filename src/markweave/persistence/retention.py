@@ -77,6 +77,14 @@ class SqlRetentionRepository:
                         )
                     )
                 )
+                referenced_ids.update(
+                    database.scalars(
+                        select(ConversionJobRow.citation_style_version_id).where(
+                            ConversionJobRow.citation_style_version_id.is_not(None),
+                            ConversionJobRow.state != "expired",
+                        )
+                    )
+                )
                 per_template: dict[str, int] = {}
                 candidates: list[TemplateVersionRow] = []
                 for row in rows:

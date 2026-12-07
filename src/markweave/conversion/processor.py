@@ -13,6 +13,7 @@ from typing import Literal
 
 from markweave.config import ConfigurationError, Settings
 from markweave.conversion.archive import ArchiveLimits, prepare_archive
+from markweave.conversion.citations import StyleResolver
 from markweave.conversion.errors import (
     ConversionError,
     ConversionErrorCode,
@@ -34,6 +35,7 @@ from markweave.conversion.mermaid import (
 )
 from markweave.conversion.pandoc import (
     PANDOC_AST_VALIDATION_CAP,
+    PANDOC_CITATION_AST_CAP,
     PandocConfig,
     PandocDocxConverter,
 )
@@ -294,6 +296,10 @@ class ProductionTemplateAwareProcessor:
                 raster_policy=self._raster_policy,
                 forward=not job.composer_archive,
             )
+            if job.citation_style_version_id is not None:
+                document = replace(
+                    document, citation_style_version_id=job.citation_style_version_id
+                )
             content = self._docx.convert_document(
                 document,
                 template_content,
@@ -383,6 +389,7 @@ def build_document_engines(
     *,
     libreoffice_version: str,
     environment: Mapping[str, str],
+    resolve_csl_style: StyleResolver | None = None,
 ) -> DocumentEngines:
     """Compose the validation, archive, image, Mermaid, Pandoc, and PDF adapters."""
 
@@ -410,6 +417,14 @@ def build_document_engines(
                 settings.effective_conversion_hard_max_decompressed_bytes,
                 settings.effective_conversion_upload_hard_max_bytes,
             ),
+        ),
+        citation_ast_max_bytes=min(
+            settings.conversion_citation_ast_max_bytes or PANDOC_CITATION_AST_CAP,
+            # The loaded AST alone can use about 16 times the JSON size. Leave
+            # room for the decoded input, serialization, and other worker state.
+            max(settings.worker_memory_budget_bytes // 48, 1)
+            if isinstance(settings, Settings)
+            else PANDOC_CITATION_AST_CAP,
         ),
     )
     pandoc = PandocDocxConverter(pandoc_config, environment)
@@ -470,7 +485,9 @@ def build_document_engines(
     )
     return DocumentEngines(
         docx=DocxConversionService(
-            mermaid, html_policy=settings.conversion_html_policy
+            mermaid,
+            html_policy=settings.conversion_html_policy,
+            resolve_csl_style=resolve_csl_style,
         ),
         pdf=pdf,
         archive_limits=archive_limits,
@@ -482,7 +499,10 @@ def build_document_engines(
 
 
 def build_production_processor(
-    settings: Settings, objects: ObjectStore
+    settings: Settings,
+    objects: ObjectStore,
+    *,
+    resolve_csl_style: StyleResolver | None = None,
 ) -> ProductionTemplateAwareProcessor:
     """Compose the locked image toolchain from validated production settings."""
 
@@ -494,6 +514,7 @@ def build_production_processor(
         settings,
         libreoffice_version=dict(COMPONENT_VERSIONS)["libreoffice"],
         environment=os.environ,
+        resolve_csl_style=resolve_csl_style,
     )
     return ProductionTemplateAwareProcessor(
         objects=objects,

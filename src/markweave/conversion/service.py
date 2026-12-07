@@ -11,6 +11,7 @@ from markweave.conversion.archive import (
     ArchiveLimits,
     prepare_archive,
 )
+from markweave.conversion.citations import StyleResolver, select_citation_inputs
 from markweave.conversion.document_options import DocumentOptions
 from markweave.conversion.html_policy import HtmlPolicy
 from markweave.conversion.images import ImageLimits
@@ -45,10 +46,12 @@ class DocxConversionService:
         archive_budget: ArchiveResourceBudget | None = None,
         *,
         html_policy: HtmlPolicy = "sanitize",
+        resolve_csl_style: StyleResolver | None = None,
     ) -> None:
         self._converter = converter
         self._archive_budget = archive_budget
         self._html_policy = html_policy
+        self._resolve_csl_style = resolve_csl_style
 
     def convert(  # noqa: PLR0913 - explicit conversion options
         self,
@@ -97,6 +100,7 @@ class DocxConversionService:
         approved = replace(
             validate_document(document, html_policy=self._html_policy, strict=strict),
             document_options=document_options,
+            citations=select_citation_inputs(document, self._resolve_csl_style),
         )
         if warnings is not None:
             warnings.extend(approved.warnings)

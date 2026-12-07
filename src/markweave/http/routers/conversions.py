@@ -1,6 +1,7 @@
 """Conversion submission, lifecycle, and result routes."""
 
 from collections.abc import Callable, Coroutine
+from contextlib import suppress
 from datetime import UTC, datetime
 from threading import BoundedSemaphore
 from typing import Annotated, Any
@@ -28,8 +29,10 @@ from markweave.auth.models import Role, User
 from markweave.conversion.archive import (
     ArchiveLimits,
     conversion_size_limits,
+    read_archive_markdown,
     scan_archive_members,
 )
+from markweave.conversion.citations import selected_catalogue_style
 from markweave.conversion.document_options import MAX_TOC_DEPTH, DocumentOptions
 from markweave.conversion.errors import ConversionError
 from markweave.conversion.runtime_manifest import COMPONENT_VERSIONS
@@ -297,7 +300,16 @@ def build_router(
         )
 
         def submit() -> tuple[ConversionJob, bool]:
-            # The credential may have been revoked while the body was read or scanned.
+            citation_style = None
+            if source_kind is SourceKind.ARCHIVE and not output.is_presentation:
+                with suppress(ConversionError):
+                    archive_limits = ArchiveLimits.from_conversion_settings(
+                        settings
+                    ).for_confirmed_archive(bool(size_override))
+                    citation_style = selected_catalogue_style(
+                        read_archive_markdown(content, archive_limits)
+                    )
+            # The credential may have been revoked while preparing the upload.
             actor = dependencies.recheck_mutation_actor(request, csrf_token)
             return components.jobs.submit(
                 JobRequest(
@@ -313,6 +325,7 @@ def build_router(
                     source_kind=source_kind,
                     size_override=size_override,
                     strict=strict,
+                    citation_style=citation_style,
                     document_options=(
                         DocumentOptions(toc, toc_depth, number_sections)
                         if not output.is_presentation

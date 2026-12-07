@@ -158,7 +158,7 @@ def register(  # noqa: PLR0915 - the fixed public family is registered together
 
     create = _leaf(commands, "create", "Create a template and initial version.")
     create.add_argument(
-        "--kind", choices=("docx", "pptx"), action=_Option, default="docx"
+        "--kind", choices=("docx", "pptx", "csl"), action=_Option, default="docx"
     )
     create.add_argument("--name", action=_Option, required=True)
     create.add_argument("--description", action=_Option, default="")
@@ -249,12 +249,17 @@ def _leaf(
 
 
 def _identifier(parser: argparse.ArgumentParser, name: str, help_text: str) -> None:
+    if name == "template_id":
+        parser.add_argument(
+            "--csl", action=_Flag, help="Use the citation-style catalogue."
+        )
     parser.add_argument(
         name, action=_Option, type=_uuid, metavar="UUID", help=help_text
     )
 
 
 def _listing_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--kind", action=_Option, choices=("docx", "pptx", "csl"))
     parser.add_argument("--owner-id", action=_Option, type=_uuid, metavar="UUID")
     parser.add_argument("--status", action=_Option, choices=("active", "archived"))
     parser.add_argument("--offset", action=_Option, type=_non_negative, default=0)
@@ -273,7 +278,7 @@ def _fonts(parser: argparse.ArgumentParser) -> None:
         action=_AppendOption,
         required=True,
         metavar="NAME",
-        help="Expected font; repeat for every font used by the template.",
+        help="Expected font. Repeat for each font, or pass an empty value for CSL.",
     )
 
 
@@ -397,7 +402,7 @@ def _create(
     del context
     response = transport.request(
         "POST",
-        "/api/v1/templates",
+        _catalogue_path(command),
         csrf=True,
         multipart=_template_multipart(command, include_metadata=True),
     )
@@ -674,15 +679,21 @@ def _decode_response(status: int, headers: Any, content: bytes) -> _Response:
 
 def _list_path(command: _Command) -> str:
     parameters: list[tuple[str, str]] = []
-    for key in ("name", "description", "owner_id", "status", "offset", "limit"):
+    for key in ("name", "description", "owner_id", "status", "offset", "limit", "kind"):
         value = command.values.get(key)
-        if value is not None:
+        if value is not None and (key != "kind" or value != "csl"):
             parameters.append((key, str(value)))
-    return f"/api/v1/templates?{urllib.parse.urlencode(parameters)}"
+    return f"{_catalogue_path(command)}?{urllib.parse.urlencode(parameters)}"
 
 
 def _template_path(command: _Command) -> str:
-    return f"/api/v1/templates/{command.values['template_id']}"
+    return f"{_catalogue_path(command)}/{command.values['template_id']}"
+
+
+def _catalogue_path(command: _Command) -> str:
+    if command.values.get("csl") or command.values.get("kind") == "csl":
+        return "/api/v1/citation-styles"
+    return "/api/v1/templates"
 
 
 def _mutation_etag(command: _Command, transport: _TemplateTransport) -> str:
@@ -717,7 +728,9 @@ def _template_multipart(
     if include_metadata:
         options = supplied_fields(selected_options(command.values))
         fields.extend((name, str(value).lower()) for name, value in options.items())
-        fields.append(("kind", str(command.values.get("kind", "docx"))))
+        kind = str(command.values.get("kind", "docx"))
+        if kind != "csl":
+            fields.append(("kind", kind))
         fields.extend(
             (
                 ("name", str(command.values["name"])),
@@ -774,7 +787,11 @@ def _read_upload(value: Any) -> bytes:
 def _download_to(writer: OutputWriter, command: _Command, response: _Response) -> None:
     _expect_status(response, 200)
     media_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
-    if media_type not in {_DOCX_MEDIA_TYPE, _PPTX_MEDIA_TYPE}:
+    if media_type not in {
+        _DOCX_MEDIA_TYPE,
+        _PPTX_MEDIA_TYPE,
+        "application/vnd.citationstyles.style+xml",
+    }:
         raise CliError(
             "invalid_download", "The service returned an invalid template document."
         )

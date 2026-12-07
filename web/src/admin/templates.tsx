@@ -11,7 +11,7 @@ import {
 import type {
   TemplateAdministrationContextResponse,
   DocumentOptions,
-  TemplateResponse,
+  TemplateKind,
   TemplateVersionResponse,
 } from "../api/generated/types.gen";
 import {
@@ -26,7 +26,7 @@ import {
   LoadingStatus,
   TextField,
 } from "../../components/primitives";
-import { AdministrationApi } from "./api";
+import { AdministrationApi, type CatalogueTemplate } from "./api";
 import { ApiError } from "../api/transport";
 import { useStableVoidCallback } from "./hooks";
 import {
@@ -38,7 +38,7 @@ import {
 
 interface ManagedTemplate {
   etag: string;
-  template: TemplateResponse;
+  template: CatalogueTemplate;
   versions: TemplateVersionResponse[];
 }
 
@@ -58,12 +58,12 @@ export function TemplatesWorkspace({
   const managementIntent = useRef(0);
   const activeOperationScope = useRef<"management" | "library" | null>(null);
   const expireSession = useStableVoidCallback(expire);
-  const [templates, setTemplates] = useState<TemplateResponse[]>([]);
+  const [templates, setTemplates] = useState<CatalogueTemplate[]>([]);
   const [context, setContext] =
     useState<TemplateAdministrationContextResponse>();
   const [managed, setManaged] = useState<ManagedTemplate>();
   const [query, setQuery] = useState("");
-  const [createKind, setCreateKind] = useState<"docx" | "pptx">("docx");
+  const [createKind, setCreateKind] = useState<TemplateKind | "csl">("docx");
   const [kindFilter, setKindFilter] = useState("all");
   const [mine, setMine] = useState(false);
   const [status, setStatus] = useState<"all" | "active" | "archived">("all");
@@ -147,7 +147,7 @@ export function TemplatesWorkspace({
     return { etag: snapshot.etag, template: snapshot.data, versions };
   }
 
-  async function manage(template: TemplateResponse): Promise<void> {
+  async function manage(template: CatalogueTemplate): Promise<void> {
     const intent = ++managementIntent.current;
     const request = fence.current.startRead();
     activeOperationScope.current = "management";
@@ -356,7 +356,10 @@ export function TemplatesWorkspace({
   }
 
   const canManage =
-    managed && (managed.template.owner_id === user.id || user.role === "admin");
+    managed &&
+    (user.role === "admin" ||
+      (managed.template.kind !== "csl" &&
+        managed.template.owner_id === user.id));
 
   return (
     <section className="space-y-6" aria-labelledby="templates-title">
@@ -382,11 +385,14 @@ export function TemplatesWorkspace({
               value={createKind}
               disabled={pending}
               onChange={(event) =>
-                setCreateKind(event.target.value as "docx" | "pptx")
+                setCreateKind(event.target.value as TemplateKind | "csl")
               }
             >
               <option value="docx">Word (DOCX)</option>
               <option value="pptx">PowerPoint (PPTX)</option>
+              {user.role === "admin" && (
+                <option value="csl">Citation style (CSL)</option>
+              )}
             </select>
           </label>
           <TextField disabled={pending} label="Name" name="name" required />
@@ -399,11 +405,13 @@ export function TemplatesWorkspace({
               required
             />
           </label>
-          <TextField
-            disabled={pending}
-            label="Expected fonts (comma separated)"
-            name="expected-fonts"
-          />
+          {createKind !== "csl" && (
+            <TextField
+              disabled={pending}
+              label="Expected fonts (comma separated)"
+              name="expected-fonts"
+            />
+          )}
           <label className="grid gap-2 font-medium">
             {createKind.toUpperCase()} file
             <input
@@ -443,6 +451,7 @@ export function TemplatesWorkspace({
             <option value="all">All formats</option>
             <option value="docx">Word</option>
             <option value="pptx">PowerPoint</option>
+            <option value="csl">Citation style</option>
           </select>
         </label>
         <TextField
@@ -482,6 +491,16 @@ export function TemplatesWorkspace({
                   <p>
                     Owner: {template.owner_username} · Status: {template.status}
                   </p>
+                  {template.kind === "csl" &&
+                    template.status === "active" &&
+                    template.current_version_id && (
+                      <p className="break-all">
+                        CSL selector{" "}
+                        <code>
+                          {template.id}/{template.current_version_id}
+                        </code>
+                      </p>
+                    )}
                   <div className="flex flex-wrap gap-3">
                     {template.status === "active" && (
                       <button
@@ -494,7 +513,7 @@ export function TemplatesWorkspace({
                       </button>
                     )}
                     {template.status === "active" &&
-                      template.kind !== "pptx" && (
+                      (template.kind ?? "docx") === "docx" && (
                         <button
                           disabled={pending}
                           onClick={() =>
@@ -510,8 +529,9 @@ export function TemplatesWorkspace({
                             : "Make preferred"}
                         </button>
                       )}
-                    {(template.owner_id === user.id ||
-                      user.role === "admin") && (
+                    {(user.role === "admin" ||
+                      (template.kind !== "csl" &&
+                        template.owner_id === user.id)) && (
                       <button
                         disabled={pending}
                         onClick={() => void manage(template)}
@@ -522,7 +542,7 @@ export function TemplatesWorkspace({
                     )}
                     {user.role === "admin" &&
                       template.status === "active" &&
-                      template.kind !== "pptx" && (
+                      (template.kind ?? "docx") === "docx" && (
                         <button
                           disabled={pending}
                           onClick={() =>
@@ -621,6 +641,11 @@ export function TemplatesWorkspace({
                 <span>
                   Version {version.number} · {version.size} bytes
                 </span>
+                {managed.template.kind === "csl" && (
+                  <code className="break-all">
+                    {managed.template.id}/{version.id}
+                  </code>
+                )}
                 <button
                   disabled={pending}
                   onClick={() =>
@@ -785,7 +810,7 @@ function MetadataForm({
           required
         />
       </label>
-      {managed.template.kind !== "pptx" && (
+      {(managed.template.kind ?? "docx") === "docx" && (
         <DocumentOptionFields
           disabled={disabled}
           inheritLabel="Use built-in default"
@@ -833,11 +858,13 @@ function ReplacementForm({
         void submit(file, String(form.get("replacement-fonts") ?? ""));
       }}
     >
-      <TextField
-        defaultValue={current?.declared_fonts.join(", ") ?? ""}
-        label="Replacement expected fonts (comma separated)"
-        name="replacement-fonts"
-      />
+      {managed.template.kind !== "csl" && (
+        <TextField
+          defaultValue={current?.declared_fonts.join(", ") ?? ""}
+          label="Replacement expected fonts (comma separated)"
+          name="replacement-fonts"
+        />
+      )}
       <label className="grid gap-2 font-medium">
         Replacement {(managed.template.kind ?? "docx").toUpperCase()}
         <input

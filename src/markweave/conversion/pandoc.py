@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import math
 import os
 import re
@@ -14,6 +15,7 @@ import tempfile
 import time
 import unicodedata
 import zipfile
+from collections import deque
 from collections.abc import Callable, Generator, Mapping
 from contextlib import closing
 from dataclasses import dataclass, replace
@@ -23,6 +25,20 @@ from typing import BinaryIO
 import ijson
 
 from markweave.conversion.archive import ApprovedDocument
+from markweave.conversion.bibliography import (
+    MAX_NORMALIZED_BIBLIOGRAPHY_BYTES,
+    Bibliography,
+    bibliography_normalization_limit,
+    invalid_bibliography,
+    read_bibliography,
+)
+from markweave.conversion.citations import (
+    CitationCluster,
+    CitationInputs,
+    bind_citation_clusters,
+    mark_citation_clusters,
+    sanitize_citeproc_links,
+)
 from markweave.conversion.engine_launcher import (
     ENGINE_UNAVAILABLE_EXIT_STATUS,
     isolated_engine_command,
@@ -46,6 +62,19 @@ _CROSS_REFERENCE_FILTER = Path(__file__).resolve().with_name("cross_references.l
 _PAGE_BREAK_FILTER = Path(__file__).resolve().with_name("page_breaks.lua")
 _HTML_FORMATTING_FILTER = Path(__file__).resolve().with_name("html_formatting.lua")
 PANDOC_AST_VALIDATION_CAP = 64 * 1024 * 1024
+# Citeproc preparation materializes the AST instead of just streaming it.
+PANDOC_CITATION_AST_CAP = 32 * 1024 * 1024
+_BIBTEX_HEAP_LIMIT = "-M128m"
+_PANDOC_PARSE_ERROR_STATUS = 64
+_MISSING_CITATION_WARNING = (
+    "[citations_missing] Some citation keys were absent from the bibliography."
+)
+_BIBLIOGRAPHY_LINKS_WARNING = (
+    "[bibliography_links] Some bibliography links were removed."
+)
+_DEFAULT_STYLE_WARNING = (
+    "[citation_style_default] The bundled Harvard citation style was used."
+)
 _AST_MAX_DEPTH = 256
 _AST_CHUNK_BYTES = 64 * 1024
 _JSON_STRUCTURE = re.compile(rb'["\\\[\]{}]')
@@ -65,6 +94,7 @@ class PandocConfig:
     workspace_root: Path | None = None
     cancellation_poll_seconds: float = 0.1
     ast_max_bytes: int = PANDOC_AST_VALIDATION_CAP
+    citation_ast_max_bytes: int = PANDOC_CITATION_AST_CAP
 
     def __post_init__(self) -> None:
         if not self.executable or "\0" in self.executable:
@@ -82,8 +112,19 @@ class PandocConfig:
                 raise ValueError("Pandoc deadlines must be finite and positive")
         if self.workspace_root is not None and not self.workspace_root.is_dir():
             raise ValueError("Pandoc workspace root must be an existing directory")
-        if self.ast_max_bytes <= 0:
+        if self.ast_max_bytes <= 0 or self.citation_ast_max_bytes <= 0:
             raise ValueError("Pandoc AST limit must be positive")
+
+
+def _ast_limit_error() -> ConversionError:
+    return validation_error("Markdown input exceeds configured conversion limits.")
+
+
+def _citation_ast_limit_error() -> ConversionError:
+    return validation_error(
+        "Document exceeds the configured citation rendering limits.",
+        category="citations",
+    )
 
 
 @dataclass(slots=True)
@@ -91,6 +132,7 @@ class _AstBounds:
     """Track JSON structure across pipe reads without constructing the AST."""
 
     limit: int
+    limit_error: Callable[[], ConversionError] = _ast_limit_error
     size: int = 0
     depth: int = 0
     quoted: bool = False
@@ -98,9 +140,7 @@ class _AstBounds:
 
     def consume(self, chunk: bytes) -> None:
         if self.size + len(chunk) > self.limit:
-            raise validation_error(
-                "Markdown input exceeds configured conversion limits."
-            )
+            raise self.limit_error()
         for match in _JSON_STRUCTURE.finditer(chunk):
             position = self.size + match.start()
             symbol = match[0]
@@ -116,9 +156,7 @@ class _AstBounds:
             else:
                 self.depth += 1 if symbol in {b"[", b"{"} else -1
                 if not 0 <= self.depth <= _AST_MAX_DEPTH:
-                    raise validation_error(
-                        "Markdown input exceeds configured conversion limits."
-                    )
+                    raise self.limit_error()
         self.size += len(chunk)
 
 
@@ -253,11 +291,16 @@ class PandocDocxConverter:
             result = self._convert_in_workspace(
                 workspace,
                 _with_normalized_image_paths(
-                    replace(validated, document_options=markdown.document_options)
+                    replace(
+                        validated,
+                        document_options=markdown.document_options,
+                        citations=markdown.citations,
+                    )
                 ),
                 reference_docx,
                 deadline_monotonic=deadline_monotonic,
                 cancellation_requested=cancellation_requested,
+                warnings=warnings,
             )
             if (
                 warnings is not None
@@ -281,7 +324,7 @@ class PandocDocxConverter:
     ) -> bytes:
         return content
 
-    def _convert_in_workspace(
+    def _convert_in_workspace(  # noqa: PLR0912, PLR0913, PLR0915 - ordered engine pipeline
         self,
         workspace: Path,
         markdown: ApprovedMarkdown,
@@ -289,7 +332,19 @@ class PandocDocxConverter:
         *,
         deadline_monotonic: float | None,
         cancellation_requested: Callable[[], bool] | None,
+        warnings: list[str] | None,
     ) -> bytes:
+        engine_deadline = time.monotonic() + self._config.timeout_seconds
+        if deadline_monotonic is not None:
+            engine_deadline = min(engine_deadline, deadline_monotonic)
+
+        def check_progress() -> None:
+            self._check_engine_progress(engine_deadline, cancellation_requested)
+
+        source = markdown.text
+        clusters = {}
+        if markdown.citations is not None:
+            source, clusters = mark_citation_clusters(source, check_progress)
         try:
             for directory in ("home", "tmp", "cache", "config", "data"):
                 (workspace / directory).mkdir(mode=0o700)
@@ -299,7 +354,7 @@ class PandocDocxConverter:
             markdown_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             reference_path = workspace / f"reference.{self.output_format}"
             output_path = workspace / f"output.{self.output_format}"
-            markdown_path.write_text(markdown.text, encoding="utf-8")
+            markdown_path.write_text(source, encoding="utf-8")
             for resource in markdown.resources:
                 resource_path = package_path / resource.path
                 resource_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -310,17 +365,30 @@ class PandocDocxConverter:
                 reference_path.write_bytes(reference_docx)
         except OSError:
             raise self._workspace_failure() from None
-        engine_deadline = time.monotonic() + self._config.timeout_seconds
-        if deadline_monotonic is not None:
-            engine_deadline = min(engine_deadline, deadline_monotonic)
         ast_path = workspace / "document.json"
-        self._validate_reader_output(
+        self._validated_json_output(
             markdown,
-            markdown_path,
+            [
+                f"--from={PANDOC_READER}",
+                "--to=json",
+                "--sandbox",
+                str(markdown_path),
+            ],
             ast_path,
             deadline_monotonic=engine_deadline,
             cancellation_requested=cancellation_requested,
         )
+        if markdown.citations is not None:
+            ast_path, citation_warnings = self._run_citeproc(
+                ast_path,
+                markdown,
+                markdown.citations,
+                clusters,
+                deadline_monotonic=engine_deadline,
+                cancellation_requested=cancellation_requested,
+            )
+            if warnings is not None:
+                warnings.extend(citation_warnings)
         structure_arguments = [
             f"--lua-filter={_HTML_FORMATTING_FILTER}",
             f"--lua-filter={_CROSS_REFERENCE_FILTER}",
@@ -361,30 +429,179 @@ class PandocDocxConverter:
                 f"Pandoc produced an invalid {self.output_format.upper()} document.",
             )
 
-        def check_progress() -> None:
-            self._check_engine_progress(engine_deadline, cancellation_requested)
-
         return self._finalize_output(result, check_progress)
 
-    def _validate_reader_output(
+    def _run_citeproc(  # noqa: PLR0913 - shared deadline and cancellation
+        self,
+        ast_path: Path,
+        markdown: ApprovedMarkdown,
+        inputs: CitationInputs,
+        clusters: dict[str, CitationCluster],
+        *,
+        deadline_monotonic: float,
+        cancellation_requested: Callable[[], bool] | None,
+    ) -> tuple[Path, list[str]]:
+        workspace = ast_path.parent
+        try:
+            bibliography = self._bibliography_records(
+                workspace,
+                inputs,
+                deadline_monotonic=deadline_monotonic,
+                cancellation_requested=cancellation_requested,
+            )
+            document = json.loads(ast_path.read_bytes())
+            metadata = document["meta"]
+            cited: set[str] = set()
+            bibliography_placeholders: dict[str, int] = {}
+            bind_citation_clusters(
+                document["blocks"], clusters, cited, bibliography_placeholders
+            )
+            # Citeproc sees only the approved local files and document blocks.
+            # In particular, inline references, abbreviation files, and additional
+            # bibliography metadata cannot be supplied by the uploaded document.
+            document["meta"] = {}
+            ast_path.write_bytes(
+                json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode(
+                    "utf-8"
+                )
+            )
+            del document
+            (workspace / "references.json").write_bytes(bibliography.csl_json())
+            (workspace / "style.csl").write_bytes(inputs.style)
+            rendered = workspace / "cited.json"
+            self._validated_json_output(
+                markdown,
+                [
+                    "--from=json",
+                    "--to=json",
+                    "--sandbox",
+                    "--citeproc",
+                    "--bibliography=references.json",
+                    "--csl=style.csl",
+                    ast_path.name,
+                ],
+                rendered,
+                deadline_monotonic=deadline_monotonic,
+                cancellation_requested=cancellation_requested,
+                defer_link_policy=True,
+            )
+            result = json.loads(rendered.read_bytes())
+            removed_citeproc_links = sanitize_citeproc_links(
+                result["blocks"], bibliography_placeholders
+            )
+            result["meta"] = {
+                key: value
+                for key, value in metadata.items()
+                if key
+                not in {
+                    "bibliography",
+                    "csl",
+                    "citation-abbreviations",
+                    "references",
+                    "suppress-bibliography",
+                    "nocite",
+                }
+            }
+            rendered.write_bytes(
+                json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode(
+                    "utf-8"
+                )
+            )
+            del result
+            with rendered.open("rb") as source:
+                validate_pandoc_ast(ijson.basic_parse(source), markdown)
+        except (
+            ijson.JSONError,
+            ValueError,
+            RecursionError,
+            StopIteration,
+            IndexError,
+            TypeError,
+            KeyError,
+        ):
+            raise validation_error(RAW_HTML) from None
+        except OSError:
+            raise self._workspace_failure() from None
+        warnings = []
+        if inputs.default_style:
+            warnings.append(_DEFAULT_STYLE_WARNING)
+        if bibliography.removed_links or removed_citeproc_links:
+            warnings.append(_BIBLIOGRAPHY_LINKS_WARNING)
+        if cited.difference(record["id"] for record in bibliography.records):
+            warnings.append(_MISSING_CITATION_WARNING)
+        return rendered, warnings
+
+    def _bibliography_records(
+        self,
+        workspace: Path,
+        inputs: CitationInputs,
+        *,
+        deadline_monotonic: float,
+        cancellation_requested: Callable[[], bool] | None,
+    ) -> Bibliography:
+        if not inputs.bibtex:
+            return read_bibliography(inputs.bibliography)
+        try:
+            source = inputs.bibliography.decode("utf-8-sig")
+        except UnicodeError:
+            raise invalid_bibliography() from None
+        (workspace / "references.bib").write_text(source, encoding="utf-8")
+        normalized = workspace / "bibtex.json"
+        with normalized.open("xb") as target:
+            reader = self._start(
+                [
+                    self._config.executable,
+                    "+RTS",
+                    _BIBTEX_HEAP_LIMIT,
+                    "-RTS",
+                    "--from=bibtex",
+                    "--to=csljson",
+                    "--sandbox",
+                    "references.bib",
+                ],
+                workspace,
+                stdout=subprocess.PIPE,
+            )
+            with closing(
+                self._capture_ast(
+                    reader,
+                    target,
+                    deadline_monotonic=deadline_monotonic,
+                    cancellation_requested=cancellation_requested,
+                    bounds=_AstBounds(
+                        MAX_NORMALIZED_BIBLIOGRAPHY_BYTES,
+                        bibliography_normalization_limit,
+                    ),
+                    bibtex_reader=True,
+                )
+            ) as chunks:
+                deque(chunks, maxlen=0)
+        return read_bibliography(normalized.read_bytes(), from_bibtex=True)
+
+    def _validated_json_output(  # noqa: PLR0913 - explicit stream and link policy
         self,
         markdown: ApprovedMarkdown,
-        markdown_path: Path,
+        arguments: list[str],
         ast_path: Path,
         *,
         deadline_monotonic: float,
         cancellation_requested: Callable[[], bool] | None,
+        defer_link_policy: bool = False,
     ) -> None:
+        bounds = _AstBounds(self._config.ast_max_bytes)
+        if markdown.citations is not None:
+            bounds = _AstBounds(
+                min(
+                    self._config.ast_max_bytes,
+                    self._config.citation_ast_max_bytes,
+                    PANDOC_CITATION_AST_CAP,
+                ),
+                _citation_ast_limit_error,
+            )
         try:
             with ast_path.open("xb") as target:
                 reader = self._start(
-                    [
-                        self._config.executable,
-                        f"--from={PANDOC_READER}",
-                        "--to=json",
-                        "--sandbox",
-                        str(markdown_path),
-                    ],
+                    [self._config.executable, *arguments],
                     ast_path.parent,
                     stdout=subprocess.PIPE,
                 )
@@ -394,29 +611,33 @@ class PandocDocxConverter:
                         target,
                         deadline_monotonic=deadline_monotonic,
                         cancellation_requested=cancellation_requested,
+                        bounds=bounds,
                     )
                 ) as chunks:
                     validate_pandoc_ast(
-                        ijson.basic_parse(ijson.from_iter(chunks)), markdown
+                        ijson.basic_parse(ijson.from_iter(chunks)),
+                        markdown,
+                        defer_link_policy=defer_link_policy,
                     )
         except ijson.JSONError, ValueError, RecursionError, StopIteration:
             raise validation_error(RAW_HTML) from None
         except OSError:
             raise self._workspace_failure() from None
 
-    def _capture_ast(
+    def _capture_ast(  # noqa: PLR0913 - explicit stream and subprocess limits
         self,
         reader: subprocess.Popen[bytes],
         target: BinaryIO,
         *,
         deadline_monotonic: float,
         cancellation_requested: Callable[[], bool] | None,
+        bounds: _AstBounds,
+        bibtex_reader: bool = False,
     ) -> Generator[bytes]:
         stdout = reader.stdout
         try:
             if stdout is None:
                 raise self._workspace_failure()
-            bounds = _AstBounds(self._config.ast_max_bytes)
             with selectors.DefaultSelector() as selector:
                 selector.register(stdout, selectors.EVENT_READ)
                 while True:
@@ -437,6 +658,7 @@ class PandocDocxConverter:
                 reader,
                 deadline_monotonic=deadline_monotonic,
                 cancellation_requested=cancellation_requested,
+                bibtex_reader=bibtex_reader,
             )
         except BaseException:
             if reader.poll() is None:
@@ -498,6 +720,7 @@ class PandocDocxConverter:
         *,
         deadline_monotonic: float | None,
         cancellation_requested: Callable[[], bool] | None,
+        bibtex_reader: bool = False,
     ) -> None:
         timeout = self._config.timeout_seconds
         if deadline_monotonic is not None:
@@ -544,6 +767,8 @@ class PandocDocxConverter:
                 ConversionErrorCode.PANDOC_UNAVAILABLE,
                 "Pandoc is unavailable.",
             )
+        if bibtex_reader and return_code == _PANDOC_PARSE_ERROR_STATUS:
+            raise invalid_bibliography()
         if return_code != 0:
             raise ConversionError(
                 ConversionErrorCode.PANDOC_FAILURE,

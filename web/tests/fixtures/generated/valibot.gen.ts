@@ -86,6 +86,14 @@ export const vBodyReplaceLibraryDocumentApiV1ComposerLibraryDocumentIdVersionsPo
 });
 
 /**
+ * Body_replace_template_api_v1_citation_styles__template_id__content_put
+ */
+export const vBodyReplaceTemplateApiV1CitationStylesTemplateIdContentPut = v.object({
+    content: v.string(),
+    expected_fonts: v.array(v.string())
+});
+
+/**
  * Body_replace_template_api_v1_composer_fill_templates__template_id__versions_post
  */
 export const vBodyReplaceTemplateApiV1ComposerFillTemplatesTemplateIdVersionsPost = v.object({
@@ -1497,6 +1505,20 @@ export const vTemplateAdministrationContextResponse = v.object({
 export const vTemplateKind = v.picklist(['docx', 'pptx']);
 
 /**
+ * Body_create_template_api_v1_citation_styles_post
+ */
+export const vBodyCreateTemplateApiV1CitationStylesPost = v.object({
+    content: v.string(),
+    description: v.string(),
+    expected_fonts: v.array(v.string()),
+    kind: v.optional(vTemplateKind, 'docx'),
+    name: v.string(),
+    number_sections: v.nullish(v.boolean()),
+    toc: v.nullish(v.boolean()),
+    toc_depth: v.nullish(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(6)))
+});
+
+/**
  * Body_create_template_api_v1_templates_post
  */
 export const vBodyCreateTemplateApiV1TemplatesPost = v.object({
@@ -1585,6 +1607,33 @@ export const vTemplateSelectionSource = v.picklist([
  * Visibility lifecycle available before T15 adds version mutations.
  */
 export const vTemplateStatus = v.picklist(['active', 'archived']);
+
+/**
+ * CitationStyleResponse
+ *
+ * A visible, versioned CSL style.
+ */
+export const vCitationStyleResponse = v.object({
+    current_version_id: v.nullable(v.pipe(v.string(), v.uuid())),
+    description: v.string(),
+    id: v.pipe(v.string(), v.uuid()),
+    kind: v.optional(v.literal('csl'), 'csl'),
+    name: v.string(),
+    owner_id: v.pipe(v.string(), v.uuid()),
+    owner_username: v.string(),
+    revision: v.pipe(v.number(), v.integer()),
+    status: vTemplateStatus
+});
+
+/**
+ * CitationStylePageResponse
+ */
+export const vCitationStylePageResponse = v.object({
+    items: v.array(vCitationStyleResponse),
+    limit: v.pipe(v.number(), v.integer()),
+    offset: v.pipe(v.number(), v.integer()),
+    total: v.pipe(v.number(), v.integer())
+});
 
 /**
  * TemplateResponse
@@ -2101,6 +2150,146 @@ export const vOidcLinkApiV1AuthOidcLinkPostHeaders = v.object({
  * Successful Response
  */
 export const vOidcLinkApiV1AuthOidcLinkPostResponse = vOidcAuthorization;
+
+export const vListTemplatesApiV1CitationStylesGetQuery = v.object({
+    name: v.nullish(v.string()),
+    description: v.nullish(v.string()),
+    owner_id: v.nullish(v.pipe(v.string(), v.uuid())),
+    status: v.nullish(vTemplateStatus),
+    kind: v.nullish(vTemplateKind),
+    offset: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0)), 0),
+    limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100)), 20)
+});
+
+/**
+ * Successful Response
+ */
+export const vListTemplatesApiV1CitationStylesGetResponse = vCitationStylePageResponse;
+
+export const vCreateTemplateApiV1CitationStylesPostBody = vBodyCreateTemplateApiV1CitationStylesPost;
+
+export const vCreateTemplateApiV1CitationStylesPostHeaders = v.object({
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+/**
+ * Successful Response
+ */
+export const vCreateTemplateApiV1CitationStylesPostResponse = vCitationStyleResponse;
+
+export const vDeleteTemplateApiV1CitationStylesTemplateIdDeleteHeaders = v.object({
+    'If-Match': v.nullish(v.string()),
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+export const vDeleteTemplateApiV1CitationStylesTemplateIdDeletePath = v.object({
+    template_id: v.pipe(v.string(), v.uuid())
+});
+
+/**
+ * Successful Response
+ */
+export const vDeleteTemplateApiV1CitationStylesTemplateIdDeleteResponse = v.void();
+
+export const vGetTemplateApiV1CitationStylesTemplateIdGetPath = v.object({
+    template_id: v.pipe(v.string(), v.uuid())
+});
+
+/**
+ * Successful Response
+ */
+export const vGetTemplateApiV1CitationStylesTemplateIdGetResponse = vCitationStyleResponse;
+
+export const vUpdateTemplateApiV1CitationStylesTemplateIdPatchBody = vTemplateMetadataRequest;
+
+export const vUpdateTemplateApiV1CitationStylesTemplateIdPatchHeaders = v.object({
+    'If-Match': v.nullish(v.string()),
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+export const vUpdateTemplateApiV1CitationStylesTemplateIdPatchPath = v.object({
+    template_id: v.pipe(v.string(), v.uuid())
+});
+
+/**
+ * Successful Response
+ */
+export const vUpdateTemplateApiV1CitationStylesTemplateIdPatchResponse = vCitationStyleResponse;
+
+export const vArchiveTemplateApiV1CitationStylesTemplateIdArchivePostHeaders = v.object({
+    'If-Match': v.nullish(v.string()),
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+export const vArchiveTemplateApiV1CitationStylesTemplateIdArchivePostPath = v.object({
+    template_id: v.pipe(v.string(), v.uuid())
+});
+
+/**
+ * Successful Response
+ */
+export const vArchiveTemplateApiV1CitationStylesTemplateIdArchivePostResponse = vCitationStyleResponse;
+
+export const vDownloadCurrentTemplateApiV1CitationStylesTemplateIdContentGetPath = v.object({
+    template_id: v.pipe(v.string(), v.uuid())
+});
+
+/**
+ * Immutable current citation style
+ */
+export const vDownloadCurrentTemplateApiV1CitationStylesTemplateIdContentGetResponse = v.string();
+
+export const vReplaceTemplateApiV1CitationStylesTemplateIdContentPutBody = vBodyReplaceTemplateApiV1CitationStylesTemplateIdContentPut;
+
+export const vReplaceTemplateApiV1CitationStylesTemplateIdContentPutHeaders = v.object({
+    'If-Match': v.nullish(v.string()),
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+export const vReplaceTemplateApiV1CitationStylesTemplateIdContentPutPath = v.object({
+    template_id: v.pipe(v.string(), v.uuid())
+});
+
+/**
+ * Successful Response
+ */
+export const vReplaceTemplateApiV1CitationStylesTemplateIdContentPutResponse = vTemplateVersionResponse;
+
+export const vListTemplateVersionsApiV1CitationStylesTemplateIdVersionsGetPath = v.object({
+    template_id: v.pipe(v.string(), v.uuid())
+});
+
+/**
+ * Response List Template Versions Api V1 Citation Styles  Template Id  Versions Get
+ *
+ * Successful Response
+ */
+export const vListTemplateVersionsApiV1CitationStylesTemplateIdVersionsGetResponse = v.array(vTemplateVersionResponse);
+
+export const vDownloadTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdContentGetPath = v.object({
+    template_id: v.pipe(v.string(), v.uuid()),
+    version_id: v.pipe(v.string(), v.uuid())
+});
+
+/**
+ * Immutable historical citation style
+ */
+export const vDownloadTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdContentGetResponse = v.string();
+
+export const vRestoreTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdRestorePostHeaders = v.object({
+    'If-Match': v.nullish(v.string()),
+    'X-CSRF-Token': v.nullish(v.string())
+});
+
+export const vRestoreTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdRestorePostPath = v.object({
+    template_id: v.pipe(v.string(), v.uuid()),
+    version_id: v.pipe(v.string(), v.uuid())
+});
+
+/**
+ * Successful Response
+ */
+export const vRestoreTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdRestorePostResponse = vTemplateVersionResponse;
 
 export const vListAuthorsApiV1ComposerAuthorsGetQuery = v.object({
     limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100)), 50),

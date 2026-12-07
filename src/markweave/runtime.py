@@ -42,7 +42,13 @@ def build_embedded_app(settings: Settings | None = None) -> FastAPI:
         raise ConfigurationError("Embedded worker requires standalone storage")
     components = build_components(resolved)
     try:
-        processor = build_production_processor(resolved, components.object_store)
+        processor = build_production_processor(
+            resolved,
+            components.object_store,
+            resolve_csl_style=(
+                components.templates.resolve_csl_style if components.templates else None
+            ),
+        )
         worker = components.build_embedded_worker(
             worker_id=f"embedded-{os.getpid()}",
             processor=processor,
@@ -94,7 +100,13 @@ def run_external_worker(settings: Settings | None = None) -> None:
             current: signal.signal(current, request_stop)
             for current in (signal.SIGINT, signal.SIGTERM)
         }
-        processor = build_production_processor(resolved, components.object_store)
+        processor = build_production_processor(
+            resolved,
+            components.object_store,
+            resolve_csl_style=(
+                components.templates.resolve_csl_style if components.templates else None
+            ),
+        )
         runtime = components.build_external_worker_runtime(
             worker_id=f"external-{os.getpid()}", processor=processor
         )

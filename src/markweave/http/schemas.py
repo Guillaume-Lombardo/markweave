@@ -164,9 +164,7 @@ class ConversionPageResponse(BaseModel):
     limit: int
 
 
-class TemplateResponse(BaseModel):
-    """Visible template identity and optimistic-concurrency revision."""
-
+class _TemplateIdentityResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
@@ -177,10 +175,21 @@ class TemplateResponse(BaseModel):
     revision: int
     current_version_id: UUID | None
     owner_username: str
+
+
+class TemplateResponse(_TemplateIdentityResponse):
+    """Visible template identity and optimistic-concurrency revision."""
+
     kind: TemplateKind = TemplateKind.DOCX
     document_options: DocumentOptions | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+
+
+class CitationStyleResponse(_TemplateIdentityResponse):
+    """A visible, versioned CSL style."""
+
+    kind: Literal["csl"] = "csl"
 
 
 class ConversionOptionsResponse(BaseModel):
@@ -315,6 +324,13 @@ class TemplateAdministrationContextResponse(BaseModel):
 
 class TemplatePageResponse(BaseModel):
     items: tuple[TemplateResponse, ...]
+    total: int
+    offset: int
+    limit: int
+
+
+class CitationStylePageResponse(BaseModel):
+    items: tuple[CitationStyleResponse, ...]
     total: int
     offset: int
     limit: int

@@ -1,17 +1,23 @@
 """Functional ASGI coverage for the versioned template HTTP contract."""
 
+import json
 import stat
 import sys
 from pathlib import Path
+from uuid import UUID
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response
 from pytest_mock import MockerFixture
 
 from markweave.app import create_app
 from markweave.config import Settings
+from markweave.conversion.archive import ArchiveLimits, read_archive_markdown
 from markweave.malware import TrustingUploadScanner
+from markweave.templates.errors import TemplateUnavailableError
+from tests.golden.citations import citation_archive
 from tests.settings import template_settings
 from tests.unit.test_template_validation import _docx
 
@@ -30,13 +36,28 @@ def launch_template_test_engine(mocker: MockerFixture) -> None:
 
 def _client(tmp_path: Path) -> TestClient:
     engine = tmp_path / "template-engine"
+    probe = json.dumps(
+        {
+            "blocks": [
+                {"t": "Cite", "c": [[], [{"t": "Str", "c": "Citation"}]]},
+                {
+                    "t": "Div",
+                    "c": [
+                        ["ref-sample", ["csl-entry"], []],
+                        [{"t": "Str", "c": "Sample reference"}],
+                    ],
+                },
+            ],
+        }
+    )
     engine.write_text(
         "#!/usr/bin/env python3\n"
         "import pathlib, shutil, sys\n"
         "args=sys.argv[1:]\n"
         "reference=next((x.split('=',1)[1] for x in args if x.startswith('--reference-doc=')), None)\n"
         "output=next((x.split('=',1)[1] for x in args if x.startswith('--output=')), None)\n"
-        "if reference and output: shutil.copyfile(reference, output)\n"
+        f"if '--citeproc' in args and output: pathlib.Path(output).write_text({probe!r})\n"
+        "elif reference and output: shutil.copyfile(reference, output)\n"
         "elif '--outdir' in args:\n"
         " source=pathlib.Path(args[-1]); target=pathlib.Path(args[args.index('--outdir')+1])/source.name; shutil.copyfile(source,target)\n",
         encoding="utf-8",
@@ -378,3 +399,147 @@ def test_expected_font_empty_sentinel_clears_without_normalizing_invalid_values(
         final_versions = client.get(f"/api/v1/templates/{template_id}/versions")
         assert final_versions.status_code == 200
         assert len(final_versions.json()) == 2
+
+
+def test_csl_template_catalogue_requires_admin_and_retains_each_version(
+    tmp_path: Path,
+) -> None:
+    style_directory = Path("src/markweave/conversion/csl")
+    original = (style_directory / "harvard-cite-them-right-1.csl").read_bytes()
+    replacement = (style_directory / "ieee-1.csl").read_bytes()
+    with _client(tmp_path) as client:
+        csrf = _login(client, "admin", "admin-password")
+        admin_headers = {"X-CSRF-Token": csrf}
+        assert (
+            client.post(
+                "/api/v1/admin/users",
+                headers=admin_headers,
+                json={"username": "Alice", "password": "alice-password"},
+            ).status_code
+            == 201
+        )
+        create_fields = {
+            "name": "Custom Harvard",
+            "description": "Citations",
+            "expected_fonts": [""],
+        }
+        created = client.post(
+            "/api/v1/citation-styles",
+            data=create_fields,
+            headers=admin_headers,
+            files={"content": ("style.csl", original)},
+        )
+        assert created.status_code == 201, created.text
+        style = created.json()
+        assert style["kind"] == "csl"
+        path = f"/api/v1/citation-styles/{style['id']}"
+        version = style["current_version_id"]
+        replaced = client.put(
+            f"{path}/content",
+            headers={**admin_headers, "If-Match": created.headers["etag"]},
+            data={"expected_fonts": [""]},
+            files={"content": ("style.csl", replacement)},
+        )
+        assert replaced.status_code == 201, replaced.text
+        assert replaced.json()["id"] != version
+        assert replaced.json()["validation_trace"] == ["static_csl", "pandoc_citeproc"]
+        assert client.get(f"{path}/content").content == replacement
+        assert client.get("/api/v1/citation-styles").json()["total"] == 1
+        assert client.get("/api/v1/templates").json()["total"] == 0
+        assert isinstance(client.app, FastAPI)
+        catalogue = client.app.state.components.templates
+        assert catalogue.resolve_csl_style(UUID(style["id"]), UUID(version)) == original
+        with pytest.raises(TemplateUnavailableError):
+            catalogue.resolve_csl_style(UUID(int=0), UUID(version))
+        assert client.put(f"{path}/preferred", headers=admin_headers).status_code == 404
+
+        client.cookies.clear()
+        alice_headers = {"X-CSRF-Token": _login(client, "alice", "alice-password")}
+        downloaded = client.get(f"{path}/versions/{version}/content")
+        assert downloaded.status_code == 200
+        assert downloaded.content == original
+        assert (
+            downloaded.headers["content-type"]
+            == "application/vnd.citationstyles.style+xml"
+        )
+        assert (
+            client.post(
+                "/api/v1/citation-styles",
+                data=create_fields,
+                headers=alice_headers,
+                files={"content": ("style.csl", original)},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.put(
+                f"{path}/content",
+                headers={**alice_headers, "If-Match": replaced.headers["etag"]},
+                data={"expected_fonts": [""]},
+                files={"content": ("style.csl", original)},
+            ).status_code
+            == 403
+        )
+
+        source = citation_archive(style=f"{style['id']}/{version}")
+        uploaded = client.post(
+            "/api/v1/conversions",
+            headers=alice_headers,
+            data={"output": "docx"},
+            files={"source": ("citations.zip", source)},
+        )
+        assert uploaded.status_code == 202, uploaded.text
+        job = client.app.state.components.job_repository.get(
+            UUID(uploaded.json()["id"])
+        )
+        assert job.citation_style_version_id == UUID(version)
+
+        client.cookies.clear()
+        admin_headers = {
+            "X-CSRF-Token": _login(client, "admin", "admin-password"),
+            "If-Match": replaced.headers["etag"],
+        }
+        archived = client.post(f"{path}/archive", headers=admin_headers)
+        assert archived.status_code == 200
+        assert catalogue.resolve_csl_style(UUID(style["id"]), UUID(version)) == original
+        assert (
+            client.delete(
+                path,
+                headers={**admin_headers, "If-Match": archived.headers["etag"]},
+            ).status_code
+            == 412
+        )
+        rejected = client.post(
+            "/api/v1/conversions",
+            headers={"X-CSRF-Token": admin_headers["X-CSRF-Token"]},
+            data={"output": "docx"},
+            files={"source": ("citations.zip", source)},
+        )
+        assert rejected.status_code == 422
+
+
+def test_conversion_rechecks_session_after_citation_selection(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    with _client(tmp_path) as client:
+        csrf = _login(client, "admin", "admin-password")
+        token = client.cookies.get("md_converter_session")
+        assert isinstance(client.app, FastAPI)
+        auth = client.app.state.components.authentication
+
+        def revoke_during_read(data: bytes, limits: ArchiveLimits) -> str:
+            markdown = read_archive_markdown(data, limits)
+            auth.logout(token)
+            return markdown
+
+        mocker.patch(
+            "markweave.http.routers.conversions.read_archive_markdown",
+            side_effect=revoke_during_read,
+        )
+        response = client.post(
+            "/api/v1/conversions",
+            headers={"X-CSRF-Token": csrf},
+            data={"output": "docx"},
+            files={"source": ("citations.zip", citation_archive())},
+        )
+        assert response.status_code == 401

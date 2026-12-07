@@ -29,7 +29,7 @@ def _template(row: TemplateRow) -> TemplateIdentity:
         id=UUID(row.id),
         owner_id=UUID(row.owner_id),
         name=row.name,
-        kind=TemplateKind(row.kind),
+        kind="csl" if row.kind == "csl" else TemplateKind(row.kind),
         document_options=(
             DocumentOptions.from_json(row.document_options.options)
             if row.document_options is not None

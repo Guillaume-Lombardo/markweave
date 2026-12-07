@@ -14,9 +14,14 @@ from markweave.templates.errors import (
     TemplateConflictError,
     TemplatePreconditionRequiredError,
 )
-from markweave.templates.models import TemplateIdentity
+from markweave.templates.models import TemplateIdentity, TemplateKind
 
-from .schemas import ConversionResponse, ReversionResponse, TemplateResponse
+from .schemas import (
+    CitationStyleResponse,
+    ConversionResponse,
+    ReversionResponse,
+    TemplateResponse,
+)
 
 CSRF_COOKIE_NAME = "__Host-md_converter_csrf"
 _MAX_POLICY_REVISION_DIGITS = 19
@@ -94,26 +99,47 @@ def reversion_response(job: ReversionJob) -> ReversionResponse:
     )
 
 
-def template_response(
+def _template_owner_username(
     template: TemplateIdentity, authentication: AuthenticationService
-) -> TemplateResponse:
+) -> str:
     user_repository = getattr(authentication, "users", None)
     owner = (
         user_repository.get_by_id(template.owner_id)
         if user_repository is not None
         else None
     )
+    return owner.username if owner is not None else "Unknown owner"
+
+
+def template_response(
+    template: TemplateIdentity, authentication: AuthenticationService
+) -> TemplateResponse:
     return TemplateResponse(
         id=template.id,
         owner_id=template.owner_id,
         name=template.name,
-        kind=template.kind,
+        kind=TemplateKind(template.kind),
         document_options=template.document_options,
         description=template.description,
         status=template.status,
         revision=template.revision,
         current_version_id=template.current_version_id,
-        owner_username=owner.username if owner is not None else "Unknown owner",
+        owner_username=_template_owner_username(template, authentication),
+    )
+
+
+def citation_style_response(
+    template: TemplateIdentity, authentication: AuthenticationService
+) -> CitationStyleResponse:
+    return CitationStyleResponse(
+        id=template.id,
+        owner_id=template.owner_id,
+        name=template.name,
+        description=template.description,
+        status=template.status,
+        revision=template.revision,
+        current_version_id=template.current_version_id,
+        owner_username=_template_owner_username(template, authentication),
     )
 
 

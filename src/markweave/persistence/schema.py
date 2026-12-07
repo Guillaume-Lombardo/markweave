@@ -204,7 +204,7 @@ class TemplateRow(Base):
     )
     kind: Mapped[str] = mapped_column(
         String(8),
-        CheckConstraint("kind IN ('docx', 'pptx')", name="ck_templates_kind"),
+        CheckConstraint("kind IN ('docx', 'pptx', 'csl')", name="ck_templates_kind"),
         nullable=False,
         server_default="docx",
     )
@@ -434,6 +434,9 @@ class ConversionJobRow(Base):
     source_size: Mapped[int | None] = mapped_column(Integer)
     template_id: Mapped[str | None] = mapped_column(String(36))
     template_version_id: Mapped[str | None] = mapped_column(String(36))
+    citation_style_version_id: Mapped[str | None] = mapped_column(
+        String(36), index=True
+    )
     output: Mapped[str] = mapped_column(String(16), nullable=False)
     presentation_options: Mapped[str | None] = mapped_column(String())
     document_options: Mapped[str | None] = mapped_column(String())

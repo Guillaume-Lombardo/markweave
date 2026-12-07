@@ -1,14 +1,22 @@
 import { appendDocumentOptions } from "../conversion/document-options";
 import type {
+  CitationStylePageResponse,
+  CitationStyleResponse,
   IdleSessionPolicyResponse,
   DocumentOptions,
   TemplateAdministrationContextResponse,
+  TemplateKind,
   TemplatePageResponse,
   TemplateResponse,
   TemplateVersionResponse,
   UserResponse,
 } from "../api/generated/types.gen";
 import {
+  vArchiveTemplateApiV1CitationStylesTemplateIdArchivePostResponse,
+  vCreateTemplateApiV1CitationStylesPostResponse,
+  vGetTemplateApiV1CitationStylesTemplateIdGetResponse,
+  vListTemplatesApiV1CitationStylesGetResponse,
+  vUpdateTemplateApiV1CitationStylesTemplateIdPatchResponse,
   vArchiveTemplateApiV1TemplatesTemplateIdArchivePostResponse,
   vClearPreferredTemplateApiV1TemplatePreferenceDeleteResponse,
   vCreateTemplateApiV1TemplatesPostResponse,
@@ -40,9 +48,12 @@ export interface TemplateFilters {
   status?: "active" | "archived";
 }
 
+export type CatalogueTemplate =
+  TemplateResponse | (CitationStyleResponse & { document_options?: never });
+
 export interface TemplateCreateInput {
   documentOptions?: DocumentOptions;
-  kind?: "docx" | "pptx";
+  kind?: TemplateKind | "csl";
   content: File;
   description: string;
   expectedFonts: string;
@@ -50,6 +61,14 @@ export interface TemplateCreateInput {
 }
 
 export class AdministrationApi {
+  private readonly citationStyles = new Set<string>();
+
+  private catalogue(id: string) {
+    return this.citationStyles.has(id)
+      ? "/api/v1/citation-styles"
+      : "/api/v1/templates";
+  }
+
   constructor(private readonly transport = new ApiTransport()) {}
 
   async templateContext(
@@ -65,8 +84,19 @@ export class AdministrationApi {
   async allTemplates(
     filters: TemplateFilters,
     signal?: AbortSignal,
-  ): Promise<TemplateResponse[]> {
-    const items: TemplateResponse[] = [];
+  ): Promise<CatalogueTemplate[]> {
+    const templates = await this.listCatalogue(false, filters, signal);
+    const styles = await this.listCatalogue(true, filters, signal);
+    for (const style of styles) this.citationStyles.add(style.id);
+    return [...templates, ...styles];
+  }
+
+  private async listCatalogue(
+    styles: boolean,
+    filters: TemplateFilters,
+    signal?: AbortSignal,
+  ): Promise<CatalogueTemplate[]> {
+    const items: CatalogueTemplate[] = [];
     let offset = 0;
     do {
       const query = new URLSearchParams({
@@ -77,11 +107,16 @@ export class AdministrationApi {
       if (filters.description) query.set("description", filters.description);
       if (filters.ownerId) query.set("owner_id", filters.ownerId);
       if (filters.status) query.set("status", filters.status);
-      const page: TemplatePageResponse = await this.transport.json(
-        `/api/v1/templates?${query}`,
-        vListTemplatesApiV1TemplatesGetResponse,
-        { signal },
-      );
+      const page: TemplatePageResponse | CitationStylePageResponse =
+        await this.transport.json(
+          styles
+            ? `/api/v1/citation-styles?${query}`
+            : `/api/v1/templates?${query}`,
+          styles
+            ? vListTemplatesApiV1CitationStylesGetResponse
+            : vListTemplatesApiV1TemplatesGetResponse,
+          { signal },
+        );
       items.push(...page.items);
       offset += page.items.length;
       if (page.items.length === 0 || offset >= page.total) return items;
@@ -91,10 +126,12 @@ export class AdministrationApi {
   template(
     id: string,
     signal?: AbortSignal,
-  ): Promise<JsonResult<TemplateResponse>> {
+  ): Promise<JsonResult<CatalogueTemplate>> {
     return this.transport.jsonWithMetadata(
-      `/api/v1/templates/${id}`,
-      vGetTemplateApiV1TemplatesTemplateIdGetResponse,
+      `${this.catalogue(id)}/${id}`,
+      this.citationStyles.has(id)
+        ? vGetTemplateApiV1CitationStylesTemplateIdGetResponse
+        : vGetTemplateApiV1TemplatesTemplateIdGetResponse,
       { signal },
     );
   }
@@ -104,7 +141,7 @@ export class AdministrationApi {
     signal?: AbortSignal,
   ): Promise<TemplateVersionResponse[]> {
     return this.transport.json(
-      `/api/v1/templates/${id}/versions`,
+      `${this.catalogue(id)}/${id}/versions`,
       vListTemplateVersionsApiV1TemplatesTemplateIdVersionsGetResponse,
       { signal },
     );
@@ -116,28 +153,33 @@ export class AdministrationApi {
     signal?: AbortSignal,
   ): Promise<Response> {
     const path: ApiPath = versionId
-      ? `/api/v1/templates/${templateId}/versions/${versionId}/content`
-      : `/api/v1/templates/${templateId}/content`;
+      ? `${this.catalogue(templateId)}/${templateId}/versions/${versionId}/content`
+      : `${this.catalogue(templateId)}/${templateId}/content`;
     return this.transport.download(path, { signal });
   }
 
-  create(
+  async create(
     input: TemplateCreateInput,
     signal?: AbortSignal,
-  ): Promise<TemplateResponse> {
+  ): Promise<CatalogueTemplate> {
     const form = new FormData();
     form.append("name", input.name);
-    form.append("kind", input.kind ?? "docx");
+    const csl = input.kind === "csl";
+    if (!csl) form.append("kind", input.kind ?? "docx");
     form.append("description", input.description);
     appendExpectedFonts(form, input.expectedFonts);
     appendDocumentOptions(form, input.documentOptions);
     form.append("content", input.content);
-    return this.transport.multipart(
-      "/api/v1/templates",
+    const created = await this.transport.multipart(
+      csl ? "/api/v1/citation-styles" : "/api/v1/templates",
       form,
-      vCreateTemplateApiV1TemplatesPostResponse,
+      csl
+        ? vCreateTemplateApiV1CitationStylesPostResponse
+        : vCreateTemplateApiV1TemplatesPostResponse,
       { csrf: true, signal },
     );
+    if (created.kind === "csl") this.citationStyles.add(created.id);
+    return created;
   }
 
   updateMetadata(
@@ -147,10 +189,12 @@ export class AdministrationApi {
     description: string,
     signal?: AbortSignal,
     documentOptions?: DocumentOptions,
-  ): Promise<JsonResult<TemplateResponse>> {
+  ): Promise<JsonResult<CatalogueTemplate>> {
     return this.transport.jsonWithMetadata(
-      `/api/v1/templates/${id}`,
-      vUpdateTemplateApiV1TemplatesTemplateIdPatchResponse,
+      `${this.catalogue(id)}/${id}`,
+      this.citationStyles.has(id)
+        ? vUpdateTemplateApiV1CitationStylesTemplateIdPatchResponse
+        : vUpdateTemplateApiV1TemplatesTemplateIdPatchResponse,
       {
         body: JSON.stringify({
           description,
@@ -176,7 +220,7 @@ export class AdministrationApi {
     form.append("content", content);
     appendExpectedFonts(form, expectedFonts);
     return this.transport.jsonWithMetadata(
-      `/api/v1/templates/${id}/content`,
+      `${this.catalogue(id)}/${id}/content`,
       vReplaceTemplateApiV1TemplatesTemplateIdContentPutResponse,
       { body: form, csrf: true, etag, method: "PUT", signal },
     );
@@ -189,7 +233,7 @@ export class AdministrationApi {
     signal?: AbortSignal,
   ): Promise<JsonResult<TemplateVersionResponse>> {
     return this.transport.jsonWithMetadata(
-      `/api/v1/templates/${templateId}/versions/${versionId}/restore`,
+      `${this.catalogue(templateId)}/${templateId}/versions/${versionId}/restore`,
       vRestoreTemplateVersionApiV1TemplatesTemplateIdVersionsVersionIdRestorePostResponse,
       { csrf: true, etag, method: "POST", signal },
     );
@@ -199,20 +243,23 @@ export class AdministrationApi {
     id: string,
     etag: string,
     signal?: AbortSignal,
-  ): Promise<JsonResult<TemplateResponse>> {
+  ): Promise<JsonResult<CatalogueTemplate>> {
     return this.transport.jsonWithMetadata(
-      `/api/v1/templates/${id}/archive`,
-      vArchiveTemplateApiV1TemplatesTemplateIdArchivePostResponse,
+      `${this.catalogue(id)}/${id}/archive`,
+      this.citationStyles.has(id)
+        ? vArchiveTemplateApiV1CitationStylesTemplateIdArchivePostResponse
+        : vArchiveTemplateApiV1TemplatesTemplateIdArchivePostResponse,
       { csrf: true, etag, method: "POST", signal },
     );
   }
 
   async delete(id: string, etag: string, signal?: AbortSignal): Promise<void> {
     await this.transport.json(
-      `/api/v1/templates/${id}`,
+      `${this.catalogue(id)}/${id}`,
       vDeleteTemplateApiV1TemplatesTemplateIdDeleteResponse,
       { csrf: true, etag, method: "DELETE", signal },
     );
+    this.citationStyles.delete(id);
   }
 
   async setPreferred(id: string, signal?: AbortSignal): Promise<void> {

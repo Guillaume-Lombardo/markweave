@@ -425,6 +425,41 @@ export type BodyCreateReversionApiV1ReversionsPost = {
 };
 
 /**
+ * Body_create_template_api_v1_citation_styles_post
+ */
+export type BodyCreateTemplateApiV1CitationStylesPost = {
+    /**
+     * Content
+     */
+    content: Blob | File;
+    /**
+     * Description
+     */
+    description: string;
+    /**
+     * Expected Fonts
+     */
+    expected_fonts: Array<string>;
+    kind?: TemplateKind;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Number Sections
+     */
+    number_sections?: boolean | null;
+    /**
+     * Toc
+     */
+    toc?: boolean | null;
+    /**
+     * Toc Depth
+     */
+    toc_depth?: number | null;
+};
+
+/**
  * Body_create_template_api_v1_composer_fill_templates_post
  */
 export type BodyCreateTemplateApiV1ComposerFillTemplatesPost = {
@@ -507,6 +542,20 @@ export type BodyReplaceLibraryDocumentApiV1ComposerLibraryDocumentIdVersionsPost
 };
 
 /**
+ * Body_replace_template_api_v1_citation_styles__template_id__content_put
+ */
+export type BodyReplaceTemplateApiV1CitationStylesTemplateIdContentPut = {
+    /**
+     * Content
+     */
+    content: Blob | File;
+    /**
+     * Expected Fonts
+     */
+    expected_fonts: Array<string>;
+};
+
+/**
  * Body_replace_template_api_v1_composer_fill_templates__template_id__versions_post
  */
 export type BodyReplaceTemplateApiV1ComposerFillTemplatesTemplateIdVersionsPost = {
@@ -532,6 +581,69 @@ export type BodyReplaceTemplateApiV1TemplatesTemplateIdContentPut = {
      * Expected Fonts
      */
     expected_fonts: Array<string>;
+};
+
+/**
+ * CitationStylePageResponse
+ */
+export type CitationStylePageResponse = {
+    /**
+     * Items
+     */
+    items: Array<CitationStyleResponse>;
+    /**
+     * Limit
+     */
+    limit: number;
+    /**
+     * Offset
+     */
+    offset: number;
+    /**
+     * Total
+     */
+    total: number;
+};
+
+/**
+ * CitationStyleResponse
+ *
+ * A visible, versioned CSL style.
+ */
+export type CitationStyleResponse = {
+    /**
+     * Current Version Id
+     */
+    current_version_id: string | null;
+    /**
+     * Description
+     */
+    description: string;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Kind
+     */
+    kind?: 'csl';
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Owner Id
+     */
+    owner_id: string;
+    /**
+     * Owner Username
+     */
+    owner_username: string;
+    /**
+     * Revision
+     */
+    revision: number;
+    status: TemplateStatus;
 };
 
 /**
@@ -4637,6 +4749,681 @@ export type OidcLoginApiV1AuthOidcLoginGetErrors = {
 };
 
 export type OidcLoginApiV1AuthOidcLoginGetError = OidcLoginApiV1AuthOidcLoginGetErrors[keyof OidcLoginApiV1AuthOidcLoginGetErrors];
+
+export type ListTemplatesApiV1CitationStylesGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Name
+         */
+        name?: string | null;
+        /**
+         * Description
+         */
+        description?: string | null;
+        /**
+         * Owner Id
+         */
+        owner_id?: string | null;
+        /**
+         * Status
+         */
+        status?: TemplateStatus | null;
+        /**
+         * Kind
+         */
+        kind?: TemplateKind | null;
+        /**
+         * Offset
+         */
+        offset?: number;
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/api/v1/citation-styles';
+};
+
+export type ListTemplatesApiV1CitationStylesGetErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type ListTemplatesApiV1CitationStylesGetError = ListTemplatesApiV1CitationStylesGetErrors[keyof ListTemplatesApiV1CitationStylesGetErrors];
+
+export type ListTemplatesApiV1CitationStylesGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: CitationStylePageResponse;
+};
+
+export type ListTemplatesApiV1CitationStylesGetResponse = ListTemplatesApiV1CitationStylesGetResponses[keyof ListTemplatesApiV1CitationStylesGetResponses];
+
+export type CreateTemplateApiV1CitationStylesPostData = {
+    body: BodyCreateTemplateApiV1CitationStylesPost;
+    headers?: {
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/citation-styles';
+};
+
+export type CreateTemplateApiV1CitationStylesPostErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The request body is too large
+     */
+    413: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type CreateTemplateApiV1CitationStylesPostError = CreateTemplateApiV1CitationStylesPostErrors[keyof CreateTemplateApiV1CitationStylesPostErrors];
+
+export type CreateTemplateApiV1CitationStylesPostResponses = {
+    /**
+     * Successful Response
+     */
+    201: CitationStyleResponse;
+};
+
+export type CreateTemplateApiV1CitationStylesPostResponse = CreateTemplateApiV1CitationStylesPostResponses[keyof CreateTemplateApiV1CitationStylesPostResponses];
+
+export type DeleteTemplateApiV1CitationStylesTemplateIdDeleteData = {
+    body?: never;
+    headers?: {
+        /**
+         * If-Match
+         */
+        'If-Match'?: string | null;
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path: {
+        /**
+         * Template Id
+         */
+        template_id: string;
+    };
+    query?: never;
+    url: '/api/v1/citation-styles/{template_id}';
+};
+
+export type DeleteTemplateApiV1CitationStylesTemplateIdDeleteErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * A request precondition failed
+     */
+    412: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * The request requires a precondition
+     */
+    428: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type DeleteTemplateApiV1CitationStylesTemplateIdDeleteError = DeleteTemplateApiV1CitationStylesTemplateIdDeleteErrors[keyof DeleteTemplateApiV1CitationStylesTemplateIdDeleteErrors];
+
+export type DeleteTemplateApiV1CitationStylesTemplateIdDeleteResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteTemplateApiV1CitationStylesTemplateIdDeleteResponse = DeleteTemplateApiV1CitationStylesTemplateIdDeleteResponses[keyof DeleteTemplateApiV1CitationStylesTemplateIdDeleteResponses];
+
+export type GetTemplateApiV1CitationStylesTemplateIdGetData = {
+    body?: never;
+    path: {
+        /**
+         * Template Id
+         */
+        template_id: string;
+    };
+    query?: never;
+    url: '/api/v1/citation-styles/{template_id}';
+};
+
+export type GetTemplateApiV1CitationStylesTemplateIdGetErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type GetTemplateApiV1CitationStylesTemplateIdGetError = GetTemplateApiV1CitationStylesTemplateIdGetErrors[keyof GetTemplateApiV1CitationStylesTemplateIdGetErrors];
+
+export type GetTemplateApiV1CitationStylesTemplateIdGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: CitationStyleResponse;
+};
+
+export type GetTemplateApiV1CitationStylesTemplateIdGetResponse = GetTemplateApiV1CitationStylesTemplateIdGetResponses[keyof GetTemplateApiV1CitationStylesTemplateIdGetResponses];
+
+export type UpdateTemplateApiV1CitationStylesTemplateIdPatchData = {
+    body: TemplateMetadataRequest;
+    headers?: {
+        /**
+         * If-Match
+         */
+        'If-Match'?: string | null;
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path: {
+        /**
+         * Template Id
+         */
+        template_id: string;
+    };
+    query?: never;
+    url: '/api/v1/citation-styles/{template_id}';
+};
+
+export type UpdateTemplateApiV1CitationStylesTemplateIdPatchErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * A request precondition failed
+     */
+    412: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * The request requires a precondition
+     */
+    428: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type UpdateTemplateApiV1CitationStylesTemplateIdPatchError = UpdateTemplateApiV1CitationStylesTemplateIdPatchErrors[keyof UpdateTemplateApiV1CitationStylesTemplateIdPatchErrors];
+
+export type UpdateTemplateApiV1CitationStylesTemplateIdPatchResponses = {
+    /**
+     * Successful Response
+     */
+    200: CitationStyleResponse;
+};
+
+export type UpdateTemplateApiV1CitationStylesTemplateIdPatchResponse = UpdateTemplateApiV1CitationStylesTemplateIdPatchResponses[keyof UpdateTemplateApiV1CitationStylesTemplateIdPatchResponses];
+
+export type ArchiveTemplateApiV1CitationStylesTemplateIdArchivePostData = {
+    body?: never;
+    headers?: {
+        /**
+         * If-Match
+         */
+        'If-Match'?: string | null;
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path: {
+        /**
+         * Template Id
+         */
+        template_id: string;
+    };
+    query?: never;
+    url: '/api/v1/citation-styles/{template_id}/archive';
+};
+
+export type ArchiveTemplateApiV1CitationStylesTemplateIdArchivePostErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * A request precondition failed
+     */
+    412: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * The request requires a precondition
+     */
+    428: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type ArchiveTemplateApiV1CitationStylesTemplateIdArchivePostError = ArchiveTemplateApiV1CitationStylesTemplateIdArchivePostErrors[keyof ArchiveTemplateApiV1CitationStylesTemplateIdArchivePostErrors];
+
+export type ArchiveTemplateApiV1CitationStylesTemplateIdArchivePostResponses = {
+    /**
+     * Successful Response
+     */
+    200: CitationStyleResponse;
+};
+
+export type ArchiveTemplateApiV1CitationStylesTemplateIdArchivePostResponse = ArchiveTemplateApiV1CitationStylesTemplateIdArchivePostResponses[keyof ArchiveTemplateApiV1CitationStylesTemplateIdArchivePostResponses];
+
+export type DownloadCurrentTemplateApiV1CitationStylesTemplateIdContentGetData = {
+    body?: never;
+    path: {
+        /**
+         * Template Id
+         */
+        template_id: string;
+    };
+    query?: never;
+    url: '/api/v1/citation-styles/{template_id}/content';
+};
+
+export type DownloadCurrentTemplateApiV1CitationStylesTemplateIdContentGetErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type DownloadCurrentTemplateApiV1CitationStylesTemplateIdContentGetError = DownloadCurrentTemplateApiV1CitationStylesTemplateIdContentGetErrors[keyof DownloadCurrentTemplateApiV1CitationStylesTemplateIdContentGetErrors];
+
+export type DownloadCurrentTemplateApiV1CitationStylesTemplateIdContentGetResponses = {
+    /**
+     * Immutable current citation style
+     */
+    200: Blob | File;
+};
+
+export type DownloadCurrentTemplateApiV1CitationStylesTemplateIdContentGetResponse = DownloadCurrentTemplateApiV1CitationStylesTemplateIdContentGetResponses[keyof DownloadCurrentTemplateApiV1CitationStylesTemplateIdContentGetResponses];
+
+export type ReplaceTemplateApiV1CitationStylesTemplateIdContentPutData = {
+    body: BodyReplaceTemplateApiV1CitationStylesTemplateIdContentPut;
+    headers?: {
+        /**
+         * If-Match
+         */
+        'If-Match'?: string | null;
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path: {
+        /**
+         * Template Id
+         */
+        template_id: string;
+    };
+    query?: never;
+    url: '/api/v1/citation-styles/{template_id}/content';
+};
+
+export type ReplaceTemplateApiV1CitationStylesTemplateIdContentPutErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * A request precondition failed
+     */
+    412: ErrorResponse;
+    /**
+     * The request body is too large
+     */
+    413: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * The request requires a precondition
+     */
+    428: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type ReplaceTemplateApiV1CitationStylesTemplateIdContentPutError = ReplaceTemplateApiV1CitationStylesTemplateIdContentPutErrors[keyof ReplaceTemplateApiV1CitationStylesTemplateIdContentPutErrors];
+
+export type ReplaceTemplateApiV1CitationStylesTemplateIdContentPutResponses = {
+    /**
+     * Successful Response
+     */
+    201: TemplateVersionResponse;
+};
+
+export type ReplaceTemplateApiV1CitationStylesTemplateIdContentPutResponse = ReplaceTemplateApiV1CitationStylesTemplateIdContentPutResponses[keyof ReplaceTemplateApiV1CitationStylesTemplateIdContentPutResponses];
+
+export type ListTemplateVersionsApiV1CitationStylesTemplateIdVersionsGetData = {
+    body?: never;
+    path: {
+        /**
+         * Template Id
+         */
+        template_id: string;
+    };
+    query?: never;
+    url: '/api/v1/citation-styles/{template_id}/versions';
+};
+
+export type ListTemplateVersionsApiV1CitationStylesTemplateIdVersionsGetErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type ListTemplateVersionsApiV1CitationStylesTemplateIdVersionsGetError = ListTemplateVersionsApiV1CitationStylesTemplateIdVersionsGetErrors[keyof ListTemplateVersionsApiV1CitationStylesTemplateIdVersionsGetErrors];
+
+export type ListTemplateVersionsApiV1CitationStylesTemplateIdVersionsGetResponses = {
+    /**
+     * Response List Template Versions Api V1 Citation Styles  Template Id  Versions Get
+     *
+     * Successful Response
+     */
+    200: Array<TemplateVersionResponse>;
+};
+
+export type ListTemplateVersionsApiV1CitationStylesTemplateIdVersionsGetResponse = ListTemplateVersionsApiV1CitationStylesTemplateIdVersionsGetResponses[keyof ListTemplateVersionsApiV1CitationStylesTemplateIdVersionsGetResponses];
+
+export type DownloadTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdContentGetData = {
+    body?: never;
+    path: {
+        /**
+         * Template Id
+         */
+        template_id: string;
+        /**
+         * Version Id
+         */
+        version_id: string;
+    };
+    query?: never;
+    url: '/api/v1/citation-styles/{template_id}/versions/{version_id}/content';
+};
+
+export type DownloadTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdContentGetErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The caller lacks the required scope or permission.
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type DownloadTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdContentGetError = DownloadTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdContentGetErrors[keyof DownloadTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdContentGetErrors];
+
+export type DownloadTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdContentGetResponses = {
+    /**
+     * Immutable historical citation style
+     */
+    200: Blob | File;
+};
+
+export type DownloadTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdContentGetResponse = DownloadTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdContentGetResponses[keyof DownloadTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdContentGetResponses];
+
+export type RestoreTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdRestorePostData = {
+    body?: never;
+    headers?: {
+        /**
+         * If-Match
+         */
+        'If-Match'?: string | null;
+        /**
+         * X-Csrf-Token
+         */
+        'X-CSRF-Token'?: string | null;
+    };
+    path: {
+        /**
+         * Template Id
+         */
+        template_id: string;
+        /**
+         * Version Id
+         */
+        version_id: string;
+    };
+    query?: never;
+    url: '/api/v1/citation-styles/{template_id}/versions/{version_id}/restore';
+};
+
+export type RestoreTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdRestorePostErrors = {
+    /**
+     * Authentication failed or is required
+     */
+    401: ErrorResponse;
+    /**
+     * The operation is forbidden
+     */
+    403: ErrorResponse;
+    /**
+     * The requested resource was not found
+     */
+    404: ErrorResponse;
+    /**
+     * A request precondition failed
+     */
+    412: ErrorResponse;
+    /**
+     * The request is invalid
+     */
+    422: ErrorResponse;
+    /**
+     * The request requires a precondition
+     */
+    428: ErrorResponse;
+    /**
+     * API token rate limit reached.
+     */
+    429: ErrorResponse;
+    /**
+     * The service is not ready
+     */
+    503: ErrorResponse;
+};
+
+export type RestoreTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdRestorePostError = RestoreTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdRestorePostErrors[keyof RestoreTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdRestorePostErrors];
+
+export type RestoreTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdRestorePostResponses = {
+    /**
+     * Successful Response
+     */
+    201: TemplateVersionResponse;
+};
+
+export type RestoreTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdRestorePostResponse = RestoreTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdRestorePostResponses[keyof RestoreTemplateVersionApiV1CitationStylesTemplateIdVersionsVersionIdRestorePostResponses];
 
 export type ListAuthorsApiV1ComposerAuthorsGetData = {
     body?: never;

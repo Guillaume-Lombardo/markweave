@@ -198,3 +198,16 @@ test("PowerPoint template downloads require matching media type and extension", 
     ),
   ).rejects.toThrow("Unexpected template download");
 });
+
+test("citation styles download with their declared media type and suffix", async () => {
+  const settings = {
+    ...docxHeaders,
+    "Content-Type": "application/vnd.citationstyles.style+xml",
+    "Content-Disposition": 'attachment; filename="template-id-v1.csl"',
+  };
+  const download = await readTemplateDownload(
+    new Response("CSL", { headers: settings }),
+  );
+  expect(download.filename).toBe("template-id-v1.csl");
+  expect(await download.blob.text()).toBe("CSL");
+});

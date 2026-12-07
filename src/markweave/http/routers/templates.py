@@ -23,11 +23,14 @@ from markweave.http.api_token_auth import token_principal
 from markweave.http.dependencies import HttpDependencies
 from markweave.http.errors import error_responses
 from markweave.http.responses import (
+    citation_style_response,
     expected_revision,
     template_etag,
     template_response,
 )
 from markweave.http.schemas import (
+    CitationStylePageResponse,
+    CitationStyleResponse,
     TemplateAdministrationContextResponse,
     TemplateMetadataRequest,
     TemplatePageResponse,
@@ -41,11 +44,23 @@ from markweave.templates.errors import (
 )
 from markweave.templates.models import (
     TemplateCreate,
+    TemplateIdentity,
     TemplateKind,
     TemplatePage,
     TemplateSearch,
     TemplateStatus,
 )
+from markweave.templates.service import TemplateService
+
+_TEMPLATE_MEDIA_TYPES = {
+    TemplateKind.DOCX: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    TemplateKind.PPTX: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "csl": "application/vnd.citationstyles.style+xml",
+}
+_TEMPLATE_CONTENT = {
+    media_type: {"schema": {"type": "string", "format": "binary"}}
+    for media_type in _TEMPLATE_MEDIA_TYPES.values()
+}
 
 
 def _expected_fonts_from_form(values: list[str]) -> tuple[str, ...]:
@@ -57,39 +72,59 @@ def _expected_fonts_from_form(values: list[str]) -> tuple[str, ...]:
 
 
 def build_router(  # noqa: PLR0915 - route declarations are intentionally grouped
-    dependencies: HttpDependencies,
+    dependencies: HttpDependencies, *, citation_styles: bool = False
 ) -> APIRouter:
     """Build template routes bound to one application."""
 
-    router = APIRouter()
+    router = APIRouter(tags=["citation-styles" if citation_styles else "templates"])
     settings = dependencies.settings
     components = dependencies.components
     auth = dependencies.authentication
-
-    @router.get(
-        "/api/v1/template-context",
-        response_model=TemplateAdministrationContextResponse,
-        tags=["templates"],
-        responses=error_responses(401, 503),
+    base = "/api/v1/citation-styles" if citation_styles else "/api/v1/templates"
+    identity_schema = CitationStyleResponse if citation_styles else TemplateResponse
+    page_schema = CitationStylePageResponse if citation_styles else TemplatePageResponse
+    media_types = (
+        ("application/vnd.citationstyles.style+xml",)
+        if citation_styles
+        else (
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
     )
-    def get_template_administration_context(
-        response: Response,
-        actor: Annotated[User, Depends(dependencies.current_user)],
-    ) -> TemplateAdministrationContextResponse:
-        response.headers["Cache-Control"] = "no-store"
-        preferred_id, fallback_id = dependencies.template_runtime().selection_context(
-            actor
+    content_schema = {key: _TEMPLATE_CONTENT[key] for key in media_types}
+
+    def runtime() -> TemplateService:
+        service = dependencies.template_runtime()
+        return service.for_citation_styles() if citation_styles else service
+
+    def identity(
+        template: TemplateIdentity,
+    ) -> TemplateResponse | CitationStyleResponse:
+        if citation_styles:
+            return citation_style_response(template, auth)
+        return template_response(template, auth)
+
+    if not citation_styles:
+
+        @router.get(
+            "/api/v1/template-context",
+            response_model=TemplateAdministrationContextResponse,
+            responses=error_responses(401, 503),
         )
-        return TemplateAdministrationContextResponse(
-            preferred_template_id=preferred_id,
-            system_fallback_template_id=fallback_id,
-            template_max_archive_bytes=settings.template_max_archive_bytes,
-        )
+        def get_template_administration_context(
+            response: Response,
+            actor: Annotated[User, Depends(dependencies.current_user)],
+        ) -> TemplateAdministrationContextResponse:
+            response.headers["Cache-Control"] = "no-store"
+            preferred_id, fallback_id = runtime().selection_context(actor)
+            return TemplateAdministrationContextResponse(
+                preferred_template_id=preferred_id,
+                system_fallback_template_id=fallback_id,
+                template_max_archive_bytes=settings.template_max_archive_bytes,
+            )
 
     @router.get(
-        "/api/v1/templates",
-        response_model=TemplatePageResponse,
-        tags=["templates"],
+        base,
+        response_model=page_schema,
         responses=error_responses(401, 422, 503),
     )
     def list_templates(  # noqa: PLR0913, PLR0917 - explicit query contract
@@ -101,8 +136,8 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
         kind: TemplateKind | None = None,
         offset: Annotated[int, Query(ge=0)] = 0,
         limit: Annotated[int, Query(ge=1, le=100)] = 20,
-    ) -> TemplatePageResponse:
-        page: TemplatePage = dependencies.template_runtime().search(
+    ) -> TemplatePageResponse | CitationStylePageResponse:
+        page: TemplatePage = runtime().search(
             actor,
             TemplateSearch(
                 name=name,
@@ -114,18 +149,19 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
                 limit=limit,
             ),
         )
-        return TemplatePageResponse(
-            items=tuple(template_response(item, auth) for item in page.items),
-            total=page.total,
-            offset=page.offset,
-            limit=page.limit,
+        return page_schema.model_validate(
+            {
+                "items": tuple(identity(item) for item in page.items),
+                "total": page.total,
+                "offset": page.offset,
+                "limit": page.limit,
+            }
         )
 
     @router.post(
-        "/api/v1/templates",
-        response_model=TemplateResponse,
+        base,
+        response_model=identity_schema,
         status_code=201,
-        tags=["templates"],
         responses=error_responses(401, 403, 413, 422, 503),
     )
     async def create_template(  # noqa: PLR0913, PLR0917 - explicit multipart contract
@@ -140,7 +176,7 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
         toc: Annotated[bool | None, Form()] = None,
         toc_depth: Annotated[int | None, Form(ge=1, le=MAX_TOC_DEPTH)] = None,
         number_sections: Annotated[bool | None, Form()] = None,
-    ) -> TemplateResponse:
+    ) -> TemplateResponse | CitationStyleResponse:
         try:
             data = await content.read(settings.template_max_archive_bytes + 1)
         finally:
@@ -163,13 +199,13 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
             raise TemplateRequestError
         try:
             template, _version = await run_in_threadpool(
-                dependencies.template_runtime().create_versioned,
+                runtime().create_versioned,
                 actor,
                 TemplateCreate(
                     uuid4(),
                     name,
                     description,
-                    kind=kind,
+                    kind="csl" if citation_styles else kind,
                     document_options=(
                         DocumentOptions(toc, toc_depth, number_sections)
                         if any(
@@ -190,28 +226,26 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
         except ValueError:
             raise TemplateRequestError from None
         response.headers["ETag"] = template_etag(template)
-        response.headers["Location"] = f"/api/v1/templates/{template.id}"
-        return template_response(template, auth)
+        response.headers["Location"] = f"{base}/{template.id}"
+        return identity(template)
 
     @router.get(
-        "/api/v1/templates/{template_id}",
-        response_model=TemplateResponse,
-        tags=["templates"],
+        f"{base}/{{template_id}}",
+        response_model=identity_schema,
         responses=error_responses(401, 404, 422, 503),
     )
     def get_template(
         template_id: UUID,
         response: Response,
         actor: Annotated[User, Depends(dependencies.current_user)],
-    ) -> TemplateResponse:
-        template = dependencies.template_runtime().get_visible(actor, template_id)
+    ) -> TemplateResponse | CitationStyleResponse:
+        template = runtime().get_visible(actor, template_id)
         response.headers["ETag"] = template_etag(template)
-        return template_response(template, auth)
+        return identity(template)
 
     @router.patch(
-        "/api/v1/templates/{template_id}",
-        response_model=TemplateResponse,
-        tags=["templates"],
+        f"{base}/{{template_id}}",
+        response_model=identity_schema,
         responses=error_responses(401, 403, 404, 412, 422, 428, 503),
     )
     def update_template(
@@ -220,14 +254,14 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
         response: Response,
         actor: Annotated[User, Depends(dependencies.mutation_actor)],
         if_match: Annotated[str | None, Header(alias="If-Match")] = None,
-    ) -> TemplateResponse:
+    ) -> TemplateResponse | CitationStyleResponse:
         if (
             len(payload.name) > settings.template_max_name_characters
             or len(payload.description) > settings.template_max_description_characters
         ):
             raise TemplateRequestError
         try:
-            template = dependencies.template_runtime().update_metadata(
+            template = runtime().update_metadata(
                 actor,
                 template_id,
                 expected_revision=expected_revision(template_id, if_match),
@@ -242,13 +276,12 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
         except ValueError:
             raise TemplateRequestError from None
         response.headers["ETag"] = template_etag(template)
-        return template_response(template, auth)
+        return identity(template)
 
     @router.put(
-        "/api/v1/templates/{template_id}/content",
+        f"{base}/{{template_id}}/content",
         response_model=TemplateVersionResponse,
         status_code=201,
-        tags=["templates"],
         responses=error_responses(401, 403, 404, 412, 413, 422, 428, 503),
     )
     async def replace_template(  # noqa: PLR0913, PLR0917 - explicit multipart contract
@@ -276,7 +309,7 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
             )
         await run_in_threadpool(components.scanner.scan, data)
         template, version = await run_in_threadpool(
-            dependencies.template_runtime().replace,
+            runtime().replace,
             actor,
             template_id,
             expected_revision=expected_revision(template_id, if_match),
@@ -292,9 +325,8 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
         return TemplateVersionResponse.model_validate(version)
 
     @router.get(
-        "/api/v1/templates/{template_id}/versions",
+        f"{base}/{{template_id}}/versions",
         response_model=tuple[TemplateVersionResponse, ...],
-        tags=["templates"],
         responses=error_responses(401, 404, 422, 503),
     )
     def list_template_versions(
@@ -303,28 +335,20 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
     ) -> tuple[TemplateVersionResponse, ...]:
         return tuple(
             TemplateVersionResponse.model_validate(version)
-            for version in dependencies.template_runtime().list_versions(
-                actor, template_id
-            )
+            for version in runtime().list_versions(actor, template_id)
         )
 
     def template_download_response(
         actor: User, template_id: UUID, version_id: UUID | None
     ) -> Response:
-        _template, version, data = dependencies.template_runtime().download(
-            actor, template_id, version_id
-        )
+        _template, version, data = runtime().download(actor, template_id, version_id)
         return Response(
             data,
-            media_type=(
-                "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                if _template.kind is TemplateKind.PPTX
-                else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            ),
+            media_type=_TEMPLATE_MEDIA_TYPES[_template.kind],
             headers={
                 "Content-Disposition": (
                     f'attachment; filename="template-{template_id}-v'
-                    f'{version.number}.{_template.kind.value}"'
+                    f'{version.number}.{_template.kind}"'
                 ),
                 "Cache-Control": "private, no-store",
                 "ETag": f'"sha256-{version.sha256}"',
@@ -333,17 +357,14 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
         )
 
     @router.get(
-        "/api/v1/templates/{template_id}/content",
+        f"{base}/{{template_id}}/content",
         response_class=Response,
-        tags=["templates"],
         responses={
             200: {
-                "description": "Immutable current Word template",
-                "content": {
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
-                        "schema": {"type": "string", "format": "binary"}
-                    }
-                },
+                "description": "Immutable current citation style"
+                if citation_styles
+                else "Immutable current Word template",
+                "content": content_schema,
             },
             **error_responses(401, 404, 422, 503),
         },
@@ -355,17 +376,14 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
         return template_download_response(actor, template_id, None)
 
     @router.get(
-        "/api/v1/templates/{template_id}/versions/{version_id}/content",
+        f"{base}/{{template_id}}/versions/{{version_id}}/content",
         response_class=Response,
-        tags=["templates"],
         responses={
             200: {
-                "description": "Immutable historical Word template",
-                "content": {
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
-                        "schema": {"type": "string", "format": "binary"}
-                    }
-                },
+                "description": "Immutable historical citation style"
+                if citation_styles
+                else "Immutable historical Word template",
+                "content": content_schema,
             },
             **error_responses(401, 404, 422, 503),
         },
@@ -378,10 +396,9 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
         return template_download_response(actor, template_id, version_id)
 
     @router.post(
-        "/api/v1/templates/{template_id}/versions/{version_id}/restore",
+        f"{base}/{{template_id}}/versions/{{version_id}}/restore",
         response_model=TemplateVersionResponse,
         status_code=201,
-        tags=["templates"],
         responses=error_responses(401, 403, 404, 412, 422, 428, 503),
     )
     def restore_template_version(
@@ -391,7 +408,7 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
         actor: Annotated[User, Depends(dependencies.mutation_actor)],
         if_match: Annotated[str | None, Header(alias="If-Match")] = None,
     ) -> TemplateVersionResponse:
-        template, version = dependencies.template_runtime().restore(
+        template, version = runtime().restore(
             actor,
             template_id,
             version_id,
@@ -401,9 +418,8 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
         return TemplateVersionResponse.model_validate(version)
 
     @router.post(
-        "/api/v1/templates/{template_id}/archive",
-        response_model=TemplateResponse,
-        tags=["templates"],
+        f"{base}/{{template_id}}/archive",
+        response_model=identity_schema,
         responses=error_responses(401, 403, 404, 412, 422, 428, 503),
     )
     def archive_template(
@@ -411,19 +427,18 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
         response: Response,
         actor: Annotated[User, Depends(dependencies.mutation_actor)],
         if_match: Annotated[str | None, Header(alias="If-Match")] = None,
-    ) -> TemplateResponse:
-        template = dependencies.template_runtime().archive(
+    ) -> TemplateResponse | CitationStyleResponse:
+        template = runtime().archive(
             actor,
             template_id,
             expected_revision=expected_revision(template_id, if_match),
         )
         response.headers["ETag"] = template_etag(template)
-        return template_response(template, auth)
+        return identity(template)
 
     @router.delete(
-        "/api/v1/templates/{template_id}",
+        f"{base}/{{template_id}}",
         status_code=204,
-        tags=["templates"],
         responses=error_responses(401, 403, 404, 412, 422, 428, 503),
     )
     def delete_template(
@@ -431,45 +446,44 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
         actor: Annotated[User, Depends(dependencies.mutation_actor)],
         if_match: Annotated[str | None, Header(alias="If-Match")] = None,
     ) -> None:
-        dependencies.template_runtime().delete(
+        runtime().delete(
             actor,
             template_id,
             expected_revision=expected_revision(template_id, if_match),
         )
 
-    @router.put(
-        "/api/v1/templates/{template_id}/preferred",
-        status_code=204,
-        tags=["templates"],
-        responses=error_responses(401, 403, 404, 422, 503),
-    )
-    def set_preferred_template(
-        template_id: UUID,
-        actor: Annotated[User, Depends(dependencies.mutation_actor)],
-    ) -> None:
-        dependencies.template_runtime().set_preferred(actor, template_id)
+    if not citation_styles:
 
-    @router.delete(
-        "/api/v1/template-preference",
-        status_code=204,
-        tags=["templates"],
-        responses=error_responses(401, 403, 422, 503),
-    )
-    def clear_preferred_template(
-        actor: Annotated[User, Depends(dependencies.mutation_actor)],
-    ) -> None:
-        dependencies.template_runtime().clear_preferred(actor)
+        @router.put(
+            f"{base}/{{template_id}}/preferred",
+            status_code=204,
+            responses=error_responses(401, 403, 404, 422, 503),
+        )
+        def set_preferred_template(
+            template_id: UUID,
+            actor: Annotated[User, Depends(dependencies.mutation_actor)],
+        ) -> None:
+            runtime().set_preferred(actor, template_id)
 
-    @router.put(
-        "/api/v1/templates/{template_id}/system-fallback",
-        status_code=204,
-        tags=["templates"],
-        responses=error_responses(401, 403, 404, 422, 503),
-    )
-    def set_system_fallback_template(
-        template_id: UUID,
-        actor: Annotated[User, Depends(dependencies.mutation_actor)],
-    ) -> None:
-        dependencies.template_runtime().set_system_fallback(actor, template_id)
+        @router.delete(
+            "/api/v1/template-preference",
+            status_code=204,
+            responses=error_responses(401, 403, 422, 503),
+        )
+        def clear_preferred_template(
+            actor: Annotated[User, Depends(dependencies.mutation_actor)],
+        ) -> None:
+            runtime().clear_preferred(actor)
+
+        @router.put(
+            f"{base}/{{template_id}}/system-fallback",
+            status_code=204,
+            responses=error_responses(401, 403, 404, 422, 503),
+        )
+        def set_system_fallback_template(
+            template_id: UUID,
+            actor: Annotated[User, Depends(dependencies.mutation_actor)],
+        ) -> None:
+            runtime().set_system_fallback(actor, template_id)
 
     return router
