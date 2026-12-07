@@ -20,6 +20,12 @@ function policy(nonce: string, composerParent: boolean): string {
 }
 
 export function proxy(request: NextRequest) {
+  // Avoid initializing Next.js's disk image cache for the disabled optimizer.
+  if (request.nextUrl.pathname === "/_next/image")
+    return new NextResponse(null, {
+      status: 404,
+      headers: { "Cache-Control": "no-store" },
+    });
   // The exact opaque child emits its own nonce and stricter isolated policy.
   if (request.nextUrl.pathname === "/composer-preview")
     return NextResponse.next();
@@ -37,5 +43,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image).*)"],
+  matcher: ["/((?!_next/static).*)"],
 };
