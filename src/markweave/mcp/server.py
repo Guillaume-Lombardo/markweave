@@ -6,7 +6,6 @@ import os
 from email.message import Message
 from functools import partial
 from http.client import HTTPException
-from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlencode
@@ -29,6 +28,7 @@ from markweave.cli.commands.conversions import (
 )
 from markweave.cli.errors import CliError
 from markweave.mcp.files import DEFAULT_DOWNLOAD_MAX_BYTES, ToolFiles, check_size
+from markweave.version import VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -82,7 +82,7 @@ def build_server(
 ) -> MCPServer[None]:
     server: MCPServer[None] = MCPServer(
         "Markweave",
-        version=version("mcp"),  # Match the version advertised by the v1 SDK.
+        version=VERSION,
         log_level="WARNING",
         subscriptions=False,
     )
