@@ -80,6 +80,9 @@ automaton and rules) and the HTML policy sanitizer used by forward conversion.
   document text. An unfinished quoted tag with active attributes on a later line stays rejected,
   as outside a blockquote: limiting that check to the first line reopened validation gaps (tags
   markdown-it completes across lines) and a quadratic line search in review, so it was reverted.
+  Further follow-ups: an unquoted attribute value containing a no-break space is rejected (also
+  outside quotes on `main`), and a joined math angle can be escaped when a later Markdown block
+  holds `=` and a quoted value across a quote marker.
 
 ## Synchronization
 
