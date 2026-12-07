@@ -285,13 +285,15 @@ def test_unknown_or_relative_home_fails_closed(
 
 
 @pytest.mark.parametrize("parent", ["/dev/null", "file"])
+@pytest.mark.parametrize("suffix", ["/../home", "/.", "/"])
 def test_home_below_a_non_directory_fails_closed(
-    workspace, tmp_path, monkeypatch, mocker, parent
+    tmp_path, monkeypatch, mocker, parent, suffix
 ):
     blocker = tmp_path / "file"
     blocker.write_bytes(b"")
     base = "/dev/null" if parent == "/dev/null" else str(blocker)
-    monkeypatch.setenv("HOME", f"{base}/../home")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", f"{base}{suffix}")
     _account_home(mocker, tmp_path / "account")
     with pytest.raises(CliError, match="could not be checked"), ToolFiles(()):
         pytest.fail("A home that cannot be resolved must not be skipped")

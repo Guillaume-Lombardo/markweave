@@ -65,7 +65,7 @@ def _root_check_failed() -> CliError:
     )
 
 
-def _home_directories() -> list[Path]:
+def _home_directories() -> list[str]:
     """Return the account home from ``HOME`` and from the password database."""
     try:
         import pwd  # noqa: PLC0415 - POSIX-only module
@@ -73,11 +73,12 @@ def _home_directories() -> list[Path]:
         account_home = pwd.getpwuid(os.getuid()).pw_dir
     except ImportError, KeyError:
         account_home = ""
-    # An empty value names no directory and is treated as unset.
-    homes = [Path(home) for home in (os.environ.get("HOME", ""), account_home) if home]
+    # An empty value names no directory and is treated as unset. Keep the raw
+    # strings: Path drops "." and trailing "/" components that must be resolved.
+    homes = [home for home in (os.environ.get("HOME", ""), account_home) if home]
     # A relative home has no fixed location, and without any home the check
     # cannot tell whether the working directory contains it. Fail closed.
-    if not homes or not all(home.is_absolute() for home in homes):
+    if not homes or not all(Path(home).is_absolute() for home in homes):
         raise _root_check_failed()
     return homes
 
