@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from httpx2 import Response as TestResponse
     from pytest_mock import MockerFixture
 
 pytestmark = [pytest.mark.integration, pytest.mark.light_coverage]
@@ -197,7 +198,7 @@ def start(client: TestClient, idp: FixtureIdp) -> str:
     return idp.open(response.headers["location"])
 
 
-def callback(client: TestClient, state: str, **params: str) -> httpx.Response:
+def callback(client: TestClient, state: str, **params: str) -> TestResponse:
     return client.get(
         CALLBACK_PATH,
         params={"state": state, "code": "fixture", **params},
@@ -205,7 +206,7 @@ def callback(client: TestClient, state: str, **params: str) -> httpx.Response:
     )
 
 
-def login(client: TestClient, username: str = "admin") -> httpx.Response:
+def login(client: TestClient, username: str = "admin") -> TestResponse:
     return client.post(
         "/api/v1/login", json={"username": username, "password": PASSWORD}
     )

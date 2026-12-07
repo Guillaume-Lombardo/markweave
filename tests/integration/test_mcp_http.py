@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import socket
 import sys
+from importlib.metadata import version
 from pathlib import Path
 from threading import Thread
 from time import sleep
@@ -117,12 +118,14 @@ async def _exercise_mcp(url: str, workspace: Path) -> None:
             stdio_client(parameters) as (read, write),
             ClientSession(read, write) as mcp,
         ):
-            await mcp.initialize()
+            identity = await mcp.initialize()
+            assert identity.server_info.name == "Markweave"
+            assert identity.server_info.version == version("mcp")
             assert [tool.name for tool in (await mcp.list_tools()).tools] == [
                 "list_templates"
             ]
             templates = await mcp.call_tool("list_templates")
-            assert not templates.isError
+            assert not templates.is_error
 
         parameters.env = {"XDG_STATE_HOME": str(state)}
         await _exercise_conversions(parameters, api, csrf, conversion_token["id"])
@@ -161,49 +164,49 @@ async def _exercise_conversions(
             "download_job_result",
             "cancel_job",
         }
-        options = (await mcp.call_tool("get_conversion_options")).structuredContent
+        options = (await mcp.call_tool("get_conversion_options")).structured_content
         assert options is not None
         assert options["conversion_upload_max_bytes"] == 1024
         forbidden = await mcp.call_tool(
             "convert_markdown", {"input_path": "../token.md"}
         )
-        assert forbidden.isError
+        assert forbidden.is_error
         await _exercise_source_inputs(mcp)
         oversize = {"markdown": "# Report\n\n" + "x" * 2048, "wait": False}
         rejected = await mcp.call_tool("convert_markdown", oversize)
-        assert rejected.isError and "archive_size_confirmation_required" in str(
+        assert rejected.is_error and "archive_size_confirmation_required" in str(
             rejected.content
         )
         accepted = await mcp.call_tool(
             "convert_markdown", {**oversize, "allow_large_archive": True}
         )
-        assert not accepted.isError
-        job = accepted.structuredContent
+        assert not accepted.is_error
+        job = accepted.structured_content
         assert job is not None and job["state"] == "queued"
         job_args = {"job_id": job["id"]}
         status = await mcp.call_tool("get_job_status", job_args)
         assert (
-            status.structuredContent is not None
-            and status.structuredContent["state"] == "queued"
+            status.structured_content is not None
+            and status.structured_content["state"] == "queued"
         )
         not_ready = await mcp.call_tool(
             "download_job_result", {**job_args, "output_path": "result.docx"}
         )
-        assert not_ready.isError
+        assert not_ready.is_error
         cancelled = await mcp.call_tool("cancel_job", job_args)
         assert (
-            cancelled.structuredContent is not None
-            and cancelled.structuredContent["state"] == "cancelled"
+            cancelled.structured_content is not None
+            and cancelled.structured_content["state"] == "cancelled"
         )
         assert api.delete(f"/api/v1/tokens/{token_id}", headers=csrf).status_code == 204
         revoked = await mcp.call_tool("get_job_status", job_args)
-        assert revoked.isError and "invalid_api_token" in str(revoked.content)
+        assert revoked.is_error and "invalid_api_token" in str(revoked.content)
         assert not protocol_errors
 
 
 async def _exercise_source_inputs(mcp: ClientSession) -> None:
     protected = await mcp.call_tool("convert_markdown", {"input_path": "token.md"})
-    assert protected.isError and "path_protected" in str(protected.content)
+    assert protected.is_error and "path_protected" in str(protected.content)
     for source in (
         {"markdown": "null"},
         {"markdown": "{}"},
@@ -214,14 +217,14 @@ async def _exercise_source_inputs(mcp: ClientSession) -> None:
         ),
     ):
         accepted = await mcp.call_tool("convert_markdown", {**source, "wait": False})
-        assert not accepted.isError, accepted.content
-        job = accepted.structuredContent
+        assert not accepted.is_error, accepted.content
+        job = accepted.structured_content
         assert job is not None
-        assert not (await mcp.call_tool("cancel_job", {"job_id": job["id"]})).isError
+        assert not (await mcp.call_tool("cancel_job", {"job_id": job["id"]})).is_error
     excessive_wait = await mcp.call_tool(
         "convert_markdown", {"markdown": "hello", "timeout_seconds": 301}
     )
-    assert excessive_wait.isError
+    assert excessive_wait.is_error
 
 
 @pytest.mark.integration

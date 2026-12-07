@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -68,11 +69,14 @@ def test_mutation_campaign_runs_the_reviewed_full_scope_and_retains_evidence() -
     )
     assert artifact_step["if"] == "${{ always() }}"
     assert artifact_step["with"]["path"] == "mutation-results/report.json"
-    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
-    assert '"mutmut==3.9.0"' in pyproject
-    assert "[tool.mutmut]" in pyproject
-    assert 'name = "mutmut"\nversion = "3.9.0"' in lock
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    versions = [
+        package["version"] for package in lock["package"] if package["name"] == "mutmut"
+    ]
+    assert len(versions) == 1
+    assert f"mutmut=={versions[0]}" in pyproject["dependency-groups"]["dev"]
+    assert "mutmut" in pyproject["tool"]
 
 
 @pytest.mark.unit

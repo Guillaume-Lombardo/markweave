@@ -42,7 +42,7 @@ server = [
     "alembic>=1.16,<2",
     "argon2-cffi>=25.1,<26",
     "cairosvg>=2.8,<3",
-    "cryptography>=46,<51",
+    "cryptography>=46,<52",
     "fastapi>=0.116,<1",
     "ijson>=3.6,<4",
     "pillow>=13,<14",
@@ -70,7 +70,7 @@ reverse-attempt = [
     "tinycss2>=1.5,<2",
 ]
 mcp = [
-    "mcp>=1.30,<2",
+    "mcp>=2.3,<3",
 ]
 
 [project.scripts]
@@ -88,15 +88,16 @@ Support = "https://github.com/Guillaume-Lombardo/markweave/discussions"
 build = ["hatchling==1.33.0"]
 dev = [
     "httpx>=0.28,<1",
+    "httpx2>=2,<3",
     "markweave[all,mcp,reverse-attempt]",
-    "mutmut==3.9.0",
+    "mutmut==3.10.0",
     "pypdfium2>=5.13,<6",
     "pytest>=9.0,<10",
     "pytest-cov>=7.0,<8",
     "pytest-mock>=3.15,<4",
     "pytest-xdist>=3.8,<4",
     "ruff>=0.16.5,<1",
-    "ty>=0.0.75,<1",
+    "ty>=0.0.75,<2",
 ]
 
 [tool.markweave.release]

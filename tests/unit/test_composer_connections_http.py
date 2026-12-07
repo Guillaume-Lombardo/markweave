@@ -20,6 +20,7 @@ from markweave.composer.connections import (
 from markweave.composer.egress import EgressCapacityError
 from markweave.config import Settings
 from markweave.persistence.composer import SqlConnectionRepository
+from tests.http_client import fastapi_app
 from tests.settings import template_settings
 
 
@@ -164,7 +165,7 @@ def test_personal_permission_list_uses_bounded_repository_page(
     mocker: MockerFixture,
 ) -> None:
     client, _service, administrator = _client(mocker)
-    repository = client.app.state.components.composer_connection_repository
+    repository = fastapi_app(client).state.components.composer_connection_repository
     repository.list_personal_permissions.return_value = (
         (administrator.id, administrator.username, False, 0),
     )
@@ -235,7 +236,7 @@ def test_model_discovery_capacity_is_retryable_without_provider_outage(
 
     with client:
         response = client.get(f"/api/v1/composer/connections/{UUID(int=7)}/models")
-        documented = client.app.openapi()["paths"][
+        documented = fastapi_app(client).openapi()["paths"][
             "/api/v1/composer/connections/{connection_id}/models"
         ]["get"]["responses"]["503"]["headers"]
 

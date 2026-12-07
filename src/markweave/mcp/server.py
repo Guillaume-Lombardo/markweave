@@ -6,6 +6,7 @@ import os
 from email.message import Message
 from functools import partial
 from http.client import HTTPException
+from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlencode
@@ -13,8 +14,8 @@ from uuid import UUID, uuid4
 
 import anyio
 from anyio.to_thread import run_sync
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field, StrictBool
 
 from markweave.api_token_format import API_TOKEN_RE
@@ -78,8 +79,13 @@ def build_server(
     scopes: set[str],
     *,
     max_download_bytes: int = DEFAULT_DOWNLOAD_MAX_BYTES,
-) -> FastMCP:
-    server: FastMCP = FastMCP("Markweave", log_level="WARNING")
+) -> MCPServer[None]:
+    server: MCPServer[None] = MCPServer(
+        "Markweave",
+        version=version("mcp"),  # Match the version advertised by the v1 SDK.
+        log_level="WARNING",
+        subscriptions=False,
+    )
     tools = ConversionTools(client, files, max_download_bytes=max_download_bytes)
     if "templates:read" in scopes:
         server.add_tool(tools.list_templates)
