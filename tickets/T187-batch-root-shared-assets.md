@@ -2,7 +2,7 @@
 ticket: T187
 linear_id: G1L-958
 linear_url: https://linear.app/g1lom/issue/G1L-958/t187-allow-shared-assets-under-the-batch-root-in-batch-conversion
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -57,6 +57,7 @@ selection.
   the reference. Declined: two members for one image referenced through two spellings, and an
   internal one-source assertion. Local final-image E2E passed; the HTTP final-image E2E runs in
   CI.
+- 2026-12-07: Merged in PR #432 (`c6fc88ca`) after required checks; Done in Linear.
 
 ## Synchronization
 
