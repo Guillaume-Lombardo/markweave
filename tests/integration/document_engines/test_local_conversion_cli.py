@@ -209,6 +209,60 @@ def test_real_pandoc_local_archive_binds_normalized_images(
 
 
 @pytest.mark.requires_pandoc
+def test_real_pandoc_local_batch_shares_assets_inside_the_batch_root(
+    tmp_path: Path,
+) -> None:
+    image = io.BytesIO()
+    Image.new("RGB", (8, 8), (12, 34, 56)).save(image, format="PNG")
+    root = tmp_path / "tree"
+    (root / "docs" / "a").mkdir(parents=True)
+    (root / "docs" / "shared").mkdir()
+    (root / "docs" / "links").mkdir()
+    (root / "docs" / "shared" / "pixel.png").write_bytes(image.getvalue())
+    (tmp_path / "outside.png").write_bytes(image.getvalue())
+    (root / "docs" / "links" / "pixel.png").symlink_to(tmp_path / "outside.png")
+    (root / "docs" / "a" / "report.md").write_text(
+        "# Shared\n\n![Pixel](../shared/pixel.png)\n", encoding="utf-8"
+    )
+    (root / "docs" / "a" / "link.md").write_text(
+        "![Link](../links/pixel.png)\n", encoding="utf-8"
+    )
+    (root / "escape.md").write_text("![Outside](../outside.png)\n", encoding="utf-8")
+    output = tmp_path / "out"
+    output.mkdir()
+
+    completed = _run(
+        _environment(tmp_path),
+        "convert",
+        str(root),
+        "--local",
+        "--batch",
+        "-o",
+        str(output),
+    )
+
+    assert completed.returncode == 1, completed.stderr
+    items = {item["source"]: item for item in json.loads(completed.stdout)["items"]}
+    assert items["docs/a/report.md"]["status"] == "succeeded"
+    assert items["escape.md"]["error"]["message"].startswith(
+        "Referenced asset '../outside.png' is outside the batch root."
+    )
+    assert items["docs/a/link.md"]["error"]["message"] == (
+        "Referenced asset '../links/pixel.png' reaches a symbolic link, which "
+        "batch conversion does not follow."
+    )
+    with zipfile.ZipFile(output / "report.docx") as archive:
+        (media,) = [
+            name for name in archive.namelist() if name.startswith("word/media/")
+        ]
+        assert archive.read(media).startswith(b"\x89PNG\r\n\x1a\n")
+    assert sorted(path.name for path in output.iterdir()) == [
+        "report.docx",
+        "report.traceability.json",
+    ]
+
+
+@pytest.mark.requires_pandoc
 @pytest.mark.parametrize(
     ("markdown", "message"),
     [
