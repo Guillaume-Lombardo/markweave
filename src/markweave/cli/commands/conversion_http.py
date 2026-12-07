@@ -78,7 +78,14 @@ class _FailClosedRedirectHandler(HTTPRedirectHandler):
 class ConversionHttpClient:
     """Small HTTP-only client scoped to documented conversion endpoints."""
 
-    def __init__(self, profile: ConnectionProfile, *, timeout: float | None) -> None:
+    def __init__(
+        self,
+        profile: ConnectionProfile,
+        *,
+        timeout: float | None,
+        before_send: Callable[[], None] | None = None,
+    ) -> None:
+        self._before_send = before_send
         self._profile = profile
         self._service_url = validate_service_url(profile.service_url, verify_tls=True)
         self._timeout = timeout
@@ -324,8 +331,11 @@ class ConversionHttpClient:
         ]
         if self._service_url.startswith("http://"):
             handlers.append(ProxyHandler({}))
+        opener = build_opener(*handlers)
+        if self._before_send is not None:
+            self._before_send()
         try:
-            return build_opener(*handlers).open(request, timeout=self._timeout)
+            return opener.open(request, timeout=self._timeout)
         except HTTPError as error:
             return error
         except (TimeoutError, URLError, OSError) as error:

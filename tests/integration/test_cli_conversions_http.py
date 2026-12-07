@@ -21,6 +21,7 @@ from markweave.cli.profiles import ProfileStore
 from markweave.cli.types import ConnectionProfile
 from markweave.config import Settings
 from markweave.malware import TrustingUploadScanner
+from markweave.observability import QueueSnapshot
 from markweave.persistence.jobs import SqlJobRepository
 from markweave.persistence.sql import managed_database_engine, standalone_database_url
 from markweave.storage import ObjectKey, ObjectScope
@@ -30,10 +31,14 @@ pytestmark = [pytest.mark.integration, pytest.mark.light_coverage]
 
 
 @pytest.fixture
-def running_conversion_service(tmp_path: Path):
+def running_conversion_service(tmp_path: Path, request: pytest.FixtureRequest):
     """Run the production standalone assembly over real loopback HTTP."""
+    owner_limit, queue_capacity = getattr(request, "param", (1, 2))
     settings = Settings(
-        **template_settings(job_active_limit_per_user=1, job_global_queue_capacity=2),
+        **template_settings(
+            job_active_limit_per_user=owner_limit,
+            job_global_queue_capacity=queue_capacity,
+        ),
         initial_admin_username="Admin",
         initial_admin_password="admin-password",  # noqa: S106
         argon2_memory_cost=8,
@@ -228,3 +233,95 @@ def test_cli_conversion_lifecycle_idempotency_capacity_authorization_and_downloa
     output = capsys.readouterr()
     assert source.name not in output.out + output.err
     sleep(0.05)
+
+
+@pytest.mark.parametrize(
+    ("running_conversion_service", "scope"),
+    [((1, 2), "owner"), ((2, 1), "global")],
+    indirect=["running_conversion_service"],
+)
+def test_http_batch_waits_on_the_real_server_quota_and_queue_and_continues(
+    running_conversion_service,
+    tmp_path: Path,
+    monkeypatch,
+    capsys: pytest.CaptureFixture[str],
+    scope: str,
+) -> None:
+    service_url, application, settings = running_conversion_service
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    _save_login(service_url, "default", "admin", "admin-password")
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    for name in ("alpha.md", "beta.md"):
+        (sources / name).write_text("# Batch conversion", encoding="utf-8")
+    (sources / "empty.md").touch()
+    admitted: list[UUID] = []
+
+    def observed_saturation() -> bool:
+        metrics = application.state.components.metrics.render(QueueSnapshot(0, 0, 0))
+        return f'md_converter_job_saturation_total{{scope="{scope}"}} ' in metrics
+
+    def complete_jobs() -> None:
+        with managed_database_engine(
+            standalone_database_url(settings.standalone_data_directory)
+        ) as engine:
+            repository = SqlJobRepository(engine)
+            deadline = datetime.now(UTC) + timedelta(seconds=12)
+            while len(admitted) < 2 and datetime.now(UTC) < deadline:
+                now = datetime.now(UTC)
+                worker = "t120-integration-worker"
+                job = repository.claim(worker, now, now + timedelta(minutes=1))
+                if job is None:
+                    sleep(0.02)
+                    continue
+                assert job.lease_token is not None
+                admitted.append(job.id)
+                # Hold the first slot until another submission hits the test's
+                # quota or capacity limit. This proves an actual refusal occurred.
+                if len(admitted) == 1:
+                    for _ in range(150):
+                        if observed_saturation():
+                            break
+                        sleep(0.02)
+                result = uuid4()
+                application.state.components.object_store.put(
+                    ObjectKey(ObjectScope.RESULT, job.owner_id, result), b"docx-result"
+                )
+                repository.succeed(
+                    job.id,
+                    worker,
+                    job.lease_token,
+                    result,
+                    now,
+                    now + timedelta(minutes=10),
+                    None,
+                )
+
+    worker = Thread(target=complete_jobs)
+    worker.start()
+    try:
+        assert (
+            main(
+                (
+                    "--json",
+                    "--timeout",
+                    "8",
+                    "convert",
+                    str(sources),
+                    "--batch",
+                    "--concurrency",
+                    "2",
+                )
+            )
+            == 1
+        )
+        report = _last_json(capsys.readouterr().out)
+        assert (report["mode"], report["succeeded"], report["failed"]) == ("http", 2, 1)
+        assert {
+            UUID(item["result"]["id"]) for item in report["items"] if "result" in item
+        } == set(admitted)
+        assert report["items"][-1]["error"]["code"] == "source_empty"
+        assert observed_saturation()
+    finally:
+        worker.join(timeout=13)
+    assert not worker.is_alive()

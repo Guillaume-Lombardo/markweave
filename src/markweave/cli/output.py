@@ -33,6 +33,10 @@ class OutputWriter:
         else:
             self._stdout.write(API_TOKEN_RE.sub("[redacted]", f"{human}\n"))
 
+    def flush(self) -> None:
+        """Deliver live results even when stdout is redirected."""
+        self._stdout.flush()
+
     def warning(self, message: str) -> None:
         """Write one human warning to stderr; JSON results carry warnings inline."""
         if self._output_format is OutputFormat.HUMAN:
