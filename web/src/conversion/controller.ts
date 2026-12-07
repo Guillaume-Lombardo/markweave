@@ -1,3 +1,4 @@
+import { formatBytes } from "../format";
 import type {
   PresentationDialect,
   PresentationPlanResponse,
@@ -32,6 +33,7 @@ const TERMINAL_STATES = new Set([
 ]);
 const POLL_START_MS = 1_000;
 const POLL_MAX_MS = 10_000;
+export const SOURCE_REQUIRED = "Choose a Markdown file, ZIP, or folder.";
 const SAFE_FAILURE = "The request could not be completed. Try again.";
 
 export type TemplateSelection = {
@@ -63,10 +65,18 @@ export type ConversionState = {
   templateSearchError?: string;
   recent: ConversionResponse[];
   active?: ConversionResponse;
+  activeJobId?: string;
+  selectedRecentJobId?: string;
   submitting: boolean;
+  inputsChanged: boolean;
   cancelling: boolean;
   composerPending: boolean;
   error?: string;
+  actionError?: {
+    action: "cancel" | "download" | "recent-download";
+    jobId: string;
+    message: string;
+  };
   notice?: string;
 };
 
@@ -167,6 +177,33 @@ export class ConversionController {
     return page.items;
   }
 
+  async refreshInactiveJobs(signal: AbortSignal): Promise<void> {
+    const activeId = this.state.active?.id;
+    const pending = new Map(
+      this.state.recent
+        .filter((job) => job.id !== activeId && isJobPending(job))
+        .map((job) => [job.id, job]),
+    );
+    if (!pending.size || signal.aborted) return;
+    try {
+      const latest = new Map(
+        (await this.loadRecent(signal)).map((job) => [job.id, job]),
+      );
+      if (signal.aborted) return;
+      this.publish({
+        ...this.state,
+        recent: this.state.recent.flatMap((job) => {
+          if (pending.get(job.id) !== job || job.id === this.state.active?.id)
+            return [job];
+          const update = latest.get(job.id);
+          return update ? [update] : [];
+        }),
+      });
+    } catch (error) {
+      if (!signal.aborted) this.authoritativeExpiry(error);
+    }
+  }
+
   async selectFiles(entries: SelectedFile[]): Promise<void> {
     if (entries.length < 2) {
       this.setSource(entries.map((entry) => entry.file));
@@ -259,8 +296,13 @@ export class ConversionController {
       dialect: inputs.dialect,
       slideLevel: inputs.slideLevel,
       documentOptions: inputs.documentOptions,
+      inputsChanged: inputs.inputsChanged ?? false,
     });
-    if (inputs.activeJobId) void this.openJob(inputs.activeJobId);
+    if (inputs.activeJobId)
+      void this.openJob(
+        inputs.activeJobId,
+        inputs.selectedRecentJobId === inputs.activeJobId,
+      );
     return true;
   }
 
@@ -549,7 +591,7 @@ export class ConversionController {
     if (!this.archiveConfirmed && maximumBytes && source!.size > maximumBytes) {
       this.publish({
         ...this.state,
-        archiveConfirmation: `Upload is ${source!.size} bytes. The standard limit is ${maximumBytes} bytes and the hard limit is ${hardMaximumBytes} bytes.`,
+        archiveConfirmation: `Upload is ${formatBytes(source!.size)}. The standard limit is ${formatBytes(maximumBytes)} and the hard limit is ${formatBytes(hardMaximumBytes!)}.`,
         error: undefined,
         notice: undefined,
       });
@@ -585,7 +627,7 @@ export class ConversionController {
       submitting: true,
       archiveConfirmation: undefined,
       error: undefined,
-      notice: "Submitting your conversion…",
+      notice: undefined,
     });
     try {
       const accepted = await this.api.multipartWithMetadata(
@@ -617,10 +659,15 @@ export class ConversionController {
         ...this.state,
         submitting: false,
         active: job,
+        activeJobId: job.id,
+        selectedRecentJobId: undefined,
+        inputsChanged: false,
         recent: upsertRecent(this.state.recent, job),
         notice: undefined,
       });
-      this.activateJob(job.id, accepted.retryAfterSeconds * 1_000);
+      this.activateJob(job.id, {
+        initialPollDelay: accepted.retryAfterSeconds * 1_000,
+      });
       if (!isTerminal(job)) {
         this.schedulePoll(job.id, this.jobGeneration);
       }
@@ -654,10 +701,13 @@ export class ConversionController {
     }
   }
 
-  async openJob(jobId: string): Promise<void> {
+  async openJob(
+    jobId: string,
+    selectedFromRecent = false,
+  ): Promise<ConversionResponse | undefined> {
     this.inputGeneration += 1;
-    this.activateJob(jobId);
-    await this.poll(jobId, this.jobGeneration);
+    this.activateJob(jobId, { selectedFromRecent });
+    return this.poll(jobId, this.jobGeneration);
   }
 
   async cancel(): Promise<void> {
@@ -669,7 +719,16 @@ export class ConversionController {
     const request = new AbortController();
     this.cancellationRequest = request;
     const generation = this.jobGeneration;
-    this.publish({ ...this.state, cancelling: true, error: undefined });
+    const previousError = this.state.actionError;
+    this.publish({
+      ...this.state,
+      cancelling: true,
+      error: undefined,
+      actionError:
+        previousError?.action === "cancel" && previousError.jobId === active.id
+          ? undefined
+          : previousError,
+    });
     try {
       const job = await this.api.cancel(
         `/api/v1/conversions/${active.id}`,
@@ -682,33 +741,52 @@ export class ConversionController {
     } catch (error) {
       if (generation !== this.jobGeneration || isAbort(error)) return;
       if (this.authoritativeExpiry(error)) return;
+      const message = errorMessage(
+        error,
+        "Cancellation could not be requested. Try again.",
+      );
       this.publish({
         ...this.state,
         cancelling: false,
-        error: errorMessage(
-          error,
-          "Cancellation could not be requested. Try again.",
-        ),
+        actionError: { action: "cancel", jobId: active.id, message },
       });
       this.schedulePoll(active.id, generation);
     }
   }
 
-  async download(): Promise<{ blob: Blob; filename: string } | undefined> {
-    const active = this.state.active;
+  async download(
+    id?: string,
+  ): Promise<{ blob: Blob; filename: string } | undefined> {
+    const active = id
+      ? this.state.recent.find((job) => job.id === id)
+      : this.state.active;
     if (!active || active.state !== "succeeded") return undefined;
+    const action = id ? "recent-download" : "download";
     try {
       const response = await this.api.download(
         `/api/v1/conversions/${active.id}/result`,
       );
       const filename = validatedDownloadFilename(response);
       const blob = await response.blob();
+      if (
+        this.state.actionError?.jobId === active.id &&
+        this.state.actionError.action !== "cancel"
+      )
+        this.publish({ ...this.state, actionError: undefined });
       return { blob, filename };
     } catch (error) {
       if (this.authoritativeExpiry(error)) return undefined;
+      const message = errorMessage(
+        error,
+        "The result could not be downloaded.",
+      );
       this.publish({
         ...this.state,
-        error: errorMessage(error, "The result could not be downloaded."),
+        actionError: {
+          action,
+          jobId: active.id,
+          message,
+        },
       });
       return undefined;
     }
@@ -732,32 +810,44 @@ export class ConversionController {
     this.clearPoll();
   }
 
-  private async poll(jobId: string, generation: number): Promise<void> {
+  private async poll(
+    jobId: string,
+    generation: number,
+  ): Promise<ConversionResponse | undefined> {
     if (generation !== this.jobGeneration) return;
     this.clearPoll();
     this.jobRequest?.abort();
     const request = new AbortController();
     this.jobRequest = request;
+    const isCurrent = () =>
+      generation === this.jobGeneration && !request.signal.aborted;
     try {
       const job = await this.api.json(
         `/api/v1/conversions/${jobId}`,
         vGetConversionApiV1ConversionsJobIdGetResponse,
         { signal: request.signal },
       );
-      if (generation !== this.jobGeneration) return;
+      if (!isCurrent()) return;
       this.publishJob(job, { error: undefined });
       if (!isTerminal(job)) {
         this.pollDelay = nextPollDelay(this.pollDelay);
         this.schedulePoll(jobId, generation);
       }
+      return job;
     } catch (error) {
-      if (generation !== this.jobGeneration || isAbort(error)) return;
+      if (!isCurrent() || isAbort(error)) return;
       if (this.authoritativeExpiry(error)) return;
       const willRetry =
         !(error instanceof ApiError) || ![401, 404].includes(error.status);
       const detail = errorMessage(error, "Status is temporarily unavailable.");
       this.publish({
         ...this.state,
+        ...(!willRetry && this.state.active?.id !== jobId
+          ? {
+              activeJobId: this.state.active?.id,
+              selectedRecentJobId: undefined,
+            }
+          : {}),
         error: willRetry
           ? `${detail} Polling will continue.`
           : `${detail} Polling has stopped. Reopen the conversion to try again.`,
@@ -769,7 +859,10 @@ export class ConversionController {
     }
   }
 
-  private activateJob(jobId: string, initialPollDelay = POLL_START_MS): void {
+  private activateJob(
+    jobId: string,
+    { initialPollDelay = POLL_START_MS, selectedFromRecent = false } = {},
+  ): void {
     this.invalidateComposer();
     this.jobGeneration += 1;
     this.jobRequest?.abort();
@@ -780,6 +873,8 @@ export class ConversionController {
     this.publish({
       ...this.state,
       ...(known ? { active: known, error: undefined } : {}),
+      activeJobId: jobId,
+      selectedRecentJobId: selectedFromRecent ? jobId : undefined,
       cancelling: false,
     });
   }
@@ -803,8 +898,15 @@ export class ConversionController {
     job: ConversionResponse,
     extra: Partial<ConversionState>,
   ): void {
+    const previousError = this.state.actionError;
     this.publish({
       ...this.state,
+      actionError:
+        previousError?.action === "cancel" &&
+        previousError.jobId === job.id &&
+        isTerminal(job)
+          ? undefined
+          : previousError,
       ...extra,
       active: job,
       recent: upsertRecent(this.state.recent, job),
@@ -820,6 +922,7 @@ export class ConversionController {
     this.state = {
       ...this.state,
       archiveConfirmation: undefined,
+      inputsChanged: true,
       plan: undefined,
       planConfirmation: undefined,
       planning: false,
@@ -856,7 +959,7 @@ export function validateSource(
   file: File | undefined,
   maximumBytes: number | undefined,
 ): string | undefined {
-  if (!file) return "Choose a Markdown or ZIP file.";
+  if (!file) return SOURCE_REQUIRED;
   if (!/\.(md|markdown|mkd|zip)$/i.test(file.name))
     return "Choose a .md, .markdown, .mkd, or .zip file.";
   if (file.size < 1) return "The selected file is empty.";
@@ -870,8 +973,12 @@ export function nextPollDelay(currentMilliseconds: number): number {
 }
 
 export function statusPresentation(job: ConversionResponse): string {
-  if (job.state === "failed")
+  if (job.state === "failed") {
+    if (job.error_code === "source_integrity") {
+      return "Couldn't verify the uploaded file. Choose it again and retry.";
+    }
     return job.error_message || "The conversion failed.";
+  }
   if (job.state === "cancelled") return "The conversion was cancelled.";
   if (job.state === "expired")
     return "This conversion has expired and its files are no longer available.";
@@ -902,6 +1009,7 @@ function initialState(presentation = false): ConversionState {
     searching: false,
     recent: [],
     submitting: false,
+    inputsChanged: false,
     cancelling: false,
     composerPending: false,
   };
@@ -936,6 +1044,10 @@ function selectionFromOptions(
 
 function isTerminal(job: ConversionResponse): boolean {
   return TERMINAL_STATES.has(job.state);
+}
+
+export function isJobPending(job: ConversionResponse): boolean {
+  return job.state === "queued" || job.state === "running";
 }
 
 export function isCancellable(job: ConversionResponse): boolean {

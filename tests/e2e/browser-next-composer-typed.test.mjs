@@ -1681,13 +1681,13 @@ test(`typed Composer shares, human decisions, and exact regeneration in ${profil
     assert.equal((await api(bob, "GET", authorPath)).status, 404);
     assert.equal((await api(bob, "GET", templatePath)).status, 404);
     await alice.goto(`${baseURL}/composer/authors`);
-    await alice.getByRole("heading", { name: "Author directory" }).waitFor();
+    await alice.getByRole("heading", { name: "Authors", exact: true }).waitFor();
     await alice
       .getByRole("button", { name: `${authorName} (shared)` })
       .waitFor();
     await alice.goto(`${baseURL}/composer/fill-templates`);
     await alice
-      .getByRole("heading", { name: "Typed filling templates" })
+      .getByRole("heading", { name: "Typed templates", exact: true })
       .waitFor();
     await alice
       .getByRole("button", { name: `${template.name} (shared)` })

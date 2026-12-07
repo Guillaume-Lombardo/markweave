@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Alert } from "../../components/primitives";
+import { Button, Alert, FilePick } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import type { OfficeFormat } from "./office-edit-api";
 import {
@@ -181,7 +181,7 @@ export function ComposerOfficeStructurePanel({
   return (
     <section
       aria-label="Office structure editing"
-      className="space-y-3 rounded-control border border-muted p-4"
+      className="space-y-3 rounded-card border border-line bg-surface p-4"
     >
       <h3 className="font-semibold">Edit document structure</h3>
       <p>
@@ -226,12 +226,13 @@ export function ComposerOfficeStructurePanel({
             ))}
           </ol>
           {shown < structure.paragraphs.length && (
-            <button
+            <Button
+              size="sm"
               type="button"
               onClick={() => setShown((value) => value + paragraphPage)}
             >
               Show more paragraphs
-            </button>
+            </Button>
           )}
         </fieldset>
       )}
@@ -242,26 +243,31 @@ export function ComposerOfficeStructurePanel({
             {order.map((slideId, index) => {
               const title = titles.get(slideId) || `Slide ${slideId}`;
               return (
-                <li key={slideId} className="flex flex-wrap items-center gap-2">
+                <li
+                  key={slideId}
+                  className="mt-2 flex flex-wrap items-end gap-2"
+                >
                   <span>
                     {index + 1}. {title}
                   </span>
-                  <button
+                  <Button
+                    size="sm"
                     aria-label={`Move “${title}” up`}
                     disabled={busy || index === 0}
                     onClick={() => move(index, -1)}
                     type="button"
                   >
                     Up
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    size="sm"
                     aria-label={`Move “${title}” down`}
                     disabled={busy || index === order.length - 1}
                     onClick={() => move(index, 1)}
                     type="button"
                   >
                     Down
-                  </button>
+                  </Button>
                 </li>
               );
             })}
@@ -274,13 +280,13 @@ export function ComposerOfficeStructurePanel({
           <ul className="space-y-2">
             {structure.images.map((item) => (
               <li key={item.target}>
-                <label className="grid gap-1">
+                <div className="grid gap-1">
                   <span>
                     {item.target.split("/").pop()} ({item.media_type}, used by{" "}
                     {item.used_by.length} part
                     {item.used_by.length === 1 ? "" : "s"})
                   </span>
-                  <input
+                  <FilePick
                     accept={item.media_type}
                     aria-label={`Replacement for ${item.target}`}
                     disabled={busy}
@@ -293,9 +299,10 @@ export function ComposerOfficeStructurePanel({
                         return next;
                       });
                     }}
-                    type="file"
+                    choose="Choose replacement image"
+                    showFilename
                   />
-                </label>
+                </div>
               </li>
             ))}
           </ul>
@@ -306,13 +313,14 @@ export function ComposerOfficeStructurePanel({
         structure.images.length === 0 && (
           <p>This revision has no editable structure.</p>
         )}
-      <button
+      <Button
+        size="sm"
         type="button"
         disabled={busy || changes === 0}
         onClick={() => void publish()}
       >
         Publish structure edits ({changes})
-      </button>
+      </Button>
     </section>
   );
 }

@@ -17,7 +17,7 @@ function AuthenticatedAuthors() {
   if (state.phase !== "authenticated") return null;
   return (
     <AppShell
-      current="Composer"
+      current="Composer authors"
       onLogout={() => void controller.logout()}
       pending={state.pending}
       user={state.user}

@@ -7,7 +7,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { Alert, LoadingStatus, TextField } from "../../components/primitives";
+import {
+  Badge,
+  Button,
+  Card,
+  Alert,
+  LoadingStatus,
+  TextField,
+} from "../../components/primitives";
 import { administrationError, RequestFence } from "./operations";
 import { useStableVoidCallback } from "./hooks";
 import {
@@ -175,118 +182,122 @@ export function AdminComposerPolicyWorkspace({
 
   return (
     <section aria-labelledby="llm-policy-title" className="space-y-4">
-      <div>
-        <h1 id="llm-policy-title">LLM settings</h1>
-        <p>
-          First approve where Composer may connect. Then add credentials, select
-          a model, and test the connection below.
-        </p>
-      </div>
+      <h1 id="llm-policy-title">LLM settings</h1>
       {error && <Alert tone="danger">{error}</Alert>}
       {notice && <Alert>{notice}</Alert>}
       {loading && <LoadingStatus loading>Loading LLM policy…</LoadingStatus>}
       {!loading && !policy && (
-        <button onClick={() => void loadPolicy()} type="button">
+        <Button onClick={() => void loadPolicy()} type="button">
           Retry loading policy
-        </button>
+        </Button>
       )}
       {policy && (
-        <div className="space-y-4 rounded-control border border-muted p-4">
-          <h2>1. Destination policy</h2>
-          <p>
-            Policy mode: <strong>{policy.mode}</strong>. Composer egress:{" "}
-            <strong>{policy.enabled ? "enabled" : "disabled"}</strong>.
-          </p>
-          <p>
-            Approved destinations:{" "}
-            {policy.allowed_destinations.length
-              ? policy.allowed_destinations.join(", ")
-              : "None"}
-          </p>
-          <p>
-            Approved address ranges:{" "}
-            {policy.allowed_networks.length
-              ? policy.allowed_networks.join(", ")
-              : "None"}
-          </p>
-          {policy.editable_destinations ? (
-            <>
-              <form
-                className="grid gap-3"
-                onSubmit={(event) => void resolve(event)}
-              >
-                <TextField
-                  id="admin-policy-endpoint"
-                  label="OpenAI-compatible endpoint URL"
-                  name="endpoint"
-                  type="url"
-                  required
-                  value={endpoint}
-                  onChange={(event) => {
-                    setEndpoint(event.target.value);
-                    endpointRef.current = event.target.value;
-                    setPreview(undefined);
-                  }}
-                />
-                <button disabled={pending} type="submit">
-                  Preview destination and DNS addresses
-                </button>
-              </form>
-              {preview && (
-                <div className="space-y-2 rounded-control border border-accent p-4">
-                  <h3>Review exact destination</h3>
-                  <p>
-                    Destination: <strong>{preview.destination}</strong>
-                  </p>
-                  <p>
-                    Resolved addresses:{" "}
-                    <strong>{preview.addresses.join(", ") || "None"}</strong>
-                  </p>
-                  <p>
-                    Approval adds this destination and these addresses to the
-                    current policy and enables Composer egress.
-                  </p>
-                  <button
-                    disabled={pending || preview.addresses.length === 0}
-                    onClick={() => void save(true, preview)}
-                    type="button"
-                  >
-                    Approve destination and addresses
-                  </button>
-                </div>
-              )}
-            </>
-          ) : (
-            <p>
-              Destination policy is managed by the operator outside this page.
-              Ask the operator to approve an endpoint before configuring a
-              connection.
+        <div className="space-y-2">
+          <h2>Destination policy</h2>
+          <Card className="grid gap-4 p-4">
+            <p className="text-sm text-muted">
+              Approve an endpoint before adding a connection.
             </p>
-          )}
-          {policy.enabled ? (
-            <button
-              disabled={pending}
-              onClick={() => void save(false)}
-              type="button"
-            >
-              Disable Composer egress
-            </button>
-          ) : policy.allowed_destinations.length > 0 ? (
-            <button
-              disabled={pending}
-              onClick={() => void save(true)}
-              type="button"
-            >
-              Enable approved destinations
-            </button>
-          ) : null}
+            <dl className="policy-facts">
+              <dt>Policy mode</dt>
+              <dd>
+                <Badge>
+                  {policy.mode.charAt(0).toUpperCase() + policy.mode.slice(1)}
+                </Badge>
+              </dd>
+              <dt>Composer egress</dt>
+              <dd>
+                <Badge tone={policy.enabled ? "success" : "info"}>
+                  {policy.enabled ? "Enabled" : "Disabled"}
+                </Badge>
+              </dd>
+              <dt>Approved destinations</dt>
+              <dd>{policy.allowed_destinations.join(", ") || "None"}</dd>
+              <dt>Approved address ranges</dt>
+              <dd>{policy.allowed_networks.join(", ") || "None"}</dd>
+            </dl>
+            {policy.editable_destinations ? (
+              <>
+                <form
+                  className="flex flex-col gap-2 sm:flex-row sm:items-end [&>label]:min-w-0 sm:[&>label]:flex-1"
+                  onSubmit={(event) => void resolve(event)}
+                >
+                  <TextField
+                    className="min-w-0"
+                    id="admin-policy-endpoint"
+                    label="OpenAI-compatible endpoint URL"
+                    name="endpoint"
+                    type="url"
+                    required
+                    value={endpoint}
+                    onChange={(event) => {
+                      setEndpoint(event.target.value);
+                      endpointRef.current = event.target.value;
+                      setPreview(undefined);
+                    }}
+                  />
+                  <Button
+                    className="max-sm:w-full sm:shrink-0"
+                    disabled={pending}
+                    type="submit"
+                  >
+                    Preview destination and DNS addresses
+                  </Button>
+                </form>
+                {preview && (
+                  <div className="space-y-2 rounded-card border border-line bg-surface p-4">
+                    <h3>Review exact destination</h3>
+                    <p>
+                      Destination: <strong>{preview.destination}</strong>
+                    </p>
+                    <p>
+                      Resolved addresses:{" "}
+                      <strong>{preview.addresses.join(", ") || "None"}</strong>
+                    </p>
+                    <p>
+                      Approval adds this destination and these addresses to the
+                      current policy and enables Composer egress.
+                    </p>
+                    <Button
+                      className="max-sm:w-full"
+                      disabled={pending || preview.addresses.length === 0}
+                      onClick={() => void save(true, preview)}
+                      size="sm"
+                      type="button"
+                    >
+                      Approve destination and addresses
+                    </Button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <p className="text-sm text-muted">
+                The operator manages destination policy.
+              </p>
+            )}
+            {policy.enabled ? (
+              <Button
+                className="justify-self-start max-sm:w-full"
+                disabled={pending}
+                onClick={() => void save(false)}
+                size="sm"
+                type="button"
+              >
+                Disable Composer egress
+              </Button>
+            ) : policy.allowed_destinations.length > 0 ? (
+              <Button
+                className="justify-self-start max-sm:w-full"
+                disabled={pending}
+                onClick={() => void save(true)}
+                size="sm"
+                type="button"
+              >
+                Enable approved destinations
+              </Button>
+            ) : null}
+          </Card>
         </div>
-      )}
-      {policy?.enabled && (
-        <p>
-          2. Configure a connection below. Its endpoint must match an approved
-          destination. Credentials are write-only.
-        </p>
       )}
     </section>
   );

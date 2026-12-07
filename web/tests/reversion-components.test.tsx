@@ -180,7 +180,14 @@ test.each(["Convert", "Revert"] as const)(
     fireEvent.change(await screen.findByLabelText(first!.label), {
       target: { files: [first!.source] },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Start conversion" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name:
+          first!.endpoint === "/api/v1/conversions"
+            ? "Convert"
+            : "Start conversion",
+      }),
+    );
     expect(multipartWithMetadata).toHaveBeenCalledOnce();
 
     view.rerender(
@@ -203,7 +210,14 @@ test.each(["Convert", "Revert"] as const)(
     expect(second!.controller.snapshot().active).toBeUndefined();
 
     fireEvent.change(input, { target: { files: [second!.source] } });
-    fireEvent.click(screen.getByRole("button", { name: "Start conversion" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name:
+          second!.endpoint === "/api/v1/conversions"
+            ? "Convert"
+            : "Start conversion",
+      }),
+    );
     expect(multipartWithMetadata).toHaveBeenCalledTimes(2);
     for (const [index, stream] of streams.entries()) {
       const call = vi.mocked(api.multipartWithMetadata).mock.calls[index]!;
@@ -265,8 +279,11 @@ test("workspace uses authoritative capabilities for accessible controls and copy
     screen.getByText(/server currently accepts .docx, .pdf, .pptx/),
   ).toBeVisible();
   expect(screen.getByText(/Extensions are a selection hint/)).toBeVisible();
-  expect(screen.getByText(/CPU-only, low-compute/)).toBeVisible();
-  expect(screen.getByText(/OCR is not available/)).toBeVisible();
+  expect(
+    screen.getByText(
+      "Converts documents to Markdown locally. Scanned PDFs aren't supported.",
+    ),
+  ).toBeVisible();
   expect(screen.getByText(/Images are not preserved/)).toBeVisible();
   expect(screen.getByText("No recent document conversions.")).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
@@ -330,9 +347,9 @@ test("drop, submission, status, and download form one browser workflow", async (
   expect(
     (multipartWithMetadata.mock.calls[0]![1] as FormData).get("source"),
   ).toBe(source);
-  expect(screen.getByRole("button", { name: "Download result" })).toHaveClass(
-    "primary-button",
-  );
+  expect(
+    screen.getByRole("button", { name: "Download result" }),
+  ).toHaveAttribute("data-variant", "primary");
   expect(
     screen.getByRole("button", { name: /report.docx · succeeded/ }),
   ).toHaveAttribute("title", reversionJob.id);
@@ -440,14 +457,10 @@ test("unavailable capabilities fail closed and retry without leaking details", a
     .mockResolvedValueOnce({ items: [], limit: 10, offset: 0, total: 0 });
   renderWorkspace({ json });
   expect(
-    await screen.findByRole("heading", { name: "Revert is unavailable" }),
+    await screen.findByRole("heading", { name: "2md is unavailable" }),
   ).toBeVisible();
-  expect(screen.getByText(/Submission is disabled/)).toBeVisible();
   expect(screen.getByRole("alert")).toHaveTextContent(
-    "The reverse-conversion service is unavailable",
-  );
-  expect(screen.getByRole("alert")).toHaveTextContent(
-    "Try again or contact your administrator.",
+    "2md is unavailable. Try again or contact your administrator.",
   );
   expect(document.body).not.toHaveTextContent("private host");
   expect(screen.queryByRole("button", { name: "Start conversion" })).toBeNull();
@@ -605,9 +618,7 @@ test("selected PPTX and extraction settings return after Revert remounts", async
   );
   first.unmount();
   renderWorkspace({ json: json() });
-  expect(
-    await screen.findByText("Selected deck.pptx (6 bytes)."),
-  ).toBeVisible();
+  expect(await screen.findByText("Selected deck.pptx (6 B).")).toBeVisible();
   expect(screen.getByLabelText("Marp Markdown")).toBeChecked();
 });
 
@@ -640,7 +651,7 @@ test("unsupported Composer source remains selected and storage failure keeps it 
   expect(
     await screen.findByText(/Composer accepts selected DOCX/),
   ).toBeVisible();
-  expect(screen.getByText("Selected report.docm (5 bytes).")).toBeVisible();
+  expect(screen.getByText("Selected report.docm (5 B).")).toBeVisible();
   expect(multipartWithMetadata).not.toHaveBeenCalled();
 });
 
@@ -673,9 +684,7 @@ test("unsupported Composer format remains selected after leaving and returning t
   );
   first.unmount();
   renderWorkspace({ json: json() });
-  expect(
-    await screen.findByText("Selected report.docm (5 bytes)."),
-  ).toBeVisible();
+  expect(await screen.findByText("Selected report.docm (5 B).")).toBeVisible();
   expect(
     screen.getByRole("button", { name: "Open selected source in Composer" }),
   ).toBeEnabled();
@@ -697,7 +706,7 @@ test("browser quota failure does not discard Revert's in-memory source", async (
   expect(
     await screen.findByText(/could not be saved in this browser/),
   ).toBeVisible();
-  expect(screen.getByText("Selected report.pdf (6 bytes).")).toBeVisible();
+  expect(screen.getByText("Selected report.pdf (6 B).")).toBeVisible();
   expect(
     screen.getByRole("button", { name: "Open selected source in Composer" }),
   ).toBeDisabled();
@@ -734,7 +743,7 @@ test("failed Revert input read never autosaves defaults and retries without repl
     await screen.findByText(/Saved browser inputs could not be loaded/),
   ).toBeVisible();
   expect(writeReversionInputs).not.toHaveBeenCalled();
-  expect(screen.getByText("Selected current.docx (7 bytes).")).toBeVisible();
+  expect(screen.getByText("Selected current.docx (7 B).")).toBeVisible();
   expect(
     screen.getByRole("button", { name: "Open selected source in Composer" }),
   ).toBeDisabled();
@@ -749,7 +758,7 @@ test("failed Revert input read never autosaves defaults and retries without repl
   expect(
     screen.queryByText(/Saved browser inputs could not be loaded/),
   ).toBeNull();
-  expect(screen.getByText("Selected current.docx (7 bytes).")).toBeVisible();
+  expect(screen.getByText("Selected current.docx (7 B).")).toBeVisible();
   expect(vi.mocked(writeReversionInputs).mock.lastCall?.[1].source).toBe(
     chosen,
   );

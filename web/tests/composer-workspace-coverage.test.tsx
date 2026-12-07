@@ -1187,18 +1187,16 @@ test("copy-forward restore failure keeps the exact revision available for retry"
 
 test("dragging a ZIP source replaces the chooser selection before upload", async () => {
   const api = setup();
-  const label = (await screen.findByText("Markdown or Office source")).closest(
-    "label",
-  );
-  expect(label).not.toBeNull();
+  const dropZone = await screen.findByText("Markdown or Office source");
   const zip = new File(["ZIP-with-assets"], "bundle.zip", {
     type: "application/zip",
   });
-  fireEvent.dragEnter(label!);
+  fireEvent.dragEnter(dropZone);
   expect(screen.getByText("Drop the file now.")).toBeVisible();
-  fireEvent.dragLeave(label!);
-  expect(screen.getByText("Choose or drop a source file.")).toBeVisible();
-  fireEvent.drop(label!, {
+  fireEvent.dragLeave(dropZone);
+  expect(screen.queryByText("Drop the file now.")).toBeNull();
+  expect(screen.getByText("Choose source file")).toBeVisible();
+  fireEvent.drop(dropZone, {
     dataTransfer: { files: [zip] },
   });
   expect(screen.getByText(/bundle.zip/)).toBeVisible();

@@ -1,7 +1,7 @@
 # Template and account administration interface
 
-The **Administration** navigation entry opens `/admin` for administrators. Its setup hub links to
-**LLM settings**, **Templates**, **Typed fill templates**, and **Users**. Style references at `/templates` remain visible to every
+The account menu’s **Administration** entry opens `/admin` for administrators. Its setup hub links to
+**LLM settings**, **Templates**, **Typed filling templates**, and **Users and sessions**. Style references at `/templates` remain visible to every
 authenticated user, including non-administrators. Existing `/composer/connections` remains the
 personal-connection route for users with that permission.
 
@@ -24,7 +24,7 @@ presence after submission. Revocation, rotation, provider outages and disabled p
 remove existing owner drafts or exports. Production deployments display the immutable operator
 destination ceiling and permit the administrator to disable or re-enable model access within it.
 
-**Templates** are Pandoc DOCX/PPTX style references. **Typed fill templates** opens the separate
+**Templates** are Pandoc DOCX/PPTX style references. **Typed filling templates** opens the separate
 private Word field-filling directory. It does not change a Pandoc style reference or confer
 access to private author entries. An administrator can manage only their own typed templates or
 ones explicitly shared with them; their role alone does not permit access to another user's
@@ -56,7 +56,8 @@ Owners and global administrators receive lifecycle controls for a template:
 - archive an active template;
 - permanently delete an archived template when the API's reference guards allow it.
 
-Create and replace forms accept a `.docx` file and comma-separated expected fonts. The browser
+Choose **New template** to upload a reference. Use **Manage** on a row to edit its details,
+replace its file, browse versions, or archive it. Create and replace forms accept a `.docx` file and comma-separated expected fonts. The browser
 performs only immediate extension, emptiness, and configured-size checks. The server remains
 authoritative for OpenXML, font, engine, ownership, status, and storage validation.
 
@@ -79,9 +80,9 @@ read grant. A template grant does not grant access to any author entry. See the
 
 ## Administrator users tab
 
-Open **Users** (`/users`) for account management and the collapsible **Session policy** section.
-The policy section starts collapsed and supports keyboard activation. The former `/session-policy`
-address redirects here. The shared page header no longer repeats an inactivity reminder.
+Open **Administration → Users and sessions** (`/users`) for local accounts, role-specific
+session durations, and the API token policy. Choose **New user** to open the creation form.
+The former `/session-policy` address redirects to the same page.
 
 Only an administrator sees the local-accounts section, and every underlying endpoint independently
 requires the administrator role. It lists and filters accounts by username and supports account

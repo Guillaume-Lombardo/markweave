@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import AdminPage from "../app/admin/page";
 import { AuthController } from "../src/auth/controller";
 import { AuthProvider } from "../src/auth/context";
@@ -65,72 +65,28 @@ function show(role: "admin" | "user", passwordChangeRequired = false) {
 
 beforeEach(() => vi.clearAllMocks());
 
-test("administrator opens inline accounts and policy without hidden requests", async () => {
-  const controller = show("admin");
-  const expire = vi.spyOn(controller, "expire");
-  const usersSummary = await screen.findByText("Users and sessions");
-  expect(usersSummary.tagName).toBe("SUMMARY");
-  expect(usersMounted).not.toHaveBeenCalled();
-  expect(policyMounted).not.toHaveBeenCalled();
-  expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
-
-  usersSummary.focus();
-  fireEvent.click(usersSummary);
-  expect(usersSummary).toHaveFocus();
-  expect(
-    await screen.findByRole("button", { name: "Expire account session" }),
-  ).toBeVisible();
-  expect(
-    screen.getByRole("heading", { name: "Users", level: 2 }),
-  ).toBeVisible();
-  expect(policyMounted).not.toHaveBeenCalled();
-
-  const policySummary = screen.getByText("Session policy");
-  expect(policySummary.tagName).toBe("SUMMARY");
-  fireEvent.click(policySummary);
-  expect(await screen.findByText("Embedded policy controls")).toBeVisible();
-  expect(
-    screen.getByRole("heading", { name: "Session policy controls", level: 3 }),
-  ).toBeVisible();
-
-  fireEvent.click(usersSummary);
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("button", { name: "Expire account session" }),
-    ).toBeNull(),
-  );
-  expect(screen.queryByText("Embedded policy controls")).toBeNull();
-  fireEvent.click(usersSummary);
-  expect(
-    await screen.findByRole("button", { name: "Expire account session" }),
-  ).toBeVisible();
-  expect(policyMounted).toHaveBeenCalledTimes(1);
-  fireEvent.click(
-    screen.getByRole("button", { name: "Expire account session" }),
-  );
-  expect(expire).toHaveBeenCalledOnce();
-  await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
-});
-
-test("setup sections keep their authorized routes behind summaries", async () => {
+test("administrator sees direct section links without mounting user or policy controls", async () => {
   show("admin");
-  const llmSummary = await screen.findByText("LLM settings");
+  const links = within(
+    await screen.findByRole("list", { name: "Administration sections" }),
+  );
   expect(
-    screen.getByRole("link", { name: "Open LLM settings" }),
-  ).not.toBeVisible();
-  fireEvent.click(llmSummary);
-  expect(
-    screen.getByRole("link", { name: "Open LLM settings" }),
-  ).toHaveAttribute("href", "/admin/llm");
-  fireEvent.click(screen.getByText("Templates"));
-  expect(screen.getByRole("link", { name: "Open templates" })).toHaveAttribute(
+    links.getByRole("link", { name: /Users and sessions/ }),
+  ).toHaveAttribute("href", "/users");
+  expect(links.getByRole("link", { name: /^Templates/ })).toHaveAttribute(
     "href",
     "/templates",
   );
-  fireEvent.click(screen.getByText("Typed filling templates"));
-  expect(
-    screen.getByRole("link", { name: "Open typed filling templates" }),
-  ).toHaveAttribute("href", "/composer/fill-templates");
+  expect(links.getByRole("link", { name: /Typed templates/ })).toHaveAttribute(
+    "href",
+    "/composer/fill-templates",
+  );
+  expect(links.getByRole("link", { name: /LLM settings/ })).toHaveAttribute(
+    "href",
+    "/admin/llm",
+  );
+  expect(usersMounted).not.toHaveBeenCalled();
+  expect(policyMounted).not.toHaveBeenCalled();
 });
 
 test.each(["user", "renewal"] as const)(
@@ -143,9 +99,7 @@ test.each(["user", "renewal"] as const)(
       );
     } else {
       expect(
-        await screen.findByText(
-          "You are not allowed to view administration settings.",
-        ),
+        await screen.findByText("Administrator access is required."),
       ).toBeVisible();
     }
     expect(screen.queryByText("Users and sessions")).toBeNull();

@@ -251,7 +251,7 @@ test(
       installRoutes(alicePage, alice, state);
 
       await alicePage.goto("/composer/connections");
-      await alicePage.getByText("Composer status: unauthorized").waitFor();
+      await alicePage.getByText("Unauthorized", { exact: true }).waitFor();
       await alicePage
         .getByText("No authorized connections are visible to this account.")
         .waitFor();
@@ -274,12 +274,8 @@ test(
       await alicePage
         .getByRole("heading", { name: "Add a connection" })
         .waitFor();
-      const aliceForm = alicePage.locator("form").filter({
-        has: alicePage.getByRole("heading", { name: "Add a connection" }),
-      });
-      const adminForm = adminPage.locator("form").filter({
-        has: adminPage.getByRole("heading", { name: "Add a connection" }),
-      });
+      const aliceForm = alicePage.getByRole("form", { name: "Add a connection" });
+      const adminForm = adminPage.getByRole("form", { name: "Add a connection" });
       assert.equal(await aliceForm.count(), 1);
       assert.equal(await adminForm.count(), 1);
       assert.deepEqual(await aliceForm.getByLabel("Scope").allTextContents(), [

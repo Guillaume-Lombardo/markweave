@@ -1,3 +1,4 @@
+import { openAccountMenu } from "./browser-helpers.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
@@ -90,21 +91,22 @@ test("Next authentication shell uses FastAPI authority for three identities", as
     const bobPage = await bobContext.newPage();
 
     await login(adminPage, "e2e-admin", "e2e-admin-password");
+    await openAccountMenu(adminPage);
     const adminLink = adminPage.getByRole("link", {
-      name: "Admin",
+      name: "Administration",
       exact: true,
     });
     assert.equal(await adminLink.getAttribute("href"), "/admin");
     await Promise.all([adminPage.waitForURL("**/admin"), adminLink.click()]);
-    await adminPage.getByText("Users and sessions", { exact: true }).click();
+    await adminPage.getByRole("link", { name: /^Users and sessions/ }).click();
     await adminPage
-      .getByRole("heading", { name: "Users", exact: true })
+      .getByRole("heading", { name: "Users and sessions", exact: true })
       .waitFor();
     const policyLink = adminPage.getByRole("link", {
       name: "Session policy",
       exact: true,
     });
-    assert.equal(await policyLink.count(), 0);
+    assert.equal(await policyLink.getAttribute("href"), "#session-policy");
     await adminPage.goto(`${baseURL}/convert`, { waitUntil: "networkidle" });
     const adminSession = await api(adminPage, "GET", "/api/v1/session");
     assert.equal(adminSession.status, 200);
@@ -165,6 +167,7 @@ test("Next authentication shell uses FastAPI authority for three identities", as
       ).status,
       200,
     );
+    await openAccountMenu(alicePage);
     await Promise.all([
       alicePage.waitForURL("**/login"),
       alicePage.getByRole("button", { name: "Sign out" }).click(),

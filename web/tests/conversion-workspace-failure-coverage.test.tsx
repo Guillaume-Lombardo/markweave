@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach } from "vitest";
 import { AuthProvider } from "../src/auth/context";
@@ -213,10 +214,13 @@ test("template fallback and unavailable search results are explained before sele
     return { items: [unavailable, fallback], limit: 20, offset: 0, total: 2 };
   });
   renderWorkspace({ json });
-  expect(await screen.findByText("System fallback template")).toBeVisible();
+  const disclosure = await screen.findByLabelText(
+    "System styles, System fallback",
+  );
   expect(
-    screen.getByText("System styles", { selector: "strong" }),
+    within(disclosure).getByText("System fallback", { exact: true }),
   ).toBeVisible();
+  expect(screen.getByText("System styles")).toBeVisible();
 
   fireEvent.change(
     screen.getByRole("searchbox", { name: "Search active templates" }),
@@ -228,13 +232,10 @@ test("template fallback and unavailable search results are explained before sele
     name: /Awaiting revision/,
   });
   expect(unavailableButton).toBeDisabled();
-  expect(unavailableButton).toHaveTextContent("No description");
   fireEvent.click(screen.getByRole("button", { name: /System styles/ }));
   expect(screen.getByText("Selected template")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Use Pandoc default" }));
-  expect(
-    screen.getByText("Pandoc default", { selector: "strong" }),
-  ).toBeVisible();
+  expect(screen.getByText("Pandoc default")).toBeVisible();
 });
 
 test("a failed final source save blocks Composer upload while retaining the source", async () => {
@@ -250,7 +251,7 @@ test("a failed final source save blocks Composer upload while retaining the sour
     ),
   );
   const open = screen.getByRole("button", {
-    name: "Open selected source in Composer",
+    name: "Open in Composer",
   });
   expect(open).toBeEnabled();
   vi.mocked(writeConversionInputs).mockRejectedValueOnce(
@@ -261,7 +262,7 @@ test("a failed final source save blocks Composer upload while retaining the sour
     await screen.findByText(/could not be saved in this browser/),
   ).toBeVisible();
   expect(open).toBeDisabled();
-  expect(screen.getByText("Selected retained.md (10 bytes).")).toBeVisible();
+  expect(screen.getByText("retained.md")).toBeVisible();
   expect(multipartWithMetadata).not.toHaveBeenCalled();
   expect(navigations).toEqual([]);
   expect(push).not.toHaveBeenCalled();
@@ -293,7 +294,7 @@ test("a recent unnamed result can hand off once despite browser storage failure"
       jsonWithMetadata as unknown as ApiTransport["jsonWithMetadata"],
   });
   const recent = await screen.findByRole("button", {
-    name: "Untitled document · succeeded",
+    name: /^Untitled document · succeeded · /,
   });
   fireEvent.click(recent);
   const open = await screen.findByRole("button", {

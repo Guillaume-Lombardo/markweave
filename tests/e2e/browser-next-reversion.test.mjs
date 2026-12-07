@@ -90,6 +90,13 @@ async function inspectRecoveredResult(page, context, profile) {
 }
 
 async function openReversionWorkspace(page) {
+  if (new URL(page.url()).pathname === "/composer") {
+    await page
+      .getByRole("group", { name: "Workspace" })
+      .getByRole("link", { name: "Convert", exact: true })
+      .click();
+    await page.waitForURL("**/convert");
+  }
   const capabilities = page.waitForResponse(
     (response) =>
       response.url().endsWith("/api/v1/reversions/capabilities") &&
@@ -137,8 +144,7 @@ async function exerciseStructuredPptx(page) {
   await nativePreview.getByText("Slide 1 of 2").waitFor();
   await nativePreview.getByRole("button", { name: "Next slide" }).click();
   await nativePreview.getByText("Slide 2 of 2").waitFor();
-  await page.getByRole("link", { name: "2md, Experimental" }).click();
-  await page.waitForURL("**/revert");
+  await openReversionWorkspace(page);
   await page.getByText("Selected markweave-t83-edited.pptx").waitFor();
   await page.reload({ waitUntil: "networkidle" });
   await page.getByText("Selected markweave-t83-edited.pptx").waitFor();
@@ -187,14 +193,32 @@ async function exerciseStructuredPptx(page) {
     ],
     { timeout: 10_000 },
   );
+  const handoff = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === `/api/v1/composer/drafts/from-reversion/${job.id}` &&
+      response.request().method() === "POST",
+  );
   await page
     .getByRole("button", { name: "Open Markdown result in Composer" })
     .click();
-  await page.waitForURL(/\/composer\?draft=[0-9a-f-]{36}$/);
+  const handoffResponse = await handoff;
+  assert.equal(handoffResponse.status(), 201);
+  const draftPath = handoffResponse.headers().location;
+  const draftReceipt = /^\/api\/v1\/composer\/drafts\/([0-9a-f-]{36})$/.exec(draftPath ?? "");
+  assert.ok(draftReceipt, "The handoff identifies the saved draft in Location");
+  const [, draftId] = draftReceipt;
+  await page.waitForURL((url) => url.pathname === "/composer" && url.searchParams.get("draft") === draftId);
+  const draftResponse = await page.context().request.get(draftPath);
+  assert.equal(draftResponse.status(), 200);
+  const importedDraft = await draftResponse.json();
+  assert.equal(importedDraft.id, draftId);
+  assert.equal(importedDraft.source_kind, "reversion_result");
+  assert.equal(importedDraft.source_media_type, "application/zip");
   await page.getByRole("heading", { name: "Composer", exact: true }).waitFor();
-  await page.getByText("application/zip", { exact: false }).waitFor();
-  await page.getByRole("link", { name: "2md, Experimental" }).click();
-  await page.waitForURL("**/revert");
+  const sourceEditor = page.getByRole("textbox", { name: "Editable Markdown" });
+  await sourceEditor.waitFor();
+  assert.match(await sourceEditor.inputValue(), /T83 edited first slide/);
+  await openReversionWorkspace(page);
   await page.getByText("Selected markweave-t83-edited.pptx").waitFor();
 }
 
@@ -235,7 +259,7 @@ test(
         mimeType: "text/markdown",
         name: "forward-only.md",
       });
-      await page.getByText(/Selected forward-only.md/).waitFor();
+      await page.getByText(/^forward-only\.md$/).waitFor();
       const reverseSubmissions = [];
       const forwardSubmissions = [];
       page.on("request", (request) => {
@@ -264,11 +288,11 @@ test(
         .getByRole("heading", { name: "New conversion to Markdown" })
         .waitFor();
       await page.getByText(/Extensions are a selection hint/).waitFor();
-      await page.getByText(/OCR is not available/).waitFor();
+      await page.getByText("Converts documents to Markdown locally. Scanned PDFs aren't supported.", { exact: true }).waitFor();
 
       const input = page.getByLabel(/Source document/);
       assert.equal(await input.evaluate((element) => element.files.length), 0);
-      assert.equal(await page.getByText(/Selected forward-only.md/).count(), 0);
+      assert.equal(await page.getByText(/^forward-only\.md$/).count(), 0);
       assert.deepEqual(
         (
           await page.getByRole("main").getByRole("alert").allTextContents()
@@ -282,9 +306,14 @@ test(
           capabilities.format_families.flatMap((family) => family.extensions),
         ),
       ]);
+      const uploadLimit = phase === "admission" ? "1 KB" : "1 MB";
+      assert.equal(
+        capabilities.maximum_upload_bytes,
+        phase === "admission" ? 1024 : 1_000_000,
+      );
       await page
         .getByText(
-          `Choose or drop exactly one supported document (maximum ${capabilities.maximum_upload_bytes} bytes).`,
+          `Choose or drop exactly one supported document (maximum ${uploadLimit}).`,
           { exact: true },
         )
         .waitFor();
@@ -296,7 +325,6 @@ test(
       assert.equal(reverseSubmissions.length, 0);
 
       if (phase === "admission") {
-        assert.equal(capabilities.maximum_upload_bytes, 1024);
         await input.setInputFiles({
           buffer: Buffer.alloc(capabilities.maximum_upload_bytes + 1, 65),
           mimeType: "application/rtf",
@@ -355,7 +383,7 @@ test(
       }
       await page.getByRole("link", { name: "2docx", exact: true }).click();
       await page
-        .getByRole("heading", { name: "New conversion", exact: true })
+        .getByRole("heading", { name: "Source", exact: true })
         .waitFor();
       assert.equal(
         await page
@@ -401,7 +429,8 @@ test(
           );
           await page.goto(`${baseURL}/revert`);
           await page
-            .getByRole("heading", { name: "Revert is unavailable" })
+            .getByRole("alert")
+            .filter({ hasText: "2md is unavailable. Try again or contact your administrator." })
             .waitFor();
           assert.equal(
             await page

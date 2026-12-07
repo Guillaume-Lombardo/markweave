@@ -1,3 +1,4 @@
+import { openAccountMenu } from "./browser-helpers.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -161,26 +162,17 @@ async function createUser(adminPage, name) {
 }
 
 async function configureAdminPolicy(page, profile, providerAddress) {
-  await page.getByRole("link", { name: "Admin", exact: true }).click();
+  await openAccountMenu(page);
+  await page.getByRole("link", { name: "Administration", exact: true }).click();
   await page.getByRole("heading", { name: "Administration" }).waitFor();
-  await page
-    .getByRole("main")
-    .locator("summary")
-    .filter({ hasText: /^Templates$/ })
-    .click();
   assert.equal(
     await page
       .getByRole("main")
-      .getByRole("link", { name: "Open templates", exact: true })
+      .getByRole("link", { name: /^Templates Word/ })
       .getAttribute("href"),
     "/templates",
   );
-  await page
-    .getByRole("main")
-    .locator("summary")
-    .filter({ hasText: /^LLM settings$/ })
-    .click();
-  await page.getByRole("link", { name: "Open LLM settings" }).click();
+  await page.getByRole("link", { name: /^LLM settings Approved/ }).click();
   await page.getByRole("heading", { name: "LLM settings" }).waitFor();
   const initial = exactStatus(
     await api(page, "GET", "/api/v1/admin/composer-policy"),
@@ -270,9 +262,7 @@ async function createConnection(
       waitUntil: "networkidle",
     },
   );
-  const createForm = page.locator("form").filter({
-    has: page.getByRole("heading", { name: "Add a connection" }),
-  });
+  const createForm = page.getByRole("form", { name: "Add a connection" });
   await createForm.waitFor();
   assert.equal(await createForm.count(), 1);
   await createForm.getByLabel("Scope").selectOption(scope);
@@ -487,7 +477,7 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
     await login(bobPage, bob.username, bob.password);
 
     await alicePage.goto(`${baseURL}/composer/connections`);
-    await alicePage.getByText("Composer status: unconfigured").waitFor();
+    await alicePage.getByText("Unconfigured", { exact: true }).waitFor();
     assert.equal(
       await alicePage
         .getByRole("heading", { name: "Add a connection" })
@@ -512,7 +502,7 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
       { allowedUserIds: [adminIdentity.id] },
     );
     await alicePage.reload({ waitUntil: "networkidle" });
-    await alicePage.getByText("Composer status: unauthorized").waitFor();
+    await alicePage.getByText("Unauthorized", { exact: true }).waitFor();
     assert.equal(
       (
         await api(
@@ -1080,6 +1070,7 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
         .inputValue(),
       unsavedEdit,
     );
+    await adminPage.getByRole("link", { name: "Convert", exact: true }).click();
     const [revertResponse] = await Promise.all([
       adminPage.waitForResponse(
         (response) =>
@@ -1354,6 +1345,8 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
       `${JSON.stringify({ draftId: draft.id, revisionId: first.id, restoredId: restored.id, generatedRevisions, connectionId: adminConnection.connection.id, backupConnectionId: backupConnection.id, source })}\n`,
       { mode: 0o600 },
     );
+    await openAccountMenu(adminPage);
+    await openAccountMenu(adminPage);
     const [loginResponse] = await Promise.all([
       adminPage.waitForResponse(
         (response) =>

@@ -22,7 +22,7 @@ async function login(page, username, password) {
     page.waitForURL("**/convert"),
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
-  await page.getByRole("heading", { name: "New conversion" }).waitFor();
+  await page.getByRole("heading", { name: "Source" }).waitFor();
   const version = page
     .getByRole("navigation", { name: "Primary" })
     .locator("sub");
@@ -31,20 +31,7 @@ async function login(page, username, password) {
     await version.getAttribute("aria-label"),
     `Version ${expectedVersion}`,
   );
-  const suffixBounds = await page
-    .getByText("eave", { exact: true })
-    .boundingBox();
-  const versionBounds = await version.boundingBox();
-  assert.ok(suffixBounds && versionBounds);
-  assert.ok(versionBounds.y >= suffixBounds.y + suffixBounds.height - 2);
-  assert.ok(
-    Math.abs(
-      versionBounds.x +
-        versionBounds.width / 2 -
-        suffixBounds.x -
-        suffixBounds.width / 2,
-    ) < 1,
-  );
+  assert.match(await version.locator("..").innerText(), /^Markweave/);
 }
 
 async function api(page, method, path, body) {
@@ -101,6 +88,7 @@ test(
       });
       const aliceContext = await browser.newContext({
         baseURL,
+        reducedMotion: "reduce",
         serviceWorkers: "block",
       });
       const bobContext = await browser.newContext({
@@ -121,9 +109,34 @@ test(
       }
 
       await login(alicePage, alice.username, alice.password);
-      await alicePage
-        .getByText("System fallback template", { exact: true })
-        .waitFor();
+      const templatePicker = alicePage
+        .locator('section[aria-labelledby="template-heading"] summary')
+        .and(alicePage.getByLabel(/, System fallback$/));
+      await templatePicker.getByText("System fallback", { exact: true }).waitFor();
+      await templatePicker.click();
+      const search = alicePage.getByRole("searchbox", {
+        name: "Search active templates",
+      });
+      await search.and(alicePage.locator(":focus")).waitFor();
+      const focus = await search.evaluate((input) => {
+        const styles = getComputedStyle(input);
+        const sample = document.createElement("span");
+        sample.className = "text-accent";
+        input.parentElement.append(sample);
+        const accent = getComputedStyle(sample).color;
+        sample.remove();
+        return {
+          accent,
+          border: styles.borderTopColor,
+          outline: styles.outlineColor,
+          offset: styles.outlineOffset,
+          ring: styles.boxShadow,
+        };
+      });
+      assert.equal(focus.border, focus.accent);
+      assert.equal(focus.outline, "rgba(0, 0, 0, 0)");
+      assert.equal(focus.offset, "0px");
+      assert.match(focus.ring, /0px 0px 0px 3px/);
       await alicePage
         .getByRole("button", { name: "Use Pandoc default" })
         .click();
@@ -132,17 +145,17 @@ test(
         1,
       );
 
-      await alicePage.getByRole("button", { name: "Start conversion" }).click();
+      await alicePage.getByRole("button", { name: "Convert" }).click();
       await alicePage
         .getByRole("alert")
-        .getByText(/Choose a Markdown or ZIP file/)
+        .filter({ hasText: "Choose a Markdown file, ZIP, or folder." })
         .waitFor();
       const dropped = await alicePage.evaluate(() => {
         const input = document.querySelector('input[name="source"]');
-        const dropZone = input?.closest("label");
+        const dropZone = input?.closest("[data-source-dropzone]");
         if (!(input instanceof HTMLInputElement))
           throw new Error("source input missing");
-        if (!(dropZone instanceof HTMLLabelElement))
+        if (!(dropZone instanceof HTMLDivElement))
           throw new Error("source drop zone missing");
         const transfer = new DataTransfer();
         transfer.items.add(
@@ -160,10 +173,8 @@ test(
         return input.files?.length ?? -1;
       });
       assert.equal(dropped, 0);
-      await alicePage
-        .getByText("Selected browser-source.md (30 bytes).")
-        .waitFor();
-      await alicePage.getByRole("radio", { name: "PDF", exact: true }).check();
+      await alicePage.getByText("browser-source.md").waitFor();
+      await alicePage.getByText("PDF", { exact: true }).click();
       await alicePage.getByText("Advanced", { exact: true }).click();
       await alicePage.getByLabel("PDF output").selectOption("tagged");
 
@@ -182,7 +193,7 @@ test(
       };
       await alicePage.route("**/api/v1/conversions", interceptAccepted);
 
-      await alicePage.getByRole("button", { name: "Start conversion" }).click();
+      await alicePage.getByRole("button", { name: "Convert" }).click();
       const retryWarning = alicePage
         .getByRole("alert")
         .getByText(/same request key/);
@@ -197,6 +208,16 @@ test(
           response.request().method() === "GET"
         );
       });
+      await alicePage
+        .locator("section")
+        .filter({
+          has: alicePage.getByRole("heading", {
+            name: "Template",
+            exact: true,
+          }),
+        })
+        .locator("summary")
+        .click();
       await alicePage.getByLabel("Search active templates").fill(query);
       assert.equal((await templateSearch).status(), 200);
       await alicePage
@@ -213,11 +234,11 @@ test(
           response.request().method() === "POST" &&
           response.status() === 202,
       );
-      await alicePage.getByRole("button", { name: "Start conversion" }).click();
+      await alicePage.getByRole("button", { name: "Convert" }).click();
       const submittedJob = await (await submissionAccepted).json();
       assert.equal(submittedJob.document_options.pdf_profile, "tagged");
       await alicePage
-        .getByText("Your conversion is ready to download.")
+        .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
         .waitFor({
           timeout: 180_000,
         });
@@ -268,15 +289,94 @@ test(
       assert.ok(downloadResponse.size > 0);
       const [browserDownload] = await Promise.all([
         alicePage.waitForEvent("download"),
-        alicePage.getByRole("button", { name: "Download result" }).click(),
+        alicePage
+          .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
+          .click(),
       ]);
       assert.equal(browserDownload.suggestedFilename(), "browser-source.pdf");
 
       await alicePage.reload({ waitUntil: "networkidle" });
+      const desktop = alicePage.viewportSize();
+      await alicePage.setViewportSize({ width: 390, height: 844 });
+      const filename = "quarterly-report-for-all-offices-and-international-partners.md";
+      const imagePath = `assets/${"harbor-map".repeat(18)}.png`;
+      const reference = `${imagePath.slice(0, 80)}…`;
+      const warning = `[image_resize] Image '${reference}' resized from 2600×1000 to 2000×769.`;
+      await alicePage.route(
+        `**/api/v1/conversions/${completed.id}`,
+        async (route) => {
+          const response = await route.fetch();
+          const conversion = await response.json();
+          await route.fulfill({
+            response,
+            json: { ...conversion, source_filename: filename, warnings: [warning] },
+          });
+        },
+        { times: 1 },
+      );
       await alicePage.locator(`button[title="${completed.id}"]`).click();
       await alicePage
-        .getByText("Your conversion is ready to download.")
+        .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
         .waitFor();
+      const resized = alicePage.getByText(
+        `${reference} was resized from 2600 × 1000 to 2000 × 769 px.`,
+      );
+      await resized.waitFor();
+      assert.equal(await resized.getAttribute("title"), "image_resize");
+      const card = alicePage.locator(".ui-card").filter({
+        has: alicePage.getByRole("heading", { name: "Selected conversion", exact: true }),
+      });
+      const jobTitle = card.getByTitle(filename, { exact: true });
+      assert.ok(
+        await jobTitle.evaluate((node) => {
+          const lineHeight = parseFloat(getComputedStyle(node).lineHeight);
+          return node.scrollWidth <= node.clientWidth && node.clientHeight > lineHeight;
+        }),
+        "The complete filename wraps inside the mobile job card",
+      );
+      const fits = await card.getByRole("button", { name: "Download .pdf" }).evaluate((button) => {
+        const card = button.closest(".ui-card");
+        const bounds = card.getBoundingClientRect();
+        const padding = parseFloat(getComputedStyle(card).paddingRight);
+        return button.getBoundingClientRect().right <= bounds.right - padding;
+      });
+      assert.equal(fits, true, "The download button fits inside the card padding");
+      await card.getByRole("button", { name: "Open result in Composer" }).waitFor();
+      assert.equal(await alicePage.getByRole("button", { name: "Open in Composer" }).count(), 0);
+      const convert = alicePage.getByRole("button", { name: "Convert current source", exact: true });
+      await convert.waitFor();
+      await alicePage.mouse.move(-1, -1);
+      for (const width of [390, 1280]) {
+        await alicePage.setViewportSize({ width, height: 844 });
+        assert.equal(await convert.getAttribute("data-variant"), "secondary");
+        assert.notEqual(
+          await convert.evaluate((node) => getComputedStyle(node).backgroundColor),
+          await card.getByRole("button", { name: "Download .pdf" })
+            .evaluate((node) => getComputedStyle(node).backgroundColor),
+        );
+      }
+      await alicePage.setViewportSize({ width: 390, height: 844 });
+      const recentJob = alicePage.locator(`button[title="${completed.id}"]`).locator("..");
+      for (const control of await recentJob.getByRole("button").all()) {
+        const { height, width } = await control.boundingBox();
+        assert.ok(height >= 44 && width >= 24);
+      }
+      await alicePage.getByText("DOCX", { exact: true }).click();
+      assert.equal(await convert.getAttribute("data-variant"), "secondary");
+      await alicePage.locator("[data-source-dropzone]").getByRole("button", {
+        name: "Open in Composer",
+      }).waitFor();
+      await card.getByRole("button", { name: "Open result in Composer" }).waitFor();
+      await alicePage.locator(`button[title="${completed.id}"]`).click();
+      assert.equal(await convert.getAttribute("data-variant"), "secondary");
+      assert.equal(
+        await alicePage.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+        true,
+        "A warning with a long image path fits at 390px",
+      );
+      if (desktop) await alicePage.setViewportSize(desktop);
 
       await login(bobPage, bob.username, bob.password);
       assert.equal(
@@ -305,7 +405,7 @@ test(
       );
       await alicePage.reload({ waitUntil: "networkidle" });
       await alicePage
-        .getByRole("heading", { name: "Recent conversions" })
+        .getByRole("heading", { name: "Recent" })
         .waitFor({ timeout: 15_000 });
       assert.equal(
         await alicePage.locator(`button[title="${completed.id}"]`).count(),
@@ -313,7 +413,7 @@ test(
       );
       assert.equal(
         await alicePage
-          .getByRole("button", { name: "Download result" })
+          .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
           .count(),
         0,
       );

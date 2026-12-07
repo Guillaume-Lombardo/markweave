@@ -1,34 +1,577 @@
 @import "tailwindcss";
 
-@theme {
-  --color-canvas: #f7f8f5;
-  --color-surface: #ffffff;
-  --color-ink: #17201a;
-  --color-muted: #526058;
-  --color-accent: #176b45;
-  --color-accent-strong: #0e4c30;
-  --color-danger: #a12828;
-  --color-focus: #075985;
-  --radius-control: 0.375rem;
+@font-face {
+  font-family: "IBM Plex Sans Fallback";
+  src: url("/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Source Serif 4 Fallback";
+  src: url("/fonts/source-serif-4-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --canvas: #f6f5f1;
+  --surface: #ffffff;
+  --subtle: #efede7;
+  --line: #e2e0d8;
+  --line-strong: #c9c6bb;
+  --control-line: #827d70;
+  --ink: #1b2125;
+  --muted: #59636a;
+  --accent: #1d548c;
+  --accent-hover: #174476;
+  --accent-text: #ffffff;
+  --accent-wash: #eaf1f8;
+  --success: #20634e;
+  --success-wash: #eaf3ee;
+  --warning: #8a5a00;
+  --warning-wash: #fbf3e2;
+  --danger: #a12b36;
+  --danger-wash: #faeeee;
+  --danger-text: #ffffff;
+  --shadow-card: 0 1px 2px rgb(27 33 37 / 0.06);
+  --shadow-overlay: 0 12px 32px rgb(27 33 37 / 0.14);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --canvas: #111416;
+    --surface: #181c1f;
+    --subtle: #20252a;
+    --line: #2a3036;
+    --line-strong: #3a424a;
+    --control-line: #68727b;
+    --ink: #e8e6e1;
+    --muted: #9aa3aa;
+    --accent: #6ea6dd;
+    --accent-hover: #8dbae6;
+    --accent-text: #0e1620;
+    --accent-wash: #172636;
+    --success: #6cc39e;
+    --success-wash: #13261e;
+    --warning: #e0b050;
+    --warning-wash: #2a2210;
+    --danger: #f0868c;
+    --danger-wash: #2c1719;
+    --danger-text: #0e1620;
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.2);
+    --shadow-overlay: 0 12px 32px rgb(0 0 0 / 0.45);
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-control-line: var(--control-line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-hover);
+  --color-accent-wash: var(--accent-wash);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --font-sans:
+    var(--plex-sans, "IBM Plex Sans Fallback"), system-ui, sans-serif;
+  --font-mono: var(--plex-mono, ui-monospace), ui-monospace, monospace;
+  --font-serif:
+    var(--source-serif, "Source Serif 4 Fallback"), ui-serif, Georgia, serif;
+  --radius-control: 6px;
+  --radius-card: 10px;
+  --radius-dialog: 12px;
 }
 
 @layer base {
   body {
-    @apply min-h-screen bg-canvas text-ink antialiased;
+    @apply min-h-screen bg-canvas font-sans text-[15px]/[22px] text-ink tabular-nums antialiased;
   }
+
+  h1 {
+    @apply font-serif font-semibold;
+    font-size: 24px !important;
+    line-height: 30px !important;
+  }
+
+  @media (min-width: 640px) {
+    h1 {
+      font-size: 28px !important;
+      line-height: 34px !important;
+    }
+  }
+
+  h2 {
+    @apply text-[18px]/[24px] font-semibold;
+  }
+
   :focus-visible {
-    @apply outline-3 outline-offset-2 outline-focus;
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  input,
+  select,
+  progress {
+    accent-color: var(--accent);
+  }
+
+  input,
+  select,
+  textarea {
+    font-weight: 400;
+    color: var(--ink);
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--muted);
+    opacity: 1;
+  }
+
+  input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]),
+  select,
+  textarea {
+    min-width: 0;
+    min-height: 40px;
+    padding: 8px 12px;
+    border: 1px solid var(--control-line);
+    border-radius: 6px;
+    background: var(--surface);
+    font-size: 16px;
+  }
+
+  select {
+    appearance: none;
+    padding-right: 2.25rem;
+    background-image: url("/select-chevron.svg");
+    background-position: right 0.625rem center;
+    background-repeat: no-repeat;
+    background-size: 1rem;
+  }
+
+  details > summary {
+    list-style: none;
+  }
+
+  details > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  details:not([data-row-menu], [data-template-picker]) > summary {
+    @apply flex min-h-10 items-center gap-2 text-sm font-medium text-muted hover:text-ink;
+  }
+
+  details:not([data-row-menu], [data-template-picker]) > summary::before {
+    @apply size-4 shrink-0 content-[''];
+    background: url("/select-chevron.svg") center / contain no-repeat;
+    transition: transform 120ms;
+  }
+
+  details[open] > summary::before {
+    transform: rotate(180deg);
+  }
+
+  @media (min-width: 640px) {
+    input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="file"],
+      [type="hidden"]
+    ),
+    select,
+    textarea {
+      font-size: 14px;
+    }
+  }
+
+  input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="file"],
+      [type="hidden"]
+    ):focus,
+  select:focus,
+  textarea:focus {
+    border-color: var(--accent);
+    outline: 2px solid transparent;
+    outline-offset: 0;
+    box-shadow: 0 0 0 3px var(--accent-wash);
+  }
+
+  label:has(> input[type="checkbox"]:not(.sr-only)) {
+    @apply flex items-center gap-2 text-sm;
+  }
+
+  button,
+  summary {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: default;
+  }
+
+  input::file-selector-button {
+    min-height: 32px;
+    padding: 4px 12px;
+    border: 1px solid var(--control-line);
+    border-radius: 6px;
+    background: var(--surface);
+    font-size: 14px;
+    font-weight: 500;
+  }
+
+  input::file-selector-button:hover {
+    background: var(--subtle);
+  }
+
+  button:disabled {
+    opacity: 0.6;
+  }
+
+  code,
+  samp,
+  kbd {
+    font-family: var(--font-mono);
   }
 }
 
 @layer components {
   .auth-card {
-    @apply mx-auto mt-16 grid max-w-md gap-6 rounded-control bg-surface p-8 shadow-lg;
+    @apply grid gap-5 rounded-dialog border border-line bg-surface p-6 sm:p-8;
   }
-  .primary-button {
-    @apply rounded-control bg-accent px-4 py-2 font-semibold text-white hover:bg-accent-strong disabled:opacity-60;
+
+  .state-page {
+    @apply mx-auto mt-24 grid max-w-[400px] justify-items-center gap-4 px-4 text-center;
   }
+
+  .ui-button {
+    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-control border border-transparent px-3 text-center text-sm/5 font-medium;
+    transition:
+      color 120ms,
+      background-color 120ms,
+      border-color 120ms;
+  }
+
+  .ui-button[data-size="sm"] {
+    @apply min-h-8 px-2.5;
+  }
+
+  .ui-button[data-variant="primary"] {
+    background: var(--accent);
+    color: var(--accent-text);
+  }
+
+  .ui-button[data-variant="primary"]:hover:not(:disabled) {
+    background: var(--accent-hover);
+  }
+
+  .ui-button[data-variant="secondary"] {
+    border-color: var(--control-line);
+    background: var(--surface);
+    color: var(--ink);
+  }
+
+  .ui-button[data-variant="ghost"]:hover:not(:disabled),
+  .ui-button[data-variant="secondary"]:hover:not(:disabled) {
+    background: var(--subtle);
+  }
+
+  .ui-button[data-variant="danger"] {
+    background: var(--danger);
+    color: var(--danger-text);
+  }
+
+  .ui-button[data-variant="danger-outline"] {
+    border-color: var(--danger);
+    color: var(--danger);
+  }
+
+  .ui-button[data-variant="danger-outline"]:hover:not(:disabled) {
+    background: var(--danger-wash);
+  }
+
+  .ui-card {
+    @apply rounded-card border border-line bg-surface;
+    box-shadow: var(--shadow-card);
+  }
+
+  .ui-dialog {
+    @apply fixed inset-0 h-fit max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[30rem] overflow-hidden rounded-dialog border border-line bg-surface p-0 text-ink;
+    box-shadow: var(--shadow-overlay);
+  }
+
+  .dialog-actions {
+    @apply flex flex-wrap justify-end gap-2 border-t border-line bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6;
+  }
+
+  .dialog-body {
+    @apply grid min-h-0 content-start gap-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6;
+  }
+
+  .ui-dialog:is([data-size="form"], [data-side-sheet]) > header {
+    @apply border-b border-line pb-3;
+  }
+
+  .ui-dialog:is([data-size="form"], [data-side-sheet]) > .dialog-body {
+    @apply pt-5;
+  }
+
+  .dialog-actions:has(> button:nth-child(2):last-child) {
+    @apply max-sm:grid max-sm:grid-cols-2;
+  }
+
+  .ui-dialog form label {
+    @apply text-sm font-medium;
+  }
+
+  .dialog-group {
+    @apply text-xs font-medium tracking-wide text-muted uppercase;
+  }
+
+  .policy-facts {
+    @apply grid grid-cols-[12rem_minmax(0,1fr)] items-center gap-x-4 gap-y-2 max-sm:grid-cols-1 max-sm:gap-y-0.5;
+  }
+
+  .policy-facts dt {
+    @apply text-sm font-medium text-ink;
+  }
+
+  .policy-facts dd {
+    @apply wrap-anywhere tabular-nums max-sm:not-last:mb-2;
+  }
+
+  .ui-dialog[open] {
+    @apply grid grid-rows-[auto_minmax(0,1fr)_auto];
+    animation: enter-overlay 180ms ease-out;
+  }
+
+  .ui-dialog::backdrop {
+    background: rgb(14 22 32 / 0.5);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .ui-dialog::backdrop {
+      background: rgb(0 0 0 / 0.6);
+    }
+  }
+
+  .ui-alert {
+    @apply rounded-control border border-line px-3 py-2 wrap-anywhere;
+    background: var(--accent-wash);
+  }
+
+  .ui-badge {
+    @apply inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full bg-subtle px-2 py-0.5 text-xs/4 font-medium whitespace-nowrap text-muted;
+  }
+
+  :is(.ui-alert, .ui-badge)[data-tone="danger"] {
+    background: var(--danger-wash);
+    color: var(--danger);
+  }
+
+  :is(.ui-alert, .ui-badge)[data-tone="success"] {
+    background: var(--success-wash);
+    color: var(--success);
+  }
+
+  :is(.ui-alert, .ui-badge)[data-tone="warning"] {
+    background: var(--warning-wash);
+    color: var(--warning);
+  }
+
+  .ui-progress {
+    @apply relative block h-1 w-full appearance-none overflow-hidden rounded-full bg-line;
+  }
+
+  .ui-progress-track {
+    @apply relative overflow-hidden rounded-full;
+  }
+
+  .ui-progress-track:has([data-indeterminate])::after {
+    @apply pointer-events-none absolute inset-y-0 left-0 w-[30%] rounded-full bg-accent content-[''];
+    animation: progress-slide 1.2s ease-in-out infinite alternate;
+  }
+
+  .ui-progress[data-indeterminate]::-moz-progress-bar {
+    background: transparent;
+  }
+
   .experimental-stamp {
-    @apply inline-block -rotate-2 rounded-control border-2 border-current px-1.5 py-0.5 text-[0.65rem] font-bold tracking-wider uppercase;
+    @apply inline-block rounded-control border border-current px-1 py-px text-[10px]/[14px] font-medium tracking-wide text-muted uppercase;
+  }
+
+  .menu-item {
+    @apply flex min-h-9 w-full items-center justify-start gap-2 rounded-control px-2.5 text-left text-sm font-medium text-ink hover:bg-subtle;
+  }
+
+  .menu-item[aria-current="page"] {
+    @apply bg-subtle;
+  }
+
+  .nav-tab[aria-current="page"] {
+    @apply bg-accent-wash text-ink;
+  }
+
+  @media (min-width: 1024px) {
+    .nav-tab {
+      @apply relative flex w-auto items-center gap-1.5 self-stretch rounded-none bg-transparent px-2 text-muted hover:bg-transparent hover:text-ink;
+    }
+
+    .nav-tab[aria-current="page"] {
+      @apply bg-transparent font-semibold after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 after:bg-accent after:content-[''];
+    }
+  }
+
+  .nav-panel {
+    animation: enter-overlay 180ms ease-out;
+  }
+}
+
+@keyframes enter-overlay {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes progress-slide {
+  to {
+    transform: translateX(233.333%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+  }
+}
+
+@layer components {
+  .segmented {
+    @apply inline-flex min-h-10 w-fit max-w-full items-center gap-0.5 rounded-control bg-subtle p-0.5 text-sm/5 font-medium text-muted;
+  }
+
+  .segmented > :is(a, span, label) {
+    @apply relative rounded-control px-2 py-1 whitespace-nowrap;
+  }
+
+  .segmented > :is(a:hover, label:hover) {
+    @apply text-ink;
+  }
+
+  .segmented > :is([data-active="true"], label:has(:checked)) {
+    @apply bg-surface text-ink;
+  }
+
+  .segmented > :is([data-active="true"], label:has(:checked))::after {
+    @apply absolute inset-x-1.5 bottom-0 h-0.5 rounded-full bg-accent content-[''];
+  }
+
+  .segmented > label:has(:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  progress.ui-progress::-webkit-progress-bar {
+    background: transparent;
+  }
+
+  progress.ui-progress::-webkit-progress-value {
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width 300ms;
+  }
+
+  progress.ui-progress::-moz-progress-bar {
+    border-radius: 999px;
+    background: var(--accent);
+  }
+}
+
+dialog.ui-dialog {
+  margin: auto;
+}
+
+@media (max-width: 639px) {
+  dialog.ui-dialog:is([data-size="form"], [data-side-sheet]):not(
+      [data-compact]
+    ) {
+    @apply h-dvh max-h-[100dvh] w-full max-w-none rounded-none;
+  }
+}
+
+@media (min-width: 640px) {
+  dialog.ui-dialog[data-side-sheet] {
+    inset: 0 0 0 auto;
+    margin: 0;
+    width: min(100%, 35rem);
+    height: 100dvh;
+    max-height: 100dvh;
+    max-width: none;
+    border-radius: 0;
+  }
+}
+
+.frozen-workspace fieldset {
+  border-color: var(--line);
+  border-radius: var(--radius-card);
+}
+
+.disclosure-chevron {
+  transition: transform 120ms;
+}
+
+details[open] > summary .disclosure-chevron {
+  transform: rotate(180deg);
+}
+
+[data-tone="success"].text-muted {
+  color: var(--success);
+}
+
+[data-tone="danger"].text-muted {
+  color: var(--danger);
+}
+
+@layer components {
+  .frozen-workspace label {
+    @apply text-sm font-medium;
+  }
+
+  .frozen-workspace h1 + p {
+    @apply mt-1 max-w-prose text-muted;
+  }
+
+  .frozen-workspace h2 + p {
+    @apply mt-1 max-w-prose text-sm text-muted;
+  }
+
+  .frozen-workspace :is(.ui-card, .rounded-card).grid > .ui-button {
+    @apply justify-self-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-progress-track:has([data-indeterminate])::after {
+    animation: none;
   }
 }

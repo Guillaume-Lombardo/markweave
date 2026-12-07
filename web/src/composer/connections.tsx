@@ -8,7 +8,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { Alert, LoadingStatus, TextField } from "../../components/primitives";
+import { formatBytes } from "../format";
+import {
+  Button,
+  Alert,
+  Badge,
+  Card,
+  LoadingStatus,
+  TextField,
+} from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import type { EffectiveUser } from "../auth/controller";
 import {
@@ -49,10 +57,12 @@ function safeError(reason: unknown, expire: () => void): string {
 
 export function ComposerConnectionsWorkspace({
   api = defaultApi,
+  embedded = false,
   expire,
   user,
 }: {
   api?: ComposerConnectionsApi;
+  embedded?: boolean;
   expire: () => void;
   user: EffectiveUser;
 }) {
@@ -177,29 +187,36 @@ export function ComposerConnectionsWorkspace({
   const canCreateInstance =
     user.role === "admin" &&
     capabilities?.instance_connections_manageable === true;
+  const Heading = embedded ? "h2" : "h1";
 
   return (
     <section className="space-y-6" aria-labelledby="connections-title">
-      <div>
-        <h1 id="connections-title">Composer connections</h1>
-        <p>
-          Configure an approved OpenAI-compatible endpoint. Credentials and
-          private keys are write-only and disappear from this page after
-          submission.
-        </p>
-      </div>
+      <Heading id="connections-title">Connections</Heading>
       {error && <Alert tone="danger">{error}</Alert>}
-      {notice && <Alert>{notice}</Alert>}
+      {notice && <Alert tone="success">{notice}</Alert>}
       {capabilities && (
-        <Alert>
-          Composer status: <strong>{capabilities.status}</strong>
-          {capabilities.status_message
-            ? ` — ${capabilities.status_message}`
-            : ""}
-          {capabilities.maximum_upload_bytes === null
-            ? " — Source uploads disabled"
-            : ` — Source upload limit ${capabilities.maximum_upload_bytes} bytes`}
-        </Alert>
+        <Card className="grid gap-3 p-4">
+          <dl className="policy-facts">
+            <dt>Status</dt>
+            <dd>
+              <Badge
+                tone={capabilities.status === "ready" ? "success" : "info"}
+              >
+                {capabilities.status.charAt(0).toUpperCase() +
+                  capabilities.status.slice(1)}
+              </Badge>
+            </dd>
+            <dt>Upload limit</dt>
+            <dd>
+              {capabilities.maximum_upload_bytes === null
+                ? "Disabled"
+                : formatBytes(capabilities.maximum_upload_bytes)}
+            </dd>
+          </dl>
+          {capabilities.status_message && (
+            <p className="text-sm text-muted">{capabilities.status_message}</p>
+          )}
+        </Card>
       )}
 
       {user.role === "admin" && (
@@ -223,7 +240,9 @@ export function ComposerConnectionsWorkspace({
       )}
 
       {!connections.length ? (
-        <p>No authorized connections are visible to this account.</p>
+        <p className="text-[13px]/[18px] text-muted">
+          No authorized connections are visible to this account.
+        </p>
       ) : (
         <div className="space-y-4">
           {connections.map((connection) => (
@@ -268,58 +287,64 @@ function PersonalPermissions({
   onOffset: (offset: number) => void;
 }) {
   return (
-    <section
-      className="space-y-3 rounded-control border border-muted p-4"
-      aria-labelledby="personal-permissions-title"
-    >
+    <section className="space-y-2" aria-labelledby="personal-permissions-title">
       <h2 id="personal-permissions-title">Personal connection permissions</h2>
-      <p>
-        Grant or revoke the ability to create a private personal connection.
-      </p>
-      {!permissions.length ? (
-        <p>No users are available.</p>
-      ) : (
-        <ul className="space-y-2">
-          {permissions.map((permission) => (
-            <li
-              className="flex items-center justify-between gap-3"
-              key={permission.user_id}
-            >
-              <span>
-                {permission.username} ({permission.user_id}) —{" "}
-                {permission.allowed ? "Allowed" : "Denied"}
-              </span>
-              <button
-                disabled={pending}
-                onClick={() =>
-                  void mutate(
-                    async (signal) => {
-                      await api.updatePersonalPermission(
-                        permission.user_id,
-                        !permission.allowed,
-                        permission.etag,
-                        signal,
-                      );
-                    },
-                    permission.allowed
-                      ? "Personal connection permission revoked."
-                      : "Personal connection permission granted.",
-                  )
-                }
-                type="button"
+      <Card className="grid gap-4 p-4">
+        <p className="text-sm text-muted">
+          Grant or revoke the ability to create a private personal connection.
+        </p>
+        {!permissions.length ? (
+          <p className="text-[13px]/[18px] text-muted">
+            No users are available.
+          </p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {permissions.map((permission) => (
+              <li
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
+                key={permission.user_id}
               >
-                {permission.allowed ? "Revoke" : "Grant"}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <Pagination
-        label="Personal permission pages"
-        offset={offset}
-        onOffset={onOffset}
-        pageLength={permissions.length}
-      />
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="min-w-0 font-medium wrap-anywhere">
+                    {permission.username}
+                  </span>
+                  <Badge tone={permission.allowed ? "success" : "info"}>
+                    {permission.allowed ? "Allowed" : "Denied"}
+                  </Badge>
+                </div>
+                <Button
+                  size="sm"
+                  disabled={pending}
+                  onClick={() =>
+                    void mutate(
+                      async (signal) => {
+                        await api.updatePersonalPermission(
+                          permission.user_id,
+                          !permission.allowed,
+                          permission.etag,
+                          signal,
+                        );
+                      },
+                      permission.allowed
+                        ? "Personal connection permission revoked."
+                        : "Personal connection permission granted.",
+                    )
+                  }
+                  type="button"
+                >
+                  {permission.allowed ? "Revoke" : "Grant"}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Pagination
+          label="Personal permission pages"
+          offset={offset}
+          onOffset={onOffset}
+          pageLength={permissions.length}
+        />
+      </Card>
     </section>
   );
 }
@@ -335,23 +360,28 @@ function Pagination({
   onOffset: (offset: number) => void;
   pageLength: number;
 }) {
+  if (offset === 0 && pageLength < pageSize) return null;
   return (
-    <nav aria-label={label} className="flex items-center gap-3">
-      <button
+    <nav aria-label={label} className="flex items-center justify-end gap-2">
+      <Button
+        size="sm"
         disabled={offset === 0}
         onClick={() => onOffset(Math.max(0, offset - pageSize))}
         type="button"
       >
         Previous
-      </button>
-      <span>Page {Math.floor(offset / pageSize) + 1}</span>
-      <button
+      </Button>
+      <span className="text-sm text-muted tabular-nums">
+        Page {Math.floor(offset / pageSize) + 1}
+      </span>
+      <Button
+        size="sm"
         disabled={pageLength < pageSize}
         onClick={() => onOffset(offset + pageSize)}
         type="button"
       >
         Next
-      </button>
+      </Button>
     </nav>
   );
 }
@@ -371,68 +401,75 @@ function ConnectionForm({
     canCreatePersonal ? "personal" : "instance",
   );
   return (
-    <form
-      className="grid gap-4 rounded-control border border-muted p-4"
-      onSubmit={onSubmit}
-    >
-      <h2>Add a connection</h2>
-      <label className="grid gap-2 font-medium">
-        Scope
-        <select
-          className="rounded-control border border-muted bg-surface px-3 py-2"
-          name="scope"
-          onChange={(event) =>
-            setScope(event.currentTarget.value as "instance" | "personal")
-          }
-          value={scope}
-        >
-          {canCreatePersonal && <option value="personal">Personal</option>}
-          {canCreateInstance && <option value="instance">Instance</option>}
-        </select>
-      </label>
-      <TextField label="Connection name" maxLength={128} name="name" required />
-      <TextField
-        label="Endpoint URL"
-        maxLength={2048}
-        name="endpoint"
-        required
-        type="url"
-      />
-      {scope === "instance" && (
+    <div className="space-y-2">
+      <h2 id="create-connection-title">Add a connection</h2>
+      <form
+        aria-labelledby="create-connection-title"
+        className="ui-card grid gap-4 p-4"
+        onSubmit={onSubmit}
+      >
         <label className="grid gap-2 font-medium">
-          Identity mode
+          Scope
           <select
-            className="rounded-control border border-muted bg-surface px-3 py-2"
-            name="identity_mode"
+            name="scope"
+            onChange={(event) =>
+              setScope(event.currentTarget.value as "instance" | "personal")
+            }
+            value={scope}
           >
-            <option value="shared">Shared server identity</option>
-            <option value="individual">Individual user credentials</option>
+            {canCreatePersonal && <option value="personal">Personal</option>}
+            {canCreateInstance && <option value="instance">Instance</option>}
           </select>
         </label>
-      )}
-      <TextField
-        label="Permitted models (comma separated)"
-        name="permitted_models"
-      />
-      {canCreateInstance && (
         <TextField
-          label="Allowed user IDs (comma separated)"
-          name="allowed_users"
+          label="Connection name"
+          maxLength={128}
+          name="name"
+          required
         />
-      )}
-      <SecretFields />
-      <button disabled={pending} type="submit">
-        {pending ? "Saving…" : "Create connection"}
-      </button>
-    </form>
+        <TextField
+          label="Endpoint URL"
+          maxLength={2048}
+          name="endpoint"
+          required
+          type="url"
+        />
+        {scope === "instance" && (
+          <label className="grid gap-2 font-medium">
+            Identity mode
+            <select name="identity_mode">
+              <option value="shared">Shared server identity</option>
+              <option value="individual">Individual user credentials</option>
+            </select>
+          </label>
+        )}
+        <TextField
+          label="Permitted models (comma separated)"
+          name="permitted_models"
+        />
+        {canCreateInstance && (
+          <TextField
+            label="Allowed user IDs (comma separated)"
+            name="allowed_users"
+          />
+        )}
+        <SecretFields />
+        <Button size="sm" disabled={pending} type="submit">
+          {pending ? "Saving…" : "Create connection"}
+        </Button>
+      </form>
+    </div>
   );
 }
 
 function SecretFields() {
   const apiKeyId = useId();
   return (
-    <fieldset className="grid gap-3 rounded-control border border-muted p-3">
+    <fieldset className="grid gap-3 rounded-card border border-line bg-surface p-3">
       <legend>Write-only credentials</legend>
+      <p className="text-[13px]/[18px] text-muted">
+        Saved secrets can&apos;t be read back.
+      </p>
       <TextField
         autoComplete="off"
         id={apiKeyId}
@@ -442,24 +479,15 @@ function SecretFields() {
       />
       <label className="grid gap-2 font-medium">
         Client certificate (PEM)
-        <textarea
-          className="rounded-control border border-muted bg-surface p-2"
-          name="client_certificate"
-        />
+        <textarea name="client_certificate" />
       </label>
       <label className="grid gap-2 font-medium">
         Client private key (PEM)
-        <textarea
-          className="rounded-control border border-muted bg-surface p-2"
-          name="client_private_key"
-        />
+        <textarea name="client_private_key" />
       </label>
       <label className="grid gap-2 font-medium">
         Internal CA bundle (PEM)
-        <textarea
-          className="rounded-control border border-muted bg-surface p-2"
-          name="internal_ca"
-        />
+        <textarea name="internal_ca" />
       </label>
     </fieldset>
   );
@@ -515,13 +543,16 @@ function ConnectionCard({
 }) {
   const catalog = catalogs[connection.id];
   return (
-    <article className="space-y-3 rounded-control border border-muted p-4">
+    <article className="space-y-3 rounded-card border border-line bg-surface p-4">
       <div>
         <h2>{connection.name}</h2>
         <p>
-          {connection.scope} · {connection.identity_mode} · {connection.status}
+          {connection.scope} · {connection.identity_mode} ·{" "}
+          <Badge tone={connection.status === "ready" ? "success" : "info"}>
+            {connection.status}
+          </Badge>
         </p>
-        <p>{connection.endpoint}</p>
+        <p className="wrap-anywhere">{connection.endpoint}</p>
         {connection.status_message && (
           <p role="status">{connection.status_message}</p>
         )}
@@ -540,8 +571,9 @@ function ConnectionCard({
         <dt>Selected model</dt>
         <dd>{connection.selected_model ?? "None"}</dd>
       </dl>
-      <div className="flex flex-wrap gap-2">
-        <button
+      <div className="mt-2 flex flex-wrap items-end gap-2">
+        <Button
+          size="sm"
           disabled={pending || !connection.enabled}
           onClick={() =>
             void mutate(async (signal) => {
@@ -551,8 +583,9 @@ function ConnectionCard({
           type="button"
         >
           Test connection
-        </button>
-        <button
+        </Button>
+        <Button
+          size="sm"
           disabled={pending || !connection.enabled}
           onClick={() =>
             void mutate(async (signal) => {
@@ -566,8 +599,9 @@ function ConnectionCard({
           type="button"
         >
           Discover models
-        </button>
-        <button
+        </Button>
+        <Button
+          size="sm"
           disabled={pending}
           onClick={() =>
             void mutate(
@@ -587,10 +621,11 @@ function ConnectionCard({
           type="button"
         >
           {connection.enabled ? "Disable" : "Enable"}
-        </button>
+        </Button>
       </div>
       {catalog && (
         <form
+          className="mt-2 flex flex-wrap items-end gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             const selected = String(
@@ -608,11 +643,7 @@ function ConnectionCard({
         >
           <label className="grid gap-2 font-medium">
             Authorized model
-            <select
-              className="rounded-control border border-muted bg-surface px-3 py-2"
-              name="model"
-              defaultValue={connection.selected_model ?? ""}
-            >
+            <select name="model" defaultValue={connection.selected_model ?? ""}>
               <option disabled value="">
                 Select a model
               </option>
@@ -621,9 +652,9 @@ function ConnectionCard({
               ))}
             </select>
           </label>
-          <button disabled={pending} type="submit">
+          <Button disabled={pending} type="submit">
             Save model
-          </button>
+          </Button>
         </form>
       )}
       <details>
@@ -651,34 +682,38 @@ function ConnectionCard({
           }}
         >
           <SecretFields />
-          <button disabled={pending} type="submit">
-            Rotate credentials
-          </button>
-          <button
-            disabled={pending}
-            onClick={(event) => {
-              const form = event.currentTarget.form;
-              void (async () => {
-                try {
-                  await mutate(async (signal) => {
-                    await api.revokeCredentials(
-                      connection.id,
-                      connection.etag,
-                      signal,
-                    );
-                  }, "Credentials revoked.");
-                } finally {
-                  if (form) clearSecretFields(form);
-                }
-              })();
-            }}
-            type="button"
-          >
-            Revoke credentials
-          </button>
+          <div className="mt-2 flex flex-wrap items-end gap-2">
+            <Button size="sm" disabled={pending} type="submit">
+              Rotate credentials
+            </Button>
+            <Button
+              size="sm"
+              disabled={pending}
+              onClick={(event) => {
+                const form = event.currentTarget.form;
+                void (async () => {
+                  try {
+                    await mutate(async (signal) => {
+                      await api.revokeCredentials(
+                        connection.id,
+                        connection.etag,
+                        signal,
+                      );
+                    }, "Credentials revoked.");
+                  } finally {
+                    if (form) clearSecretFields(form);
+                  }
+                })();
+              }}
+              type="button"
+            >
+              Revoke credentials
+            </Button>
+          </div>
         </form>
       </details>
-      <button
+      <Button
+        size="sm"
         disabled={pending}
         onClick={() =>
           void mutate(async (signal) => {
@@ -688,7 +723,7 @@ function ConnectionCard({
         type="button"
       >
         Revoke connection
-      </button>
+      </Button>
     </article>
   );
 }

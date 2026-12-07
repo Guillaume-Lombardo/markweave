@@ -240,11 +240,11 @@ service. For a private issuer whose users are all eligible, explicitly set
 GitLab.com and Sign in with Apple require a restriction even with that setting enabled. Group
 matching is exact. Domain matching is case-insensitive and does not include subdomains automatically.
 
-Users select **Sign in with SSO** on the sign-in page. The first successful login creates a
+Users select **Continue with SSO** on the sign-in page. The first successful login creates a
 Markweave account with a generated username. The identity key is the provider's issuer and
 subject. Markweave never matches an existing account by email or username. To retain an existing
-account's jobs and templates, sign in with its local password, go to **API tokens**, and select
-**Link SSO** before using the SSO sign-in button. Linking an already assigned external identity
+account's jobs and templates, sign in with its local password, open **Account / API tokens**, and select
+**Link** under **Sign-in** before using the SSO sign-in button. Linking an already assigned external identity
 fails. Successful linking replaces local password sign-in for that account.
 
 SSO retains admission decisions even when the subject has no Markweave account. When callbacks
@@ -277,11 +277,12 @@ using SSO, restore a pre-SSO backup.
 
 ## API tokens
 
-Open **API tokens** from the signed-in navigation. Choose a preset or individual scopes,
-enter a name and lifetime, and create the token. Copy the credential before dismissing the
-dialog or leaving the page. The token list shows metadata only. Revoke a single token or all
+Open **Account / API tokens** from the account menu, then choose **New token**. Select a preset
+or individual scopes, enter a name and lifetime, and create the token. Copy the credential before
+dismissing it or leaving the page. The token list shows metadata only. Revoke a single token or all
 your tokens from the same page. An administrator can revoke another user's token by public ID
-through the API and disable token authentication from this page.
+through the API and disable token authentication from **Administration → Users and sessions**.
+
 
 Tokens normally expire after 90 days. An installation can lower the maximum lifetime, with a
 ceiling of 365 days overall and 90 days for the `admin` scope. Each user may hold 25 active

@@ -87,7 +87,9 @@ async function loadedController(
 }
 
 test("source validation and status presentation preserve all user-visible states", () => {
-  expect(validateSource(undefined, 10)).toBe("Choose a Markdown or ZIP file.");
+  expect(validateSource(undefined, 10)).toBe(
+    "Choose a Markdown file, ZIP, or folder.",
+  );
   expect(validateSource(new File(["x"], "source.txt"), 10)).toBe(
     "Choose a .md, .markdown, .mkd, or .zip file.",
   );
@@ -782,7 +784,7 @@ test("cancellation failures resume polling and successful downloads require safe
   ]);
   await controller.openJob(job().id);
   await controller.cancel();
-  expect(controller.snapshot().error).toMatch(/Cancellation/);
+  expect(controller.snapshot().actionError?.message).toMatch(/Cancellation/);
   expect(schedule).toHaveBeenCalled();
 
   const succeededTransport = api({
@@ -810,7 +812,7 @@ test("cancellation failures resume polling and successful downloads require safe
     new Response("private", { headers: { "Content-Type": "text/plain" } }),
   );
   expect(await succeeded.download()).toBeUndefined();
-  expect(succeeded.snapshot().error).toBe(
+  expect(succeeded.snapshot().actionError?.message).toBe(
     "The service returned an unexpected response.",
   );
 });
@@ -859,7 +861,9 @@ test("download honors encoded filenames, rejects unsafe names, and expires on 40
   await controller.openJob(job().id);
   expect((await controller.download())?.filename).toBe("report one.pdf");
   expect(await controller.download()).toBeUndefined();
-  expect(controller.snapshot().error).toMatch(/unexpected response/);
+  expect(controller.snapshot().actionError?.message).toMatch(
+    /unexpected response/,
+  );
   expect(await controller.download()).toBeUndefined();
   expect(expire).toHaveBeenCalledOnce();
 });
@@ -894,6 +898,40 @@ test("polling stops on missing jobs and delegates cancellation expiry", async ()
   expect(schedule).not.toHaveBeenCalled();
   await controller.cancel();
   expect(expire).toHaveBeenCalledOnce();
+});
+
+test("refreshing an active job preserves a failed download from Recent", async () => {
+  const active = job({ state: "running" });
+  const completed = job({
+    id: "00000000-0000-4000-8000-000000000209",
+    state: "succeeded",
+  });
+  const download = vi.fn().mockRejectedValue(new TypeError("offline"));
+  const json = vi
+    .fn()
+    .mockResolvedValueOnce(options())
+    .mockResolvedValueOnce({
+      items: [active, completed],
+      limit: 10,
+      offset: 0,
+      total: 2,
+    })
+    .mockResolvedValue(active);
+  const transport = api({ json, download });
+  const controller = await loadedController(transport, [
+    transport,
+    vi.fn(),
+    () => "key",
+    vi.fn(),
+  ]);
+  await controller.openJob(active.id);
+  await controller.download(completed.id);
+  await controller.openJob(active.id);
+  expect(controller.snapshot().actionError).toEqual({
+    action: "recent-download",
+    jobId: completed.id,
+    message: "The result could not be downloaded.",
+  });
 });
 
 test("activating another job clears cancellation while fencing the stale result", async () => {

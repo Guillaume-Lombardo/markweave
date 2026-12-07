@@ -147,7 +147,9 @@ test("a rejected draft upload can be retried, while an authoritative 401 expires
   const controller = new ConversionController(api, expire);
   await controller.load();
   expect(await controller.createComposerDraft()).toBeUndefined();
-  expect(controller.snapshot().error).toMatch(/Choose a Markdown or ZIP file/);
+  expect(controller.snapshot().error).toMatch(
+    /Choose a Markdown file, ZIP, or folder/,
+  );
   expect(multipartWithMetadata).not.toHaveBeenCalled();
 
   const source = new File(["# Draft"], "draft.md");
@@ -221,4 +223,50 @@ test("an obsolete 401 from a superseded handoff cannot expire the current job's 
     error: undefined,
   });
   controller.dispose();
+});
+
+test("refreshing other jobs updates a failed history entry without changing the open job", async () => {
+  const submitted = job({ state: "queued", progress: 0 });
+  const selected = job({ id: secondId });
+  const items = [submitted, selected];
+  const api = transport(items);
+  const controller = new ConversionController(api);
+  await controller.load();
+  await controller.openJob(selected.id);
+
+  items[0] = { ...submitted, state: "failed", error_message: "Invalid ZIP." };
+  await controller.refreshInactiveJobs(new AbortController().signal);
+  expect(controller.snapshot().active).toEqual(selected);
+  expect(controller.snapshot().recent).toContainEqual(items[0]);
+  const request = vi.mocked(api.json);
+  const calls = request.mock.calls.length;
+  await controller.refreshInactiveJobs(new AbortController().signal);
+  expect(request).toHaveBeenCalledTimes(calls);
+});
+
+test("a delayed refresh cannot restore a queued state after visiting a failed job", async () => {
+  const submitted = job({ state: "queued", progress: 0 });
+  const selected = job({ id: secondId });
+  const items = [submitted, selected];
+  const api = transport(items);
+  const controller = new ConversionController(api);
+  await controller.load();
+  await controller.openJob(selected.id);
+
+  const delayed = deferred<{ items: ConversionResponse[] }>();
+  vi.mocked(api.json).mockReturnValueOnce(delayed.promise);
+  const refresh = controller.refreshInactiveJobs(new AbortController().signal);
+  const failed = {
+    ...submitted,
+    state: "failed",
+    error_message: "Invalid ZIP.",
+  };
+  items[0] = failed;
+  await controller.openJob(submitted.id);
+  await controller.openJob(selected.id);
+  delayed.resolve({ items: [submitted, selected] });
+  await refresh;
+
+  expect(controller.snapshot().active).toEqual(selected);
+  expect(controller.snapshot().recent).toContainEqual(failed);
 });

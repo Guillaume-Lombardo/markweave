@@ -102,9 +102,30 @@ const capabilities = {
   result_package_modes: ["markdown"],
 };
 
+async function waitForSavedSource(page, key, filename, selectedJobId) {
+  await page.waitForFunction(async ({ key, filename, selectedJobId }) => {
+    const database = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("markweave-conversion-inputs");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      const saved = await new Promise((resolve, reject) => {
+        const request = database.transaction("owner-workspaces").objectStore("owner-workspaces").get(key);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      return saved?.sourceName === filename && saved.inputsChanged &&
+        (!selectedJobId || (saved.activeJobId === selectedJobId && saved.selectedRecentJobId === selectedJobId));
+    } finally {
+      database.close();
+    }
+  }, { key, filename, selectedJobId });
+}
+
 test(
   "all workspaces show selected files, named history, primary downloads and collapsed slide options",
-  { timeout: 60000 },
+  { timeout: 90000 },
   async () => {
     const browser = await chromium.launch({
       executablePath:
@@ -112,7 +133,7 @@ test(
       chromiumSandbox: true,
     });
     try {
-      for (const width of [1280, 480]) {
+      for (const width of [1280, 390]) {
         for (const [route, job, name, filename] of [
           ["/convert", forward, forward.source_filename, "picked.md"],
           [
@@ -131,7 +152,8 @@ test(
           });
           const context = await browser.newContext({
             baseURL,
-            viewport: { width, height: 1000 },
+            viewport: { width, height: width === 390 ? 844 : 900 },
+            colorScheme: width === 390 ? "dark" : "light",
           });
           const page = await context.newPage();
           await page.route("**/api/v1/**", async (request) => {
@@ -188,17 +210,87 @@ test(
             iconResponse.headers()["content-type"],
             /image\/svg\+xml/,
           );
+          const navigation = page.getByRole("navigation", { name: "Primary" });
+          await page.evaluate(() => document.fonts.ready);
+          assert.equal(
+            (await navigation.boundingBox()).height,
+            56,
+            `The primary navigation is one row on ${route} at ${width}px`,
+          );
+          if (width === 390) {
+            const selector = navigation.getByRole("group", { name: "Workspace" });
+            const workflow = {
+              "/convert": "2docx",
+              "/presentations": "2pptx",
+              "/revert": "2md",
+            }[route];
+            const menu = navigation.getByRole("button", {
+              name: `Open menu, ${workflow}`,
+            });
+            for (const mobileWidth of [320, 375, 390]) {
+              await page.setViewportSize({ width: mobileWidth, height: 844 });
+              assert.ok(
+                await selector.evaluate(
+                  (group) =>
+                    document.documentElement.scrollWidth <= innerWidth &&
+                    Array.from(group.children).every(
+                      (item) =>
+                        item.scrollWidth <= item.clientWidth &&
+                        item.getBoundingClientRect().right <= innerWidth,
+                    ),
+                ),
+                `Both workspace labels fit on ${route} at ${mobileWidth}px`,
+              );
+              const selectorBounds = await selector.boundingBox();
+              const menuBounds = await menu.boundingBox();
+              assert.ok(
+                Math.abs(selectorBounds.y + selectorBounds.height / 2 -
+                  (menuBounds.y + menuBounds.height / 2)) < 1,
+                `Workspace and menu stay in one row on ${route} at ${mobileWidth}px`,
+              );
+            }
+            assert.equal(await menu.innerText(), workflow);
+            await menu.click();
+            const close = navigation.getByRole("button", { name: "Close menu" });
+            await close.press("Escape");
+            assert.equal(
+              await menu.evaluate((button) => button === document.activeElement),
+              true,
+            );
+          }
           const input = page.locator('input[name="source"]');
           await input.waitFor({ state: "attached" });
+          if (width === 390 && route === "/convert") {
+            const submit = page.getByRole("button", {
+              name: "Convert",
+              exact: true,
+            });
+            const [sourceId] = (await submit.getAttribute("aria-controls")).split(" ");
+            const source = page.locator(`[id="${sourceId}"]`);
+            await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+            await submit.click();
+            await source.getByRole("alert").waitFor();
+            await page.waitForFunction((id) => {
+              const { top, bottom } = document.getElementById(id).getBoundingClientRect();
+              return top >= 0 && bottom <= innerHeight - 60;
+            }, sourceId);
+          }
           await input.setInputFiles({
             name: filename,
             mimeType: "application/octet-stream",
             buffer: Buffer.from("Synthetic content"),
           });
-          await page
-            .getByText(`Selected ${filename} (17 bytes).`, { exact: true })
-            .waitFor();
-          if (route === "/revert") {
+          const reverseRoute = route === "/revert";
+          const sourceName = (name, bytes) =>
+            reverseRoute ? `Selected ${name} (${bytes} B).` : name;
+          const downloadName = reverseRoute
+            ? "Download result"
+            : /^Download \.(docx|pdf|zip|pptx)$/;
+          const message = page.getByText(sourceName(filename, 17), {
+            exact: true,
+          });
+          await message.waitFor();
+          if (reverseRoute) {
             assert.equal(
               await page
                 .getByRole("group", { name: "PowerPoint extraction" })
@@ -206,22 +298,24 @@ test(
               0,
             );
           }
-          await page.getByText("Change file", { exact: true }).waitFor();
-          const message = page.getByText(`Selected ${filename} (17 bytes).`, {
-            exact: true,
-          });
-          const action = page.getByText("Change file", { exact: true });
+          const action = page.getByText(
+            reverseRoute ? "Change file" : "Change",
+            { exact: true },
+          );
           const messageBounds = await message.boundingBox();
           const actionBounds = await action.boundingBox();
           assert.ok(messageBounds.y + messageBounds.height <= actionBounds.y);
-          assert.ok(
-            (await message.evaluate((node) =>
-              Number.parseFloat(getComputedStyle(node).fontSize),
-            )) >
-              (await action.evaluate((node) =>
-                Number.parseFloat(getComputedStyle(node).fontSize),
-              )),
-          );
+          if (!reverseRoute) {
+            const submit = page.getByRole("button", {
+              name: route === "/presentations" ? "Create slides" : "Convert",
+              exact: true,
+            });
+            assert.ok(
+              await submit.evaluate(
+                (node) => node.getBoundingClientRect().bottom <= innerHeight,
+              ),
+            );
+          }
 
           assert.equal(
             await input.evaluate((node) => getComputedStyle(node).width),
@@ -232,86 +326,110 @@ test(
             dt.items.add(new File(["Dropped"], filename));
             return dt;
           }, `dropped-${filename}`);
-          await input
-            .locator("..")
-            .dispatchEvent("drop", { dataTransfer: drop });
+          const zone = reverseRoute
+            ? input.locator("..")
+            : page.locator("[data-source-dropzone]");
+          await zone.dispatchEvent("drop", { dataTransfer: drop });
           await page
-            .getByText(`Selected dropped-${filename} (7 bytes).`, {
-              exact: true,
-            })
+            .getByText(sourceName(`dropped-${filename}`, 7), { exact: true })
             .waitFor();
           await drop.dispose();
           if (route === "/presentations") {
-            const details = page.locator("details");
+            const summary = page
+              .locator("summary")
+              .filter({ hasText: /^Advanced/ });
+            const details = summary.locator("..");
             assert.equal(await details.evaluate((node) => node.open), false);
-            await page.getByText("Slide structure", { exact: true }).click();
+            await page.getByRole("button", { name: "Preview slide outline" }).waitFor();
+            await summary.click();
             await page
               .getByLabel("Markdown format")
               .waitFor({ state: "visible" });
-            await page.getByText("Slide structure", { exact: true }).click();
+            await summary.click();
             assert.equal(await details.evaluate((node) => node.open), false);
           }
           const initialSearch = new Promise((resolve) => {
             templatesServed = resolve;
           });
+          const draftKey = `${user.id}:${route.slice(1)}`;
+          if (!reverseRoute)
+            await waitForSavedSource(page, draftKey, `dropped-${filename}`);
           await page.reload();
-          const history = page.getByRole("button", {
-            name: `${name} · succeeded`,
-            exact: true,
-          });
-          await history.waitFor();
-          assert.equal(await history.getAttribute("title"), job.id);
+          if (!reverseRoute) {
+            await page.getByText(`dropped-${filename}`, { exact: true }).waitFor();
+          }
+          const history = page.getByTitle(job.id, { exact: true });
+          const statusName = `${name} · succeeded`;
+          await history
+            .and(
+              page.getByRole("button", {
+                name: statusName,
+                exact: reverseRoute,
+              }),
+            )
+            .waitFor();
+          if (!reverseRoute) {
+            assert.ok(
+              (await history.getAttribute("aria-label"))?.startsWith(
+                `${statusName} · `,
+              ),
+            );
+          }
           await history.click();
+          if (!reverseRoute && width === 390) {
+            const controlled = await history.getAttribute("aria-controls");
+            const jobCard = page.locator(`[id="${controlled}"]`);
+            await jobCard.getByRole("heading", { name: "Selected conversion" }).waitFor();
+            await page.waitForFunction((id) => {
+              const { top, bottom } = document.getElementById(id).getBoundingClientRect();
+              return top >= 0 && bottom <= innerHeight - 60;
+            }, controlled);
+            await history.locator("..").and(page.locator("[data-selected]")).waitFor();
+          }
           if (!ready) {
             const progress = page.getByRole("progressbar");
             await progress.waitFor();
             assert.equal(await progress.getAttribute("value"), "100");
             assert.equal(
-              await page
-                .getByRole("button", { name: "Download result" })
-                .count(),
+              await page.getByRole("button", { name: downloadName }).count(),
               0,
             );
-            const before = await page.locator("#recent-heading").boundingBox();
             ready = true;
             await page.getByTitle(job.id, { exact: true }).click();
-            await page
-              .getByRole("button", { name: "Download result" })
-              .waitFor();
-            const after = await page.locator("#recent-heading").boundingBox();
-            assert.equal(
-              after.y,
-              before.y,
-              "Completion must not move the history column",
-            );
+            await page.getByRole("button", { name: downloadName }).waitFor();
           }
           const download = page.getByRole("button", {
-            name: "Download result",
+            name: downloadName,
             exact: true,
           });
           await download.waitFor();
           const start = page.getByRole("button", {
-            name: "Start conversion",
+            name: reverseRoute
+              ? "Start conversion"
+              : route === "/presentations"
+                ? "Create slides from current source"
+                : "Convert current source",
             exact: true,
           });
-          assert.ok(
-            (await download.getAttribute("class")).includes("primary-button"),
-          );
+          assert.equal(await download.getAttribute("data-variant"), "primary");
           assert.equal(await page.getByRole("progressbar").count(), 0);
-          assert.equal(
-            await download.evaluate(
-              (node) => getComputedStyle(node).backgroundColor,
-            ),
-            await start.evaluate(
-              (node) => getComputedStyle(node).backgroundColor,
-            ),
-          );
+          assert.equal(await start.getAttribute("data-variant"), reverseRoute ? "primary" : "secondary");
           if (route !== "/revert") {
+            await waitForSavedSource(page, draftKey, `dropped-${filename}`, job.id);
+            await page.reload();
+            await page.getByRole("heading", { name: "Selected conversion" }).waitFor();
+            await page.getByText(`dropped-${filename}`, { exact: true }).waitFor();
+            assert.equal(await download.getAttribute("data-variant"), "primary");
+            assert.equal(await start.getAttribute("data-variant"), "secondary");
             const searching = page.getByText("Searching templates…", {
               exact: true,
             });
             await initialSearch;
             await searching.waitFor({ state: "detached" });
+            await page
+              .locator("summary")
+              .filter({ hasText: /^Pandoc default$/ })
+              .click();
             const idle = await page.locator("#recent-heading").boundingBox();
             await page
               .getByRole("searchbox", { name: "Search active templates" })
@@ -319,11 +437,12 @@ test(
             await searching.waitFor();
             const busy = await page.locator("#recent-heading").boundingBox();
             releaseSearch();
-            assert.equal(
-              busy.y,
-              idle.y,
-              "A template search must not move the history column",
-            );
+            if (width >= 1024)
+              assert.equal(
+                busy.y,
+                idle.y,
+                "Desktop search keeps the history rail in place",
+              );
           }
           await context.close();
         }
@@ -333,3 +452,95 @@ test(
     }
   },
 );
+
+test("every application shell holds one row at phone widths with the menu open or closed", { timeout: 90000 }, async () => {
+  const routes = [
+    "/",
+    "/convert",
+    "/presentations",
+    "/revert",
+    "/templates",
+    "/composer",
+    "/composer/library",
+    "/composer/authors",
+    "/composer/fill-templates",
+    "/composer/connections",
+    "/admin",
+    "/admin/llm",
+    "/users",
+    "/session-policy",
+    "/tokens",
+  ];
+  const browser = await chromium.launch({
+    executablePath: process.env.MARKWEAVE_E2E_CHROMIUM || "/usr/bin/google-chrome-stable",
+    chromiumSandbox: true,
+  });
+  try {
+    const page = await browser.newPage({ baseURL, reducedMotion: "reduce" });
+    await page.route("**/api/v1/**", async (route) => {
+      if (new URL(route.request().url()).pathname === "/api/v1/session") {
+        await route.fulfill({ json: user });
+      } else {
+        await route.fulfill({
+          status: 503,
+          json: { error: { code: "SERVICE_UNAVAILABLE", message: "Unavailable for this test." } },
+        });
+      }
+    });
+    for (const path of routes) {
+      await page.goto(path);
+      const nav = page.getByRole("navigation", { name: "Primary" });
+      const open = nav.getByRole("button", { name: /^Open menu,/ });
+      const close = nav.getByRole("button", { name: "Close menu", exact: true });
+      const header = nav.locator("..");
+      const backdrop = page.locator("[data-mobile-menu-backdrop]");
+      for (const width of [360, 375, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        await open.waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        assert.ok(await header.evaluate((element) => element.offsetHeight <= 57), `${path} at ${width}px, closed`);
+        assert.equal((await open.boundingBox()).width, 56);
+        if (width >= 375) {
+          const label = open.locator("span");
+          const labelWidth = await label.evaluate(async (element) => {
+            await document.fonts.ready;
+            const text = document.createRange();
+            text.selectNodeContents(element);
+            return {
+              text: text.getBoundingClientRect().width,
+              box: element.getBoundingClientRect().width,
+              scroll: element.scrollWidth,
+              client: element.clientWidth,
+            };
+          });
+          assert.ok(labelWidth.scroll <= labelWidth.client && labelWidth.text <= labelWidth.box, `${path} menu label at ${width}px ${JSON.stringify(labelWidth)}`);
+        }
+        if (path === "/templates") {
+          const workspace = nav.getByRole("group", { name: "Workspace" });
+          const convert = workspace.getByRole("link", { name: "Convert", exact: true });
+          assert.equal(await convert.getAttribute("data-active"), "true");
+          assert.equal(await convert.getAttribute("aria-current"), null);
+        }
+        await open.click();
+        await close.waitFor();
+        assert.ok(await header.evaluate((element) => element.offsetHeight <= 57), `${path} at ${width}px, open`);
+        assert.equal((await close.boundingBox()).width, 56);
+        if (width === 390) {
+          const point = { x: 8, y: 836 };
+          assert.ok(await backdrop.evaluate((element, { x, y }) => document.elementFromPoint(x, y) === element, point));
+          await page.mouse.click(point.x, point.y);
+        } else if (width === 375) {
+          await nav.getByRole("button", { name: "Sign out", exact: true }).press("Tab");
+          assert.ok(await nav.evaluate((element) => !element.contains(document.activeElement)));
+        } else {
+          await close.press("Escape");
+        }
+        assert.equal(await backdrop.count(), 0);
+        if (width !== 375)
+          assert.ok(await open.evaluate((element) => document.activeElement === element));
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});

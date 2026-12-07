@@ -1,3 +1,4 @@
+import { openAccountMenu } from "./browser-helpers.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -81,10 +82,12 @@ async function assertCompactHeader(page) {
   await page.setViewportSize({ width: 1280, height: 800 });
   const desktop = await page.evaluate(() => {
     const navigation = document.querySelector('nav[aria-label="Primary"]');
-    const centers = Array.from(navigation.children, (child) => {
-      const rect = child.getBoundingClientRect();
-      return rect.top + rect.height / 2;
-    });
+    const centers = Array.from(navigation.children)
+      .filter((child) => child.getBoundingClientRect().height > 0)
+      .map((child) => {
+        const rect = child.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      });
     return {
       rowDifference: Math.max(...centers) - Math.min(...centers),
       overflow: document.documentElement.scrollWidth > window.innerWidth,
@@ -93,24 +96,32 @@ async function assertCompactHeader(page) {
   assert.ok(desktop.rowDifference <= 2, "desktop header stays on one row");
   assert.equal(desktop.overflow, false, "desktop header does not overflow");
   assert.equal(
-    await page.getByText("(Administrator)", { exact: true }).isVisible(),
-    true,
+    await page.getByText("(Administrator)", { exact: true }).count(),
+    0,
   );
+  await openAccountMenu(page);
   assert.equal(
     await page.getByRole("button", { name: "Sign out" }).isVisible(),
     true,
   );
+  await page.keyboard.press("Escape");
 
   await page.setViewportSize({ width: 390, height: 800 });
   const narrow = await page.evaluate(() => ({
     overflow: document.documentElement.scrollWidth > window.innerWidth,
-    signOutRight: document
+    menuRight: document
       .querySelector('nav[aria-label="Primary"] button')
       .getBoundingClientRect().right,
     width: window.innerWidth,
   }));
   assert.equal(narrow.overflow, false, "narrow header does not overflow");
-  assert.ok(narrow.signOutRight <= narrow.width, "sign out remains in view");
+  assert.ok(narrow.menuRight <= narrow.width, "menu remains in view");
+  await openAccountMenu(page);
+  assert.equal(
+    await page.getByRole("button", { name: "Sign out" }).isVisible(),
+    true,
+  );
+  await page.keyboard.press("Escape");
   if (originalSize) await page.setViewportSize(originalSize);
 }
 
@@ -137,18 +148,18 @@ function alternateDuration(policy, role, excluded = []) {
 }
 
 async function manage(page, name) {
-  await templateCard(page, name)
-    .getByRole("button", { name: "Manage", exact: true })
-    .click();
-  await page
-    .getByRole("heading", { name: `Manage ${name}`, exact: true })
-    .waitFor();
+  const row = templateCard(page, name);
+  await row.getByLabel(`More actions for ${name}`).click();
+  await row.getByRole("button", { name: "Manage", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: `Manage ${name}`, exact: true });
+  await dialog.waitFor();
+  return dialog;
 }
 
 async function replace(page, name, fonts) {
-  await manage(page, name);
-  await page
-    .getByRole("textbox", { name: /Replacement expected fonts/ })
+  const dialog = await manage(page, name);
+  await dialog
+    .getByRole("textbox", { name: "Expected fonts", exact: true })
     .fill(fonts);
   await page
     .getByLabel("Replacement DOCX", { exact: true })
@@ -238,25 +249,27 @@ test(
       assert.equal(originalPolicy.body.admin_idle_minutes, checkpointAdmin);
       assert.equal(originalPolicy.body.revision, checkpointRevision);
 
-      await adminPage.getByRole("link", { name: "Admin", exact: true }).click();
+      await openAccountMenu(adminPage);
+      await adminPage
+        .getByRole("link", { name: "Administration", exact: true })
+        .click();
       await adminPage.waitForURL("**/admin");
       await assertCompactHeader(adminPage);
-      const usersToggle = adminPage.getByText("Users and sessions", {
-        exact: true,
+      const usersLink = adminPage.getByRole("link", {
+        name: /^Users and sessions/,
       });
-      await usersToggle.focus();
-      await adminPage.keyboard.press("Space");
-      const policySection = adminPage
-        .locator("summary", { hasText: "Session policy" })
-        .locator("..");
-      assert.equal(await policySection.getAttribute("open"), null);
-      const policyToggle = policySection.locator("summary");
-      await policyToggle.focus();
+      const loadedPolicy = adminPage.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/v1/admin/session-policy") &&
+          response.request().method() === "GET" &&
+          response.status() === 200,
+      );
+      await usersLink.focus();
       await adminPage.keyboard.press("Enter");
-      assert.equal(await policySection.getAttribute("open"), "");
-      await adminPage.keyboard.press("Enter");
-      assert.equal(await policySection.getAttribute("open"), null);
-      await policyToggle.click();
+      await adminPage.waitForURL("**/users");
+      const uiPolicyResponse = await loadedPolicy;
+      assert.equal((await uiPolicyResponse.json()).revision, checkpointRevision);
+      assert.equal(uiPolicyResponse.headers().etag, originalPolicy.etag);
       assert.equal(
         await adminPage.getByText(/minutes of inactivity/).count(),
         0,
@@ -264,10 +277,46 @@ test(
       await adminPage
         .getByRole("heading", { name: "Session policy", exact: true })
         .waitFor();
+      const usersViewport = adminPage.viewportSize();
+      await adminPage.setViewportSize({ width: 390, height: 844 });
+      const accountList = adminPage.getByRole("list", { name: "Local accounts" });
+      await accountList.waitFor();
+      assert.equal(
+        await adminPage.locator('input[name="user-search"]').evaluate(
+          (element) => element.closest(".ui-card") === null,
+        ),
+        true,
+      );
+      assert.equal(await accountList.evaluate((list) => list.classList.contains("ui-card")), true);
+      await adminPage.getByRole("button", { name: "Open menu, Admin", exact: true }).waitFor();
+      assert.equal(
+        await adminPage.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+        true,
+        "Users and policy controls fit a 390px viewport",
+      );
+      if (usersViewport) await adminPage.setViewportSize(usersViewport);
+      const disableTokens = adminPage.getByRole("button", {
+        name: "Disable API tokens",
+        exact: true,
+      });
+      await disableTokens.click();
+      const confirmTokens = adminPage.getByRole("dialog", {
+        name: "Disable API tokens?",
+      });
+      await confirmTokens
+        .getByRole("button", { name: "Cancel", exact: true })
+        .press("Escape");
+      await confirmTokens.waitFor({ state: "hidden" });
+      assert.equal(
+        await disableTokens.evaluate((element) => element === document.activeElement),
+        true,
+      );
       assert.equal(
         await adminPage
-          .getByRole("textbox", {
-            name: "User inactivity duration (minutes)",
+          .getByRole("spinbutton", {
+            name: "User inactivity",
             exact: true,
           })
           .inputValue(),
@@ -275,19 +324,21 @@ test(
       );
       assert.equal(
         await adminPage
-          .getByRole("textbox", {
-            name: "Administrator inactivity duration (minutes)",
+          .getByRole("spinbutton", {
+            name: "Administrator inactivity",
             exact: true,
           })
           .inputValue(),
         String(checkpointAdmin),
       );
-      await adminPage
-        .getByText(`${checkpointRevision}`, { exact: true })
-        .waitFor();
-      await adminPage
-        .getByText(`${originalPolicy.body.absolute_lifetime_seconds} seconds`)
-        .waitFor();
+      const seconds = originalPolicy.body.absolute_lifetime_seconds;
+      const lifetime =
+        seconds % 3600 === 0
+          ? `${seconds / 3600} h`
+          : seconds % 60 === 0
+            ? `${seconds / 60} min`
+            : `${seconds} s`;
+      await adminPage.getByText(lifetime, { exact: true }).waitFor();
 
       let policyPuts = 0;
       const countPolicyPuts = (request) => {
@@ -324,14 +375,14 @@ test(
         externalAdmin,
       ]);
       await adminPage
-        .getByRole("textbox", {
-          name: "User inactivity duration (minutes)",
+        .getByRole("spinbutton", {
+          name: "User inactivity",
           exact: true,
         })
         .fill(String(desiredUser));
       await adminPage
-        .getByRole("textbox", {
-          name: "Administrator inactivity duration (minutes)",
+        .getByRole("spinbutton", {
+          name: "Administrator inactivity",
           exact: true,
         })
         .fill(String(desiredAdmin));
@@ -348,22 +399,22 @@ test(
       await adminPage.getByText(/changed on the server/).waitFor();
       assert.equal(
         await adminPage
-          .getByRole("textbox", {
-            name: "User inactivity duration (minutes)",
+          .getByRole("spinbutton", {
+            name: "User inactivity",
             exact: true,
           })
           .inputValue(),
         String(externalUser),
       );
       await adminPage
-        .getByRole("textbox", {
-          name: "User inactivity duration (minutes)",
+        .getByRole("spinbutton", {
+          name: "User inactivity",
           exact: true,
         })
         .fill(String(desiredUser));
       await adminPage
-        .getByRole("textbox", {
-          name: "Administrator inactivity duration (minutes)",
+        .getByRole("spinbutton", {
+          name: "Administrator inactivity",
           exact: true,
         })
         .fill(String(desiredAdmin));
@@ -388,13 +439,15 @@ test(
         user_idle_minutes: desiredUser,
       });
       const refreshedPolicy = await (await authoritativeRefresh).json();
+      assert.equal(refreshedPolicy.revision, (await savedPolicyResponse.json()).revision);
+      assert.ok(refreshedPolicy.revision > externallyChanged.body.revision);
       assert.equal(refreshedPolicy.user_idle_minutes, desiredUser);
       assert.equal(refreshedPolicy.admin_idle_minutes, desiredAdmin);
       await adminPage.getByText("Session policy updated.").waitFor();
       assert.equal(
         await adminPage
-          .getByRole("textbox", {
-            name: "User inactivity duration (minutes)",
+          .getByRole("spinbutton", {
+            name: "User inactivity",
             exact: true,
           })
           .inputValue(),
@@ -426,22 +479,17 @@ test(
       assert.equal(restoredPolicy.status, 200);
       adminPage.off("request", countPolicyPuts);
 
-      await policyToggle.click();
       await adminPage
         .getByRole("heading", { name: "Local accounts", exact: true })
         .waitFor();
 
+      await adminPage.getByRole("button", { name: "New user" }).click();
       await adminPage
         .getByRole("textbox", { name: "Username", exact: true })
         .fill(alice.username);
       await adminPage
         .getByLabel("Temporary password", { exact: true })
         .fill(alice.password);
-      const aliceResponse = adminPage.waitForResponse(
-        (response) =>
-          response.url().endsWith("/api/v1/admin/users") &&
-          response.request().method() === "POST",
-      );
       let creationRequests = 0;
       const countCreation = (request) => {
         if (
@@ -451,18 +499,26 @@ test(
           creationRequests += 1;
       };
       adminPage.on("request", countCreation);
-      await adminPage
-        .getByRole("button", { name: "Create account", exact: true })
-        .evaluate((button) => {
-          const form = button.closest("form");
-          form.dispatchEvent(
-            new Event("submit", { bubbles: true, cancelable: true }),
-          );
-          form.dispatchEvent(
-            new Event("submit", { bubbles: true, cancelable: true }),
-          );
-        });
-      assert.equal((await aliceResponse).status(), 201);
+      const [aliceResponse] = await Promise.all([
+        adminPage.waitForResponse(
+          (response) =>
+            response.url().endsWith("/api/v1/admin/users") &&
+            response.request().method() === "POST",
+        ),
+        adminPage
+          .getByRole("button", { name: "Create account", exact: true })
+          .evaluate((button) => {
+            const form = button.form;
+            if (!form) throw new Error("The create button has no form");
+            form.dispatchEvent(
+              new Event("submit", { bubbles: true, cancelable: true }),
+            );
+            form.dispatchEvent(
+              new Event("submit", { bubbles: true, cancelable: true }),
+            );
+          }),
+      ]);
+      assert.equal(aliceResponse.status(), 201);
       await adminPage.getByText("Account created.").waitFor();
       assert.equal(
         creationRequests,
@@ -471,6 +527,7 @@ test(
       );
       adminPage.off("request", countCreation);
 
+      await adminPage.getByRole("button", { name: "New user" }).click();
       await adminPage
         .getByRole("textbox", { name: "Username", exact: true })
         .fill(bob.username);
@@ -500,8 +557,10 @@ test(
       };
       adminPage.on("request", countUserLists);
       await adminPage
-        .getByRole("textbox", { name: "Search by username", exact: true })
+        .getByRole("searchbox", { name: "Search users", exact: true })
         .fill(alice.username);
+      const resetViewport = adminPage.viewportSize();
+      await adminPage.setViewportSize({ width: 390, height: 844 });
       await userCard(adminPage, alice.username).waitFor();
       assert.equal(await userCard(adminPage, bob.username).count(), 0);
       assert.equal(
@@ -547,9 +606,28 @@ test(
       );
       alicePage.off("request", countForbiddenPolicyGets);
       await alicePage
-        .getByRole("link", { name: "templates", exact: true })
+        .getByRole("link", { name: "Templates", exact: true })
         .click();
       await alicePage.waitForURL("**/templates");
+      assert.equal(
+        await alicePage
+          .getByRole("link", { name: "Default .pptx", exact: true })
+          .getAttribute("href"),
+        "/api/v1/presentation-reference",
+      );
+      const templateViewport = alicePage.viewportSize();
+      await alicePage.setViewportSize({ width: 390, height: 844 });
+      await alicePage.getByRole("button", { name: "New template" }).focus();
+      await alicePage.keyboard.press("Tab");
+      assert.equal(
+        await alicePage
+          .getByRole("link", { name: "Default .pptx", exact: true })
+          .evaluate((link) => link === document.activeElement),
+        true,
+        "Mobile keyboard order follows the visible header actions",
+      );
+      if (templateViewport) await alicePage.setViewportSize(templateViewport);
+      await alicePage.getByRole("button", { name: "New template" }).click();
       await alicePage
         .getByRole("textbox", { name: "Name", exact: true })
         .fill(templateName);
@@ -598,14 +676,14 @@ test(
       await assertRenderedTemplateDownload(
         alicePage,
         templateCard(alicePage, templateName).getByRole("button", {
-          name: "Download current DOCX",
+          name: `Download current DOCX for ${templateName}`,
           exact: true,
         }),
         new RegExp(`^template-${template.id}-v1\\.docx$`),
       );
 
       await bobPage
-        .getByRole("link", { name: "templates", exact: true })
+        .getByRole("link", { name: "Templates", exact: true })
         .click();
       await bobPage.waitForURL("**/templates");
       const bobView = templateCard(bobPage, templateName);
@@ -651,7 +729,7 @@ test(
         200,
       );
       await alicePage
-        .getByRole("textbox", { name: "Template name", exact: true })
+        .getByRole("textbox", { name: "Name", exact: true })
         .fill(renamedTemplate);
       let metadataPatches = 0;
       const countMetadataPatches = (request) => {
@@ -674,17 +752,17 @@ test(
       await staleResponse;
       await alicePage.getByText(/changed on the server/).waitFor();
       await alicePage
-        .getByRole("textbox", { name: "Template name", exact: true })
+        .getByRole("textbox", { name: "Name", exact: true })
         .waitFor();
       assert.equal(
         await alicePage
-          .getByRole("textbox", { name: "Template name", exact: true })
+          .getByRole("textbox", { name: "Name", exact: true })
           .inputValue(),
         templateName,
       );
       assert.equal(
         await alicePage
-          .getByRole("textbox", { name: "Template description", exact: true })
+          .getByRole("textbox", { name: "Description", exact: true })
           .inputValue(),
         "Concurrent body",
       );
@@ -694,7 +772,7 @@ test(
         "stale metadata was automatically replayed",
       );
       await alicePage
-        .getByRole("textbox", { name: "Template name", exact: true })
+        .getByRole("textbox", { name: "Name", exact: true })
         .fill(renamedTemplate);
       await alicePage
         .getByRole("button", { name: "Save details", exact: true })
@@ -745,6 +823,9 @@ test(
         .getByText(`Version ${oldest.number} restored as a new version.`)
         .waitFor();
       await templateCard(alicePage, renamedTemplate)
+        .getByLabel(`More actions for ${renamedTemplate}`)
+        .click();
+      await templateCard(alicePage, renamedTemplate)
         .getByRole("button", { name: /Make preferred|Preferred/ })
         .click();
       await alicePage.getByText("Preferred template updated.").waitFor();
@@ -766,25 +847,46 @@ test(
       assert.ok(initialContext.body.system_fallback_template_id);
       const candidate = templateCard(adminPage, renamedTemplate);
       await candidate.waitFor();
+      await candidate.getByLabel(`More actions for ${renamedTemplate}`).click();
       await candidate
         .getByRole("button", { name: "Set system fallback", exact: true })
         .click();
       await adminPage.getByText("System fallback updated.").waitFor();
-      await manage(adminPage, renamedTemplate);
-      await adminPage
-        .getByRole("button", { name: "Archive template", exact: true })
-        .click();
+      const desktop = adminPage.viewportSize();
+      await adminPage.setViewportSize({ width: 390, height: 844 });
+      const management = await manage(adminPage, renamedTemplate);
+      const archive = management.getByRole("button", { name: "Archive template", exact: true });
+      const footer = await archive.evaluate(async (action) => {
+        const dialog = action.closest("dialog");
+        await Promise.all(dialog.getAnimations().map((animation) => animation.finished));
+        const body = dialog.querySelector(".dialog-body");
+        const footer = action.closest("footer");
+        body.scrollTop = body.scrollHeight;
+        return {
+          scrolls: body.scrollTop > 0,
+          separate: footer.parentElement === dialog,
+          inView: footer.getBoundingClientRect().bottom <= innerHeight,
+          noOverlap: body.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top,
+        };
+      });
+      assert.deepEqual(footer, { scrolls: true, separate: true, inView: true, noOverlap: true });
+      await archive.click();
       let confirmation = adminPage.getByRole("dialog", {
         name: "Archive template?",
         exact: true,
       });
+      await confirmation.waitFor();
+      const confirmationBounds = await confirmation.boundingBox();
+      assert.ok(confirmationBounds.x >= 15 && confirmationBounds.width <= 360);
+      assert.ok(confirmationBounds.height < 422);
+      if (desktop) await adminPage.setViewportSize(desktop);
       const archiveResponse = adminPage.waitForResponse(
         (response) =>
           response.url().endsWith(`/api/v1/templates/${template.id}/archive`) &&
           response.request().method() === "POST",
       );
       await confirmation
-        .getByRole("button", { name: "Confirm", exact: true })
+        .getByRole("button", { name: "Archive template", exact: true })
         .click();
       assert.equal((await archiveResponse).status(), 200);
       await adminPage.getByText("Template archived.").waitFor();
@@ -814,7 +916,7 @@ test(
           response.request().method() === "DELETE",
       );
       await confirmation
-        .getByRole("button", { name: "Confirm", exact: true })
+        .getByRole("button", { name: "Delete permanently", exact: true })
         .click();
       assert.equal((await guardedDelete).status(), 412);
       await adminPage
@@ -853,16 +955,60 @@ test(
           response.request().method() === "DELETE",
       );
       await confirmation
-        .getByRole("button", { name: "Confirm", exact: true })
+        .getByRole("button", { name: "Delete permanently", exact: true })
         .click();
       assert.equal((await deleteResponse).status(), 204);
       assert.equal(deleteRequests, 2);
       adminPage.off("request", countDeleteRequests);
       await adminPage.getByText("Template deleted.").waitFor();
+      await adminPage
+        .getByRole("searchbox", { name: "Search name, description, or owner" })
+        .and(adminPage.locator(":focus"))
+        .waitFor();
+
+      const styleName = `${templateName} CSL`;
+      await adminPage.getByRole("button", { name: "New template" }).click();
+      const styleForm = adminPage.getByRole("dialog", { name: "New template" });
+      await styleForm.getByLabel("Template format").selectOption("csl");
+      await styleForm.getByLabel("Name", { exact: true }).fill(styleName);
+      await styleForm.getByLabel("Description", { exact: true }).fill("An independent citation style");
+      assert.equal(await styleForm.getByLabel("Expected fonts", { exact: true }).count(), 0);
+      await styleForm.getByLabel("CSL file", { exact: true }).setInputFiles({
+        name: "harbor.csl",
+        mimeType: "application/vnd.citationstyles.style+xml",
+        buffer: Buffer.from(`
+          <style xmlns="http://purl.org/net/xbiblio/csl" version="1.0" class="in-text">
+            <info><title>Harbor CSL</title><id>urn:markweave:e2e:harbor</id></info>
+            <citation><layout><text variable="citation-number"/></layout></citation>
+            <bibliography><layout><text variable="title"/></layout></bibliography>
+          </style>
+        `),
+      });
+      const [styleResponse] = await Promise.all([
+        adminPage.waitForResponse(
+          (response) =>
+            response.url().endsWith("/api/v1/citation-styles") &&
+            response.request().method() === "POST",
+        ),
+        styleForm.getByRole("button", { name: "Create template", exact: true }).click(),
+      ]);
+      assert.equal(styleResponse.status(), 201);
+      const style = await styleResponse.json();
+      assert.equal(style.kind, "csl");
+      const styleSelector = `${style.id}/${style.current_version_id}`;
+      await adminPage.getByRole("combobox", { name: "Filter template format" }).selectOption("csl");
+      const styleRow = templateCard(adminPage, styleName);
+      assert.equal(await styleRow.getByText(styleSelector, { exact: true }).count(), 0);
+      await styleRow.getByRole("button", { name: `Download current CSL for ${styleName}`, exact: true }).waitFor();
+      const styleManagement = await manage(adminPage, styleName);
+      await styleManagement.getByLabel("Replacement CSL", { exact: true }).waitFor({ state: "attached" });
+      assert.equal(await styleManagement.getByLabel("Expected fonts", { exact: true }).count(), 0);
+      await styleManagement.getByText(styleSelector, { exact: true }).waitFor();
+      await styleManagement.getByRole("button", { name: "Close", exact: true }).click();
 
       await adminPage.goto(`${baseURL}/users`, { waitUntil: "networkidle" });
       await adminPage
-        .getByRole("textbox", { name: "Search by username", exact: true })
+        .getByRole("searchbox", { name: "Search users", exact: true })
         .fill(alice.username);
       await userCard(adminPage, alice.username)
         .getByRole("button", {
@@ -874,6 +1020,9 @@ test(
         name: `Reset password for ${alice.username}`,
         exact: true,
       });
+      assert.ok(await resetDialog.evaluate((dialog) =>
+        dialog.getBoundingClientRect().height < innerHeight,
+      ), "The two-field reset form fits in a compact dialog");
       await resetDialog
         .getByLabel("New temporary password", { exact: true })
         .fill(`${alice.password}-reset`);
@@ -884,6 +1033,17 @@ test(
       await adminPage
         .getByText("Password reset and sessions revoked.")
         .waitFor();
+      await adminPage.setViewportSize({ width: 320, height: 844 });
+      const renewedAccount = userCard(adminPage, alice.username);
+      const renewal = renewedAccount.getByText("Renewal required", { exact: true });
+      await renewal.waitFor();
+      const renewalBounds = await renewal.boundingBox();
+      const resetBounds = await renewedAccount.getByRole("button", {
+        name: `Reset password for ${alice.username}`,
+        exact: true,
+      }).boundingBox();
+      assert.ok(renewalBounds.x + renewalBounds.width <= resetBounds.x);
+      if (resetViewport) await adminPage.setViewportSize(resetViewport);
       let expiredDownloads = 0;
       const countExpiredDownloads = (request) => {
         if (
@@ -899,7 +1059,10 @@ test(
           response.status() === 401,
       );
       await templateCard(alicePage, renamedTemplate)
-        .getByRole("button", { name: "Download current DOCX", exact: true })
+        .getByRole("button", {
+          name: `Download current DOCX for ${renamedTemplate}`,
+          exact: true,
+        })
         .click();
       await expiredDownload;
       await alicePage.waitForURL("**/login");
@@ -910,8 +1073,11 @@ test(
       alicePage.off("request", countExpiredDownloads);
 
       await adminPage
-        .getByRole("textbox", { name: "Search by username", exact: true })
+        .getByRole("searchbox", { name: "Search users", exact: true })
         .fill(bob.username);
+      await userCard(adminPage, bob.username)
+        .getByLabel(`More actions for ${bob.username}`)
+        .click();
       await userCard(adminPage, bob.username)
         .getByRole("button", {
           name: `Deactivate ${bob.username}`,
@@ -935,6 +1101,7 @@ test(
           response.url().endsWith("/api/v1/logout") &&
           response.status() === 401,
       );
+      await openAccountMenu(bobPage);
       await bobPage
         .getByRole("button", { name: "Sign out", exact: true })
         .click();

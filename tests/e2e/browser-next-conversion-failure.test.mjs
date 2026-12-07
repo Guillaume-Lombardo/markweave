@@ -36,13 +36,16 @@ test(
         page.waitForURL("**/convert"),
         page.getByRole("button", { name: "Sign in" }).click(),
       ]);
-      await page.getByRole("heading", { name: "New conversion" }).waitFor();
+      await page.getByRole("heading", { name: "Source" }).waitFor();
       await page.getByLabel(/Source file/).setInputFiles({
         name: "pdf-limit.md",
         mimeType: "text/markdown",
         buffer: Buffer.from(oversizedPdfMarkdown()),
       });
-      await page.getByRole("radio", { name: "PDF", exact: true }).click();
+      await page
+        .getByRole("radio", { name: "PDF", exact: true })
+        .locator("..")
+        .click();
 
       const accepted = page.waitForResponse(
         (response) =>
@@ -56,7 +59,7 @@ test(
           ) && response.request().method() === "GET",
         { timeout: 30_000 },
       );
-      await page.getByRole("button", { name: "Start conversion" }).click();
+      await page.getByRole("button", { name: "Convert" }).click();
       const acceptedResponse = await accepted;
       assert.equal(acceptedResponse.status(), 202);
       const acceptedJob = await acceptedResponse.json();
@@ -72,7 +75,9 @@ test(
         .getByText(/PDF.*configured limits/)
         .waitFor({ timeout: 180_000 });
       assert.equal(
-        await page.getByRole("button", { name: "Download result" }).count(),
+        await page
+          .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
+          .count(),
         0,
       );
       await context.close();

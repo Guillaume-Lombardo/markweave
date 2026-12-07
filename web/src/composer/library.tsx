@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { Alert } from "../../components/primitives";
+import { formatBytes } from "../format";
+import { Button, Alert, FilePick } from "../../components/primitives";
 import { saveTemplateDownload } from "../admin/operations";
 import { ApiError } from "../api/transport";
 import type { EffectiveUser } from "../auth/controller";
@@ -132,51 +132,60 @@ export function LibraryWorkspace({
 
   return (
     <div className="space-y-6">
-      <nav aria-label="Composer breadcrumb">
-        <Link className="text-accent underline" href="/composer">
-          Composer
-        </Link>
-        {" / Library"}
-      </nav>
       <div>
-        <h1>Reference library</h1>
+        <h1>Library</h1>
         <p>
-          Keep private source documents that a model step may cite. Documents
-          are private until you share them with a named account, and a citation
-          never grants access by itself.
+          Private documents a model step may cite. Shared only with named
+          accounts.
         </p>
       </div>
       {error && <Alert tone="danger">{error}</Alert>}
-      {notice && <p role="status">{notice}</p>}
-      <section aria-label="Upload a library document" className="space-y-3">
+      {notice && (
+        <Alert role="status" tone="success">
+          {notice}
+        </Alert>
+      )}
+      <section
+        aria-label="Upload a library document"
+        className="grid gap-4 rounded-card border border-line bg-surface p-4"
+      >
         <h2>Upload a document</h2>
-        <form className="space-y-3" onSubmit={upload}>
-          <label className="grid gap-1">
-            Source (.md, .txt, .docx, .pptx)
-            <input
+        <form className="grid gap-4" onSubmit={upload}>
+          <div className="grid gap-1">
+            <FilePick
               accept={LIBRARY_ACCEPT}
+              aria-label="Source (.md, .txt, .docx, .pptx)"
+              choose="Choose source file"
               key={uploadKey}
               onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-              type="file"
+              showFilename
             />
-          </label>
-          <label className="grid gap-1">
-            Title (optional)
-            <input
-              maxLength={200}
-              onChange={(event) => setTitle(event.target.value)}
-              value={title}
-            />
-          </label>
-          <button disabled={busy || !file} type="submit">
-            Upload document
-          </button>
+            <p className="text-[13px]/[18px] text-muted">
+              .md, .txt, .docx, .pptx
+            </p>
+          </div>
+          <div className="flex items-end gap-2">
+            <label className="grid min-w-0 flex-1 basis-0 gap-1">
+              Title (optional)
+              <input
+                maxLength={200}
+                onChange={(event) => setTitle(event.target.value)}
+                value={title}
+              />
+            </label>
+            <Button className="shrink-0" disabled={busy || !file} type="submit">
+              Upload document
+            </Button>
+          </div>
         </form>
       </section>
-      <section aria-label="Search the library" className="space-y-3">
+      <section
+        aria-label="Search the library"
+        className="grid gap-4 rounded-card border border-line bg-surface p-4"
+      >
         <h2>Search</h2>
-        <form className="flex flex-wrap gap-3" onSubmit={search}>
-          <label className="grid gap-1">
+        <form className="flex items-end gap-2" onSubmit={search}>
+          <label className="grid min-w-0 flex-1 basis-0 gap-1">
             Search terms
             <input
               maxLength={200}
@@ -184,13 +193,19 @@ export function LibraryWorkspace({
               value={query}
             />
           </label>
-          <button disabled={busy || !query.trim()} type="submit">
+          <Button
+            className="shrink-0"
+            disabled={busy || !query.trim()}
+            type="submit"
+          >
             Search library
-          </button>
+          </Button>
         </form>
         {hits !== null &&
           (hits.length === 0 ? (
-            <p>No matching excerpts.</p>
+            <p className="text-[13px]/[18px] text-muted">
+              No matching excerpts.
+            </p>
           ) : (
             <ul aria-label="Search results" className="space-y-2">
               {hits.map((hit) => (
@@ -198,7 +213,8 @@ export function LibraryWorkspace({
                   <strong>{hit.title}</strong> · version {hit.version_number} ·
                   excerpt {hit.chunk + 1}
                   <p className="text-sm">{hit.snippet}</p>
-                  <button
+                  <Button
+                    size="sm"
                     disabled={busy}
                     onClick={() =>
                       void run(async () => {
@@ -211,13 +227,13 @@ export function LibraryWorkspace({
                     type="button"
                   >
                     Show excerpt
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>
           ))}
         {excerpt && (
-          <figure className="rounded-control border border-muted p-3">
+          <figure className="rounded-card border border-line bg-surface p-3">
             <blockquote className="whitespace-pre-wrap">
               {excerpt.text}
             </blockquote>
@@ -228,10 +244,13 @@ export function LibraryWorkspace({
           </figure>
         )}
       </section>
-      <section aria-label="Library documents" className="space-y-3">
+      <section
+        aria-label="Library documents"
+        className="grid gap-4 rounded-card border border-line bg-surface p-4"
+      >
         <h2>Documents</h2>
         <form
-          className="flex flex-wrap gap-3"
+          className="flex items-end gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             void run(async () => {
@@ -239,47 +258,62 @@ export function LibraryWorkspace({
             });
           }}
         >
-          <label className="grid gap-1">
+          <label className="grid min-w-0 flex-1 basis-0 gap-1">
             Filter titles
             <input
               onChange={(event) => setFilter(event.target.value)}
               value={filter}
             />
           </label>
-          <button disabled={busy} type="submit">
+          <Button className="shrink-0" disabled={busy} type="submit">
             Filter
-          </button>
+          </Button>
         </form>
         {documents.length === 0 ? (
-          <p>No library documents are available.</p>
+          <p className="text-[13px]/[18px] text-muted">No documents yet.</p>
         ) : (
           <ul className="space-y-2">
             {documents.map((document) => (
-              <li key={document.id}>
-                <button
+              <li className="grid gap-1" key={document.id}>
+                <Button
+                  className="min-h-6 min-w-0 justify-self-start px-0 text-left font-medium wrap-anywhere text-accent underline hover:bg-transparent"
+                  size="sm"
+                  variant="ghost"
                   aria-pressed={selected?.id === document.id}
                   disabled={busy}
                   onClick={() => void run(() => open(document))}
                   type="button"
                 >
                   {document.title}
-                </button>{" "}
-                · version {document.version}
-                {document.owner_id === user.id ? "" : " · shared with you"}
+                </Button>
+                <p className="text-[13px]/[18px] text-muted">
+                  Version {document.version}
+                  {document.owner_id === user.id ? "" : " · shared with you"}
+                </p>
               </li>
             ))}
           </ul>
         )}
       </section>
       {selected && (
-        <section aria-label="Library document details" className="space-y-4">
+        <section
+          aria-label="Library document details"
+          className="grid gap-4 rounded-card border border-line bg-surface p-4"
+        >
           <h2>{selected.title}</h2>
           <ul aria-label="Versions" className="space-y-1">
             {versions.map((version) => (
-              <li key={version.id}>
-                Version {version.number} · {version.chunk_count} excerpts ·{" "}
-                {version.size} bytes{" "}
-                <button
+              <li
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2"
+                key={version.id}
+              >
+                <span className="text-[13px]/[18px] text-muted">
+                  Version {version.number} · {version.chunk_count}{" "}
+                  {version.chunk_count === 1 ? "excerpt" : "excerpts"} ·{" "}
+                  {formatBytes(version.size)}
+                </span>
+                <Button
+                  size="sm"
                   disabled={busy}
                   onClick={() =>
                     void run(async () => {
@@ -293,14 +327,14 @@ export function LibraryWorkspace({
                   type="button"
                 >
                   Download version {version.number}
-                </button>
+                </Button>
               </li>
             ))}
           </ul>
           {owned && (
             <>
               <form
-                className="space-y-2"
+                className="flex flex-wrap items-center gap-2"
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (!replacement) return;
@@ -311,22 +345,26 @@ export function LibraryWorkspace({
                   }, "New library version published.");
                 }}
               >
-                <label className="grid gap-1">
-                  Replacement source
-                  <input
-                    accept={LIBRARY_ACCEPT}
-                    onChange={(event) =>
-                      setReplacement(event.target.files?.[0] ?? null)
-                    }
-                    type="file"
-                  />
-                </label>
-                <button disabled={busy || !replacement} type="submit">
+                <FilePick
+                  accept={LIBRARY_ACCEPT}
+                  aria-label="Replacement source"
+                  choose="Choose replacement"
+                  className="contents [&>span]:order-last [&>span]:ml-0 [&>span]:basis-full"
+                  onChange={(event) =>
+                    setReplacement(event.target.files?.[0] ?? null)
+                  }
+                  showFilename
+                  size="sm"
+                />
+
+                <Button disabled={busy || !replacement} size="sm" type="submit">
                   Publish new version
-                </button>
+                </Button>
               </form>
               <div className="space-y-2">
-                <h3>Share with named accounts</h3>
+                <h3 className="text-sm font-medium">
+                  Share with named accounts
+                </h3>
                 <label className="grid gap-1">
                   Account ID
                   <input
@@ -334,7 +372,8 @@ export function LibraryWorkspace({
                     value={grantUser}
                   />
                 </label>
-                <button
+                <Button
+                  size="sm"
                   disabled={busy || !grantUser.trim()}
                   onClick={() =>
                     void run(async () => {
@@ -349,12 +388,19 @@ export function LibraryWorkspace({
                   type="button"
                 >
                   Share document
-                </button>
-                <ul className="space-y-1">
+                </Button>
+                <ul className="divide-y divide-line">
                   {selected.shared_with.map((userId) => (
-                    <li className="flex items-center gap-3" key={userId}>
-                      {userId}
-                      <button
+                    <li
+                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
+                      key={userId}
+                    >
+                      <span className="font-mono text-xs wrap-anywhere text-muted">
+                        {userId}
+                      </span>
+                      <Button
+                        aria-label={`Revoke ${userId}`}
+                        size="sm"
                         disabled={busy}
                         onClick={() =>
                           void run(async () => {
@@ -363,13 +409,15 @@ export function LibraryWorkspace({
                         }
                         type="button"
                       >
-                        Revoke {userId}
-                      </button>
+                        Revoke
+                      </Button>
                     </li>
                   ))}
                 </ul>
               </div>
-              <button
+              <Button
+                size="sm"
+                variant="danger-outline"
                 disabled={busy}
                 onClick={() =>
                   void run(async () => {
@@ -382,7 +430,7 @@ export function LibraryWorkspace({
                 type="button"
               >
                 Delete document
-              </button>
+              </Button>
             </>
           )}
         </section>

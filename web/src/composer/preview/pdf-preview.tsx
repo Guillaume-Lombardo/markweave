@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "../../../components/primitives";
+
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   PDFDocumentLoadingTask,
@@ -273,29 +275,31 @@ export function PdfPreview({
   }, [document, pageNumber, maxBytes]);
 
   return (
-    <div className="rounded border border-slate-300 bg-slate-100 p-3">
+    <div className="rounded-card border border-line bg-surface p-3">
       {loading && <p role="status">Preparing PDF revision…</p>}
       {error && <p role="alert">{error}</p>}
       {document && (
         <>
-          <div className="mb-3 flex items-center gap-3">
-            <button
+          <div className="mt-2 mb-3 flex flex-wrap items-end gap-2">
+            <Button
+              size="sm"
               type="button"
               disabled={pageNumber <= 1}
               onClick={() => setPageNumber((number) => number - 1)}
             >
               Previous page
-            </button>
-            <span>
+            </Button>
+            <span className="self-center">
               Page {pageNumber} of {document.numPages}
             </span>
-            <button
+            <Button
+              size="sm"
               type="button"
               disabled={pageNumber >= document.numPages}
               onClick={() => setPageNumber((number) => number + 1)}
             >
               Next page
-            </button>
+            </Button>
           </div>
           <div className="max-h-[34rem] overflow-auto">
             <canvas
@@ -312,7 +316,8 @@ export function PdfPreview({
               .map(([number, source]) => [Number(number), source] as const)
               .filter(([number]) => Math.abs(number - pageNumber) <= 2)
               .map(([number, source]) => (
-                <button
+                <Button
+                  size="sm"
                   key={number}
                   type="button"
                   aria-label={`Show PDF page ${number}`}
@@ -326,7 +331,7 @@ export function PdfPreview({
                     alt=""
                     className="h-16 max-w-14 object-contain"
                   />
-                </button>
+                </Button>
               ))}
           </nav>
         </>

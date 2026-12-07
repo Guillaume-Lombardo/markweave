@@ -107,6 +107,9 @@ test("non-owners can see approved templates but cannot manage them; PowerPoint c
   const ownItem = (await screen.findByText("Owner template")).closest("li")!;
   const otherItem = screen.getByText("Admin template").closest("li")!;
   const slidesItem = screen.getByText("Admin slides").closest("li")!;
+  fireEvent.click(
+    within(ownItem).getByLabelText("More actions for Owner template"),
+  );
   expect(within(ownItem).getByRole("button", { name: "Manage" })).toBeVisible();
   expect(
     within(otherItem).queryByRole("button", { name: "Manage" }),
@@ -115,7 +118,9 @@ test("non-owners can see approved templates but cannot manage them; PowerPoint c
     within(slidesItem).queryByRole("button", { name: "Manage" }),
   ).toBeNull();
   expect(
-    within(slidesItem).getByRole("button", { name: "Download current PPTX" }),
+    within(slidesItem).getByRole("button", {
+      name: /^Download current PPTX for /,
+    }),
   ).toBeVisible();
   expect(
     within(slidesItem).queryByRole("button", { name: "Make preferred" }),
@@ -134,6 +139,10 @@ test("non-owners can see approved templates but cannot manage them; PowerPoint c
     />,
   );
   const adminItem = (await screen.findByText("Admin template")).closest("li")!;
+  fireEvent.click(
+    within(adminItem).getByLabelText("More actions for Admin template"),
+  );
+  fireEvent.click(screen.getByLabelText("More actions for Admin slides"));
   expect(
     within(adminItem).getByRole("button", { name: "Manage" }),
   ).toBeVisible();
@@ -231,7 +240,7 @@ test("download denial retains access, while a later 401 expires the session", as
   );
   const item = (await screen.findByText("Owner template")).closest("li")!;
   fireEvent.click(
-    within(item).getByRole("button", { name: "Download current DOCX" }),
+    within(item).getByRole("button", { name: /^Download current DOCX for / }),
   );
   expect(
     await screen.findByText("You are not allowed to perform this action."),
@@ -239,7 +248,7 @@ test("download denial retains access, while a later 401 expires the session", as
   expect(expire).not.toHaveBeenCalled();
   expect(screen.getByText("Owner template")).toBeVisible();
   fireEvent.click(
-    within(item).getByRole("button", { name: "Download current DOCX" }),
+    within(item).getByRole("button", { name: /^Download current DOCX for / }),
   );
   expect(
     await screen.findByText("Your session ended. Please sign in again."),
@@ -292,13 +301,14 @@ test("PowerPoint creation rejects a Word file and submits only the selected form
     />,
   );
   await screen.findByText("Owner template");
+  fireEvent.click(screen.getByRole("button", { name: "New template" }));
   fireEvent.change(screen.getByLabelText("Template format"), {
     target: { value: "pptx" },
   });
   const fileInput = screen.getByLabelText("PPTX file");
-  const createForm = screen
-    .getByRole("button", { name: "Create template" })
-    .closest("form")!;
+  const createForm = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Create template",
+  }).form!;
   await interaction.upload(fileInput, new File(["word"], "wrong.docx"));
   fireEvent.submit(createForm);
   expect(

@@ -44,7 +44,7 @@ async function signIn(context) {
     page.waitForURL("**/convert"),
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
-  await page.getByRole("heading", { name: "New conversion" }).waitFor();
+  await page.getByRole("heading", { name: "Source" }).waitFor();
   return page;
 }
 
@@ -54,16 +54,18 @@ async function convertAndDownload(page, expectedName, mediaPrefix) {
       response.url().endsWith("/api/v1/conversions") &&
       response.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "Start conversion" }).click();
+  await page.getByRole("button", { name: /^(Convert|Create slides)$/ }).click();
   const response = await accepted;
   assert.equal(response.status(), 202);
   const job = await response.json();
   assert.equal(job.source_filename, expectedName.replace(/\.[^.]+$/, ".zip"));
   await page
-    .getByText("Your conversion is ready to download.")
+    .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
     .waitFor({ timeout: 180_000 });
   const downloadEvent = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download result" }).click();
+  await page
+    .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
+    .click();
   const download = await downloadEvent;
   assert.equal(download.suggestedFilename(), expectedName);
   assertArchiveMedia(await download.path(), mediaPrefix);
@@ -82,7 +84,9 @@ async function expectRefusedBeforeUpload(page, files, message, start = false) {
   await page.getByLabel(/Source file/).setInputFiles(files);
   if (start) {
     await page.getByText(/^Packaged /).waitFor();
-    await page.getByRole("button", { name: "Start conversion" }).click();
+    await page
+      .getByRole("button", { name: /^(Convert|Create slides)$/ })
+      .click();
   }
   await page.getByRole("alert").filter({ hasText: message }).waitFor();
   page.off("request", count);
@@ -107,7 +111,10 @@ test(
         serviceWorkers: "block",
       });
       const page = await signIn(context);
-      await page.getByRole("radio", { name: "DOCX", exact: true }).click();
+      await page
+        .getByRole("radio", { name: "DOCX", exact: true })
+        .locator("..")
+        .click();
 
       // Primary path: a selected folder keeps the image's relative path.
       const folder = mkdtempSync(join(tmpdir(), "t104-folder-"));
@@ -161,7 +168,7 @@ test(
       await page.getByRole("link", { name: "2pptx", exact: true }).click();
       await page.waitForURL("**/presentations");
       await page
-        .getByRole("heading", { name: "Create a PowerPoint presentation" })
+        .getByRole("heading", { name: "Create slides" })
         .waitFor();
       await page
         .getByLabel(/Source file/)

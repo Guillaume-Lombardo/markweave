@@ -13,7 +13,7 @@ async function login(page, username, password) {
     page.waitForURL("**/convert"),
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
-  await page.getByRole("heading", { name: "New conversion" }).waitFor();
+  await page.getByRole("heading", { name: "Source" }).waitFor();
 }
 
 async function api(page, method, path, body) {
@@ -78,13 +78,16 @@ async function submitApi(page, key, name) {
 
 async function prepareSubmission(page, name) {
   await page.goto(`${baseURL}/convert`, { waitUntil: "networkidle" });
-  await page.getByRole("heading", { name: "New conversion" }).waitFor();
+  await page.getByRole("heading", { name: "Source" }).waitFor();
   await page.getByLabel(/Source file/).setInputFiles({
     name,
     mimeType: "text/markdown",
     buffer: Buffer.from("# Held admission through Next.js\n"),
   });
-  await page.getByRole("radio", { name: "DOCX", exact: true }).click();
+  await page
+    .getByRole("radio", { name: "DOCX", exact: true })
+    .locator("..")
+    .click();
 }
 
 async function submitUi(page) {
@@ -93,7 +96,7 @@ async function submitUi(page) {
       candidate.url().endsWith("/api/v1/conversions") &&
       candidate.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "Start conversion" }).click();
+  await page.getByRole("button", { name: "Convert" }).click();
   const accepted = await response;
   const key = accepted.request().headers()["idempotency-key"];
   assert.equal(typeof key, "string");

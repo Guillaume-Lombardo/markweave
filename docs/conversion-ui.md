@@ -10,22 +10,21 @@ pre-removal matrix passed in both storage profiles.
 
 ## Start a conversion
 
-1. Choose or drop one `.md`, `.markdown`, `.mkd`, or `.zip` file, or a Markdown file together with its images. Use
-   **Markdown folder**, or drop a folder, to keep the images' relative paths. A standalone Markdown
-   file cannot depend on local resources; see [Markdown with local images](#markdown-with-local-images).
-2. Keep **Pandoc default**, keep the resolved preferred or system fallback template, or search active
-   templates by name and choose another result. **Use Pandoc default** clears a selected template.
-   The submitted job carries template identifiers only for an immutable selected version.
-3. Choose DOCX, PDF, or both. "Both" downloads as a ZIP archive.
-4. Select **Start conversion**. Submission returns immediately; the interface shows the safe job step
-   and percentage while it polls with progressive backoff.
+1. Choose or drop one `.md`, `.markdown`, `.mkd`, or `.zip` file. Select a Markdown file
+   together with its images when it references local resources. Use **Choose folder**, or drop a
+   folder, to keep the images' relative paths. See
+   [Markdown with local images](#markdown-with-local-images).
+2. Choose **DOCX**, **PDF**, or **DOCX + PDF**. The combined result downloads as a ZIP archive.
+3. Keep the current template or open **Template** to search and select a different one. **Use Pandoc
+   default** clears a selected template. The job carries identifiers for its exact template version.
+4. Select **Convert**. The job card shows the current step and progress while the service works.
 
 The browser assigns an idempotency key before submission and reuses it after an ambiguous network or
 server failure. Repeating that request therefore cannot enqueue a second equivalent job. Choosing a
 different file, output, or template starts a new request identity. Client-side suffix, emptiness, and
 configured-size checks provide immediate feedback, but FastAPI repeats and owns every validation.
 
-Use **Document structure** to enable a table of contents or number the headings. Leave an option
+Under **Advanced**, use **Document structure** to enable a table of contents or number the headings. Leave an option
 on **Use template default** to inherit it. See the [Markdown guide](pandoc-docx.md#table-of-contents-section-numbering-and-page-breaks)
 for explicit page breaks and how to refresh a DOCX table of contents.
 
@@ -73,7 +72,7 @@ every upload.
 
 ## Status, cancellation, and downloads
 
-The ten most recent owner conversions can be reopened. Queued and running jobs may be cancelled. Terminal
+Open one of your eight most recent conversions from **Recent**. Queued and running jobs may be cancelled. Terminal
 states are displayed as succeeded, failed, cancelled, or expired; failure text comes only from the
 API's safe error contract. An expired conversion no longer offers a download. Successful downloads
 use an owner-authorized API route and preserve the uploaded filename stem while replacing its

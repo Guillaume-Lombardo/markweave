@@ -121,7 +121,10 @@ test("backend outage renders a bounded safe UI without mutation replay", async (
       .getByRole("alert")
       .filter({ hasText: "Markweave is unavailable. Try again shortly." })
       .waitFor();
-    assert.equal(await page.getByRole("link", { name: "Sign in with SSO" }).count(), 0);
+    assert.equal(
+      await page.getByRole("link", { name: "Continue with SSO" }).count(),
+      0,
+    );
     assert.deepEqual(apiRequests.toSorted(), [
       "GET /api/v1/auth/oidc",
       "GET /api/v1/session",

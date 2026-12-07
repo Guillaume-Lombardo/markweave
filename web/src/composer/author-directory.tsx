@@ -1,8 +1,13 @@
 "use client";
 
-import Link from "next/link";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { Alert } from "../../components/primitives";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { Button, Alert } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import type { EffectiveUser } from "../auth/controller";
 import {
@@ -71,6 +76,8 @@ export function AuthorDirectory({
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [selected, setSelected] = useState<AuthorEntry | null>(null);
+  const [creating, setCreating] = useState(false);
+  const restoreNewFocus = useRef(false);
   const [etag, setEtag] = useState("");
   const [name, setName] = useState("");
   const [fields, setFields] = useState<FieldRow[]>([blankField()]);
@@ -109,6 +116,7 @@ export function AuthorDirectory({
       const response = await api.get(id);
       if (!response.etag) throw new Error("Missing author revision");
       setSelected(response.data);
+      setCreating(false);
       setEtag(response.etag);
       setName(response.data.name);
       setFields(rows(response.data.fields));
@@ -122,6 +130,7 @@ export function AuthorDirectory({
 
   function newEntry(): void {
     setSelected(null);
+    setCreating(true);
     setEtag("");
     setName("");
     setFields([blankField()]);
@@ -218,34 +227,44 @@ export function AuthorDirectory({
 
   return (
     <div className="space-y-6">
-      <nav aria-label="Composer breadcrumb">
-        <Link className="text-accent underline" href="/composer">
-          Composer
-        </Link>
-        {" / Authors"}
-      </nav>
       <div>
-        <h1>Author directory</h1>
-        <p>
-          Keep author facts structured and choose an authorized entry when
-          preparing a document. Entries are private until you share them with a
-          named account.
-        </p>
+        <h1>Authors</h1>
+        <p>Structured author facts, private until shared.</p>
       </div>
       {error && <Alert tone="danger">{error}</Alert>}
-      {notice && <p role="status">{notice}</p>}
-      <section aria-label="Authorized authors" className="space-y-3">
+      {notice && (
+        <Alert role="status" tone="success">
+          {notice}
+        </Alert>
+      )}
+      <section
+        aria-label="Authorized authors"
+        className="grid gap-4 rounded-card border border-line bg-surface p-4"
+      >
         <h2>Authorized authors</h2>
-        <button disabled={busy} onClick={newEntry} type="button">
-          New author
-        </button>
+        {!creating && (
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={newEntry}
+            ref={(button) => {
+              if (!button || !restoreNewFocus.current) return;
+              restoreNewFocus.current = false;
+              button.focus();
+            }}
+            type="button"
+          >
+            New author
+          </Button>
+        )}
         {authors.length === 0 ? (
-          <p>No authorized author entries are available.</p>
+          <p className="text-[13px]/[18px] text-muted">No authors yet.</p>
         ) : (
           <ul className="space-y-2">
             {authors.map((author) => (
               <li key={author.id}>
-                <button
+                <Button
+                  size="sm"
                   aria-current={selected?.id === author.id ? "true" : undefined}
                   disabled={busy}
                   onClick={() => void select(author.id)}
@@ -253,13 +272,14 @@ export function AuthorDirectory({
                 >
                   {author.name}{" "}
                   {author.owner_id === user.id ? "(mine)" : "(shared)"}
-                </button>
+                </Button>
               </li>
             ))}
           </ul>
         )}
         {hasMore && (
-          <button
+          <Button
+            size="sm"
             disabled={busy}
             onClick={() =>
               void load(offset + 100).catch((reason: unknown) =>
@@ -269,158 +289,197 @@ export function AuthorDirectory({
             type="button"
           >
             Load more authors
-          </button>
+          </Button>
         )}
       </section>
-      <section aria-label="Author details" className="space-y-4">
-        <h2>{selected ? `Author: ${selected.name}` : "Create author"}</h2>
-        {selected && (
-          <p>
-            Owner: {selected.owner_id} · Version: {selected.version}
-          </p>
-        )}
-        <form className="space-y-4" onSubmit={(event) => void save(event)}>
-          <label className="grid gap-1">
-            Author name
-            <input
-              disabled={!editable || busy}
-              required
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </label>
-          <h3>Named facts and provenance</h3>
-          {fields.map((field, index) => (
-            <fieldset
-              className="grid gap-2 rounded-control border border-muted p-3"
-              disabled={!editable || busy}
-              key={index}
-            >
-              <legend>Field {index + 1}</legend>
-              <label className="grid gap-1">
-                Field name
-                <input
-                  value={field.key}
-                  onChange={(event) =>
-                    updateField(index, { key: event.target.value })
-                  }
-                />
-              </label>
-              <label className="grid gap-1">
-                Value
-                <textarea
-                  value={field.value ?? ""}
-                  onChange={(event) =>
-                    updateField(index, {
-                      value: event.target.value,
-                      lastValue: event.target.value,
-                      ...(field.provenance === "unresolved"
-                        ? { provenance: field.lastProvenance }
-                        : {}),
-                    })
-                  }
-                />
-              </label>
-              <label>
-                <input
-                  checked={field.value === null}
-                  onChange={(event) =>
-                    updateField(index, {
-                      value: event.target.checked ? null : field.lastValue,
-                      provenance: event.target.checked
-                        ? "unresolved"
-                        : field.lastProvenance,
-                      ...(event.target.checked
-                        ? {
-                            lastValue: field.value ?? field.lastValue,
-                            lastProvenance:
-                              field.provenance === "unresolved"
-                                ? field.lastProvenance
-                                : field.provenance,
-                          }
-                        : {}),
-                    })
-                  }
-                  type="checkbox"
-                />{" "}
-                Unknown or unresolved
-              </label>
-              <label className="grid gap-1">
-                Provenance
-                <select
-                  value={field.provenance}
-                  onChange={(event) => {
-                    const provenance = event.target
-                      .value as AuthorField["provenance"];
-                    updateField(index, {
-                      provenance,
-                      value:
-                        provenance === "unresolved"
-                          ? null
-                          : (field.value ?? field.lastValue),
-                      ...(provenance === "unresolved"
-                        ? {
-                            lastValue: field.value ?? field.lastValue,
-                            lastProvenance:
-                              field.provenance === "unresolved"
-                                ? field.lastProvenance
-                                : field.provenance,
-                          }
-                        : { lastProvenance: provenance }),
-                    });
-                  }}
-                >
-                  <option value="supplied">Supplied fact</option>
-                  <option value="cited">Cited source</option>
-                  <option value="model_suggested">Model suggestion</option>
-                  <option value="human_approved">Human approved</option>
-                  <option value="human_edited">Human correction</option>
-                  <option value="unresolved">Unresolved</option>
-                </select>
-              </label>
-              <label className="grid gap-1">
-                Source reference (optional)
-                <input
-                  value={field.sourceReference}
-                  onChange={(event) =>
-                    updateField(index, { sourceReference: event.target.value })
-                  }
-                />
-              </label>
-              {editable && fields.length > 1 && (
-                <button
+      {(selected || creating) && (
+        <section
+          aria-label="Author details"
+          className="grid gap-4 rounded-card border border-line bg-surface p-4"
+        >
+          <h2>{selected ? `Author: ${selected.name}` : "Create author"}</h2>
+          {selected && (
+            <p>
+              Owner:{" "}
+              <span className="font-mono text-xs wrap-anywhere text-muted">
+                {selected.owner_id}
+              </span>{" "}
+              · Version: {selected.version}
+            </p>
+          )}
+          <form className="space-y-4" onSubmit={(event) => void save(event)}>
+            <label className="grid gap-1">
+              Author name
+              <input
+                autoFocus={creating}
+                key={creating ? "new-author" : "author-details"}
+                disabled={!editable || busy}
+                required
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </label>
+            <h3 className="text-sm font-medium">Named facts and provenance</h3>
+            {fields.map((field, index) => (
+              <fieldset
+                className="grid gap-2 border-0 p-0"
+                disabled={!editable || busy}
+                key={index}
+              >
+                <legend className="dialog-group">Field {index + 1}</legend>
+                <label className="grid gap-1">
+                  Field name
+                  <input
+                    value={field.key}
+                    onChange={(event) =>
+                      updateField(index, { key: event.target.value })
+                    }
+                  />
+                </label>
+                <label className="grid gap-1">
+                  Value
+                  <textarea
+                    value={field.value ?? ""}
+                    onChange={(event) =>
+                      updateField(index, {
+                        value: event.target.value,
+                        lastValue: event.target.value,
+                        ...(field.provenance === "unresolved"
+                          ? { provenance: field.lastProvenance }
+                          : {}),
+                      })
+                    }
+                  />
+                </label>
+                <label>
+                  <input
+                    checked={field.value === null}
+                    onChange={(event) =>
+                      updateField(index, {
+                        value: event.target.checked ? null : field.lastValue,
+                        provenance: event.target.checked
+                          ? "unresolved"
+                          : field.lastProvenance,
+                        ...(event.target.checked
+                          ? {
+                              lastValue: field.value ?? field.lastValue,
+                              lastProvenance:
+                                field.provenance === "unresolved"
+                                  ? field.lastProvenance
+                                  : field.provenance,
+                            }
+                          : {}),
+                      })
+                    }
+                    type="checkbox"
+                  />{" "}
+                  Unknown or unresolved
+                </label>
+                <label className="grid gap-1">
+                  Provenance
+                  <select
+                    value={field.provenance}
+                    onChange={(event) => {
+                      const provenance = event.target
+                        .value as AuthorField["provenance"];
+                      updateField(index, {
+                        provenance,
+                        value:
+                          provenance === "unresolved"
+                            ? null
+                            : (field.value ?? field.lastValue),
+                        ...(provenance === "unresolved"
+                          ? {
+                              lastValue: field.value ?? field.lastValue,
+                              lastProvenance:
+                                field.provenance === "unresolved"
+                                  ? field.lastProvenance
+                                  : field.provenance,
+                            }
+                          : { lastProvenance: provenance }),
+                      });
+                    }}
+                  >
+                    <option value="supplied">Supplied fact</option>
+                    <option value="cited">Cited source</option>
+                    <option value="model_suggested">Model suggestion</option>
+                    <option value="human_approved">Human approved</option>
+                    <option value="human_edited">Human correction</option>
+                    <option value="unresolved">Unresolved</option>
+                  </select>
+                </label>
+                <label className="grid gap-1">
+                  Source reference (optional)
+                  <input
+                    value={field.sourceReference}
+                    onChange={(event) =>
+                      updateField(index, {
+                        sourceReference: event.target.value,
+                      })
+                    }
+                  />
+                </label>
+                {editable && fields.length > 1 && (
+                  <Button
+                    className="justify-self-start"
+                    size="sm"
+                    onClick={() =>
+                      setFields((previous) =>
+                        previous.filter((_, at) => at !== index),
+                      )
+                    }
+                    type="button"
+                  >
+                    Remove field {index + 1}
+                  </Button>
+                )}
+              </fieldset>
+            ))}
+            {editable && (
+              <div className="mt-2 flex flex-wrap items-end gap-2">
+                <Button
+                  size="sm"
+                  disabled={busy}
                   onClick={() =>
-                    setFields((previous) =>
-                      previous.filter((_, at) => at !== index),
-                    )
+                    setFields((previous) => [...previous, blankField()])
                   }
                   type="button"
                 >
-                  Remove field {index + 1}
-                </button>
-              )}
-            </fieldset>
-          ))}
-          {editable && (
-            <div className="flex gap-3">
-              <button
-                disabled={busy}
-                onClick={() =>
-                  setFields((previous) => [...previous, blankField()])
-                }
-                type="button"
-              >
-                Add field
-              </button>
-              <button disabled={busy} type="submit">
-                {selected ? "Save author" : "Create author"}
-              </button>
-            </div>
-          )}
-        </form>
-      </section>
+                  Add field
+                </Button>
+                {creating && (
+                  <Button
+                    disabled={busy}
+                    onClick={() => {
+                      restoreNewFocus.current = true;
+                      setError("");
+                      setCreating(false);
+                    }}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    Cancel
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  type="submit"
+                  variant={selected ? "secondary" : "primary"}
+                >
+                  {selected ? "Save author" : "Create author"}
+                </Button>
+              </div>
+            )}
+          </form>
+        </section>
+      )}
       {selected && editable && (
-        <section aria-label="Author sharing" className="space-y-3">
+        <section
+          aria-label="Author sharing"
+          className="grid gap-4 rounded-card border border-line bg-surface p-4"
+        >
           <h2>Share with named accounts</h2>
           <label className="grid gap-1">
             Account ID
@@ -429,27 +488,37 @@ export function AuthorDirectory({
               onChange={(event) => setGrantUser(event.target.value)}
             />
           </label>
-          <button
+          <Button
+            size="sm"
             disabled={busy || !grantUser.trim() || !etag}
             onClick={() => void changeGrant(grantUser.trim(), true)}
             type="button"
           >
             Grant access
-          </button>
+          </Button>
           {selected.shared_with.length === 0 ? (
-            <p>This entry is private.</p>
+            <p className="text-[13px]/[18px] text-muted">
+              This entry is private.
+            </p>
           ) : (
-            <ul>
+            <ul className="divide-y divide-line">
               {selected.shared_with.map((userId) => (
-                <li className="flex items-center gap-3" key={userId}>
-                  <span>{userId}</span>
-                  <button
+                <li
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
+                  key={userId}
+                >
+                  <span className="font-mono text-xs wrap-anywhere text-muted">
+                    {userId}
+                  </span>
+                  <Button
+                    aria-label={`Revoke ${userId}`}
+                    size="sm"
                     disabled={busy || !etag}
                     onClick={() => void changeGrant(userId, false)}
                     type="button"
                   >
-                    Revoke {userId}
-                  </button>
+                    Revoke
+                  </Button>
                 </li>
               ))}
             </ul>
