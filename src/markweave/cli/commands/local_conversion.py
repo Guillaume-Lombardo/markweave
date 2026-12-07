@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import errno
 import os
-import signal
 import stat
 import threading
 import time
@@ -23,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from markweave.cli import batch, watch
+from markweave.cli.batch import Cancellation as _Cancellation
 from markweave.cli.commands.conversions import _confirm_large_archive
 from markweave.cli.commands.document_options import (
     DOCUMENT_OPTION_NAMES,
@@ -50,7 +50,6 @@ _LOCAL_DESTS = (
 )
 _FORMATS = ("docx", "pdf")
 _READ_FLAGS = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
-_CANCELLATION_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 
 
 @dataclass(frozen=True)
@@ -273,7 +272,7 @@ def _local_batch(
     watching = getattr(namespace, "local_watch", False)
     workers = getattr(namespace, "concurrency", 1)
     output_value = getattr(namespace, "local_output_dir", None)
-    output = Path(os.path.abspath(output_value or "."))
+    output = batch.absolute_path(output_value or ".")
     template_value = getattr(namespace, "local_template", None)
     watch_template = None
     if watching:
@@ -286,12 +285,15 @@ def _local_batch(
                 "--watch requires an explicit --output-dir separate from the input tree."
             )
         if template_value is not None:
-            template = Path(os.path.abspath(template_value))
+            template = batch.absolute_path(template_value)
             if not template.is_relative_to(selection.root):
                 raise _usage("A watch template must be inside the input tree.")
             watch_template = template.relative_to(selection.root)
 
     def convert(root: int, output_fd: int) -> ExitCode:
+        if watching and os.path.samestat(os.fstat(root), os.fstat(output_fd)):
+            raise _usage("--watch requires a separate input and output directory.")
+
         def run(path: Path, observe: watch.AssetObserver) -> dict[str, Any]:
             return _convert_document(
                 context,
@@ -321,7 +323,9 @@ def _local_batch(
                 raise batch.output_collision()
             return run(path, lambda _assets: None)
 
-        results = batch.convert_batch(sources, run_batch, workers=workers)
+        results = batch.convert_batch(
+            sources, run_batch, workers=workers, cancelled=cancelled
+        )
         return batch.report(writer, results, mode="local")
 
     return _run_local_batch(selection, output, convert)
@@ -445,6 +449,7 @@ def _convert_document(
                 [*files, (manifest_name, result.manifest)],
                 overwrite=overwrite,
                 checkpoint=checkpoint,
+                protect_manifest=manifest_name if batch_input is not None else None,
                 lock_timeout_seconds=(
                     max(0.0, deadline - time.monotonic())
                     if deadline is not None
@@ -501,19 +506,23 @@ def _local_template(
 def _protect_template(
     directory: int, names: list[str], template: Path | None, batch_input: _BatchInput
 ) -> None:
-    if (
-        template is None
-        or batch_input.template is not None
-        or batch.output_name_key(template.name) not in map(batch.output_name_key, names)
+    if template is None or batch.output_name_key(template.name) not in map(
+        batch.output_name_key, names
     ):
         return
     try:
-        same_directory = os.path.samestat(os.fstat(directory), template.parent.stat())
+        if batch_input.template is None:
+            metadata = template.parent.stat()
+        else:
+            with batch.OpenDirectory(
+                batch_input.template.parent, root=batch_input.root
+            ) as parent:
+                metadata = os.fstat(parent)
     except OSError:
         raise CliError(
             "template_unavailable", "The local template is unavailable."
         ) from None
-    if same_directory:
+    if os.path.samestat(os.fstat(directory), metadata):
         raise CliError(
             "output_input_conflict", "A local output would overwrite the template."
         )
@@ -637,32 +646,6 @@ def _open_directory(path: Path) -> int:
             "output_directory_invalid",
             "The output directory must be an existing real directory.",
         ) from None
-
-
-class _Cancellation:
-    """Turn SIGINT/SIGTERM into cooperative engine cancellation.
-
-    A class-based context manager keeps frozen ``CliError`` exceptions untouched.
-    """
-
-    def __init__(self) -> None:
-        self.event = threading.Event()
-        self._previous: dict[int, Any] = {}
-
-    def __enter__(self) -> threading.Event:
-        if threading.current_thread() is threading.main_thread():
-            for signum in _CANCELLATION_SIGNALS:
-                self._previous[signum] = signal.signal(signum, self._request)
-        return self.event
-
-    def __exit__(self, *exception: object) -> None:
-        while self._previous:
-            signum, handler = self._previous.popitem()
-            signal.signal(signum, handler)
-
-    def _request(self, signum: int, frame: object) -> None:
-        del signum, frame
-        self.event.set()
 
 
 def _conversion_error(

@@ -11,7 +11,7 @@ from typing import Any, ClassVar
 
 import pytest
 
-from markweave.cli import watch
+from markweave.cli import batch, watch
 from markweave.cli.commands import conversions, local_conversion
 from markweave.cli.commands.local_conversion import LocalInvocation
 from markweave.cli.main import build_parser, main
@@ -657,7 +657,7 @@ def test_signal_handlers_are_not_installed_off_the_main_thread(mocker) -> None:
     mocker.patch.object(
         local_conversion.threading, "current_thread", return_value=object()
     )
-    install = mocker.patch.object(local_conversion.signal, "signal")
+    install = mocker.patch.object(batch.signal, "signal")
     with local_conversion._Cancellation() as cancelled:
         assert not cancelled.is_set()
     install.assert_not_called()
@@ -865,6 +865,11 @@ def test_watch_invocation_packages_a_bibliography_and_reloads_template(
     mocker.patch.object(
         LocalConversionSettings, "load", return_value=local_conversion_settings()
     )
+    FakeConverter.outcome = LocalConversionResult(
+        {LocalOutput.DOCX: b"docx-bytes"},
+        b'{"application_version":"fixture","mode":"local"}',
+        (PANDOC,),
+    )
     root = local / "drafts"
     root.mkdir()
     source = root / "report.md"
@@ -914,3 +919,92 @@ def test_watch_invocation_packages_a_bibliography_and_reloads_template(
         for item in FakeConverter.instances
     )
     assert (local / "out" / "report.docx").read_bytes() == b"docx-bytes"
+
+
+def test_local_batch_overwrite_preserves_another_documents_bibliography(
+    local: Path, capsys, mocker
+) -> None:
+    mocker.patch.object(
+        LocalConversionSettings, "load", return_value=local_conversion_settings()
+    )
+    bibliography = local / "doc.traceability.json"
+    original = b'[{"id":"test","type":"book","title":"Test"}]'
+    bibliography.write_bytes(original)
+    (local / "references.md").write_text(
+        "---\nbibliography: doc.traceability.json\n---\n\nSee [@test].",
+        encoding="utf-8",
+    )
+
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local),
+        "--local",
+        "--batch",
+        "--overwrite",
+        "-o",
+        str(local),
+    )
+
+    assert (status, err) == (1, "")
+    report = json.loads(stdout)
+    assert (report["succeeded"], report["failed"]) == (1, 1)
+    assert report["items"][0]["error"]["code"] == "output_input_conflict"
+    assert bibliography.read_bytes() == original
+    assert not (local / "doc.docx").exists()
+    assert (local / "references.docx").is_file()
+
+
+def test_watch_rejects_double_slash_alias_of_output_directory(
+    local: Path, capsys
+) -> None:
+    template = local / "doc.docx"
+    template.write_bytes(b"input template")
+    status, out, err = run(
+        capsys,
+        "--json",
+        "convert",
+        f"/{local}",
+        "--local",
+        "--watch",
+        "--template",
+        str(template),
+        "-o",
+        str(local),
+    )
+
+    assert (status, out) == (2, "")
+    assert json.loads(err)["error"]["code"] == "invalid_request"
+    assert template.read_bytes() == b"input template"
+
+
+def test_local_batch_cancellation_stops_reading_new_sources(
+    local: Path, capsys, mocker
+) -> None:
+    (local / "next.md").write_text("# Later document", encoding="utf-8")
+    read = mocker.spy(local_conversion, "_local_source")
+
+    def interrupt(_request, _options):
+        os.kill(os.getpid(), signal.SIGINT)
+        return LocalConversionResult({LocalOutput.DOCX: b"d"}, b"{}", (PANDOC,))
+
+    FakeConverter.outcome = interrupt
+    status, out, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (1, "")
+    assert [item["error"]["code"] for item in json.loads(out)["items"]] == [
+        "conversion_cancelled",
+        "conversion_cancelled",
+    ]
+    assert read.call_count == 1
+    assert list((local / "out").iterdir()) == []

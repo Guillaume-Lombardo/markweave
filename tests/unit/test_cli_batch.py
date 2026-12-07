@@ -35,7 +35,7 @@ def test_batch_worker_count_is_bounded_and_report_is_ordered() -> None:
         return {"converted": path.name}
 
     paths = [Path(f"{index}.md") for index in range(6)]
-    results = batch.convert_batch(paths, convert, workers=2)
+    results = batch.convert_batch(paths, convert, workers=2, cancelled=Event())
     assert peak == 2
     assert [item["source"] for item in results] == [path.name for path in paths]
 
@@ -47,7 +47,7 @@ def test_an_unexpected_document_error_is_reported_without_aborting_the_batch() -
         return {"converted": True}
 
     failed, succeeded = batch.convert_batch(
-        [Path("first.md"), Path("second.md")], convert, workers=1
+        [Path("first.md"), Path("second.md")], convert, workers=1, cancelled=Event()
     )
     assert failed["error"] == {
         "code": "internal_error",
@@ -64,8 +64,9 @@ def test_retry_after_is_shared_and_never_extends_a_document_deadline(mocker) -> 
         current += seconds
 
     mocker.patch.object(batch_http.time, "monotonic", side_effect=lambda: current)
-    mocker.patch.object(batch_http.time, "sleep", side_effect=sleep)
-    backoff = batch_http.ServerBackoff()
+    cancelled = Event()
+    mocker.patch.object(cancelled, "wait", side_effect=sleep)
+    backoff = batch_http.ServerBackoff(cancelled)
     limited = ConversionHttpResponse(429, headers={"retry-after": "7"})
     queue_full = ConversionHttpResponse(503, headers={"retry-after": "3"})
     success = ConversionHttpResponse(202)

@@ -5,7 +5,9 @@ from __future__ import annotations
 import glob
 import os
 import re
+import signal
 import stat
+import threading
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
@@ -24,6 +26,38 @@ _DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _SOURCE_SUFFIXES = MARKDOWN_SUFFIXES | {".zip"}
 
 
+def absolute_path(path: str | Path) -> Path:
+    """Normalize Linux's equivalent single- and double-slash roots."""
+    return Path("/" + os.path.abspath(path).lstrip("/"))
+
+
+class Cancellation:
+    """Turn SIGINT and SIGTERM into cooperative cancellation in workers."""
+
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self._previous: dict[int, Any] = {}
+
+    def __enter__(self) -> threading.Event:
+        if threading.current_thread() is threading.main_thread():
+            for signum in (signal.SIGINT, signal.SIGTERM):
+                self._previous[signum] = signal.signal(signum, self._request)
+        return self.event
+
+    def __exit__(self, *exception: object) -> None:
+        while self._previous:
+            signum, handler = self._previous.popitem()
+            signal.signal(signum, handler)
+
+    def _request(self, signum: int, frame: object) -> None:
+        del signum, frame
+        self.event.set()
+
+
+def cancelled_error() -> CliError:
+    return CliError("conversion_cancelled", "The batch conversion was cancelled.")
+
+
 @dataclass(frozen=True)
 class Selection:
     """An absolute root and a pattern matched against paths relative to it."""
@@ -34,7 +68,7 @@ class Selection:
 
     @classmethod
     def parse(cls, source: str) -> Selection:
-        path = Path(os.path.abspath(source))
+        path = absolute_path(source)
         if not path.is_symlink() and path.is_dir():
             return cls(path, re.compile(".*", re.DOTALL), True)
         parts = path.parts
@@ -83,9 +117,7 @@ class OpenDirectory:
         relative = Path(path)
         if root is not None and (relative.is_absolute() or ".." in relative.parts):
             raise OSError("A path relative to the batch root is required.")
-        self.parts = (
-            Path(os.path.abspath(path)).parts[1:] if root is None else relative.parts
-        )
+        self.parts = absolute_path(path).parts[1:] if root is None else relative.parts
         self.root = root
         self.directory = -1
 
@@ -166,11 +198,18 @@ def convert_batch(
     convert: Callable[[Path], dict[str, Any]],
     *,
     workers: int,
+    cancelled: threading.Event,
 ) -> list[dict[str, Any]]:
     """Run at most one conversion per worker and preserve discovery order."""
+
+    def run(path: Path) -> dict[str, Any]:
+        if cancelled.is_set():
+            raise cancelled_error()
+        return convert(path)
+
     with ThreadPoolExecutor(max_workers=workers) as executor:
         return list(
-            executor.map(lambda path: capture(path, convert), paths, buffersize=workers)
+            executor.map(lambda path: capture(path, run), paths, buffersize=workers)
         )
 
 

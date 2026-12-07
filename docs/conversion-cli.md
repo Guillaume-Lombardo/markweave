@@ -108,7 +108,9 @@ The default is one conversion at a time. Use `--concurrency` to select between o
 Each document has its own outcome, and the final exit code is 1 if any document failed. The JSON
 report has `succeeded` and `failed` counts and an `items` array with one result or error per input.
 Reports identify local inputs by their path relative to the selection root. Confirm larger
-archives in advance with `--allow-large-archive` when needed.
+archives in advance with `--allow-large-archive` when needed. Ctrl-C or SIGTERM cancels work
+that the client is still handling. An already accepted HTTP job remains available to inspect
+or cancel on the server.
 
 An HTTP batch waits for each job's terminal state. Supply `--timeout` as a per-document deadline
 for service requests and polling. The client shares the server's `Retry-After` delay across the
@@ -124,7 +126,8 @@ Local batches package referenced images and local bibliography files with their 
 before validation. Outputs share the directory given by `-o`. Inputs with identical filename
 stems or stems that differ only in case or Unicode normalization fail with
 `batch_output_collision`. Give the inputs distinct stems or convert them in
-separate batches with different output directories.
+separate batches with different output directories. With `--overwrite`, a traceability
+destination that contains something other than a Markweave manifest is preserved.
 
 ## Watch a local input tree
 

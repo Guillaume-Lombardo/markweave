@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import signal
 from email.message import Message
 from pathlib import Path
 from typing import BinaryIO, cast
@@ -1201,3 +1202,25 @@ def test_http_batch_rejects_empty_selection_and_symlink_root(
     assert (
         json.loads(capsys.readouterr().err)["error"]["code"] == "batch_root_unavailable"
     )
+
+
+def test_http_batch_cancellation_prevents_rate_limit_retry_and_new_requests(
+    tmp_path: Path, mocker, capsys
+) -> None:
+    for name in ("first.md", "next.md"):
+        (tmp_path / name).write_text("# Batch", encoding="utf-8")
+    client = _batch_client(mocker)
+
+    def limit_and_interrupt(*args, **kwargs):
+        os.kill(os.getpid(), signal.SIGINT)
+        return _response(429, headers={"retry-after": "5"})
+
+    client.submit.side_effect = limit_and_interrupt
+    assert main(("--json", "--timeout", "8", "convert", str(tmp_path), "--batch")) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert [item["error"]["code"] for item in report["items"]] == [
+        "conversion_cancelled",
+        "conversion_cancelled",
+    ]
+    assert client.submit.call_count == 1
+    assert client.options.call_count == 1

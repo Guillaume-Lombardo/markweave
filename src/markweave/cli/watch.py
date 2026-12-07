@@ -94,7 +94,7 @@ def watch(  # noqa: PLR0913 - explicit watch inputs and shared cancellation
                 ready.append(path)
         documents = current
         if ready and not cancelled.is_set():
-            results = convert_batch(ready, run, workers=workers)
+            results = convert_batch(ready, run, workers=workers, cancelled=cancelled)
             failed |= report(writer, results, mode="watch") == ExitCode.FAILURE
             writer.flush()
         cancelled.wait(_POLL_SECONDS)

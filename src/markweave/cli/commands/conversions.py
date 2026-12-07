@@ -328,29 +328,34 @@ def _remote_batch(
         )
     context = replace(context, non_interactive=True)
     selection = batch.Selection.parse(source)
-    backoff = ServerBackoff()
     seed = _idempotency_key(request.values.get("idempotency_key")) or uuid4().hex
 
-    def run(root: int) -> ExitCode:
-        sources = selection.sources(root)
-        if not sources:
-            raise batch.no_sources()
+    with batch.Cancellation() as cancelled:
+        backoff = ServerBackoff(cancelled)
 
-        def convert(path: Path) -> dict[str, Any]:
-            key = hashlib.sha256(
-                f"{seed}\0{path.as_posix()}".encode("utf-8", "surrogateescape")
-            ).hexdigest()
-            values = {**request.values, "idempotency_key": key}
-            return _remote_document(
-                context, _Request(request.command, values), root, path, backoff
+        def run(root: int) -> ExitCode:
+            sources = selection.sources(root)
+            if not sources:
+                raise batch.no_sources()
+
+            def convert(path: Path) -> dict[str, Any]:
+                key = hashlib.sha256(
+                    f"{seed}\0{path.as_posix()}".encode("utf-8", "surrogateescape")
+                ).hexdigest()
+                values = {**request.values, "idempotency_key": key}
+                return _remote_document(
+                    context, _Request(request.command, values), root, path, backoff
+                )
+
+            results = batch.convert_batch(
+                sources,
+                convert,
+                workers=request.values.get("concurrency", 1),
+                cancelled=cancelled,
             )
+            return batch.report(writer, results, mode="http")
 
-        results = batch.convert_batch(
-            sources, convert, workers=request.values.get("concurrency", 1)
-        )
-        return batch.report(writer, results, mode="http")
-
-    return batch.with_selection(selection, run)
+        return batch.with_selection(selection, run)
 
 
 def _remote_document(
@@ -375,6 +380,7 @@ def _remote_document(
             limit = _upload_limit(
                 context, request, response=send(lambda client: client.options())
             )
+            backoff.wait(0)
             source_kind, source = _read_source(path, directory=directory, limit=limit)
             packaged = (
                 _package_source(directory, source, lambda: limit)
@@ -398,7 +404,7 @@ def _remote_document(
                 raise CliError(
                     "wait_timeout", "The job did not finish before the timeout."
                 )
-            time.sleep(interval)
+            backoff.wait(interval)
             response = send(lambda client: client.get_job(job_id))
             job = _job(
                 _payload(response, expected_status=_SUCCESS, fallback="job_wait_failed")
