@@ -456,8 +456,9 @@ const m = {"clientModules":{"fixture":e(1,[s[0]])},"ssrModuleMapping":{"1":{"*":
   await writeFile(serverChunk, "tampered");
   expect(await ready()).toBe(false);
   await writeFile(serverChunk, "server route");
+  await writeFile(join(staticRoot, "other.js"), "other");
   await rm(join(staticRoot, "route-client.js"));
-  await expect(createBuildIntegrity(root)).rejects.toThrow();
+  await expect(createBuildIntegrity(root)).rejects.toThrow("route-client.js");
   await writeFile(join(staticRoot, "route-client.js"), "client route");
   for (const invalid of [
     "(() => {})();\n",
@@ -465,6 +466,8 @@ const m = {"clientModules":{"fixture":e(1,[s[0]])},"ssrModuleMapping":{"1":{"*":
     "globalThis.__RSC_MANIFEST = null;\n",
     'throw new Error("broken");\n',
     "while (true) {}\n",
+    'globalThis.__RSC_MANIFEST["/convert/page"] = { get chunks() { for (;;); } };\n',
+    "JSON.stringify = () => ({});\n",
   ]) {
     await writeFile(manifest, invalid);
     await expect(createBuildIntegrity(root)).rejects.toThrow(

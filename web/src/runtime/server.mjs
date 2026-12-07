@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, relative } from "node:path";
-import { runInNewContext } from "node:vm";
+import { createContext, runInContext } from "node:vm";
 
 export const MAX_IN_FLIGHT = 128;
 const MANIFEST_EVALUATION_TIMEOUT_MS = 1_000;
@@ -168,26 +168,30 @@ function strings(value) {
 // itself on `globalThis.__RSC_MANIFEST`; since 16.5 the script builds the
 // manifest from a deduplicated string table instead of a JSON literal. Run it
 // the way Next.js loads it, in a fresh context with only that registry and an
-// empty `process.env`, and keep the registered entries as plain data.
+// empty `process.env`, and serialize the registered entries inside the same
+// time-limited context so no manifest code runs outside that limit.
 function evaluateClientReferenceManifest(source, filename) {
-  const context = { __RSC_MANIFEST: {}, process: { env: {} } };
+  const context = createContext({ __RSC_MANIFEST: {}, process: { env: {} } });
+  const options = { filename, timeout: MANIFEST_EVALUATION_TIMEOUT_MS };
+  let entries;
   try {
-    runInNewContext(source, context, {
-      filename,
-      timeout: MANIFEST_EVALUATION_TIMEOUT_MS,
-    });
+    runInContext(source, context, options);
+    const serialized = runInContext(
+      'JSON.stringify(Object.values(globalThis.__RSC_MANIFEST ?? ""))',
+      context,
+      options,
+    );
+    entries = JSON.parse(typeof serialized === "string" ? serialized : "");
   } catch {
     throw new Error("Invalid client-reference manifest");
   }
-  const registry = context.__RSC_MANIFEST;
-  const entries =
-    registry && typeof registry === "object" ? Object.values(registry) : [];
   if (
+    !Array.isArray(entries) ||
     entries.length === 0 ||
     entries.some((entry) => !entry || typeof entry !== "object")
   )
     throw new Error("Invalid client-reference manifest");
-  return JSON.parse(JSON.stringify(entries));
+  return entries;
 }
 
 async function clientReferences(nextRoot, routeFiles) {
