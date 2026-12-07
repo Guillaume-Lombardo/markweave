@@ -29,10 +29,11 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
 from sqlalchemy.orm import Session
 
 from markweave.egress.transport import PRIVATE_NETWORKS, tls_context
+from markweave.persistence.errors import PersistenceError
 from markweave.persistence.schema import (
     UserRow,
     WebhookAuditRow,
@@ -48,7 +49,9 @@ from markweave.webhooks.models import (
     FAILURE_WINDOW_GAP,
     MAX_ATTEMPTS,
     MAX_MANUAL_BACKLOG,
+    MAX_PENDING_AGE,
     RETRY_DELAYS,
+    ClaimedDelivery,
     DeliveryState,
 )
 from markweave.webhooks.secrets import webhook_cipher
@@ -1006,6 +1009,293 @@ def fairness_and_resilience_contract(  # noqa: PLR0915 - one ordered scenario
             )
         finally:
             dispatcher.stop()
+
+
+# Claim hardening (T185) ------------------------------------------------------
+
+
+def _owner_helpers(client: TestClient, users: dict[str, dict[str, str]]):
+    def endpoint(owner: str, target: str, base: str | None = None) -> str:
+        url = f"{base}{target}" if base else f"https://{HOOK_HOST}{target}"
+        created = client.post(
+            "/api/v1/webhooks", headers=users[owner], json={"url": url}
+        )
+        assert created.status_code == 201, created.text
+        return created.json()["id"]
+
+    def ping(owner: str, endpoint_id: str) -> str:
+        sent = client.post(f"/api/v1/webhooks/{endpoint_id}/test", headers=users[owner])
+        assert sent.status_code == 202, sent.text
+        return sent.json()["id"]
+
+    return endpoint, ping
+
+
+def _captured(engine: Engine, action: Callable[[], object]) -> list[tuple[str, Any]]:
+    statements: list[tuple[str, Any]] = []
+
+    def capture(*arguments: Any) -> None:
+        statements.append((arguments[2], arguments[3]))
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        action()
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+    return statements
+
+
+def _plan(engine: Engine, statement: str, parameters: Any) -> str:
+    with engine.connect() as connection:
+        if engine.dialect.name == "sqlite":
+            rows = connection.exec_driver_sql(
+                f"EXPLAIN QUERY PLAN {statement}", parameters
+            )
+            return " ".join(str(row[-1]) for row in rows)
+        # Tiny test tables would otherwise be read sequentially.
+        connection.exec_driver_sql("SET enable_seqscan = off")
+        rows = connection.exec_driver_sql(f"EXPLAIN {statement}", parameters)
+        return " ".join(str(row[0]) for row in rows)
+
+
+def claim_plan_contract(client: TestClient) -> None:
+    """Claims probe one head per endpoint and expiry batches through partial
+    indexes, never scanning the whole backlog."""
+
+    admin = session(client)
+    users = {name: create_user(client, admin, name)[1] for name in ("a", "b")}
+    endpoint, ping = _owner_helpers(client, users)
+    engine = engine_of(client)
+    store = store_of(client)
+    backlog = endpoint("a", "/plan-a")
+    for _ in range(MAX_MANUAL_BACKLOG):
+        ping("a", backlog)
+    ping("b", endpoint("b", "/plan-b"))
+    (leased,) = store.claim("plan", limit=1, lease_seconds=60)
+    statements = _captured(
+        engine, lambda: store.claim("plan", limit=1, lease_seconds=60)
+    )
+    ranked = [item for item in statements if "row_number" in item[0].lower()]
+    assert len(ranked) == 1
+    plan = _plan(engine, *ranked[0])
+    assert "ix_webhook_deliveries_active" in plan
+    assert "ix_webhook_deliveries_leased" in plan
+    assert store.record(leased, AttemptOutcome(True, False, status=204))
+
+    maintenance = _captured(
+        engine, lambda: store.purge(retention=timedelta(days=7), limit=10)
+    )
+    expiry = [
+        item
+        for item in maintenance
+        if "webhook_deliveries.state = 'pending'" in item[0]
+        and item[0].lstrip().upper().startswith("SELECT")
+    ]
+    assert len(expiry) == 1
+    assert "ix_webhook_deliveries_pending_age" in _plan(engine, *expiry[0])
+
+
+def discarded_candidates_contract(client: TestClient) -> None:
+    """Discarded, expired, and failed candidates take no claim slot."""
+
+    admin = session(client)
+    users = {"a": create_user(client, admin, "a")[1]}
+    endpoint, ping = _owner_helpers(client, users)
+    engine = engine_of(client)
+    store = store_of(client)
+    stale = endpoint("a", "/stale")
+    disabled = endpoint("a", "/disabled")
+    live = endpoint("a", "/live")
+    ping("a", stale)
+    for _ in range(3):
+        ping("a", disabled)
+    wanted = ping("a", live)
+    old = datetime.now(UTC) - MAX_PENDING_AGE - timedelta(minutes=1)
+    with Session(engine) as database, database.begin():
+        # The expired delivery and then the disabled endpoint rank first.
+        database.execute(
+            update(WebhookDeliveryRow)
+            .where(WebhookDeliveryRow.endpoint_id == stale)
+            .values(created_at=old, next_attempt_at=old)
+        )
+        database.execute(
+            update(WebhookDeliveryRow)
+            .where(WebhookDeliveryRow.endpoint_id == disabled)
+            .values(next_attempt_at=old + timedelta(seconds=1))
+        )
+    turned_off = client.patch(
+        f"/api/v1/webhooks/{disabled}", headers=users["a"], json={"enabled": False}
+    )
+    assert turned_off.status_code == 200
+    (claimed,) = store.claim("slots", limit=1, lease_seconds=60)
+    assert (claimed.endpoint_id, claimed.id) == (live, wanted)
+    (expired,) = deliveries(engine, stale)
+    assert (expired.state, expired.last_error) == ("discarded", "expired")
+    # Every due delivery of the disabled endpoint goes in that same claim.
+    assert [row.state for row in deliveries(engine, disabled)] == ["discarded"] * 3
+    assert store.record(claimed, AttemptOutcome(True, False, status=204))
+    assert store.claim("slots", limit=1, lease_seconds=60) == []
+
+
+def recreated_endpoint_fairness_contract(client: TestClient) -> None:
+    """Deleting and recreating an endpoint never moves its owner forward."""
+
+    admin = session(client)
+    users = {name: create_user(client, admin, name)[1] for name in ("a", "b")}
+    endpoint, ping = _owner_helpers(client, users)
+    store = store_of(client)
+    owners = {endpoint("b", "/b"): "b", endpoint("a", "/a"): "a"}
+    for endpoint_id, owner in owners.items():
+        ping(owner, endpoint_id)
+    served: list[str] = []
+    while claimed := store.claim("turns", limit=1, lease_seconds=60):
+        (item,) = claimed
+        served.append(owners[item.endpoint_id])
+        assert store.record(item, AttemptOutcome(True, False, status=204))
+    # Never-leased endpoints count as served when created: the oldest goes first.
+    assert served == ["b", "a"]
+    # Owner "a" was served last; a fresh endpoint must not put it ahead of "b".
+    (first,) = [key for key, owner in owners.items() if owner == "a"]
+    removed = client.delete(f"/api/v1/webhooks/{first}", headers=users["a"])
+    assert removed.status_code == 204
+    recreated = endpoint("a", "/a-again")
+    ping("a", recreated)
+    (b_endpoint,) = [key for key, owner in owners.items() if owner == "b"]
+    ping("b", b_endpoint)
+    (item,) = store.claim("turns", limit=1, lease_seconds=60)
+    assert item.endpoint_id == b_endpoint
+    assert store.record(item, AttemptOutcome(True, False, status=204))
+    (item,) = store.claim("turns", limit=1, lease_seconds=60)
+    assert item.endpoint_id == recreated
+
+
+def expiry_batch_contract(client: TestClient) -> None:
+    """Maintenance discards expired deliveries in bounded batches and never one
+    a dispatcher holds."""
+
+    admin = session(client)
+    users = {"a": create_user(client, admin, "a")[1]}
+    endpoint, ping = _owner_helpers(client, users)
+    engine = engine_of(client)
+    store = store_of(client)
+    target = endpoint("a", "/expiring")
+    for _ in range(3):
+        ping("a", target)
+    (held,) = store.claim("held", limit=1, lease_seconds=600)
+    old = datetime.now(UTC) - MAX_PENDING_AGE - timedelta(minutes=1)
+    with Session(engine) as database, database.begin():
+        database.execute(
+            update(WebhookDeliveryRow)
+            .where(WebhookDeliveryRow.endpoint_id == target)
+            .values(created_at=old)
+        )
+
+    def states() -> list[tuple[str, str | None]]:
+        return sorted((row.state, row.last_error) for row in deliveries(engine, target))
+
+    store.purge(retention=timedelta(days=7), limit=1)
+    assert states() == [
+        ("delivering", None),
+        ("discarded", "expired"),
+        ("pending", None),
+    ]
+    store.purge(retention=timedelta(days=7), limit=10)
+    assert states() == [
+        ("delivering", None),
+        ("discarded", "expired"),
+        ("discarded", "expired"),
+    ]
+    # The leased delivery stays with its dispatcher, which still records it.
+    assert store.record(held, AttemptOutcome(True, False, status=204))
+
+
+class _FailingPurgeStore(SqlWebhookStore):
+    def purge(self, *, retention: timedelta, limit: int) -> int:
+        raise PersistenceError
+
+
+class _StallingStore(SqlWebhookStore):
+    """Claims, then stalls past the lease before the attempt may start."""
+
+    def __init__(self, *arguments: Any, now: list[float], **options: Any) -> None:
+        super().__init__(*arguments, **options)
+        self._now = now
+
+    def claim(
+        self, worker_id: str, *, limit: int, lease_seconds: float
+    ) -> list[ClaimedDelivery]:
+        claimed = super().claim(worker_id, limit=limit, lease_seconds=lease_seconds)
+        self._now[0] += lease_seconds
+        return claimed
+
+
+def dispatcher_lease_contract(
+    client: TestClient, directory: Path, address: str
+) -> None:
+    """A failed purge never blocks claims, an attempt past its lease deadline is
+    handed back unsent, and stopping releases attempts still queued."""
+
+    admin = session(client)
+    users = {"a": create_user(client, admin, "a")[1]}
+    endpoint, ping = _owner_helpers(client, users)
+    engine = engine_of(client)
+    store = store_of(client)
+    sealed = (engine, store._cipher, store.policy, store._clock)
+    with receiver(directory, address, secure=False) as plain:
+        target = endpoint("a", "/lease", plain.url(""))
+        sender = sender_for(store, address, b"")
+
+        def dispatcher(over: SqlWebhookStore, **options: Any) -> WebhookDispatcher:
+            return WebhookDispatcher(
+                over,
+                sender,
+                concurrency=1,
+                poll_seconds=0.05,
+                retention=timedelta(days=7),
+                **options,
+            )
+
+        first = ping("a", target)
+        failing = _FailingPurgeStore(*sealed, max_endpoints_per_user=10)
+        assert dispatcher(failing).run_once() == 1
+        assert len(plain.received) == 1
+        assert _delivery_state(engine, target, first) == ("succeeded", 1)
+
+        late = ping("a", target)
+        now = [1_000.0]
+        stalling = _StallingStore(*sealed, now=now, max_endpoints_per_user=10)
+        assert dispatcher(stalling, monotonic=lambda: now[0]).run_once() == 1
+        assert len(plain.received) == 1
+        # Handed back without consuming the attempt, then sent normally.
+        assert _delivery_state(engine, target, late) == ("pending", 0)
+        assert dispatcher(store).run_once() == 1
+        assert len(plain.received) == 2
+        assert _delivery_state(engine, target, late) == ("succeeded", 1)
+
+        queued = ping("a", target)
+        stopping = dispatcher(store)
+        executor = ThreadPoolExecutor(max_workers=1)
+        stopping._executor = executor
+        gate = threading.Event()
+        executor.submit(gate.wait, 10)
+        assert len(stopping._fill(set())) == 1
+        assert _delivery_state(engine, target, queued) == ("delivering", 1)
+        stopper = threading.Thread(target=stopping.stop)
+        stopper.start()
+        try:
+            _wait_until(
+                lambda: _delivery_state(engine, target, queued) == ("pending", 0)
+            )
+        finally:
+            gate.set()
+            stopper.join(10)
+        assert not stopper.is_alive()
+        assert len(plain.received) == 2
+
+
+def _delivery_state(engine: Engine, endpoint_id: str, delivery_id: str):
+    (row,) = [row for row in deliveries(engine, endpoint_id) if row.id == delivery_id]
+    return row.state, row.attempts
 
 
 def key_and_disabled_contract(client: TestClient, directory: Path) -> None:

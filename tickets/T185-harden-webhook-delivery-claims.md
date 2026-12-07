@@ -2,7 +2,7 @@
 ticket: T185
 linear_id: G1L-956
 linear_url: https://linear.app/g1lom/issue/G1L-956/t185-harden-webhook-delivery-claims-leases-and-special-address
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -52,6 +52,22 @@ Source: #397 re-check LOW findings and the "D9 special-address blocklist in T116
 
 - 2026-12-07: Created in Linear (G1L-956) from the post-merge follow-up review of the
   2026-12-06/07 deliveries. Not started.
+- 2026-12-07: Started implementation on `fix/t185-webhook-delivery-hardening`.
+- 2026-12-07: Claims now rank one due head per idle endpoint through the partial index
+  `ix_webhook_deliveries_active` (migration `20261207_36`, index-only, existing rows unchanged),
+  read a bounded window, and walk it until the free slots are leased. Discarded, expired, failed,
+  or locked candidates take no slot, and a disabled endpoint's due deliveries are discarded
+  together. Owner ties use `max(coalesce(last_attempt_at, created_at))`, then due time and
+  delivery ID, so endpoint recreation never moves an owner forward. Expiry moved to bounded
+  maintenance batches (`ix_webhook_deliveries_pending_age`, `SKIP LOCKED`) with a per-candidate
+  check at lease time. The dispatcher refuses to start an attempt that could not finish inside
+  its lease and hands it back unsent, a failed maintenance run no longer blocks claims, and
+  stopping releases attempts still queued in the executor. The D9 blocklist already covered every
+  required range; added one parametrized security test per range (refusal with every private
+  range open, every IPv6 transition form, URL literals, and DNS rebinding per attempt). New
+  contracts run in both storage profiles, including query-plan checks for the partial indexes.
+  No new user-visible workflow: the existing final-image webhook workflow covers delivery in both
+  profiles.
 
 ## Synchronization
 

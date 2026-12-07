@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
+from concurrent.futures import Future
 from datetime import timedelta
 from ipaddress import ip_network
 from typing import Any
@@ -15,13 +17,18 @@ from pytest_mock import MockerFixture
 from markweave.egress.transport import tls_context
 from markweave.persistence.errors import PersistenceError
 from markweave.webhooks.delivery import (
+    ATTEMPT_TIMEOUT_SECONDS,
     AttemptOutcome,
     DeliveryCancelledError,
     DeliveryError,
     WebhookSender,
 )
 from markweave.webhooks.destinations import WebhookDestinationPolicy
-from markweave.webhooks.dispatcher import WebhookDispatcher
+from markweave.webhooks.dispatcher import (
+    LEASE_SAFETY_SECONDS,
+    WebhookDispatcher,
+    _Attempt,
+)
 from markweave.webhooks.models import ClaimedDelivery, DeliveryState, RecordedOutcome
 
 pytestmark = pytest.mark.unit
@@ -287,13 +294,15 @@ def test_loop_survives_a_failed_batch(
         {"concurrency": 0},
         {"poll_seconds": 0},
         {"lease_seconds": 0},
+        # No attempt could start and still finish inside the lease.
+        {"lease_seconds": ATTEMPT_TIMEOUT_SECONDS + LEASE_SAFETY_SECONDS},
     ],
 )
 def test_invalid_bounds_are_refused(mocker: MockerFixture, bounds: dict) -> None:
     options: dict[str, Any] = {
         "concurrency": 1,
         "poll_seconds": 1.0,
-        "lease_seconds": 1.0,
+        "lease_seconds": 60.0,
     } | bounds
     with pytest.raises(ValueError, match="bounds"):
         WebhookDispatcher(
@@ -390,23 +399,30 @@ def test_deliveries_claimed_while_stopping_are_released(
 
 
 @pytest.mark.parametrize("stopping", [False, True])
-def test_an_uncertain_submission_keeps_its_lease(
+def test_a_failed_submission_is_released_once_and_never_sent(
     mocker: MockerFixture, stopping: bool
 ) -> None:
     log = mocker.patch("markweave.webhooks.dispatcher.log_event")
     store = Store([[_claimed("d1"), _claimed("d2")]])
     dispatcher = _dispatcher(store, _sender(mocker))
+    queued: list[tuple[Callable[[Any], None], Any]] = []
 
-    def submit(*_args: object) -> None:
-        # The work item is queued, then a stop begins before the error returns.
+    def submit(function: Callable[[Any], None], attempt: object) -> None:
+        # The work item is queued, then the executor fails to start a thread.
+        queued.append((function, attempt))
         if stopping:
             dispatcher._stop.set()
         raise RuntimeError("cannot start a thread")
 
     dispatcher._executor = mocker.Mock(submit=mocker.Mock(side_effect=submit))
     assert dispatcher._fill(set()) == set()
-    # d1 may run already; only d2, never submitted, goes back to the queue.
-    assert store.released == ["d2"]
+    # d1 never started, so it is abandoned and handed back with d2.
+    assert store.released == ["d1", "d2"]
+    # Should the queued work item still run, it neither sends nor releases.
+    function, attempt = queued[0]
+    function(attempt)
+    assert store.released == ["d1", "d2"]
+    WebhookSender.send.assert_not_called()  # ty: ignore[missing-attribute]
     if stopping:
         log.assert_not_called()
     else:
@@ -415,6 +431,160 @@ def test_an_uncertain_submission_keeps_its_lease(
             level=logging.ERROR,
             error_code="unexpected_failure",
         )
+
+
+def test_a_submission_that_already_started_keeps_its_lease(
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch("markweave.webhooks.dispatcher.log_event")
+    store = Store([[_claimed("d1")]], RecordedOutcome(DeliveryState.SUCCEEDED))
+    outcome = AttemptOutcome(True, False, status=200)
+    dispatcher = _dispatcher(store, _sender(mocker, return_value=outcome))
+
+    def submit(function: Callable[[Any], None], attempt: object) -> None:
+        # A worker runs the item before the executor reports its error.
+        function(attempt)
+        raise RuntimeError("cannot start a thread")
+
+    dispatcher._executor = mocker.Mock(submit=mocker.Mock(side_effect=submit))
+    assert dispatcher._fill(set()) == set()
+    assert store.released == []
+    assert store.records == [("d1", outcome)]
+
+
+class QueueingExecutor:
+    """Executor whose work items wait in its queue until run by hand."""
+
+    def __init__(self) -> None:
+        self.queued: list[tuple[Callable[[Any], None], Any]] = []
+        self.shutdowns: list[tuple[bool, bool]] = []
+
+    def submit(self, function: Callable[[Any], None], attempt: object) -> Future:
+        self.queued.append((function, attempt))
+        return Future()
+
+    def shutdown(self, *, wait: bool, cancel_futures: bool) -> None:
+        self.shutdowns.append((wait, cancel_futures))
+
+
+def test_stop_releases_attempts_still_queued_in_the_executor(
+    mocker: MockerFixture,
+) -> None:
+    store = Store([[_claimed("d1"), _claimed("d2")]])
+    dispatcher = _dispatcher(store, _sender(mocker))
+    executor = QueueingExecutor()
+    dispatcher._executor = executor  # ty: ignore[invalid-assignment]
+    assert len(dispatcher._fill(set())) == 2
+    assert store.released == []
+    dispatcher.stop()
+    assert executor.shutdowns == [(True, True)]
+    assert sorted(store.released) == ["d1", "d2"]
+    # A cancelled work item that runs anyway neither sends nor releases again.
+    for function, attempt in executor.queued:
+        function(attempt)
+    assert sorted(store.released) == ["d1", "d2"]
+    assert store.records == []
+    WebhookSender.send.assert_not_called()  # ty: ignore[missing-attribute]
+
+
+def test_stop_leaves_an_attempt_that_won_the_start(mocker: MockerFixture) -> None:
+    store = Store([[_claimed("d1")]])
+    dispatcher = _dispatcher(store, _sender(mocker))
+    # Without an executor nothing is claimed.
+    assert dispatcher._fill(set()) == set()
+    assert store.batches
+    started = _Attempt(_claimed("d1"), 0.0)
+    assert started.start()
+    dispatcher._queued.add(started)
+    dispatcher.stop()
+    # The started attempt owns its lease and releases or records it itself.
+    assert store.released == []
+    assert not started.abandon()
+
+
+def test_an_attempt_starting_after_stop_is_released_unsent(
+    mocker: MockerFixture,
+) -> None:
+    store = Store([[_claimed("d1")]])
+    dispatcher = _dispatcher(store, _sender(mocker))
+    dispatcher._stop.set()
+    assert dispatcher.run_once() == 1
+    assert store.released == ["d1"]
+    WebhookSender.send.assert_not_called()  # ty: ignore[missing-attribute]
+
+
+def test_an_attempt_past_its_lease_deadline_is_released_unsent(
+    mocker: MockerFixture,
+) -> None:
+    log = mocker.patch("markweave.webhooks.dispatcher.log_event")
+    now = [1_000.0]
+    store = Store(
+        [[_claimed("d1"), _claimed("d2")]], RecordedOutcome(DeliveryState.SUCCEEDED)
+    )
+    lease = 60.0
+    latest_start = lease - ATTEMPT_TIMEOUT_SECONDS - LEASE_SAFETY_SECONDS
+
+    def slow(*_arguments: object) -> AttemptOutcome:
+        # The first attempt ends exactly when the second could last start.
+        now[0] += latest_start
+        return AttemptOutcome(True, False, status=200)
+
+    dispatcher = _dispatcher(
+        store,
+        _sender(mocker, side_effect=slow),
+        lease_seconds=lease,
+        monotonic=lambda: now[0],
+    )
+    assert dispatcher.run_once() == 2
+    assert [identifier for identifier, _ in store.records] == ["d1"]
+    assert store.released == ["d2"]
+    assert WebhookSender.send.call_count == 1  # ty: ignore[missing-attribute]
+    assert (
+        mocker.call(
+            "webhook_dispatch_failed", level=logging.WARNING, error_code="lease_lost"
+        )
+        in log.call_args_list
+    )
+
+
+def test_an_attempt_inside_its_lease_deadline_is_sent(mocker: MockerFixture) -> None:
+    now = [1_000.0]
+    store = Store([[_claimed("d1")]], RecordedOutcome(DeliveryState.SUCCEEDED))
+    outcome = AttemptOutcome(True, False, status=200)
+    dispatcher = _dispatcher(
+        store,
+        _sender(mocker, return_value=outcome),
+        monotonic=lambda: now[0],
+    )
+    assert dispatcher.run_once() == 1
+    assert store.records == [("d1", outcome)]
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "level"),
+    [
+        (PersistenceError(), "persistence_failure", logging.WARNING),
+        (AttributeError("private detail"), "unexpected_failure", logging.ERROR),
+    ],
+)
+def test_a_failed_purge_never_blocks_claims(
+    mocker: MockerFixture, error: Exception, code: str, level: int
+) -> None:
+    log = mocker.patch("markweave.webhooks.dispatcher.log_event")
+    store = Store([[_claimed("d1")]], RecordedOutcome(DeliveryState.SUCCEEDED))
+    purge = mocker.patch.object(store, "purge", side_effect=error)
+    outcome = AttemptOutcome(True, False, status=200)
+    dispatcher = _dispatcher(store, _sender(mocker, return_value=outcome))
+    assert dispatcher.run_once() == 1
+    assert store.records == [("d1", outcome)]
+    # The failed run still waits a full interval before the next one.
+    assert dispatcher.run_once() == 0
+    assert purge.call_count == 1
+    assert (
+        mocker.call("webhook_dispatch_failed", level=level, error_code=code)
+        in log.call_args_list
+    )
+    assert "private detail" not in repr(log.call_args_list)
 
 
 def test_a_failed_release_is_reported(mocker: MockerFixture) -> None:

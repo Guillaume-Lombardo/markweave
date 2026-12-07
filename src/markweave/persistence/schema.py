@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     false,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -2024,10 +2025,34 @@ class WebhookDeliveryRow(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+# Unfinished deliveries in each endpoint's due order: a claim reads one head per
+# endpoint from it instead of the whole backlog.
+WEBHOOK_ACTIVE_STATES = "state IN ('pending', 'delivering')"
+WEBHOOK_LEASED_STATE = "state = 'delivering'"
+WEBHOOK_PENDING_STATE = "state = 'pending'"
 Index(
-    "ix_webhook_deliveries_due",
-    WebhookDeliveryRow.state,
+    "ix_webhook_deliveries_active",
+    WebhookDeliveryRow.endpoint_id,
     WebhookDeliveryRow.next_attempt_at,
+    WebhookDeliveryRow.id,
+    sqlite_where=text(WEBHOOK_ACTIVE_STATES),
+    postgresql_where=text(WEBHOOK_ACTIVE_STATES),
+)
+# Leased attempts per owner, for the fairness turn.
+Index(
+    "ix_webhook_deliveries_leased",
+    WebhookDeliveryRow.owner_id,
+    WebhookDeliveryRow.lease_expires_at,
+    sqlite_where=text(WEBHOOK_LEASED_STATE),
+    postgresql_where=text(WEBHOOK_LEASED_STATE),
+)
+# Pending deliveries by age, for bounded expiry batches.
+Index(
+    "ix_webhook_deliveries_pending_age",
+    WebhookDeliveryRow.created_at,
+    WebhookDeliveryRow.id,
+    sqlite_where=text(WEBHOOK_PENDING_STATE),
+    postgresql_where=text(WEBHOOK_PENDING_STATE),
 )
 Index(
     "ix_webhook_deliveries_endpoint",
