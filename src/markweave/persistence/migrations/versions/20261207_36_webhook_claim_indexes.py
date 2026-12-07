@@ -37,7 +37,9 @@ def upgrade() -> None:
         ["endpoint_id", "next_attempt_at", "id"],
         _ACTIVE,
     )
-    _partial("ix_webhook_deliveries_leased", ["owner_id", "lease_expires_at"], _LEASED)
+    _partial(
+        "ix_webhook_deliveries_leased", ["endpoint_id", "lease_expires_at"], _LEASED
+    )
     _partial("ix_webhook_deliveries_pending_age", ["created_at", "id"], _PENDING)
     op.drop_index("ix_webhook_deliveries_due", table_name="webhook_deliveries")
 

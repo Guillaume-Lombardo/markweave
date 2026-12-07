@@ -2038,10 +2038,11 @@ Index(
     sqlite_where=text(WEBHOOK_ACTIVE_STATES),
     postgresql_where=text(WEBHOOK_ACTIVE_STATES),
 )
-# Leased attempts per owner, for the fairness turn.
+# Leased attempts: the in-flight probe per endpoint, and the few rows each
+# owner's fairness turn counts.
 Index(
     "ix_webhook_deliveries_leased",
-    WebhookDeliveryRow.owner_id,
+    WebhookDeliveryRow.endpoint_id,
     WebhookDeliveryRow.lease_expires_at,
     sqlite_where=text(WEBHOOK_LEASED_STATE),
     postgresql_where=text(WEBHOOK_LEASED_STATE),

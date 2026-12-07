@@ -64,7 +64,8 @@ from markweave.webhooks.signing import generate_secret
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-    from sqlalchemy import ColumnElement, Engine
+    from sqlalchemy import ColumnElement, Engine, ScalarSelect
+    from sqlalchemy.orm import InstrumentedAttribute
 
     from markweave.auth.models import User
     from markweave.auth.ports import Clock
@@ -429,23 +430,27 @@ class SqlWebhookStore:
 
         delivery = WebhookDeliveryRow
         endpoint = WebhookEndpointRow
-        head = (
-            select(delivery.id)
-            .where(
-                delivery.endpoint_id == endpoint.id,
-                _ACTIVE,
-                _due(now),
+
+        def head(column: InstrumentedAttribute) -> ScalarSelect:
+            # The same ordered index probe yields each column of the head row.
+            return (
+                select(column)
+                .where(
+                    delivery.endpoint_id == endpoint.id,
+                    _ACTIVE,
+                    _due(now),
+                )
+                .order_by(delivery.next_attempt_at, delivery.id)
+                .limit(1)
+                .correlate(endpoint)
+                .scalar_subquery()
             )
-            .order_by(delivery.next_attempt_at, delivery.id)
-            .limit(1)
-            .correlate(endpoint)
-            .scalar_subquery()
-        )
+
         busy = (
             select(delivery.id)
             .where(
                 delivery.endpoint_id == endpoint.id,
-                _ACTIVE,
+                _LEASED,
                 _in_flight(now),
             )
             .correlate(endpoint)
@@ -455,7 +460,8 @@ class SqlWebhookStore:
             select(
                 endpoint.id.label("endpoint_id"),
                 endpoint.owner_id.label("owner_id"),
-                head.label("delivery_id"),
+                head(delivery.id).label("delivery_id"),
+                head(delivery.next_attempt_at).label("next_attempt_at"),
             )
             .where(~busy)
             .subquery()
@@ -480,21 +486,22 @@ class SqlWebhookStore:
             select(
                 heads.c.delivery_id,
                 heads.c.endpoint_id,
-                delivery.next_attempt_at,
+                heads.c.next_attempt_at,
                 owner_served.c.served_at,
                 (
                     func.row_number().over(
                         partition_by=heads.c.owner_id,
-                        order_by=(delivery.next_attempt_at, heads.c.delivery_id),
+                        order_by=(heads.c.next_attempt_at, heads.c.delivery_id),
                     )
                     + func.coalesce(owner_load.c.in_flight, 0)
                 ).label("turn"),
             )
             .select_from(
-                heads.join(delivery, delivery.id == heads.c.delivery_id)
-                .outerjoin(owner_load, owner_load.c.owner_id == heads.c.owner_id)
-                .join(owner_served, owner_served.c.owner_id == heads.c.owner_id)
+                heads.outerjoin(
+                    owner_load, owner_load.c.owner_id == heads.c.owner_id
+                ).join(owner_served, owner_served.c.owner_id == heads.c.owner_id)
             )
+            .where(heads.c.delivery_id.is_not(None))
             .subquery()
         )
         ranked = (
@@ -533,7 +540,7 @@ class SqlWebhookStore:
             select(WebhookDeliveryRow.id)
             .where(
                 WebhookDeliveryRow.endpoint_id == endpoint_id,
-                _ACTIVE,
+                _LEASED,
                 _in_flight(now),
             )
             .exists()
@@ -809,6 +816,8 @@ class SqlWebhookStore:
                 )
                 .order_by(WebhookDeliveryRow.completed_at, WebhookDeliveryRow.id)
                 .limit(limit)
+                # An endpoint deletion may hold some: they go with it or later.
+                .with_for_update(skip_locked=True)
             ).all()
             if identifiers:
                 database.execute(
@@ -853,12 +862,18 @@ def _discard_due(database: Session, endpoint_id: str, now: datetime) -> None:
     """Discard every due delivery of an endpoint that can no longer receive.
 
     The caller holds the endpoint lock; attempts still in flight keep their
-    lease and are fenced when they record.
+    lease and are fenced when they record. Rows maintenance holds are skipped,
+    not waited for, and discarded by a later claim.
     """
 
+    identifiers = database.scalars(
+        select(WebhookDeliveryRow.id)
+        .where(WebhookDeliveryRow.endpoint_id == endpoint_id, _ACTIVE, _due(now))
+        .with_for_update(skip_locked=True)
+    ).all()
     database.execute(
         update(WebhookDeliveryRow)
-        .where(WebhookDeliveryRow.endpoint_id == endpoint_id, _ACTIVE, _due(now))
+        .where(WebhookDeliveryRow.id.in_(identifiers))
         .values(
             state=DeliveryState.DISCARDED.value,
             completed_at=now,

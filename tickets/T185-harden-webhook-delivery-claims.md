@@ -68,6 +68,11 @@ Source: #397 re-check LOW findings and the "D9 special-address blocklist in T116
   contracts run in both storage profiles, including query-plan checks for the partial indexes.
   No new user-visible workflow: the existing final-image webhook workflow covers delivery in both
   profiles.
+- 2026-12-07: Review round 1 fixes. The in-flight probe uses `ix_webhook_deliveries_leased` on
+  `(endpoint_id, lease_expires_at)` and reads only leased rows, so a large pending backlog is
+  never scanned. The ranked selection reads each head's due time through the same index probe
+  instead of joining the delivery table. Expiry, bulk discard, and the purge's terminal batch
+  skip locked rows, so maintenance never waits on a claim or an endpoint deletion.
 
 ## Synchronization
 
