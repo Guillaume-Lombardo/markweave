@@ -39,6 +39,18 @@ from scripts.container.api_workflow_smoke import (  # noqa: E402 - executable pa
     candidate_reference,
     multipart,
 )
+from tests.golden.citations import (  # noqa: E402 - executable path bootstrap
+    CORPUS as CITATION_CORPUS,
+)
+from tests.golden.citations import (  # noqa: E402 - executable path bootstrap
+    DEFAULT_STYLE_WARNING,
+    LINKS_WARNING,
+    MISSING_WARNING,
+    STYLES,
+    assert_citations_docx,
+    assert_citations_pdf,
+    citation_archive,
+)
 from tests.golden.cross_references import (  # noqa: E402 - executable path bootstrap
     UNRESOLVED_WARNING,
     assert_cross_reference_openxml,
@@ -896,6 +908,89 @@ def exercise_cross_references(owner: ServiceClient) -> None:
             assert_cross_reference_openxml(result.body, "pptx")
 
 
+def exercise_citations(
+    admin: ServiceClient, owner: ServiceClient, other: ServiceClient, run_id: str
+) -> None:
+    style = (STYLES / "harvard-cite-them-right-1.csl").read_bytes()
+    replacement = (STYLES / "ieee-1.csl").read_bytes()
+    body, media_type = multipart(
+        [
+            ("name", f"Citation style {run_id}"),
+            ("description", "An immutable citation style"),
+            ("expected_fonts", ""),
+        ],
+        [("content", "style.csl", style)],
+    )
+    for actor, status in ((owner, 403), (admin, 201)):
+        created = actor.request(
+            "POST",
+            "/api/v1/citation-styles",
+            body=body,
+            content_type=media_type,
+            mutate=True,
+        )
+        expect(created, status, "create a citation style")
+    template = decode_object(created, "create a citation style")
+    template_path = f"/api/v1/citation-styles/{template['id']}"
+    version_id = template["current_version_id"]
+    selector = f"{template['id']}/{version_id}"
+    body, media_type = multipart(
+        [("expected_fonts", "")], [("content", "replacement.csl", replacement)]
+    )
+    for actor, status in ((other, 403), (admin, 201)):
+        response = actor.request(
+            "PUT",
+            f"{template_path}/content",
+            body=body,
+            content_type=media_type,
+            mutate=True,
+            headers={"If-Match": created.headers["etag"]},
+        )
+        expect(response, status, "replace a citation style")
+    old = owner.request("GET", f"{template_path}/versions/{version_id}/content")
+    expect(old, 200, "download the original citation style version")
+    if old.body != style:
+        raise WorkflowFailure("citation style bytes changed when replaced")
+
+    references = json.loads((CITATION_CORPUS / "references.json").read_bytes())
+    references[0]["note"] = "DOI: javascript://example.test/reference"
+    for source, expected_warnings in (
+        (citation_archive("references.bib", style=selector), [MISSING_WARNING]),
+        (
+            citation_archive(style=None, bibliography=json.dumps(references).encode()),
+            [DEFAULT_STYLE_WARNING, LINKS_WARNING, MISSING_WARNING],
+        ),
+        (citation_archive(style="https://example.test/remote.csl"), None),
+        (
+            citation_archive(
+                style=selector, bibliography_selector="../references.json"
+            ),
+            None,
+        ),
+    ):
+        _, location = submit_conversion(
+            owner, None, "both", source, filename="citations.zip"
+        )
+        terminal = wait_for_job(owner, location)
+        if expected_warnings is None:
+            if (
+                terminal.get("state") != "failed"
+                or terminal.get("error_code") != "validation"
+            ):
+                raise WorkflowFailure("unsafe citation input was not rejected")
+            continue
+        if (
+            terminal.get("state") != "succeeded"
+            or terminal.get("warnings") != expected_warnings
+        ):
+            raise WorkflowFailure("citation conversion or missing-key warning failed")
+        result = owner.request("GET", f"{location}/result")
+        expect(result, 200, "download citation documents")
+        with zipfile.ZipFile(io.BytesIO(result.body)) as archive:
+            assert_citations_docx(archive.read("document.docx"))
+            assert_citations_pdf(archive.read("document.pdf"))
+
+
 def exercise_html_policy(client: ServiceClient, template: dict[str, Any]) -> None:
     plain = (
         b'# README\n\n<p align="center">Welcome</p>\n\n/opt/stacks/<stack>/settings.'
@@ -1524,6 +1619,7 @@ def exercise(arguments: argparse.Namespace) -> None:  # noqa: PLR0912, PLR0915
     exercise_pdf_limit_failure(alice, template)
     exercise_document_structure(alice, arguments.template, run_id=run_id)
     exercise_cross_references(alice)
+    exercise_citations(admin, alice, bob, run_id)
     exercise_html_policy(alice, template)
 
     replay_key = f"t21-{run_id}-replay"

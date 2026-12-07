@@ -44,6 +44,28 @@ from markweave.persistence.sql import serialize_sqlite_write
 class _JobSubmissionRepository(_SqlJobStore):
     """Submission, admission, idempotency, and source activation operations."""
 
+    @staticmethod
+    def _freeze_citation_style(
+        database: DatabaseSession, style_id: UUID, version_id: UUID
+    ) -> str:
+        frozen = database.scalar(
+            select(TemplateVersionRow.id)
+            .join(TemplateRow, TemplateRow.id == TemplateVersionRow.template_id)
+            .where(
+                TemplateRow.id == str(style_id),
+                TemplateRow.kind == "csl",
+                TemplateRow.status == "active",
+                TemplateRow.publication_state == "published",
+                TemplateVersionRow.id == str(version_id),
+                TemplateVersionRow.publication_state == "published",
+                TemplateVersionRow.retention_token.is_(None),
+            )
+            .with_for_update()
+        )
+        if frozen is None:
+            raise JobRequestError
+        return frozen
+
     def create(self, submission: JobSubmission) -> tuple[ConversionJob, bool]:
         row = ConversionJobRow(
             id=str(submission.id),
@@ -94,6 +116,11 @@ class _JobSubmissionRepository(_SqlJobStore):
                 replay = self._find_idempotent(database, submission)
                 if replay is not None:
                     return replay, True
+                if submission.citation_style is not None:
+                    style_id, version_id = submission.citation_style
+                    row.citation_style_version_id = self._freeze_citation_style(
+                        database, style_id, version_id
+                    )
                 if submission.template_id is not None:
                     frozen = database.scalar(
                         select(TemplateRow.id)

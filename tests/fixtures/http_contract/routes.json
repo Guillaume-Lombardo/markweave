@@ -1494,6 +1494,116 @@
     "response_class": "JSONResponse"
   },
   {
+    "path": "/api/v1/citation-styles",
+    "methods": [
+      "GET"
+    ],
+    "name": "list_templates",
+    "include_in_schema": true,
+    "status_code": null,
+    "response_class": "JSONResponse"
+  },
+  {
+    "path": "/api/v1/citation-styles",
+    "methods": [
+      "POST"
+    ],
+    "name": "create_template",
+    "include_in_schema": true,
+    "status_code": 201,
+    "response_class": "JSONResponse"
+  },
+  {
+    "path": "/api/v1/citation-styles/{template_id}",
+    "methods": [
+      "GET"
+    ],
+    "name": "get_template",
+    "include_in_schema": true,
+    "status_code": null,
+    "response_class": "JSONResponse"
+  },
+  {
+    "path": "/api/v1/citation-styles/{template_id}",
+    "methods": [
+      "PATCH"
+    ],
+    "name": "update_template",
+    "include_in_schema": true,
+    "status_code": null,
+    "response_class": "JSONResponse"
+  },
+  {
+    "path": "/api/v1/citation-styles/{template_id}/content",
+    "methods": [
+      "PUT"
+    ],
+    "name": "replace_template",
+    "include_in_schema": true,
+    "status_code": 201,
+    "response_class": "JSONResponse"
+  },
+  {
+    "path": "/api/v1/citation-styles/{template_id}/versions",
+    "methods": [
+      "GET"
+    ],
+    "name": "list_template_versions",
+    "include_in_schema": true,
+    "status_code": null,
+    "response_class": "JSONResponse"
+  },
+  {
+    "path": "/api/v1/citation-styles/{template_id}/content",
+    "methods": [
+      "GET"
+    ],
+    "name": "download_current_template",
+    "include_in_schema": true,
+    "status_code": null,
+    "response_class": "Response"
+  },
+  {
+    "path": "/api/v1/citation-styles/{template_id}/versions/{version_id}/content",
+    "methods": [
+      "GET"
+    ],
+    "name": "download_template_version",
+    "include_in_schema": true,
+    "status_code": null,
+    "response_class": "Response"
+  },
+  {
+    "path": "/api/v1/citation-styles/{template_id}/versions/{version_id}/restore",
+    "methods": [
+      "POST"
+    ],
+    "name": "restore_template_version",
+    "include_in_schema": true,
+    "status_code": 201,
+    "response_class": "JSONResponse"
+  },
+  {
+    "path": "/api/v1/citation-styles/{template_id}/archive",
+    "methods": [
+      "POST"
+    ],
+    "name": "archive_template",
+    "include_in_schema": true,
+    "status_code": null,
+    "response_class": "JSONResponse"
+  },
+  {
+    "path": "/api/v1/citation-styles/{template_id}",
+    "methods": [
+      "DELETE"
+    ],
+    "name": "delete_template",
+    "include_in_schema": true,
+    "status_code": 204,
+    "response_class": "JSONResponse"
+  },
+  {
     "path": "/api/v1/webhooks",
     "methods": [
       "GET"

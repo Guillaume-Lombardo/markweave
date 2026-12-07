@@ -913,6 +913,46 @@ test(
         .and(adminPage.locator(":focus"))
         .waitFor();
 
+      const styleName = `${templateName} CSL`;
+      await adminPage.getByRole("button", { name: "New template" }).click();
+      const styleForm = adminPage.getByRole("dialog", { name: "New template" });
+      await styleForm.getByLabel("Template format").selectOption("csl");
+      await styleForm.getByLabel("Name", { exact: true }).fill(styleName);
+      await styleForm.getByLabel("Description", { exact: true }).fill("An independent citation style");
+      assert.equal(await styleForm.getByLabel("Expected fonts", { exact: true }).count(), 0);
+      await styleForm.getByLabel("CSL file", { exact: true }).setInputFiles({
+        name: "harbor.csl",
+        mimeType: "application/vnd.citationstyles.style+xml",
+        buffer: Buffer.from(`
+          <style xmlns="http://purl.org/net/xbiblio/csl" version="1.0" class="in-text">
+            <info><title>Harbor CSL</title><id>urn:markweave:e2e:harbor</id></info>
+            <citation><layout><text variable="citation-number"/></layout></citation>
+            <bibliography><layout><text variable="title"/></layout></bibliography>
+          </style>
+        `),
+      });
+      const [styleResponse] = await Promise.all([
+        adminPage.waitForResponse(
+          (response) =>
+            response.url().endsWith("/api/v1/citation-styles") &&
+            response.request().method() === "POST",
+        ),
+        styleForm.getByRole("button", { name: "Create template", exact: true }).click(),
+      ]);
+      assert.equal(styleResponse.status(), 201);
+      const style = await styleResponse.json();
+      assert.equal(style.kind, "csl");
+      const styleSelector = `${style.id}/${style.current_version_id}`;
+      await adminPage.getByRole("combobox", { name: "Filter template format" }).selectOption("csl");
+      const styleRow = templateCard(adminPage, styleName);
+      await styleRow.getByText(styleSelector, { exact: true }).waitFor();
+      await styleRow.getByRole("button", { name: `Download current CSL for ${styleName}`, exact: true }).waitFor();
+      const styleManagement = await manage(adminPage, styleName);
+      await styleManagement.getByLabel("Replacement CSL", { exact: true }).waitFor({ state: "attached" });
+      assert.equal(await styleManagement.getByLabel("Expected fonts", { exact: true }).count(), 0);
+      await styleManagement.getByText(styleSelector, { exact: true }).waitFor();
+      await styleManagement.getByRole("button", { name: "Close", exact: true }).click();
+
       await adminPage.goto(`${baseURL}/users`, { waitUntil: "networkidle" });
       await adminPage
         .getByRole("searchbox", { name: "Search users", exact: true })

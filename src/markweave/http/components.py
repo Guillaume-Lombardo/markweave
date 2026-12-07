@@ -112,7 +112,7 @@ from markweave.templates.processor import (
     TemplateAwareProcessor,
     build_template_conversion_worker,
 )
-from markweave.templates.runtime import build_template_validator
+from markweave.templates.runtime import build_csl_validator, build_template_validator
 from markweave.templates.service import TemplateRecoveryPolicy, TemplateService
 from markweave.webhooks.dispatcher import WebhookDispatcher
 from markweave.webhooks.runtime import build_webhook_runtime
@@ -580,6 +580,7 @@ def build_components(  # noqa: PLR0912, PLR0915 - explicit resource ownership co
             selections=SqlTemplateSelectionRepository(engine),
             objects=object_store,
             validate_content=build_template_validator(settings),
+            validate_csl=build_csl_validator(settings),
             recovery_policy=TemplateRecoveryPolicy(
                 settings.template_pending_publication_stale_seconds
             ),

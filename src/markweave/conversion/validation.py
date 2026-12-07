@@ -23,6 +23,7 @@ from markdown_it.token import Token
 
 from markweave.conversion import image_references as _references
 from markweave.conversion.archive import ApprovedDocument, ApprovedResource
+from markweave.conversion.citations import CitationInputs
 from markweave.conversion.document_options import DocumentOptions
 from markweave.conversion.errors import ConversionError, validation_error
 from markweave.conversion.html_policy import RAW_HTML, HtmlPolicy, sanitize_html
@@ -91,6 +92,7 @@ class ApprovedMarkdown:
     document_options: DocumentOptions | None = None
     source_lines: tuple[int, ...] = ()
     warnings: tuple[str, ...] = ()
+    citations: CitationInputs | None = None
 
 
 def _is_raw_attribute(value: str, *, complete: bool) -> bool:
@@ -666,7 +668,10 @@ _AST_FIELDS = {
 
 
 def validate_pandoc_ast(
-    events: Iterator[_AstEvent], markdown: ApprovedMarkdown
+    events: Iterator[_AstEvent],
+    markdown: ApprovedMarkdown,
+    *,
+    defer_link_policy: bool = False,
 ) -> None:
     """Validate bounded JSON events without materializing blocks or metadata."""
     if next(events, None) != ("start_map", None):
@@ -675,6 +680,7 @@ def validate_pandoc_ast(
         events,
         markdown.entrypoint,
         frozenset(resource.path for resource in markdown.resources),
+        defer_link_policy,
     )
     fields = set()
     for event, key in events:
@@ -695,6 +701,7 @@ class _PandocAstValidator:
     events: Iterator[_AstEvent]
     entrypoint: PurePosixPath
     approved_paths: frozenset[PurePosixPath]
+    defer_link_policy: bool
 
     def value(
         self, member: _AstEvent, select: tuple[int, ...] | None = None
@@ -738,12 +745,13 @@ class _PandocAstValidator:
         if kind in {"Image", "Link"}:
             if target is None:
                 raise validation_error(RAW_HTML)
-            _validate_destination(
-                target,
-                image=kind == "Image",
-                entrypoint=self.entrypoint,
-                approved_paths=self.approved_paths,
-            )
+            if kind == "Image" or not self.defer_link_policy:
+                _validate_destination(
+                    target,
+                    image=kind == "Image",
+                    entrypoint=self.entrypoint,
+                    approved_paths=self.approved_paths,
+                )
 
 
 def _validate_resource_images(document: ApprovedDocument) -> None:

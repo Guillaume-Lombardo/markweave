@@ -580,6 +580,7 @@ def render_mermaid(  # noqa: PLR0913 - explicit rendering policy and cancellatio
     return replace(
         validate_document(document, html_policy="reject", allow_empty=True),
         document_options=markdown.document_options,
+        citations=markdown.citations,
     )
 
 

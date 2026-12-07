@@ -13,7 +13,7 @@ import { flushSync } from "react-dom";
 import type {
   TemplateAdministrationContextResponse,
   DocumentOptions,
-  TemplateResponse,
+  TemplateKind,
   TemplateVersionResponse,
 } from "../api/generated/types.gen";
 import {
@@ -34,7 +34,7 @@ import {
   TextField,
 } from "../../components/primitives";
 import { formatBytes } from "../format";
-import { AdministrationApi } from "./api";
+import { AdministrationApi, type CatalogueTemplate } from "./api";
 import { ApiError } from "../api/transport";
 import { useStableVoidCallback } from "./hooks";
 import {
@@ -46,7 +46,7 @@ import {
 
 interface ManagedTemplate {
   etag: string;
-  template: TemplateResponse;
+  template: CatalogueTemplate;
   versions: TemplateVersionResponse[];
 }
 
@@ -69,13 +69,13 @@ export function TemplatesWorkspace({
   const searchField = useRef<HTMLInputElement>(null);
   const expireSession = useStableVoidCallback(expire);
   const createFormId = useId();
-  const [templates, setTemplates] = useState<TemplateResponse[]>([]);
+  const [templates, setTemplates] = useState<CatalogueTemplate[]>([]);
   const [context, setContext] =
     useState<TemplateAdministrationContextResponse>();
   const [managed, setManaged] = useState<ManagedTemplate>();
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
-  const [createKind, setCreateKind] = useState<"docx" | "pptx">("docx");
+  const [createKind, setCreateKind] = useState<TemplateKind | "csl">("docx");
   const [kindFilter, setKindFilter] = useState("all");
   const [mine, setMine] = useState(false);
   const [status, setStatus] = useState<"all" | "active" | "archived">("all");
@@ -169,7 +169,7 @@ export function TemplatesWorkspace({
   }
 
   async function manage(
-    template: TemplateResponse,
+    template: CatalogueTemplate,
     actionButton: HTMLButtonElement,
     action?: Confirmation,
   ): Promise<void> {
@@ -389,8 +389,10 @@ export function TemplatesWorkspace({
     );
   }
 
-  const canManage =
-    managed && (managed.template.owner_id === user.id || user.role === "admin");
+  const canManageTemplate = (template: CatalogueTemplate) =>
+    user.role === "admin" ||
+    (template.kind !== "csl" && template.owner_id === user.id);
+  const canManage = managed && canManageTemplate(managed.template);
 
   function closeManagement() {
     if (savingManagement) return;
@@ -458,11 +460,14 @@ export function TemplatesWorkspace({
               value={createKind}
               disabled={pending}
               onChange={(event) =>
-                setCreateKind(event.target.value as "docx" | "pptx")
+                setCreateKind(event.target.value as TemplateKind | "csl")
               }
             >
               <option value="docx">Word (DOCX)</option>
               <option value="pptx">PowerPoint (PPTX)</option>
+              {user.role === "admin" && (
+                <option value="csl">Citation style (CSL)</option>
+              )}
             </select>
           </label>
           <TextField disabled={pending} label="Name" name="name" required />
@@ -475,12 +480,14 @@ export function TemplatesWorkspace({
               required
             />
           </label>
-          <TextField
-            disabled={pending}
-            label="Expected fonts"
-            placeholder="Comma separated"
-            name="expected-fonts"
-          />
+          {createKind !== "csl" && (
+            <TextField
+              disabled={pending}
+              label="Expected fonts"
+              placeholder="Comma separated"
+              name="expected-fonts"
+            />
+          )}
           <FilePick
             accept={`.${createKind}`}
             aria-label={`${createKind.toUpperCase()} file`}
@@ -536,6 +543,7 @@ export function TemplatesWorkspace({
               <option value="all">All formats</option>
               <option value="docx">Word</option>
               <option value="pptx">PowerPoint</option>
+              <option value="csl">Citation style</option>
             </select>
           </label>
           <label className="grid gap-1 text-sm font-medium">
@@ -578,13 +586,25 @@ export function TemplatesWorkspace({
                           · <span>{template.description}</span>
                         </>
                       )}
+                      {template.kind === "csl" &&
+                        template.status === "active" &&
+                        template.current_version_id && (
+                          <p className="mt-1">
+                            CSL selector{" "}
+                            <code className="font-mono text-xs wrap-anywhere text-muted">
+                              {template.id}/{template.current_version_id}
+                            </code>
+                          </p>
+                        )}
                     </>
                   }
                   tag={
                     <>
-                      <span className="rounded-control bg-subtle px-2 py-0.5 font-mono text-xs">
-                        {(template.kind ?? "docx").toUpperCase()}
-                      </span>
+                      <Badge>
+                        <span className="font-mono">
+                          {(template.kind ?? "docx").toUpperCase()}
+                        </span>
+                      </Badge>
                       {template.status !== "active" && (
                         <Badge>{template.status}</Badge>
                       )}
@@ -603,13 +623,11 @@ export function TemplatesWorkspace({
                     )
                   }
                   menu={
-                    (template.owner_id === user.id ||
-                      user.role === "admin" ||
+                    (canManageTemplate(template) ||
                       (template.status === "active" &&
-                        template.kind !== "pptx")) && (
+                        (template.kind ?? "docx") === "docx")) && (
                       <RowMenu label={`More actions for ${template.name}`}>
-                        {(template.owner_id === user.id ||
-                          user.role === "admin") && (
+                        {canManageTemplate(template) && (
                           <>
                             <Button
                               disabled={pending}
@@ -643,7 +661,7 @@ export function TemplatesWorkspace({
                           </>
                         )}
                         {template.status === "active" &&
-                          template.kind !== "pptx" && (
+                          (template.kind ?? "docx") === "docx" && (
                             <>
                               <Button
                                 disabled={pending}
@@ -803,46 +821,59 @@ export function TemplatesWorkspace({
             <h3 className="dialog-group">Versions</h3>
             <ItemList label="Template versions">
               {managed.versions.map((version) => (
-                <li
-                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                <ListRow
                   key={version.id}
-                >
-                  <span>
-                    Version {version.number} · {formatBytes(version.size)}
-                  </span>
-                  <Button
-                    disabled={pending}
-                    onClick={() =>
-                      void downloadTemplate(managed.template.id, version.id)
-                    }
-                    type="button"
-                  >
-                    Download version {version.number}
-                  </Button>
-                  {managed.template.status === "active" &&
-                    version.id !== managed.template.current_version_id && (
+                  title={
+                    <>
+                      Version {version.number} · {formatBytes(version.size)}
+                    </>
+                  }
+                  meta={
+                    managed.template.kind === "csl" && (
+                      <code className="font-mono text-xs wrap-anywhere text-muted">
+                        {managed.template.id}/{version.id}
+                      </code>
+                    )
+                  }
+                  actions={
+                    <div className="flex flex-wrap justify-end gap-2">
                       <Button
                         disabled={pending}
                         onClick={() =>
-                          void mutation(
-                            (signal) =>
-                              api.restore(
-                                managed.template.id,
-                                version.id,
-                                managed.etag,
-                                signal,
-                              ),
-                            `Version ${version.number} restored as a new version.`,
-                            undefined,
-                            "management",
-                          )
+                          void downloadTemplate(managed.template.id, version.id)
                         }
+                        size="sm"
                         type="button"
                       >
-                        Restore version {version.number}
+                        Download version {version.number}
                       </Button>
-                    )}
-                </li>
+                      {managed.template.status === "active" &&
+                        version.id !== managed.template.current_version_id && (
+                          <Button
+                            disabled={pending}
+                            onClick={() =>
+                              void mutation(
+                                (signal) =>
+                                  api.restore(
+                                    managed.template.id,
+                                    version.id,
+                                    managed.etag,
+                                    signal,
+                                  ),
+                                `Version ${version.number} restored as a new version.`,
+                                undefined,
+                                "management",
+                              )
+                            }
+                            size="sm"
+                            type="button"
+                          >
+                            Restore version {version.number}
+                          </Button>
+                        )}
+                    </div>
+                  }
+                />
               ))}
             </ItemList>
           </div>
@@ -949,7 +980,7 @@ function MetadataForm({
           required
         />
       </label>
-      {managed.template.kind !== "pptx" && (
+      {(managed.template.kind ?? "docx") === "docx" && (
         <DocumentOptionFields
           disabled={disabled}
           inheritLabel="Use built-in default"
@@ -1004,12 +1035,14 @@ function ReplacementForm({
         void submit(file, String(form.get("replacement-fonts") ?? ""));
       }}
     >
-      <TextField
-        defaultValue={current?.declared_fonts.join(", ") ?? ""}
-        label="Expected fonts"
-        placeholder="Comma separated"
-        name="replacement-fonts"
-      />
+      {managed.template.kind !== "csl" && (
+        <TextField
+          defaultValue={current?.declared_fonts.join(", ") ?? ""}
+          label="Expected fonts"
+          placeholder="Comma separated"
+          name="replacement-fonts"
+        />
+      )}
       <FilePick
         accept={`.${managed.template.kind ?? "docx"}`}
         aria-label={`Replacement ${(managed.template.kind ?? "docx").toUpperCase()}`}

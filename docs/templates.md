@@ -99,3 +99,23 @@ to the application-level transactions.
 The owner and administrator browser interface is described in
 [administration-ui.md](administration-ui.md). Functional, storage-boundary, browser, and final-image
 tests cover the lifecycle in both profiles.
+
+## Citation styles
+
+Administrators can upload independent `.csl` files through **Templates** by choosing
+**Citation style (CSL)**. A style must have citation and bibliography layouts and fit
+within 256 KiB. Each replacement creates an immutable version. The template catalogue
+applies its normal audit, authorization, ETag, and retention rules. Active styles are
+visible to authenticated users, who can copy a selector into their
+[Markdown front matter](archive-images.md#citations-and-bibliographies).
+
+For the CLI, use `markweave templates create --kind csl --name "House style" --file house.csl --font ''`.
+List uploaded styles with `markweave templates list --kind csl`. An explicit version
+selector continues to select that version after replacement while the style remains
+active and the version is retained. Accepted jobs keep their selected style version
+until they expire, including when an administrator archives the style.
+
+The API exposes this catalogue under `/api/v1/citation-styles`. Its version and
+content routes use the same ETag and version identifiers as the template catalogue.
+For CLI actions on an existing style UUID, add `--csl`, as in
+`markweave templates versions STYLE_UUID --csl`.

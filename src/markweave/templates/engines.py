@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import signal
@@ -9,16 +10,18 @@ import stat
 import subprocess
 import tempfile
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from markweave.conversion.engine_launcher import (
     ENGINE_UNAVAILABLE_EXIT_STATUS,
     isolated_engine_command,
 )
 from markweave.conversion.validation import PANDOC_READER
+from markweave.templates.csl import validate_csl_style
 from markweave.templates.errors import (
     TemplateValidationError,
     TemplateValidationErrorCode,
@@ -31,6 +34,9 @@ from markweave.templates.validation import (
     _validate_template,
     validate_template,
 )
+
+_CITEPROC_PARSE_ERROR_STATUS = 4
+_CSL_PROBE_OUTPUT_LIMIT = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -153,6 +159,11 @@ def _run(
             TemplateValidationErrorCode.ENGINE_UNAVAILABLE,
             "Template validation engine is unavailable.",
         )
+    if return_code == _CITEPROC_PARSE_ERROR_STATUS and "--citeproc" in arguments:
+        _engine_error(
+            TemplateValidationErrorCode.INVALID_PACKAGE,
+            "Pandoc could not process the CSL style.",
+        )
     if return_code != 0:
         _engine_error(
             TemplateValidationErrorCode.ENGINE_FAILURE,
@@ -216,6 +227,94 @@ def _bounded_regular_file(path: Path, limit: int) -> bytes:
     return data
 
 
+def _citation_probe_nodes(value: object) -> Iterator[dict[str, Any]]:
+    pending = [value]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, dict):
+            yield node
+            pending.append(node.get("c"))
+        elif isinstance(node, list):
+            pending.extend(node)
+
+
+def _citation_probe_has_text(value: object) -> bool:
+    return any(
+        node.get("t") == "Str" and bool(node["c"].strip())
+        for node in _citation_probe_nodes(value)
+    )
+
+
+def _validate_citation_probe(output: bytes) -> None:
+    citation = bibliography = False
+    try:
+        for node in _citation_probe_nodes(json.loads(output)["blocks"]):
+            if node.get("t") == "Cite":
+                citation |= _citation_probe_has_text(node["c"][1])
+            elif node.get("t") == "Div" and "csl-entry" in node["c"][0][1]:
+                bibliography |= _citation_probe_has_text(node["c"][1])
+    except ValueError, TypeError, KeyError, IndexError, RecursionError:
+        _engine_error(
+            TemplateValidationErrorCode.ENGINE_FAILURE,
+            "Citation style validation produced invalid output.",
+        )
+    if not citation or not bibliography:
+        _engine_error(
+            TemplateValidationErrorCode.INVALID_PACKAGE,
+            "The CSL style must render a citation and bibliography.",
+        )
+
+
+def validate_csl_for_activation(
+    content: bytes, context: TemplateActivationContext
+) -> ValidatedTemplate:
+    """Require the locked processor to render a sample with the uploaded style."""
+    validated = validate_csl_style(content)
+    config = context.engines
+    try:
+        with tempfile.TemporaryDirectory(
+            prefix="markweave-csl-", dir=config.workspace_root
+        ) as directory:
+            workspace = Path(directory)
+            for name in ("home", "tmp", "cache", "config", "data"):
+                (workspace / name).mkdir(mode=0o700)
+            (workspace / "style.csl").write_bytes(content)
+            (workspace / "sample.md").write_text("[@sample]\n", encoding="utf-8")
+            (workspace / "references.json").write_bytes(
+                b'[{"id":"sample","type":"book","title":"Sample Reference",'
+                b'"author":[{"given":"Alex","family":"Example"}],'
+                b'"issued":{"date-parts":[[2024]]}}]'
+            )
+            _run(
+                (
+                    config.pandoc_executable,
+                    "+RTS",
+                    "-M128m",
+                    "-RTS",
+                    "--from=markdown_strict+citations",
+                    "--to=json",
+                    "--sandbox",
+                    "--citeproc",
+                    "--bibliography=references.json",
+                    "--csl=style.csl",
+                    "--output=probe.json",
+                    "sample.md",
+                ),
+                workspace,
+                _environment(workspace, context.host_environment),
+                config,
+            )
+            _validate_citation_probe(
+                _bounded_regular_file(workspace / "probe.json", _CSL_PROBE_OUTPUT_LIMIT)
+            )
+    except OSError:
+        _engine_error(
+            TemplateValidationErrorCode.ENGINE_FAILURE,
+            "Citation style validation workspace is unavailable.",
+        )
+    return validated
+
+
 def validate_template_for_activation(
     data: bytes,
     declaration: TemplateFontDeclaration,
@@ -246,7 +345,7 @@ def validate_template_for_activation(
             "libreoffice",
         ):
             (workspace / directory).mkdir(mode=0o700)
-        extension = validated.kind.value
+        extension = str(validated.kind)
         reference = workspace / f"reference.{extension}"
         blank = workspace / "blank.md"
         canonical = workspace / "pandoc" / f"canonical.{extension}"

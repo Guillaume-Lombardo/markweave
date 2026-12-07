@@ -155,6 +155,7 @@ def create_app(  # noqa: PLR0913 - explicit lifecycle composition inputs
         presentations.build_router(dependencies, conversion_upload_route),
         reversions.build_router(dependencies),
         templates.build_router(dependencies),
+        templates.build_router(dependencies, citation_styles=True),
         webhooks.build_router(dependencies),
     )
     for router in routers:

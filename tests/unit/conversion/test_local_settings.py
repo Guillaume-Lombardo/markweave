@@ -13,6 +13,7 @@ from markweave.conversion.local_settings import (
     LocalConfigurationError,
     LocalConversionSettings,
 )
+from markweave.conversion.processor import build_document_engines
 
 pytestmark = pytest.mark.unit
 
@@ -89,6 +90,16 @@ def test_load_reads_the_service_variables(local_environment: dict[str, str]) -> 
         "/opt/md-converter/font-manifest.json"
     )
     assert settings.template_engine_workspace_root is None
+
+
+def test_citation_ast_limit_is_passed_to_pandoc(
+    local_environment: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MARKWEAVE_CONVERSION_CITATION_AST_MAX_BYTES", "16000000")
+    engines = build_document_engines(
+        LocalConversionSettings.load(), libreoffice_version="26.2.5.2", environment={}
+    )
+    assert engines.pandoc.citation_ast_max_bytes == 16_000_000
 
 
 @pytest.mark.parametrize("suffix", ("CONVERSION_MAX_IMAGES", "STORAGE_PROFILE"))

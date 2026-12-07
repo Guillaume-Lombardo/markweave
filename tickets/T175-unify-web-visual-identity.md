@@ -243,3 +243,6 @@ Keep status, scope, acceptance criteria, dependencies, and progress aligned with
 - Apply shared controls and panels to Composer, LLM settings, and 2md under D15/D16. Preserve the production CSP and existing behavior.
 - Unify navigation and account menus, highlight only the exact current page for assistive technology, and align action-only lists and Users controls.
 - Re-capture the full desktop/mobile, light/dark matrix with settled states, the long-filename job card, compact mobile confirmation, and template versions.
+- Keep T113's CSL catalogue in the shared Templates UI with a citation-style filter, administrator
+  upload and management controls, and visible immutable style and version selectors. Include the
+  filtered CSL catalogue in the round 4 captures.

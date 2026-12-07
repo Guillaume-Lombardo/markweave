@@ -49,6 +49,12 @@ test("template library follows every page and carries encoded filters", async ()
       limit: 100,
       offset: 1,
       total: 2,
+    })
+    .mockResolvedValueOnce({
+      items: [{ id: "csl-style", kind: "csl" }],
+      limit: 100,
+      offset: 0,
+      total: 1,
     });
   await expect(
     api.allTemplates({
@@ -57,12 +63,23 @@ test("template library follows every page and carries encoded filters", async ()
       ownerId: "00000000-0000-4000-8000-000000000001",
       status: "archived",
     }),
-  ).resolves.toEqual([{ id: "one" }, { id: "two" }]);
+  ).resolves.toEqual([
+    { id: "one" },
+    { id: "two" },
+    { id: "csl-style", kind: "csl" },
+  ]);
   expect(transport.json.mock.calls[0]![0]).toContain("name=name%2Fvalue");
   expect(transport.json.mock.calls[0]![0]).toContain(
     "description=body+%26+more",
   );
   expect(transport.json.mock.calls[1]![0]).toContain("offset=1");
+  expect(transport.json.mock.calls[2]![0]).toContain(
+    "/api/v1/citation-styles?",
+  );
+  await api.templateContent("csl-style", "version");
+  expect(transport.download.mock.calls[0]![0]).toBe(
+    "/api/v1/citation-styles/csl-style/versions/version/content",
+  );
 });
 
 test("template library omits absent filters and stops on an empty page", async () => {
