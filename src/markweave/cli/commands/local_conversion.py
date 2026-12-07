@@ -260,6 +260,7 @@ class _BatchInput:
     output: int
     observe_assets: watch.AssetObserver
     template: Path | None  # Relative to the root for watch mode.
+    regenerate: bool = False
 
 
 def _local_batch(
@@ -275,15 +276,14 @@ def _local_batch(
     output = batch.absolute_path(output_value or ".")
     template_value = getattr(namespace, "local_template", None)
     watch_template = None
+    replacing = watching or getattr(namespace, "local_overwrite", False)
+    if replacing and output.is_relative_to(selection.root):
+        raise _usage(
+            "Local batch replacements require an output directory outside the input tree."
+        )
     if watching:
-        if (
-            not output_value
-            or output.is_relative_to(selection.root)
-            or selection.root.is_relative_to(output)
-        ):
-            raise _usage(
-                "--watch requires an explicit --output-dir separate from the input tree."
-            )
+        if not output_value:
+            raise _usage("--watch requires an explicit --output-dir.")
         if template_value is not None:
             template = batch.absolute_path(template_value)
             if not template.is_relative_to(selection.root):
@@ -291,16 +291,22 @@ def _local_batch(
             watch_template = template.relative_to(selection.root)
 
     def convert(root: int, output_fd: int) -> ExitCode:
-        if watching and os.path.samestat(os.fstat(root), os.fstat(output_fd)):
-            raise _usage("--watch requires a separate input and output directory.")
+        if replacing and os.path.samestat(os.fstat(root), os.fstat(output_fd)):
+            raise _usage(
+                "Local batch replacements require a separate input and output directory."
+            )
 
-        def run(path: Path, observe: watch.AssetObserver) -> dict[str, Any]:
+        def run(
+            path: Path, observe: watch.AssetObserver, regenerate: bool = False
+        ) -> dict[str, Any]:
             return _convert_document(
                 context,
                 namespace,
                 path,
                 cancelled,
-                batch_input=_BatchInput(root, output_fd, observe, watch_template),
+                batch_input=_BatchInput(
+                    root, output_fd, observe, watch_template, regenerate
+                ),
             )
 
         if watching:
@@ -361,8 +367,8 @@ def _convert_document(
     if template_path is not None and template_path.suffix.casefold() != ".docx":
         raise CliError("template_type_invalid", "The local template must be a DOCX.")
     output_directory = Path(getattr(namespace, "local_output_dir", None) or ".")
-    overwrite = getattr(namespace, "local_overwrite", False) or getattr(
-        namespace, "local_watch", False
+    overwrite = getattr(namespace, "local_overwrite", False) or (
+        batch_input is not None and batch_input.regenerate
     )
     require_pinned = getattr(namespace, "local_require_pinned", False) is True
 
@@ -375,9 +381,14 @@ def _convert_document(
     )
 
     settings = _load_local_settings()
+    batch.checkpoint(cancelled)
     source, packaged = _local_source(
-        source_path, settings.effective_conversion_upload_hard_max_bytes, batch_input
+        source_path,
+        settings.effective_conversion_upload_hard_max_bytes,
+        batch_input,
+        cancelled,
     )
+    batch.checkpoint(cancelled)
     if packaged:
         from markweave.jobs.models import SourceKind  # noqa: PLC0415
 
@@ -389,8 +400,9 @@ def _convert_document(
         archive=source_kind.value == "archive",
         confirmed=getattr(namespace, "allow_large_archive", False),
     )
+    batch.checkpoint(cancelled)
     template = _local_template(
-        template_path, settings.template_max_archive_bytes, batch_input
+        template_path, settings.template_max_archive_bytes, batch_input, cancelled
     )
     document_options = selected_options(vars(namespace))
     outputs = frozenset(LocalOutput(value) for value in formats)
@@ -449,7 +461,6 @@ def _convert_document(
                 [*files, (manifest_name, result.manifest)],
                 overwrite=overwrite,
                 checkpoint=checkpoint,
-                protect_manifest=manifest_name if batch_input is not None else None,
                 lock_timeout_seconds=(
                     max(0.0, deadline - time.monotonic())
                     if deadline is not None
@@ -462,15 +473,20 @@ def _convert_document(
 
 
 def _local_source(
-    path: Path, limit: int, batch_input: _BatchInput | None
+    path: Path,
+    limit: int,
+    batch_input: _BatchInput | None,
+    cancelled: threading.Event | None,
 ) -> tuple[bytes, bool]:
     if batch_input is None:
         return _read_file(path, limit, "source"), False
     try:
         with batch.OpenDirectory(path.parent, root=batch_input.root) as directory:
+            batch.checkpoint(cancelled)
             source = _read_file(path, limit, "source", directory=directory)
             if path.suffix.casefold() not in MARKDOWN_SUFFIXES:
                 return source, False
+            batch.checkpoint(cancelled)
             package = package_markdown(
                 directory,
                 source,
@@ -487,7 +503,10 @@ def _local_source(
 
 
 def _local_template(
-    path: Path | None, limit: int, batch_input: _BatchInput | None
+    path: Path | None,
+    limit: int,
+    batch_input: _BatchInput | None,
+    cancelled: threading.Event | None,
 ) -> bytes | None:
     if path is None:
         return None
@@ -496,6 +515,7 @@ def _local_template(
     relative = batch_input.template
     try:
         with batch.OpenDirectory(relative.parent, root=batch_input.root) as directory:
+            batch.checkpoint(cancelled)
             return _read_file(relative, limit, "template", directory=directory)
     except OSError:
         raise CliError(

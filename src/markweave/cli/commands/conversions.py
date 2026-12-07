@@ -370,10 +370,12 @@ def _remote_document(
     def send(
         action: Callable[[ConversionHttpClient], ConversionHttpResponse],
     ) -> ConversionHttpResponse:
-        return backoff.request(
-            deadline,
-            lambda remaining: action(_client(context, request, timeout=remaining)),
-        )
+        def request_action(remaining: float) -> ConversionHttpResponse:
+            client = _client(context, request, timeout=remaining)
+            backoff.wait(0)
+            return action(client)
+
+        return backoff.request(deadline, request_action)
 
     try:
         with batch.OpenDirectory(path.parent, root=root) as directory:

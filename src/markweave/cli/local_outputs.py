@@ -66,14 +66,13 @@ def check_destination(directory: int, name: str, *, overwrite: bool) -> None:
         raise CliError("output_unsafe", "A local output destination is unsafe.")
 
 
-def publish_outputs(  # noqa: PLR0913 - explicit publication and input protection
+def publish_outputs(
     directory: int,
     files: Sequence[tuple[str, bytes]],
     *,
     overwrite: bool,
     checkpoint: Callable[[], None],
     lock_timeout_seconds: float,
-    protect_manifest: str | None = None,
 ) -> None:
     """Publish every file or none; ``checkpoint`` raises to abort and roll back.
 
@@ -83,41 +82,10 @@ def publish_outputs(  # noqa: PLR0913 - explicit publication and input protectio
     """
     _lock_directory(directory, checkpoint, lock_timeout_seconds)
     try:
-        if overwrite and protect_manifest is not None:
-            _check_existing_manifest(directory, protect_manifest)
         _publish_locked(directory, files, overwrite=overwrite, checkpoint=checkpoint)
     finally:
         with suppress(OSError):
             fcntl.flock(directory, fcntl.LOCK_UN)
-
-
-def _check_existing_manifest(directory: int, name: str) -> None:
-    """Replace only Markweave manifests, preserving CSL-JSON and other inputs."""
-    try:
-        descriptor = os.open(
-            name,
-            os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
-            dir_fd=directory,
-        )
-    except FileNotFoundError:
-        return
-    except OSError:
-        raise output_failure() from None
-    try:
-        with os.fdopen(descriptor, "rb") as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                raise CliError("output_unsafe", "A local output destination is unsafe.")
-            prefix = stream.read(8192)
-    except OSError:
-        raise output_failure() from None
-    if (
-        not prefix.startswith(b'{"application_version":')
-        or b'"mode":"local"' not in prefix
-    ):
-        raise CliError(
-            "output_input_conflict",
-            "A local output would overwrite a file that is not a Markweave manifest.",
-        )
 
 
 def _lock_directory(

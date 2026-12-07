@@ -14,6 +14,7 @@ from uuid import UUID
 
 import pytest
 
+from markweave.cli import batch
 from markweave.cli.commands import conversion_http, conversions
 from markweave.cli.commands.conversion_http import (
     ConversionHttpClient,
@@ -1224,3 +1225,24 @@ def test_http_batch_cancellation_prevents_rate_limit_retry_and_new_requests(
     ]
     assert client.submit.call_count == 1
     assert client.options.call_count == 1
+
+
+def test_http_batch_cancellation_during_profile_load_prevents_http_request(
+    tmp_path: Path, mocker, capsys
+) -> None:
+    (tmp_path / "doc.md").write_text("# Batch", encoding="utf-8")
+    cancellation = batch.Cancellation()
+    mocker.patch.object(batch, "Cancellation", return_value=cancellation)
+    client = mocker.Mock()
+
+    def interrupt(*args, **kwargs):
+        os.kill(os.getpid(), signal.SIGINT)
+        assert cancellation.event.wait(3)
+        return client
+
+    mocker.patch.object(conversions, "_client", side_effect=interrupt)
+    assert main(("--json", "--timeout", "8", "convert", str(tmp_path), "--batch")) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["items"][0]["error"]["code"] == "conversion_cancelled"
+    client.options.assert_not_called()
+    client.submit.assert_not_called()

@@ -138,8 +138,9 @@ def test_watch_debounces_changes_and_retries_when_missing_asset_appears(
         elif current == 3.0:
             cancelled.set()
 
-    def convert(path: Path, observe: watch.AssetObserver) -> dict:
+    def convert(path: Path, observe: watch.AssetObserver, regenerate: bool) -> dict:
         assert path == Path("doc.md")
+        assert regenerate is (len(attempts) >= 2)
         observe([PurePosixPath("pixel.png")])
         item = (
             source.read_text(encoding="utf-8"),

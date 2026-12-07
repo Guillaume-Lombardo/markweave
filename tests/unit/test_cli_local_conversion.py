@@ -807,13 +807,16 @@ def test_local_batch_reports_collisions_and_invalid_sources_and_continues(
 
 
 def test_local_batch_never_replaces_its_template(local: Path, capsys) -> None:
+    reports = local / "reports"
+    reports.mkdir()
+    (local / "doc.md").rename(reports / "doc.md")
     template = local / "out" / "doc.docx"
     template.write_bytes(b"template")
     status, stdout, _ = run(
         capsys,
         "--json",
         "convert",
-        str(local),
+        str(reports),
         "--local",
         "--batch",
         "--template",
@@ -921,12 +924,9 @@ def test_watch_invocation_packages_a_bibliography_and_reloads_template(
     assert (local / "out" / "report.docx").read_bytes() == b"docx-bytes"
 
 
-def test_local_batch_overwrite_preserves_another_documents_bibliography(
+def test_local_batch_rejects_in_tree_overwrite_before_touching_bibliography(
     local: Path, capsys, mocker
 ) -> None:
-    mocker.patch.object(
-        LocalConversionSettings, "load", return_value=local_conversion_settings()
-    )
     bibliography = local / "doc.traceability.json"
     original = b'[{"id":"test","type":"book","title":"Test"}]'
     bibliography.write_bytes(original)
@@ -934,6 +934,7 @@ def test_local_batch_overwrite_preserves_another_documents_bibliography(
         "---\nbibliography: doc.traceability.json\n---\n\nSee [@test].",
         encoding="utf-8",
     )
+    read = mocker.spy(local_conversion, "_local_source")
 
     status, stdout, err = run(
         capsys,
@@ -947,13 +948,11 @@ def test_local_batch_overwrite_preserves_another_documents_bibliography(
         str(local),
     )
 
-    assert (status, err) == (1, "")
-    report = json.loads(stdout)
-    assert (report["succeeded"], report["failed"]) == (1, 1)
-    assert report["items"][0]["error"]["code"] == "output_input_conflict"
+    assert (status, stdout) == (2, "")
+    assert json.loads(err)["error"]["code"] == "invalid_request"
     assert bibliography.read_bytes() == original
     assert not (local / "doc.docx").exists()
-    assert (local / "references.docx").is_file()
+    read.assert_not_called()
 
 
 def test_watch_rejects_double_slash_alias_of_output_directory(
@@ -1008,3 +1007,32 @@ def test_local_batch_cancellation_stops_reading_new_sources(
     ]
     assert read.call_count == 1
     assert list((local / "out").iterdir()) == []
+
+
+def test_local_batch_cancellation_while_loading_settings_prevents_source_read(
+    local: Path, capsys, mocker
+) -> None:
+    cancellation = batch.Cancellation()
+    mocker.patch.object(local_conversion, "_Cancellation", return_value=cancellation)
+    read = mocker.spy(local_conversion, "_local_source")
+
+    def interrupt():
+        os.kill(os.getpid(), signal.SIGINT)
+        assert cancellation.event.wait(3)
+        return local_conversion_settings()
+
+    mocker.patch.object(local_conversion, "_load_local_settings", side_effect=interrupt)
+    status, stdout, _ = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert status == 1
+    assert json.loads(stdout)["items"][0]["error"]["code"] == "conversion_cancelled"
+    read.assert_not_called()

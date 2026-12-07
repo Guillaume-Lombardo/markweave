@@ -58,6 +58,11 @@ def cancelled_error() -> CliError:
     return CliError("conversion_cancelled", "The batch conversion was cancelled.")
 
 
+def checkpoint(cancelled: threading.Event | None) -> None:
+    if cancelled is not None and cancelled.is_set():
+        raise cancelled_error()
+
+
 @dataclass(frozen=True)
 class Selection:
     """An absolute root and a pattern matched against paths relative to it."""
@@ -203,8 +208,7 @@ def convert_batch(
     """Run at most one conversion per worker and preserve discovery order."""
 
     def run(path: Path) -> dict[str, Any]:
-        if cancelled.is_set():
-            raise cancelled_error()
+        checkpoint(cancelled)
         return convert(path)
 
     with ThreadPoolExecutor(max_workers=workers) as executor:

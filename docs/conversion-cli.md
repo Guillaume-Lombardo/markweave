@@ -126,8 +126,8 @@ Local batches package referenced images and local bibliography files with their 
 before validation. Outputs share the directory given by `-o`. Inputs with identical filename
 stems or stems that differ only in case or Unicode normalization fail with
 `batch_output_collision`. Give the inputs distinct stems or convert them in
-separate batches with different output directories. With `--overwrite`, a traceability
-destination that contains something other than a Markweave manifest is preserved.
+separate batches with different output directories. Use an output directory outside the
+input tree with `--overwrite` so batch outputs cannot replace a referenced asset.
 
 ## Watch a local input tree
 
@@ -145,8 +145,9 @@ directories are skipped, and symlinked sources and assets are refused. When a mi
 appears, its document is retried. Outputs stay available when a later conversion fails or the
 source is removed.
 
-Watch mode atomically replaces generated files in the chosen output directory. With `--json`,
-each conversion cycle emits one JSON report on its own line. Stop the watcher with Ctrl-C or
+Watch mode atomically replaces files it generates during the session. Pass `--overwrite`
+to replace files from an earlier session. With `--json`, each conversion cycle emits one JSON
+report on its own line. Stop the watcher with Ctrl-C or
 SIGTERM. Its exit code is 1 if any conversion failed during the session.
 
 ## Inspect and control jobs

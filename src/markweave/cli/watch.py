@@ -41,13 +41,14 @@ def watch(  # noqa: PLR0913 - explicit watch inputs and shared cancellation
     root: int,
     writer: OutputWriter,
     cancelled: Event,
-    convert: Callable[[Path, AssetObserver], dict[str, Any]],
+    convert: Callable[[Path, AssetObserver, bool], dict[str, Any]],
     *,
     workers: int,
     template: Path | None,
 ) -> ExitCode:
     """Convert new or changed sources after their source and assets settle."""
     documents: dict[Path, _Document] = {}
+    rendered: set[Path] = set()
     failed = False
 
     def run(path: Path) -> dict[str, Any]:
@@ -61,7 +62,7 @@ def watch(  # noqa: PLR0913 - explicit watch inputs and shared cancellation
                 for asset in (path.parent / item for item in paths)
             }
 
-        return convert(path, observe)
+        return convert(path, observe, path in rendered)
 
     while not cancelled.is_set():
         paths = selection.sources(root)
@@ -95,6 +96,11 @@ def watch(  # noqa: PLR0913 - explicit watch inputs and shared cancellation
         documents = current
         if ready and not cancelled.is_set():
             results = convert_batch(ready, run, workers=workers, cancelled=cancelled)
+            rendered.update(
+                path
+                for path, result in zip(ready, results, strict=True)
+                if result["status"] == "succeeded"
+            )
             failed |= report(writer, results, mode="watch") == ExitCode.FAILURE
             writer.flush()
         cancelled.wait(_POLL_SECONDS)
