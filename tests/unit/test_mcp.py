@@ -22,8 +22,9 @@ from markweave.cli.errors import CliError
 from markweave.cli.main import main
 from markweave.cli.profiles import ProfileStore
 from markweave.cli.types import ConnectionProfile
-from markweave.mcp.files import ToolFiles
+from markweave.mcp.files import DEFAULT_DOWNLOAD_MAX_BYTES, ToolFiles
 from markweave.mcp.server import ConversionTools, build_server, serve
+from markweave.version import VERSION
 
 pytestmark = pytest.mark.unit
 CONVERSION_TOOLS = {
@@ -195,6 +196,172 @@ def test_implicit_home_alias_is_rejected_by_directory_identity(
     with pytest.raises(CliError, match="allow_dir_required"), ToolFiles(()):
         pytest.fail("A home directory alias must be selected explicitly")
     samefile.assert_called_once_with(workspace, home)
+
+
+def _account_home(mocker, home):
+    entry = mocker.Mock(pw_dir=str(home))
+    return mocker.patch("pwd.getpwuid", return_value=entry)
+
+
+@pytest.mark.parametrize("location", ["home", "parent", "/"])
+def test_account_home_from_password_database_is_a_broad_root(
+    tmp_path, monkeypatch, mocker, location
+):
+    account = tmp_path / "account"
+    account.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.setenv("HOME", str(elsewhere))
+    getpwuid = _account_home(mocker, account)
+    directory = {"/": Path("/"), "home": account, "parent": tmp_path}[location]
+    monkeypatch.chdir(directory)
+    with pytest.raises(CliError, match="allow_dir_required"), ToolFiles(()):
+        pytest.fail("The password database home must be selected explicitly")
+    getpwuid.assert_called_with(os.getuid())
+
+
+@pytest.mark.parametrize("value", [None, "", "relative/home", "."])
+def test_unset_empty_or_relative_home_is_ignored(
+    workspace, tmp_path, monkeypatch, mocker, value
+):
+    if value is None:
+        monkeypatch.delenv("HOME", raising=False)
+    else:
+        monkeypatch.setenv("HOME", value)
+    account = tmp_path / "account"
+    _account_home(mocker, account)
+    # An empty HOME must not resolve to the working directory.
+    with ToolFiles(()) as files:
+        assert set(files.roots) == {workspace}
+    monkeypatch.chdir(account.parent)
+    with pytest.raises(CliError, match="allow_dir_required"), ToolFiles(()):
+        pytest.fail("The password database home still applies")
+
+
+@pytest.mark.parametrize("account", ["", "relative", None])
+def test_missing_or_relative_account_home_falls_back_to_home(
+    tmp_path, monkeypatch, mocker, account
+):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    if account is None:
+        mocker.patch("pwd.getpwuid", side_effect=KeyError("uid"))
+    else:
+        _account_home(mocker, account)
+    monkeypatch.chdir(home)
+    with pytest.raises(CliError, match="allow_dir_required"), ToolFiles(()):
+        pytest.fail("HOME still applies")
+    monkeypatch.chdir(tmp_path.parent)
+    monkeypatch.setenv("HOME", "")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
+    with ToolFiles(()) as files:
+        assert set(files.roots) == {workspace}
+
+
+@pytest.mark.parametrize("target", ["home", "parent"])
+def test_symlinked_home_is_checked_by_name_and_target(
+    tmp_path, monkeypatch, mocker, target
+):
+    real = tmp_path / "data" / "user"
+    real.mkdir(parents=True)
+    links = tmp_path / "homes"
+    links.mkdir()
+    (links / "user").symlink_to(real, target_is_directory=True)
+    monkeypatch.setenv("HOME", str(links / "user"))
+    _account_home(mocker, tmp_path / "missing")
+    for directory in (real, links) if target == "home" else (real.parent, links):
+        monkeypatch.chdir(directory)
+        with pytest.raises(CliError, match="allow_dir_required"), ToolFiles(()):
+            pytest.fail("A symlinked home must be selected explicitly")
+
+
+def test_explicit_relative_grant_is_allowed_from_a_broad_directory(
+    tmp_path, monkeypatch
+):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "report.md").write_bytes(b"report")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    with ToolFiles((Path("project"),)) as files:
+        assert set(files.roots) == {project}
+        assert files.read("project/report.md", 8) == b"report"
+        with pytest.raises(CliError, match="allowed directory"):
+            files.open_parent("other.md")
+
+
+@pytest.mark.parametrize(
+    ("target", "error"),
+    [
+        ("samefile", PermissionError(13, "denied", "/secret/home")),
+        ("resolve", OSError(40, "loop", "/secret/home")),
+        ("resolve", RuntimeError("Symlink loop from '/secret/home'")),
+    ],
+)
+def test_root_check_failures_return_a_stable_content_free_error(
+    tmp_path, monkeypatch, mocker, target, error
+):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
+    monkeypatch.setenv("HOME", "/secret/home")
+    _account_home(mocker, "/secret/home")
+    mocker.patch.object(Path, target, autospec=True, side_effect=error)
+    with pytest.raises(CliError) as caught, ToolFiles(()):
+        pytest.fail("A failed root check must refuse the implicit grant")
+    assert caught.value.code == "allow_dir_required"
+    assert "secret" not in caught.value.message
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__
+
+
+def test_unreadable_working_directory_returns_a_stable_error(mocker):
+    mocker.patch.object(
+        Path, "cwd", side_effect=FileNotFoundError(2, "gone", "/secret/cwd")
+    )
+    with pytest.raises(CliError) as caught:
+        ToolFiles(())
+    assert caught.value.code == "allow_dir_required"
+    assert "secret" not in caught.value.message
+    assert caught.value.__suppress_context__
+
+
+def test_cli_reports_broad_root_without_traceback_or_home_path(
+    tmp_path, monkeypatch, mocker, capsys
+):
+    account = tmp_path / "private-account"
+    account.mkdir()
+    monkeypatch.chdir(account)
+    monkeypatch.setenv("HOME", "")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("MARKWEAVE_API_TOKEN", _TEST_API_TOKEN)
+    _account_home(mocker, account)
+    mocker.patch.object(
+        ProfileStore, "load", return_value=ConnectionProfile("default", _URL)
+    )
+    request = mocker.patch.object(ConversionHttpClient, "request")
+    assert main(("mcp",)) == 1
+    request.assert_not_called()
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "working directory is too broad" in output.err
+    assert "private-account" not in output.err
+    assert "Traceback" not in output.err
+
+
+def test_server_metadata_advertises_markweave_version(client, workspace):
+    with ToolFiles(()) as files:
+        assert build_server(client, files, set()).version == VERSION
+
+
+def test_download_limit_default_is_shared_by_cli_and_server(capsys):
+    with pytest.raises(SystemExit):
+        main(("mcp", "--help"))
+    assert f"(default: {DEFAULT_DOWNLOAD_MAX_BYTES})" in capsys.readouterr().out
+    assert DEFAULT_DOWNLOAD_MAX_BYTES == 256 * 1024 * 1024
 
 
 def test_nonregular_input_is_rejected_before_open(workspace, mocker):

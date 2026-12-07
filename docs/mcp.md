@@ -10,6 +10,7 @@ markweave profile set --profile automation --url https://markweave.example
 Create a token in the service's **API tokens** settings. Grant `conversions` for submission,
 status, cancellation, limits, and downloads. Grant `templates:read` for template listing.
 The tool list reflects the token's effective scopes when the process starts.
+The server reports the Markweave version in its MCP handshake.
 
 Provide the token through `MARKWEAVE_API_TOKEN`, an owner-only file with `--token-file PATH`
 before `mcp`, or a private CLI profile. Markweave tries those sources in that order. To save a
@@ -68,7 +69,9 @@ default. Set `--max-download-bytes BYTES` to change this limit.
 Grant a project or documents directory with `--allow-dir`. Repeat it to grant multiple
 directories. With no flags, the working directory is the grant. If it is your home directory
 or an ancestor of your home directory, including `/`, pass an explicit directory to start
-the server. Relative paths start at the working directory.
+the server. Markweave checks both `HOME` and the account home from the system user database,
+including symlink targets, and ignores an empty or relative `HOME`. If the check cannot
+complete, the server also asks for `--allow-dir`. Relative paths start at the working directory.
 
 Inputs must be regular `.md`, `.markdown`, `.mkd`, or `.zip` files. Paths below a granted
 directory cannot contain hidden components, symlinks, or parent traversal. The CLI profile

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import os
+import pwd
 import socket
+import subprocess
 import sys
-from importlib.metadata import version
 from pathlib import Path
 from threading import Thread
 from time import sleep
@@ -19,6 +22,7 @@ from markweave.app import create_app
 from markweave.cli.profiles import ProfileStore
 from markweave.cli.types import ConnectionProfile
 from markweave.config import Settings
+from markweave.version import VERSION
 from tests.settings import template_settings
 
 _ADMIN_PASSWORD = "admin-" + "password"
@@ -120,7 +124,7 @@ async def _exercise_mcp(url: str, workspace: Path) -> None:
         ):
             identity = await mcp.initialize()
             assert identity.server_info.name == "Markweave"
-            assert identity.server_info.version == version("mcp")
+            assert identity.server_info.version == VERSION
             assert [tool.name for tool in (await mcp.list_tools()).tools] == [
                 "list_templates"
             ]
@@ -237,3 +241,50 @@ def test_mcp_standalone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
         ),
         tmp_path,
     )
+
+
+def _start_mcp(cwd: Path, state: Path, home: str) -> subprocess.CompletedProcess[str]:
+    # No service listens on the profile URL: the root check runs before whoami.
+    ProfileStore(state).save(ConnectionProfile("default", "http://127.0.0.1:9"))
+    return subprocess.run(
+        (str(Path(sys.executable).with_name("markweave")), "--json", "mcp"),
+        cwd=cwd,
+        env={
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": home,
+            "XDG_STATE_HOME": str(state),
+            "MARKWEAVE_API_TOKEN": f"mwk_{'0' * 32}_{'x' * 43}",
+        },
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=60,
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("home", ["", "relative", "/nonexistent-markweave-home"])
+def test_mcp_start_refuses_the_account_home_from_the_password_database(
+    tmp_path: Path, home: str
+) -> None:
+    account_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    result = _start_mcp(account_home, tmp_path / "state", home)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert json.loads(result.stderr)["error"]["code"] == "allow_dir_required"
+    assert "Traceback" not in result.stderr
+    assert str(account_home) not in result.stderr
+
+
+@pytest.mark.integration
+def test_mcp_start_refuses_home_root_and_symlinked_home(tmp_path: Path) -> None:
+    real = tmp_path / "data" / "user"
+    real.mkdir(parents=True)
+    link = tmp_path / "user"
+    link.symlink_to(real, target_is_directory=True)
+    for cwd in (Path("/"), real, real.parent):
+        result = _start_mcp(cwd, tmp_path / "state", str(link))
+        assert result.returncode == 1, cwd
+        assert json.loads(result.stderr)["error"]["code"] == "allow_dir_required"
+        assert str(real) not in result.stderr

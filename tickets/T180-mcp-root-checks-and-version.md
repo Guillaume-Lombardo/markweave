@@ -2,7 +2,7 @@
 ticket: T180
 linear_id: G1L-951
 linear_url: https://linear.app/g1lom/issue/G1L-951/t180-fix-mcp-server-root-checks-import-cycle-and-version-metadata
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -47,6 +47,13 @@ moved the server to the MCP 2 `MCPServer` API; set the server version there.
 
 - 2026-12-07: Created in Linear (G1L-951) from the post-merge follow-up review of the
   2026-12-06/07 deliveries. Not started.
+- 2026-12-07: In progress on `fix/t180-mcp-root-checks`. The broad-root check now compares the
+  working directory with `HOME` (ignored when empty or relative) and the password database home,
+  both lexically and through symlink targets. Root-check and working-directory failures return
+  `allow_dir_required` without paths or tracebacks. The CLI owns the download-limit default, so
+  `markweave.cli` no longer imports `markweave.mcp` at module level. The handshake advertises
+  `markweave.version.VERSION`. Unit, integration (standalone and PostgreSQL), and E2E assertions
+  cover each item. The OpenAPI components nit stays in T189.
 
 ## Synchronization
 

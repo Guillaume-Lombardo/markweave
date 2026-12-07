@@ -68,3 +68,25 @@ for forbidden in ("boto3", "botocore"):
         text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "module",
+    ["markweave.mcp.files", "markweave.mcp.server", "markweave.cli.commands.mcp"],
+)
+def test_mcp_and_cli_modules_import_first_without_a_cycle(module: str) -> None:
+    """Each side imports in a fresh interpreter; the CLI never loads the MCP package."""
+    script = f"""
+import importlib
+import sys
+importlib.import_module({module!r})
+if {module!r}.startswith("markweave.cli") and "markweave.mcp" in sys.modules:
+    raise SystemExit("unexpected eager import: markweave.mcp")
+"""
+    result = subprocess.run(
+        (sys.executable, "-I", "-c", script),
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
