@@ -2437,7 +2437,7 @@ e2e_phase_browser_oidc() {
     --env MARKWEAVE_E2E_PROFILE="$profile"
   reject_oidc_query_in_logs
   MARKWEAVE_E2E_OIDC_CLAIMS_CONTAINER="$oidc_claims_name" uv run pytest --no-cov \
-    tests/e2e/test_oidc_claims_shutdown.py
+    tests/e2e/oidc_claims_shutdown.py
   podman rm "$oidc_claims_name" >/dev/null
 }
 
