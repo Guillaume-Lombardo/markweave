@@ -2,7 +2,7 @@
 ticket: T186
 linear_id: G1L-957
 linear_url: https://linear.app/g1lom/issue/G1L-957/t186-clamp-reverse-conversion-job-error-messages
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -56,6 +56,8 @@ requirement.
 - 2026-12-07: All 85 focused tests passed. The independent review approved in one round.
 - 2026-12-07: The canonical local run passed 8,416 tests with 90.15% branch coverage.
   The two SIGINT cases that failed under `heavy` passed after resetting SIGINT in the runner.
+- 2026-12-07: Merged in PR #421 (`8b1dd958`) after required checks; Done in Linear. The reverse-job
+  lease recovery cap noted above is T201.
 
 ## Synchronization
 

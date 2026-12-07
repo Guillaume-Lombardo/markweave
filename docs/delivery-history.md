@@ -52,6 +52,9 @@ For D2, on 2026-10-10 the owner decided how clients find references.
 D15 (T108) was amended on 2026-11-20. On 2026-11-20 the owner restated the core product as
 Markdown to DOCX, PDF, and editable PPTX, amended D15, and added D16.
 
+On 2026-12-07 the owner amended D8 to keep the global bound on pending SSO flows with ingress rate
+limiting as the per-client control (T177) and added D22 for local PPTX conversion (T190).
+
 ### Tracking triage of 2026-11-25 (from sections 3.7, 11, 13, and 14)
 
 On 2026-11-25, after a three-model review of project tracking, the owner made these decisions

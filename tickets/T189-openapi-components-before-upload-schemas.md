@@ -2,7 +2,7 @@
 ticket: T189
 linear_id: G1L-960
 linear_url: https://linear.app/g1lom/issue/G1L-960/t189-create-openapi-components-before-preserving-upload-schemas
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -42,6 +42,7 @@ review of PR #407. The related MCP version nit is tracked in T180.
 - 2026-12-07: Initialized `components` and `schemas` before preserving upload schemas. The
   regression test reproduces the `KeyError` before the fix and passes afterward. The OpenAPI drift
   check confirms that `openapi/v1.json` is byte-identical.
+- 2026-12-07: Merged in PR #424 (`c75fe826`) after required checks; Done in Linear.
 
 ## Synchronization
 

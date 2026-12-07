@@ -2,7 +2,7 @@
 ticket: T185
 linear_id: G1L-956
 linear_url: https://linear.app/g1lom/issue/G1L-956/t185-harden-webhook-delivery-claims-leases-and-special-address
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -75,6 +75,8 @@ Source: #397 re-check LOW findings and the "D9 special-address blocklist in T116
   skip locked delivery rows instead of waiting for a claim or an endpoint deletion that holds
   them. A disabled endpoint's backlog is discarded in one statement, whatever its size.
 - 2026-12-07: Independent review approved after three rounds; pull request opened for review.
+- 2026-12-07: Merged in PR #420 (`d1c80d6e`) after required checks; Done in Linear. Remaining
+  review remarks are in T200.
 
 ## Synchronization
 

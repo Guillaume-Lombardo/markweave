@@ -666,7 +666,7 @@ These owner decisions amend the sections they name and authorize only the refere
 each ticket still owns its implementation, tests, and documentation. Their dates are recorded in
 the [delivery history](delivery-history.md). The council review requested by the owner on
 2026-12-06 amended D3 and D7–D10 and added D18–D20 under T170. The owner added D21 the same
-day.
+day. On 2026-12-07 the owner amended D8 (T177) and added D22 (T190).
 
 - **D1 – Local conversion command (T106).** `markweave convert` gains an explicit local mode that
   runs the same validation, archive, image, Mermaid, Pandoc, and LibreOffice adapters and limits
@@ -769,6 +769,11 @@ day.
     suspension.
   - Use D7 tokens for CLI access. Defer device authorization. Use an OIDC broker for deployments
     that need SAML or LDAP.
+  - Bound pending SSO flows globally and replace the oldest pending flows when the bound is
+    reached (amended 2026-12-07, T177). Markweave applies no per-client bound because it trusts
+    no proxy headers, so behind the documented TLS proxy every browser shares one peer address.
+    The operator rate-limits the unauthenticated SSO sign-in start per client at the ingress. A
+    per-client bound or a stateless flow cookie needs a new owner decision.
 - **D9 – Webhooks (T116, amended 2026-12-06).**
   - Keep forward-job completion webhooks disabled by default. When enabled, default to public HTTPS
     destinations on allowed ports, with an optional exact-host or `*.suffix` allowlist. Permit
@@ -905,6 +910,13 @@ ticket (such as T107) may delete the tests that belong only to the code it remov
     secret cipher into a shared module without changing Composer behavior, so that the D9
     dispatcher reuses them. Composer gains no capability; its tests must pass unchanged.
     Track it as its own ticket, delivered before T116.
+- **D22 – Local PPTX conversion (T190, owner decision 2026-12-07).** The D1 local conversion
+  command gains PPTX output, so the T121 GitHub Action can build presentations offline with the
+  published image. Local PPTX applies the same validation, Marp subset, limits (D17), Mermaid
+  (D20), raw HTML (D3), link and image (D18), and PowerPoint reference-template validation rules
+  as the service's editable PPTX output (section 3.1.1). It records the actual engine versions in
+  the traceability manifest. Local mode stays a tool for the operator's own files, not for untrusted
+  input. Track the implementation as its own ticket.
 
 Report warnings from D3 and D18–D20 through D17 in the job API, browser, and CLI. Keep
 malware-scanning, engine-isolation, and PDF active-content checks fail-closed.
