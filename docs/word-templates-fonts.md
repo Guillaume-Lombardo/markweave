@@ -29,10 +29,12 @@ for expected fonts.
 
 ## Document structure defaults
 
-For a Word template, set the table of contents, heading depth, and section numbering in the
-template's **Document structure** fields when creating or updating it. These settings apply to new
-jobs that select the template. A conversion can override individual fields. Editing the settings
-leaves queued jobs with the values that were resolved when they were submitted.
+For a Word template, set the table of contents, heading depth, section numbering, and PDF output
+profile in the template's **Document structure** fields when creating or updating it.
+These settings apply to new jobs that select the template. A conversion can override individual
+fields. Editing the settings leaves queued jobs with the values resolved at submission.
+LibreOffice embeds the fonts it uses in the PDF/A-2b and tagged profiles. Existing font substitution
+rules still determine which installed font is used to render each glyph.
 
 ## Pinned fonts
 
