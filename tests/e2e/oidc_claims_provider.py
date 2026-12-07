@@ -6,6 +6,8 @@ import base64
 import hashlib
 import json
 import secrets
+import signal
+import sys
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import ClassVar
@@ -116,5 +118,7 @@ class ClaimsProvider(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    # Linux PID 1 needs an explicit handler for SIGTERM.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     with HTTPServer(("127.0.0.1", 8181), ClaimsProvider) as server:
         server.serve_forever()
