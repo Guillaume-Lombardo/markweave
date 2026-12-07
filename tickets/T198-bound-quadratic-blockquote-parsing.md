@@ -14,8 +14,8 @@ project: Markdown to DOCX and PDF Converter
 markdown-it-py parses some blockquote shapes in quadratic time. Measured during the T176 security
 review (PR #417): an input of about 44 KB took about 24 s to parse, about 78 s through the inline
 HTML sanitizer at 120 KB, and a math-delimited variant about 66 s at 48 KB. The reproduction inputs
-are kept in the Linear issue, not in this mirror. The issue is pre-existing. Verify whether the request size and worker time limits bound it, and mitigate
-it where they do not.
+are kept in the Linear issue, not in this mirror. The issue is pre-existing. Verify whether the
+request size and worker time limits bound it, and mitigate it where they do not.
 
 ## Acceptance criteria
 

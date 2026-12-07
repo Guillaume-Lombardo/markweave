@@ -115,10 +115,10 @@ Do not weaken Origin, CSRF, or Secure-cookie controls and do not enable broad pr
 a substitute. Restrict accepted hostnames at the ingress, forward only to the service, and keep the
 API unreachable over unintended plaintext paths.
 
-When OIDC single sign-on is enabled, rate-limit the unauthenticated sign-in start,
-`GET /api/v1/auth/oidc/login`, per client at the ingress. Markweave bounds pending SSO flows globally and replaces the oldest ones at the bound;
-it cannot apply a per-client bound because it does not trust proxy headers. See
-[OpenID Connect single sign-on](authentication.md#openid-connect-single-sign-on).
+When OIDC single sign-on is enabled, rate-limit the unauthenticated sign-in start, `GET
+/api/v1/auth/oidc/login`, per client at the ingress. Markweave bounds pending SSO flows globally and
+replaces the oldest ones at the bound; it cannot apply a per-client bound because it does not trust
+proxy headers. See [OpenID Connect single sign-on](authentication.md#openid-connect-single-sign-on).
 
 The repository's `quickstart-simple.sh up --insecure` mode is an explicit exception for temporary
 loopback-bound SSH-tunnel evaluation. It disables both local malware scanning and login-origin

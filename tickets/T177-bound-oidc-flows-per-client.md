@@ -26,8 +26,8 @@ evict another client's pending flow. Option C replaces them.
   rationale are recorded in this ticket, in section 3.7 (D8) of the product specification, and in
   the documentation.
 - The documentation names per-client ingress rate limiting of the unauthenticated sign-in start,
-  `GET /api/v1/auth/oidc/login`, as the operator control (`docs/authentication.md` and `docs/container-deployment.md`). State,
-  nonce, and PKCE stay single-use.
+  `GET /api/v1/auth/oidc/login`, as the operator control (`docs/authentication.md` and
+  `docs/container-deployment.md`). State, nonce, and PKCE stay single-use.
 - A PostgreSQL integration test covers credential revocation on admission loss (M1), matching the
   SQLite coverage.
 - Canonical checks and final-image E2E for SSO pass in both profiles.

@@ -230,14 +230,14 @@ OIDC requests connect directly, ignoring proxy environment variables. TLS uses t
 store and honors `SSL_CERT_FILE`. Markweave purges expired SSO flows before accepting a new one.
 At 65,536 pending flows per database, new attempts replace the oldest pending flows.
 
-The operator control for SSO start abuse is a per-client rate limit on the unauthenticated
-sign-in start, `GET /api/v1/auth/oidc/login`, at the ingress. Account linking
-(`POST /api/v1/auth/oidc/link`) uses the same pool but requires a signed-in session. Markweave does not trust `Forwarded` or
-`X-Forwarded-*` headers, so behind the TLS proxy every browser shares the proxy's address and the
-application cannot tell clients apart. Without an ingress limit, one client that starts sign-ins
-fast enough can replace other users' pending flows, and those users must restart sign-in. State,
-nonce, and PKCE material stay single-use either way. Key the limit on the client address the
-ingress sees, size it for normal sign-in traffic, and return `429` beyond it. The
+The operator control for SSO start abuse is a per-client rate limit on the unauthenticated sign-in
+start, `GET /api/v1/auth/oidc/login`, at the ingress. Account linking
+(`POST /api/v1/auth/oidc/link`) uses the same pool but requires a signed-in session. Markweave does
+not trust `Forwarded` or `X-Forwarded-*` headers, so behind the TLS proxy every browser shares the
+proxy's address and the application cannot tell clients apart. Without an ingress limit, one client
+that starts sign-ins fast enough can replace other users' pending flows, and those users must
+restart sign-in. State, nonce, and PKCE material stay single-use either way. Key the limit on the
+client address the ingress sees, size it for normal sign-in traffic, and return `429` beyond it. The
 [container deployment guide](container-deployment.md#tls-and-public-origin) lists this limit with
 the other ingress controls.
 
