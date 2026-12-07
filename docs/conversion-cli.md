@@ -55,7 +55,8 @@ into image syntax), fails before upload with `packaging_unavailable` and install
 The client places the Markdown at the root as `document.md` and each referenced PNG, JPEG, SVG,
 GIF, or WebP image at its referenced relative path, in a deterministic uncompressed ZIP. Repeating
 the same command with the same idempotency key therefore sends the same payload. Only referenced
-images are read, and only from the Markdown file's directory tree. That directory is opened once,
+images are read, and only from the Markdown file's directory tree (in a batch, from the batch
+root, as described in [shared assets in a batch](#shared-assets-in-a-batch)). That directory is opened once,
 before the Markdown is read, and the Markdown and every image are read through it, so renaming or
 replacing the directory or an ancestor afterwards cannot redirect reads. Each image path component
 is opened relative to its already-open parent directory without following symbolic links, so any
@@ -104,7 +105,11 @@ options such as `--json` and `--timeout` precede the command name.
 ## Convert a batch
 
 Use `--batch` with a directory, file, or quoted glob. An existing path is matched literally,
-including names such as `'report[1].md'`. A directory is searched recursively. A glob matches
+including names such as `'report[1].md'`. When the glob characters you typed match an existing
+path literally, the report adds the warning `pattern matched an existing path literally; it was
+not expanded as a glob`, so a narrower selection than intended is visible. If such a path is not
+a Markdown or ZIP input, the `batch_empty` error says that the pattern matched literally. A
+directory is searched recursively. A glob matches
 relative paths, and `**` includes subdirectories. Batch inputs can be Markdown (`.md`,
 `.markdown`, `.mkd`) or ZIP files.
 
@@ -150,6 +155,37 @@ rest of the batch continues. Symlinked sources and unreadable or depth-limited s
 are reported in `warnings` and skipped. An explicitly selected root, output directory or local
 template can use a symbolic link. Links encountered inside the input tree are not followed.
 
+### Shared assets in a batch
+
+In a local or HTTP batch, an image can be anywhere inside the batch root, the directory the
+selection starts from. A common layout keeps shared images beside the documents:
+
+```text
+reports/
+├── shared/logo.png
+├── q1/summary.md      references ../shared/logo.png
+└── q2/summary.md      references ../shared/logo.png
+```
+
+`markweave convert reports --local --batch -o out/` packages each summary with the shared logo.
+The client keeps the Markdown file's depth below the highest directory its images reach, for
+example `markweave-directory-1/document.md` and `shared/logo.png`, so the service sees the
+references unchanged. The Markdown file's own directories get these placeholder names, so local
+folder names never reach the service and never make the package invalid. The client picks
+placeholder names that none of the document's references uses. An absolute image path fails with
+a message that names it.
+Bibliographies stay beside or below their Markdown file. The batch boundary rules apply to every
+shared image. Paths are opened from the batch root descriptor without following symbolic links,
+separately mounted directories are refused, and directories that alias the output directory are
+refused. The Markdown file and its shared images are opened separately from the batch root, so
+a concurrent rename inside the root can change which file inside the root is read, but never
+makes the client read outside it. An image outside the batch root fails its document with
+`Referenced asset '../../logo.png' is outside the batch root.`, which names the reference. A symbolic link in a
+shared image path fails with a message naming the reference. The rest of the batch continues. To
+include assets from a higher directory, select that directory or a glob that starts there as the
+batch root. A single-document conversion still reads images only from the Markdown file's
+directory tree.
+
 ## Watch a local input tree
 
 ```text
@@ -163,7 +199,8 @@ tree and is read from its originally selected directory.
 The same mount boundary applies during watch mode.
 The watcher converts the initial selection, then waits for changes to settle before regenerating
 documents affected by an edit to a source, a referenced image or bibliography, or the selected
-template. Referenced assets must be inside the Markdown file's directory tree. Symlinked
+template. Referenced assets can be anywhere inside the watched root, as in a batch, and a change
+to a shared image regenerates every document that references it. Symlinked
 directories and sources are skipped. A referenced asset through a symlink fails its document. When a missing resource
 appears, its document is retried. Outputs stay available when a later conversion fails or the
 source is removed. If an alias check cannot finish, the watcher reports and skips that

@@ -65,11 +65,11 @@ def watch(  # noqa: PLR0913, PLR0915 - shared watch lifecycle
         def observe(paths: list[PurePosixPath]) -> None:
             if len(paths) > _MAX_TRACKED_ASSETS and mounts is not None:
                 mounts.warn(path, "watch: referenced asset tracking limit reached")
+            # Asset paths are relative to the batch root, so shared assets
+            # outside the document's own directory are tracked as well.
             document.assets = {
                 asset: fingerprint(root, asset, mounts)
-                for asset in (
-                    path.parent / item for item in paths[:_MAX_TRACKED_ASSETS]
-                )
+                for asset in (Path(item) for item in paths[:_MAX_TRACKED_ASSETS])
             }
 
         return convert(path, observe, rendered.setdefault(path, {}))

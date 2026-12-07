@@ -34,7 +34,11 @@ from markweave.cli.local_outputs import (
     check_destination,
     publish_outputs,
 )
-from markweave.cli.markdown_package import PackageError, package_markdown
+from markweave.cli.markdown_package import (
+    PackageError,
+    batch_asset_scope,
+    package_markdown,
+)
 from markweave.cli.output import OutputWriter
 from markweave.cli.types import CommandContext, ExitCode
 from markweave.conversion.source_format import MARKDOWN_SUFFIXES
@@ -333,6 +337,8 @@ def _local_batch(
             return batch.fingerprint(root, template, input_mounts)
 
         if watching:
+            for notice in selection.notices():
+                input_mounts.warn(Path(notice["path"]), notice["message"])
             return watch.watch(
                 selection,
                 root,
@@ -359,7 +365,8 @@ def _local_batch(
         initial_warnings = input_mounts.warnings()
         initial_notices = input_mounts.notices()
         if not sources and not (initial_warnings or initial_notices):
-            raise batch.no_sources()
+            raise batch.no_sources(selection)
+        initial_notices = [*selection.notices(), *initial_notices]
         conflicts = batch.output_conflicts(sources)
 
         def run_batch(path: Path) -> dict[str, Any]:
@@ -551,7 +558,7 @@ def _local_source(
 
     def check_asset(descriptor: int, asset: PurePosixPath) -> None:
         batch.checkpoint(cancelled)
-        batch_input.mounts.check(descriptor, path.parent / asset)
+        batch_input.mounts.check(descriptor, Path(asset))
 
     try:
         with batch.OpenDirectory(
@@ -576,6 +583,7 @@ def _local_source(
                 upload_limit=lambda: limit,
                 observe_assets=batch_input.observe_assets,
                 check_asset=check_asset,
+                scope=batch_asset_scope(path, batch_input.root, batch_input.mounts),
             )
     except batch.SkippedInput:
         raise
