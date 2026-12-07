@@ -92,6 +92,7 @@ def _profile_pdf(
     tagged: bool = False,
     empty_tags: bool = False,
     xmp: bytes | None = None,
+    output_intent: bool = True,
     font: str = "embedded",
 ) -> bytes:
     writer = PdfWriter()
@@ -114,6 +115,16 @@ def _profile_pdf(
         metadata = DecodedStreamObject()
         metadata.set_data(xmp)
         writer.root_object[NameObject("/Metadata")] = writer._add_object(metadata)
+        if output_intent:
+            color_profile = DecodedStreamObject()
+            color_profile.set_data(b"fixture color profile")
+            intent = DictionaryObject(
+                {
+                    NameObject("/S"): NameObject("/GTS_PDFA1"),
+                    NameObject("/DestOutputProfile"): writer._add_object(color_profile),
+                }
+            )
+            writer.root_object[NameObject("/OutputIntents")] = ArrayObject([intent])
     font_dictionary = DictionaryObject(
         {
             NameObject("/Type"): NameObject("/Font"),
@@ -146,6 +157,7 @@ _PDF_A_XMP = b"""<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#
     ("profile", "pdf", "applied"),
     [
         (PdfProfile.PDF_A_2B, _profile_pdf(xmp=_PDF_A_XMP), True),
+        (PdfProfile.PDF_A_2B, _profile_pdf(xmp=_PDF_A_XMP, output_intent=False), False),
         (PdfProfile.PDF_A_2B, _profile_pdf(xmp=b"not an XMP packet"), False),
         (PdfProfile.PDF_A_2B, _profile_pdf(), False),
         (PdfProfile.TAGGED, _profile_pdf(tagged=True), True),
@@ -161,6 +173,18 @@ def test_profile_checks_structure_and_embedding(
     pages, profile_applied = libreoffice._validate_pdf(pdf, LIMITS, profile)
     assert len(pages) == 1
     assert profile_applied is applied
+
+
+def test_unreadable_pdfa_metadata_leaves_the_safe_pdf_available(
+    mocker: MockerFixture,
+) -> None:
+    pdf = _profile_pdf(xmp=_PDF_A_XMP)
+    mocker.patch.object(
+        DecodedStreamObject, "get_data", side_effect=NotImplementedError
+    )
+    pages, profile_applied = libreoffice._validate_pdf(pdf, LIMITS, PdfProfile.PDF_A_2B)
+    assert len(pages) == 1
+    assert profile_applied is False
 
 
 @pytest.mark.parametrize(
@@ -833,7 +857,9 @@ def test_pdf_structure_rejects_encryption_active_features_and_limits() -> None:
     assert objects.value.code is ConversionErrorCode.PDF_LIMIT_EXCEEDED
 
 
-@pytest.mark.parametrize("action_name", ("/Launch", "/SubmitForm", "/ImportData"))
+@pytest.mark.parametrize(
+    "action_name", ("/Launch", "/SubmitForm", "/ImportData", "/Sound")
+)
 def test_pdf_structure_rejects_indirect_active_action_name(
     action_name: str,
 ) -> None:
@@ -959,7 +985,7 @@ def test_pdf_structure_revalidates_shared_indirect_objects_as_actions(
     assert captured.value.code is ConversionErrorCode.INVALID_PDF
 
 
-def test_pdf_structure_allows_structure_attributes_named_a() -> None:
+def test_pdf_structure_allows_style_roles_and_attributes_named_a() -> None:
     attributes = DictionaryObject(
         {
             NameObject("/O"): NameObject("/Layout"),
@@ -969,7 +995,7 @@ def test_pdf_structure_allows_structure_attributes_named_a() -> None:
     structure_element = DictionaryObject(
         {
             NameObject("/Type"): NameObject("/StructElem"),
-            NameObject("/S"): NameObject("/P"),
+            NameObject("/S"): NameObject("/Sound"),
             NameObject("/A"): attributes,
         }
     )
@@ -978,6 +1004,13 @@ def test_pdf_structure_allows_structure_attributes_named_a() -> None:
         libreoffice._PdfWalkState(LIMITS),
         0,
     )
+    with pytest.raises(ConversionError) as captured:
+        libreoffice._walk_pdf_dictionary(
+            DictionaryObject({NameObject("/A"): structure_element}),
+            libreoffice._PdfWalkState(LIMITS),
+            0,
+        )
+    assert captured.value.code is ConversionErrorCode.INVALID_PDF
 
 
 def test_malformed_page_tree_is_normalized_to_invalid_pdf() -> None:

@@ -114,7 +114,10 @@ Completed output is available from `/result`; `/result/manifest` returns its tra
 Word and PDF jobs expose the effective `document_options` in the job response and traceability
 manifest. PDF/A-2b and tagged PDF use a version 4 manifest with a `pdf_profile_applied` boolean.
 If the worker cannot apply the profile and can produce a safe PDF, it returns the PDF with a job
-warning and records `false`. A `true` value indicates the worker observed the requested PDF
+warning (`pdf_profile_unavailable`) and records `false`, including when the request uses
+`strict=true`. Strict mode applies to input warnings. Automation that requires the selected
+profile should check that `pdf_profile_applied` is `true` before using the PDF.
+A `true` value indicates the worker observed the requested PDF
 features and font embedding. CI uses veraPDF to validate PDF/A-2b fixtures. Tagged export carries
 no PDF/UA conformance claim. Retrying the same idempotent request returns its original values,
 even after a template settings change. Earlier jobs and standard exports use the earlier manifest

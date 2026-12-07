@@ -41,6 +41,8 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   traceability of the export outcome. The rootless image passed the PDF profile workflow in
   standalone and distributed mode. The digest-pinned veraPDF 1.30.4 image validated both PDF/A-2b
   results.
+- 2026-12-07: Applied the pre-merge review findings to accept custom style roles, check the
+  PDF/A-2b output intent, and document the scope of strict mode on profile fallback.
 
 ## Synchronization
 

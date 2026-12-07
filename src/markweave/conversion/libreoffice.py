@@ -571,7 +571,8 @@ def _walk_pdf_dictionary(
     ):
         state.missing_embedded_font = True
     is_action = action_context or dictionary_type == "/Action"
-    if action_name in _PROHIBITED_ACTIONS or (
+    # A structure element uses /S for a tag role, which can be a custom style name.
+    if (dictionary_type != "/StructElem" and action_name in _PROHIBITED_ACTIONS) or (
         is_action and action_name not in _SAFE_PDF_ACTIONS
     ):
         _error(
@@ -647,6 +648,20 @@ def _walk_pdf_object(
             _walk_pdf_object(child, state, depth + 1, action_context=action_context)
 
 
+def _has_pdfa_output_intent(root: DictionaryObject) -> bool:
+    if "/OutputIntents" not in root or not isinstance(
+        intents := root["/OutputIntents"], ArrayObject
+    ):
+        return False
+    return any(
+        isinstance(intent := reference.get_object(), DictionaryObject)
+        and intent.get("/S") == "/GTS_PDFA1"
+        and "/DestOutputProfile" in intent
+        and isinstance(intent["/DestOutputProfile"], StreamObject)
+        for reference in intents
+    )
+
+
 def _has_profile(reader: PdfReader, profile: PdfProfile) -> bool:
     root = reader.root_object
     if profile is PdfProfile.TAGGED:
@@ -674,11 +689,11 @@ def _has_profile(reader: PdfReader, profile: PdfProfile) -> bool:
     metadata = root.get("/Metadata")
     if isinstance(metadata, IndirectObject):
         metadata = metadata.get_object()
-    if not isinstance(metadata, StreamObject):
+    if not isinstance(metadata, StreamObject) or not _has_pdfa_output_intent(root):
         return False
     try:
         xmp = fromstring(metadata.get_data(), forbid_dtd=True)
-    except DefusedXmlException, ParseError:
+    except DefusedXmlException, NotImplementedError, ParseError:
         return False
     # XMP can express the identification fields as either RDF attributes or elements.
     return all(

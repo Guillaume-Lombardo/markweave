@@ -8,6 +8,7 @@ from pypdf.generic import ArrayObject, BooleanObject, DictionaryObject, StreamOb
 from markweave.conversion.document_options import PdfProfile
 
 PDF_PROFILE_CORPUS = "tests/corpus/pdf/document.md"
+PDF_CUSTOM_STYLE = '::: {custom-style="Sound"}\n\nStyled paragraph.\n\n:::\n'
 
 
 def _structure_roles(node: object) -> set[str]:

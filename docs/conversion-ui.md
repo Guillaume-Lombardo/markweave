@@ -34,7 +34,9 @@ archival use. **Tagged PDF** includes document structure such as headings and ta
 assistive technology. Use semantic Markdown headings and meaningful image descriptions to improve
 the result. Tagged export carries no PDF/UA conformance claim. **Standard PDF** overrides a
 template's profile, and **Use template default** inherits it. If the requested profile cannot be
-applied, the job can still return a validated PDF with a warning.
+applied, the job can still return a validated PDF with a `pdf_profile_unavailable` warning,
+including when **Fail on input warnings** is selected. Automation that requires the selected
+profile should check that `pdf_profile_applied` is `true` in the traceability manifest.
 
 ## Markdown with local images
 

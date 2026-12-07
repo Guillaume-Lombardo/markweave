@@ -29,8 +29,10 @@ Use `templates update --reset-document-options` to restore the built-in defaults
 Use `--pdf-profile pdf-a-2b` for archival output or `--pdf-profile tagged` for structural
 tags. The flag also works with `convert --local` and Word template commands. Choose
 `--pdf-profile standard` to override a template profile. If the requested profile cannot be
-applied, a safe PDF can still be returned with a warning. A tagged export carries no PDF/UA
-conformance claim.
+applied, the CLI can still return a safe PDF with a `pdf_profile_unavailable` warning, including
+with `--strict`. If a script requires the selected profile, check that `pdf_profile_applied` is
+`true` in the job manifest or in the local manifest's `pdf` object. A tagged export carries no
+PDF/UA conformance claim.
 
 ## Markdown with local images
 

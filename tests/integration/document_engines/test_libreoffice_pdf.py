@@ -20,6 +20,7 @@ from pathlib import Path
 import pypdfium2 as pdfium
 import pytest
 from PIL import Image
+from pypdf import PdfReader
 
 from markweave.conversion.document_options import DocumentOptions, PdfProfile
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
@@ -34,7 +35,12 @@ from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter
 from markweave.conversion.validation import ApprovedMarkdown
 from tests.golden.limits import RasterLimits
 from tests.golden.pdf import render_pdf
-from tests.golden.pdf_profiles import PDF_PROFILE_CORPUS, assert_exported_pdf_profile
+from tests.golden.pdf_profiles import (
+    PDF_CUSTOM_STYLE,
+    PDF_PROFILE_CORPUS,
+    _structure_roles,
+    assert_exported_pdf_profile,
+)
 from tests.golden.raster import RasterPage, RasterTolerance, compare_pdf_rasters
 from tests.golden.reference import normalize_reference_docx
 from tests.process_exit import wait_for_process_exit
@@ -168,6 +174,28 @@ def test_real_libreoffice_converts_docx_with_isolated_traceability(
     assert artifact.manifest.template_sha256 == hashlib.sha256(reference).hexdigest()
     assert artifact.manifest.pages
     assert not tuple(workspace.glob("md-converter-pdf-*"))
+
+
+@pytest.mark.requires_pandoc
+@pytest.mark.requires_libreoffice
+@pytest.mark.parametrize("profile", list(PdfProfile))
+def test_real_pdf_preserves_a_custom_style_named_like_an_action(
+    tmp_path: Path, profile: PdfProfile
+) -> None:
+    workspace = _workspace(tmp_path)
+    reference = _reference_docx()
+    options = DocumentOptions(pdf_profile=profile)
+    artifact = _converter(workspace).convert(
+        _docx(workspace, reference, PDF_CUSTOM_STYLE),
+        replace(_trace(reference), document_options=options),
+    )
+    reader = PdfReader(io.BytesIO(artifact.pdf), strict=True)
+    assert "Styled paragraph." in reader.pages[0].extract_text()
+    assert "/Sound" in _structure_roles(reader.root_object["/StructTreeRoot"])
+    assert artifact.warnings == ()
+    assert artifact.manifest.pdf_profile_applied is (
+        None if profile is PdfProfile.STANDARD else True
+    )
 
 
 @pytest.mark.requires_pandoc

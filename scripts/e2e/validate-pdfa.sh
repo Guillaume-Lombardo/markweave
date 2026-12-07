@@ -9,6 +9,7 @@ readonly report="$2"
 bash scripts/ci/pull-immutable-image.sh "$validator" "${validator##*@}"
 podman run --rm --pull=never --network=none --read-only --userns=keep-id --cap-drop=ALL \
   --user "$(id -u):$(id -g)" \
+  --memory=1g --pids-limit=128 \
   --security-opt=no-new-privileges \
   --volume "$pdf:/data/profile.pdf:ro,Z" \
   "$validator" --format xml --flavour 2b /data/profile.pdf >"$report"

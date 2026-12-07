@@ -70,6 +70,7 @@ from tests.golden.html_policy import (  # noqa: E402 - executable path bootstrap
     html_source_package,
 )
 from tests.golden.pdf_profiles import (  # noqa: E402 - executable path bootstrap
+    PDF_CUSTOM_STYLE,
     PDF_PROFILE_CORPUS,
     assert_exported_pdf_profile,
 )
@@ -882,7 +883,9 @@ def exercise_pdf_profiles(
         run_id=f"{run_id}-pdf-profiles",
         document_options=(("pdf_profile", "pdf-a-2b"),),
     )
-    source = (REPOSITORY_ROOT / PDF_PROFILE_CORPUS).read_bytes()
+    source = (REPOSITORY_ROOT / PDF_PROFILE_CORPUS).read_bytes() + (
+        "\n\n" + PDF_CUSTOM_STYLE
+    ).encode()
     for profile, overrides in (
         (PdfProfile.PDF_A_2B, ()),
         (PdfProfile.TAGGED, (("pdf_profile", "tagged"),)),
