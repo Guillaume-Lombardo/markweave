@@ -238,6 +238,19 @@ helpers rather than combining these files by hand.
 `compose.test.yaml` is unrelated to the quickstarts. It provisions disposable PostgreSQL and S3
 services for local tests, as described in [local development](local-development.md).
 
+Both helpers generate a frontend key on first use and keep it in a private file under their state
+directory, scoped to the Compose project. The key survives restarts and `down`. To rotate a
+generated key or recover from an invalid key file, run the matching helper's `down` command,
+remove `frontend-<project>.env` from that helper's state directory, and run `up` again. The helper
+generates a new key. The state directories are `markweave-quickstart-simple` and
+`markweave-quickstart` under `${XDG_STATE_HOME:-$HOME/.local/state}`.
+
+To use a managed key, supply `MARKWEAVE_FRONTEND_KEY` as 32 random bytes encoded in standard
+Base64 with no trailing newline. The helper passes it only to the frontend. To rotate a managed
+key, update it in your secret manager and restart the quickstart with the new value. Rotation
+invalidates existing Server Action forms and Draft Mode cookies. See the
+[frontend deployment guide](container-deployment.md#approved-nextjs-cutover-topology).
+
 The Compose profile is not a production deployment. Its upload, queue, memory, retention, and
 timeout values are local evaluation limits reused from the tested final-image workflow. Do not
 publish port 8080 or place this HTTP setup on an untrusted network. A production deployment needs

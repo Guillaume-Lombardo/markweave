@@ -808,7 +808,18 @@ def test_frontend_deployment_separates_pages_probes_router_and_credentials() -> 
         "path": "/_frontend/health/ready",
         "port": "probe",
     }
-    assert "env" not in container and "envFrom" not in container
+    assert container["env"] == [
+        {
+            "name": "MARKWEAVE_FRONTEND_KEY",
+            "valueFrom": {
+                "secretKeyRef": {
+                    "name": "md-converter-frontend",
+                    "key": "key",
+                }
+            },
+        }
+    ]
+    assert "envFrom" not in container
     assert {mount["mountPath"] for mount in container["volumeMounts"]} == {"/tmp"}  # noqa: S108
 
     router = workloads["md-converter-router"]["spec"]["template"]["spec"]
@@ -818,6 +829,7 @@ def test_frontend_deployment_separates_pages_probes_router_and_credentials() -> 
     environment = {item["name"]: item["value"] for item in router_container["env"]}
     assert environment["BACKEND_ORIGIN"] == "http://md-converter-api:8080"
     assert environment["FRONTEND_ORIGIN"] == "http://md-converter-frontend:3000"
+    assert "MARKWEAVE_FRONTEND_KEY" not in environment
     assert environment["ROUTER_TLS_CERT_FILE"] == "/run/tls/tls.crt"
     assert environment["ROUTER_TLS_KEY_FILE"] == "/run/tls/tls.key"
     assert environment["ROUTER_REQUEST_MAX_BYTES"] == "${MARKWEAVE_REQUEST_MAX_BYTES}"

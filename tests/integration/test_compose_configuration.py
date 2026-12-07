@@ -291,6 +291,7 @@ def test_clamav_free_compose_can_enable_insecure_evaluation_mode() -> None:
 
 
 def test_nextjs_cutover_renders_one_public_router_and_isolated_frontend() -> None:
+    frontend_key = "compose-contract-frontend-key"
     result = subprocess.run(
         [
             "docker",
@@ -312,6 +313,7 @@ def test_nextjs_cutover_renders_one_public_router_and_isolated_frontend() -> Non
         | {
             "MARKWEAVE_CUTOVER_BACKEND_IMAGE": CANDIDATE_BACKEND,
             "MARKWEAVE_CUTOVER_FRONTEND_IMAGE": CANDIDATE_FRONTEND,
+            "MARKWEAVE_FRONTEND_KEY": frontend_key,
             "MARKWEAVE_INITIAL_ADMIN_PASSWORD": "compose-contract-password",
             "MARKWEAVE_PORT": "11279",
             "MARKWEAVE_PUBLIC_ORIGIN": "http://localhost:11279",
@@ -326,10 +328,12 @@ def test_nextjs_cutover_renders_one_public_router_and_isolated_frontend() -> Non
 
     assert backend["image"] == CANDIDATE_BACKEND
     assert "ports" not in backend
+    assert "MARKWEAVE_FRONTEND_KEY" not in backend["environment"]
     assert frontend["image"] == CANDIDATE_FRONTEND
     assert set(frontend["networks"]) == {"frontend"}
     assert frontend["environment"] == {
-        "HOSTNAME": "0.0.0.0"  # noqa: S104 - rendered container binding
+        "HOSTNAME": "0.0.0.0",  # noqa: S104 - rendered container binding
+        "MARKWEAVE_FRONTEND_KEY": frontend_key,
     }
     assert frontend["depends_on"]["markweave"]["condition"] == "service_healthy"
     assert "volumes" not in frontend

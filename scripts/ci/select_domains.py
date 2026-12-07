@@ -22,6 +22,7 @@ COMPOSE_PATTERNS = (
     "compose.yaml",
     "docs/local-development.md",
     "examples/**",
+    "scripts/quickstart-frontend-key.sh",
     "scripts/quickstart-simple.sh",
     "scripts/quickstart.sh",
     "scripts/e2e/run-compose-all.sh",
