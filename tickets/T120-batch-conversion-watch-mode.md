@@ -41,6 +41,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
 - 2026-12-07: Started from main after verifying the delivery dependencies and green CI.
+- 2026-12-07: Implemented and independently reviewed local and HTTP batches and debounced local watch. Verified mount exclusion and output alias protection, 393 focused Python tests, and rootless final-image scenarios for local and HTTP conversion in both storage profiles.
 
 ## Synchronization
 
