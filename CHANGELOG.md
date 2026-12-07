@@ -18,6 +18,12 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Added
 
+- Let local and HTTP CLI batches package images anywhere inside the batch root, such as
+  `../shared/logo.png`, with the same symbolic-link, mount, and output-alias checks. Images
+  outside the batch root fail their document with a message naming the reference. The uploaded
+  package names the Markdown file's directories with placeholders, never local folder names. Watch mode
+  regenerates documents when a shared image changes. Single-document conversion keeps its
+  directory boundary.
 - Figures, tables, and display equations can be numbered and referenced by number in DOCX, PDF,
   and editable PowerPoint.
 - Citations and a bibliography render in DOCX and PDF from a Markdown archive with a local BibTeX
@@ -46,6 +52,8 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Changed
 
+- Report a warning when a `--batch` or `--watch` pattern matches an existing path literally,
+  instead of silently narrowing the selection.
 - Inline HTML in Markdown is sanitized during conversion: familiar formatting converts, literal
   angle brackets render as text with a warning, and active markup stays blocked. Operators can
   restore rejection with `MARKWEAVE_CONVERSION_HTML_POLICY=reject`. A per-job strict option in

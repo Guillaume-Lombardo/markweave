@@ -31,8 +31,10 @@ from markweave.cli.credentials import resolve_credentials
 from markweave.cli.errors import CliError
 from markweave.cli.markdown_package import (
     AssetCheck,
+    AssetScope,
     MarkdownPackage,
     PackageError,
+    batch_asset_scope,
     open_markdown_directory,
     package_markdown,
 )
@@ -340,7 +342,8 @@ def _remote_batch(
             mount_warnings = mounts.warnings()
             notices = mounts.notices()
             if not sources and not (mount_warnings or notices):
-                raise batch.no_sources()
+                raise batch.no_sources(selection)
+            notices = [*selection.notices(), *notices]
 
             def convert(path: Path) -> dict[str, Any]:
                 key = hashlib.sha256(
@@ -409,7 +412,8 @@ def _remote_document(  # noqa: PLR0913, PLR0917 - explicit batch and request bou
                     directory,
                     source,
                     lambda: limit,
-                    check_asset=lambda fd, asset: mounts.check(fd, path.parent / asset),
+                    check_asset=lambda fd, asset: mounts.check(fd, Path(asset)),
+                    scope=batch_asset_scope(path, root, mounts),
                 )
                 if source_kind == "md" and not request.values.get("no_package")
                 else None
@@ -577,10 +581,15 @@ def _package_source(
     limit: Callable[[], int],
     *,
     check_asset: AssetCheck | None = None,
+    scope: AssetScope | None = None,
 ) -> MarkdownPackage | None:
     try:
         return package_markdown(
-            directory, source, upload_limit=limit, check_asset=check_asset
+            directory,
+            source,
+            upload_limit=limit,
+            check_asset=check_asset,
+            scope=scope,
         )
     except PackageError as error:
         raise CliError(error.code, error.message) from None

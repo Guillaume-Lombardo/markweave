@@ -6,6 +6,7 @@ import io
 import json
 import os
 import signal
+import zipfile
 from email.message import Message
 from pathlib import Path
 from typing import BinaryIO, cast
@@ -1312,3 +1313,67 @@ def test_cli_submits_document_outputs_html_and_odt(
     mocker.patch.object(conversions, "_client", return_value=client)
     assert main(("convert", str(source), "--output", output)) == 0
     assert client.submit.call_args.kwargs["output"] == output
+
+
+def test_http_batch_uploads_shared_assets_and_rejects_root_escapes(
+    tmp_path: Path, mocker, capsys
+) -> None:
+    root = tmp_path / "root"
+    (root / "docs" / "a").mkdir(parents=True)
+    (root / "docs" / "shared").mkdir()
+    (root / "docs" / "shared" / "logo.png").write_bytes(b"\x89PNG shared")
+    (root / "docs" / "a" / "report.md").write_text(
+        "![Logo](../shared/logo.png)", encoding="utf-8"
+    )
+    (root / "escape.md").write_text("![Secret](../secret.png)", encoding="utf-8")
+    (tmp_path / "secret.png").write_bytes(b"\x89PNG secret")
+    client = _batch_client(mocker)
+    client.submit.return_value = _response(
+        202, _job("succeeded", progress=100), headers={"retry-after": "1"}
+    )
+
+    assert main(("--json", "--timeout", "4", "convert", str(root), "--batch")) == 1
+
+    report = json.loads(capsys.readouterr().out)
+    shared, escape = report["items"]
+    assert (shared["source"], shared["status"]) == ("docs/a/report.md", "succeeded")
+    assert escape["error"] == {
+        "code": "validation",
+        "message": "Referenced asset '../secret.png' is outside the batch root. "
+        "Move it inside the batch root or select a batch root that contains it.",
+    }
+    upload = client.submit.call_args.args[0]
+    with zipfile.ZipFile(io.BytesIO(upload)) as archive:
+        assert {info.filename: archive.read(info) for info in archive.infolist()} == {
+            "markweave-directory-1/document.md": b"![Logo](../shared/logo.png)",
+            "shared/logo.png": b"\x89PNG shared",
+        }
+    assert client.submit.call_count == 1
+
+
+def test_http_batch_notices_a_literal_pattern_match(
+    tmp_path: Path, mocker, capsys
+) -> None:
+    (tmp_path / "*.md").write_text("# Literal", encoding="utf-8")
+    (tmp_path / "other.md").write_text("# Not selected", encoding="utf-8")
+    client = _batch_client(mocker)
+    client.submit.return_value = _response(
+        202, _job("succeeded", progress=100), headers={"retry-after": "1"}
+    )
+    command = ("--timeout", "4", "convert", str(tmp_path / "*.md"), "--batch")
+
+    assert main(("--json", *command)) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert [item["source"] for item in report["items"]] == ["*.md"]
+    assert report["warnings"] == [
+        {
+            "path": "*.md",
+            "message": "pattern matched an existing path literally; "
+            "it was not expanded as a glob",
+        }
+    ]
+
+    assert main(command) == 0
+    assert "warning: '*.md': pattern matched an existing path literally" in (
+        capsys.readouterr().err
+    )

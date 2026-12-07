@@ -507,3 +507,99 @@ def test_glob_normalizes_wildcard_parent_components(tmp_path: Path) -> None:
         selection = batch.Selection.parse(str(pattern))
         with batch.OpenDirectory(selection.root) as directory:
             assert selection.sources(directory) == [Path(expected)]
+
+
+def test_literal_match_of_a_pattern_like_path_is_reported(
+    tmp_path: Path, monkeypatch
+) -> None:
+    star = tmp_path / "*.md"
+    star.write_text("# Literal", encoding="utf-8")
+    (tmp_path / "other.md").touch()
+    (tmp_path / "docs [draft]").mkdir()
+    notice = {"path": "*.md", "message": batch.LITERAL_MATCH}
+
+    selection = batch.Selection.parse(str(star))
+    assert selection.literal == Path("*.md")
+    assert selection.notices() == [notice]
+    with batch.OpenDirectory(selection.root) as directory:
+        assert selection.sources(directory) == [Path("*.md")]
+    assert batch.Selection.parse(str(tmp_path / "docs [draft]")).notices() == [
+        {"path": ".", "message": batch.LITERAL_MATCH}
+    ]
+    assert batch.Selection.parse(str(tmp_path / "o*.md")).notices() == []
+    assert batch.Selection.parse(str(tmp_path / "other.md")).notices() == []
+    monkeypatch.chdir(tmp_path / "docs [draft]")
+    (tmp_path / "docs [draft]" / "plain.md").touch()
+    assert batch.Selection.parse("plain.md").notices() == []
+    assert batch.Selection.parse(".").notices() == []
+
+
+def test_empty_literal_selection_explains_the_literal_match(tmp_path: Path) -> None:
+    (tmp_path / "*.txt").touch()
+    selection = batch.Selection.parse(str(tmp_path / "*.txt"))
+
+    assert batch.no_sources(selection).message == (
+        "No Markdown or ZIP inputs matched the batch selection. "
+        "The pattern matched an existing path literally."
+    )
+    assert batch.no_sources().message == (
+        "No Markdown or ZIP inputs matched the batch selection."
+    )
+
+
+def test_human_report_shows_the_literal_match_notice() -> None:
+    out = io.StringIO()
+    err = io.StringIO()
+    batch.report(
+        OutputWriter(OutputFormat.HUMAN, stdout=out, stderr=err),
+        [],
+        mode="local",
+        notices=[{"path": "*.md", "message": batch.LITERAL_MATCH}],
+    )
+
+    assert err.getvalue() == f"warning: '*.md': {batch.LITERAL_MATCH}\n"
+
+
+def test_watch_reconverts_when_a_shared_asset_changes(tmp_path: Path, mocker) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "shared").mkdir()
+    source = tmp_path / "docs" / "doc.md"
+    source.write_text("![Logo](../shared/logo.png)", encoding="utf-8")
+    asset = tmp_path / "shared" / "logo.png"
+    asset.write_bytes(b"first")
+    cancelled = Event()
+    current = 0.0
+    seen: list[bytes] = []
+
+    def advance(_seconds: float) -> None:
+        nonlocal current
+        current += 0.25
+        if current == 1.0:
+            asset.write_bytes(b"second, longer")
+        elif current == 2.0:
+            cancelled.set()
+
+    def convert(path: Path, observe: watch.AssetObserver, _published) -> dict:
+        assert path == Path("docs/doc.md")
+        observe([PurePosixPath("shared/logo.png")])
+        seen.append(asset.read_bytes())
+        return {}
+
+    mocker.patch.object(watch.time, "monotonic", side_effect=lambda: current)
+    mocker.patch.object(cancelled, "wait", side_effect=advance)
+    with batch.OpenDirectory(tmp_path) as root:
+        assert (
+            watch.watch(
+                batch.Selection.parse(str(tmp_path / "*" / "*.md")),
+                root,
+                OutputWriter(OutputFormat.JSON, stdout=io.StringIO()),
+                cancelled,
+                convert,
+                workers=1,
+                template=None,
+                mounts=batch.InputMounts(root),
+            )
+            == ExitCode.SUCCESS
+        )
+
+    assert seen == [b"first", b"second, longer"]

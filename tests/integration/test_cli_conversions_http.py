@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import json
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from threading import Thread
 from time import sleep
 from typing import Any
@@ -12,6 +13,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import uvicorn
+from PIL import Image
 
 from markweave.app import create_app
 from markweave.auth.models import normalize_username
@@ -20,6 +22,12 @@ from markweave.cli.main import main
 from markweave.cli.profiles import ProfileStore
 from markweave.cli.types import ConnectionProfile
 from markweave.config import Settings
+from markweave.conversion.archive import (
+    ApprovedDocument,
+    ArchiveLimits,
+    prepare_archive,
+)
+from markweave.conversion.images import ImageLimits
 from markweave.malware import TrustingUploadScanner
 from markweave.observability import QueueSnapshot
 from markweave.persistence.jobs import SqlJobRepository
@@ -325,3 +333,85 @@ def test_http_batch_waits_on_the_real_server_quota_and_queue_and_continues(
     finally:
         worker.join(timeout=13)
     assert not worker.is_alive()
+
+
+def test_http_batch_uploads_a_shared_asset_and_rejects_a_root_escape(
+    running_conversion_service,
+    tmp_path: Path,
+    monkeypatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    service_url, application, settings = running_conversion_service
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    _save_login(service_url, "default", "admin", "admin-password")
+    sources = tmp_path / "sources"
+    (sources / "docs" / "a").mkdir(parents=True)
+    (sources / "docs" / "shared").mkdir()
+    pixel = io.BytesIO()
+    Image.new("RGB", (4, 4), (12, 34, 56)).save(pixel, format="PNG")
+    (sources / "docs" / "shared" / "pixel.png").write_bytes(pixel.getvalue())
+    (sources / "docs" / "a" / "report.md").write_text(
+        "# Shared\n\n![Pixel](../shared/pixel.png)\n", encoding="utf-8"
+    )
+    (sources / "escape.md").write_text("![Secret](../secret.png)", encoding="utf-8")
+    (tmp_path / "secret.png").write_bytes(pixel.getvalue())
+    approved: list[ApprovedDocument] = []
+
+    def complete_job() -> None:
+        with managed_database_engine(
+            standalone_database_url(settings.standalone_data_directory)
+        ) as engine:
+            repository = SqlJobRepository(engine)
+            deadline = datetime.now(UTC) + timedelta(seconds=8)
+            while not approved and datetime.now(UTC) < deadline:
+                now = datetime.now(UTC)
+                job = repository.claim("t187-worker", now, now + timedelta(minutes=1))
+                if job is None:
+                    sleep(0.02)
+                    continue
+                assert job.lease_token is not None
+                source = application.state.components.object_store.get(
+                    ObjectKey(ObjectScope.UPLOAD, job.owner_id, job.source_object_id)
+                )
+                approved.append(
+                    prepare_archive(
+                        source,
+                        ArchiveLimits(200_000, 20, 100_000, 150_000, 100.0, 50_000, 5),
+                        ImageLimits(100_000, 1_000, 1_000, 1_000_000, 10_000, 64),
+                    )
+                )
+                result = uuid4()
+                application.state.components.object_store.put(
+                    ObjectKey(ObjectScope.RESULT, job.owner_id, result), b"docx-result"
+                )
+                repository.succeed(
+                    job.id,
+                    "t187-worker",
+                    job.lease_token,
+                    result,
+                    now,
+                    now + timedelta(minutes=10),
+                    None,
+                )
+
+    worker = Thread(target=complete_job)
+    worker.start()
+    try:
+        status = main(("--json", "--timeout", "6", "convert", str(sources), "--batch"))
+        report = _last_json(capsys.readouterr().out)
+    finally:
+        worker.join(timeout=9)
+    assert not worker.is_alive()
+    assert status == 1
+    shared, escape = report["items"]
+    assert (shared["source"], shared["status"]) == ("docs/a/report.md", "succeeded")
+    assert escape["error"] == {
+        "code": "validation",
+        "message": "Referenced asset '../secret.png' is outside the batch root. "
+        "Move it inside the batch root or select a batch root that contains it.",
+    }
+    (document,) = approved
+    assert document.entrypoint == PurePosixPath("markweave-directory-1/document.md")
+    assert [resource.path for resource in document.resources] == [
+        PurePosixPath("shared/pixel.png")
+    ]
