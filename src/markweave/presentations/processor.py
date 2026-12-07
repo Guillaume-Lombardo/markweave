@@ -99,8 +99,13 @@ class PresentationProcessor:
         large_archive_confirmed: bool = False,
         strict: bool = False,
         forward: bool = True,
+        discover_images: Callable[[str], tuple[str, ...]] | None = None,
     ) -> PresentationPlan:
-        """Validate one source under the presentation input and slide policy."""
+        """Validate one source under the presentation input and slide policy.
+
+        ``discover_images`` widens the archive images kept, such as when the
+        same source also feeds a document output.
+        """
         document = prepare_source(
             source,
             archive=archive,
@@ -111,6 +116,7 @@ class PresentationProcessor:
             image_limits=self._image_limits,
             dialect=options.dialect,
             forward=forward,
+            discover_images=discover_images,
         )
         return plan_presentation(
             document,

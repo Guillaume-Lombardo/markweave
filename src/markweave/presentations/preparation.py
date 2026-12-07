@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
@@ -197,6 +198,7 @@ def prepare_source(  # noqa: PLR0913 - explicit presentation and input policy
     raster_policy: Literal["resize", "reject"] | None = None,
     dialect: PresentationDialect = PresentationDialect.AUTO,
     forward: bool = True,
+    discover_images: Callable[[str], tuple[str, ...]] | None = None,
 ) -> ApprovedDocument:
     if archive:
         return prepare_archive(
@@ -205,7 +207,8 @@ def prepare_source(  # noqa: PLR0913 - explicit presentation and input policy
             image_limits,
             raster_policy=raster_policy,
             forward=forward,
-            discover_images=lambda markdown: presentation_images(markdown, dialect),
+            discover_images=discover_images
+            or (lambda markdown: presentation_images(markdown, dialect)),
         )
     if len(source) > archive_limits.max_archive_bytes:
         raise validation_error("Document source exceeds configured limits.")

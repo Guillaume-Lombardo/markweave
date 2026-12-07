@@ -112,6 +112,7 @@ def test_pptx_only_uses_the_presentation_pipeline_without_word_or_libreoffice(
                 "archive": False,
                 "large_archive_confirmed": False,
                 "strict": False,
+                "discover_images": None,
             },
         )
     ]
@@ -275,6 +276,7 @@ def test_archive_presentations_honor_the_large_archive_confirmation(engines) -> 
         "archive": True,
         "large_archive_confirmed": True,
         "strict": False,
+        "discover_images": None,
     }
     assert created[0].renders[0][0].document.markdown == "# Packaged\n"
 
@@ -374,3 +376,26 @@ def test_strict_combined_archive_keeps_images_read_only_by_speaker_notes(
     assert document.warnings == ()
     assert [str(item.path) for item in document.resources] == ["note.png"]
     assert len(created[0].renders) == 1
+
+
+def test_strict_combined_archive_keeps_images_read_only_by_documents(
+    engines,
+) -> None:
+    docx, _, created = engines
+    source = archive(
+        b'---\nabstract: "![Logo](logo.png)"\n---\n# Deck\n\nBody\n',
+        **{"logo.png": png_bytes()},
+    )
+    result = convert(
+        request(
+            source,
+            SourceKind.ARCHIVE,
+            (LocalOutput.DOCX, LocalOutput.PPTX),
+            strict=True,
+        )
+    )
+    assert list(result.outputs) == [LocalOutput.DOCX, LocalOutput.PPTX]
+    ((_, document, _),) = docx.calls
+    ((plan, _, _),) = created[0].renders
+    assert document.warnings == plan.document.warnings == ()
+    assert [str(item.path) for item in plan.document.resources] == ["logo.png"]

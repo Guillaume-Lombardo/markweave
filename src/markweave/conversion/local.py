@@ -449,11 +449,7 @@ class LocalConverter:
                 limits,
                 pipeline.image_limits,
                 raster_policy=self._settings.conversion_image_oversize_policy,
-                discover_images=_document_images(
-                    (request.presentation_options or PresentationOptions())
-                    if LocalOutput.PPTX in request.outputs
-                    else None
-                ),
+                discover_images=_shared_images(request) or image_destinations,
             )
             # Detect Mermaid in the same source the renderer will receive, without
             # decoding archive resources again before the conversion service runs.
@@ -532,18 +528,22 @@ class LocalConverter:
             )
 
 
-def _document_images(
-    presentation: PresentationOptions | None,
-) -> Callable[[str], tuple[str, ...]]:
-    """Keep the images a requested presentation reads, so none is reported unused."""
-    if presentation is None:
-        return image_destinations
+def _shared_images(
+    request: LocalConversionRequest,
+) -> Callable[[str], tuple[str, ...]] | None:
+    """Keep every image either pipeline reads when one source feeds both.
+
+    Each pipeline then accepts the same archive images, so neither reports an
+    image only the other one reads as unused.
+    """
+    if LocalOutput.PPTX not in request.outputs or not (
+        request.outputs & _DOCUMENT_OUTPUTS
+    ):
+        return None
+    dialect = (request.presentation_options or PresentationOptions()).dialect
 
     def discover(markdown: str) -> tuple[str, ...]:
-        return (
-            *image_destinations(markdown),
-            *presentation_images(markdown, presentation.dialect),
-        )
+        return (*image_destinations(markdown), *presentation_images(markdown, dialect))
 
     return discover
 
@@ -560,6 +560,7 @@ def _plan_presentation(
         archive=request.source_kind is SourceKind.ARCHIVE,
         large_archive_confirmed=request.allow_large_archive,
         strict=request.strict,
+        discover_images=_shared_images(request),
     )
 
 
