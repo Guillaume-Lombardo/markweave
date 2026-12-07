@@ -20,6 +20,10 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 ### Fixed
 
 - Keep the conversion retry warning visible when a template search starts or fails.
+- Keep math comparisons such as `$a<c+ onx$` and `$$a<b $$` intact after an HTML comment is
+  removed, instead of rejecting the document or escaping `<` inside the equation. Read HTML tags
+  continued on blockquote lines without the `>` markers, so their attributes are translated and
+  validated instead of leaking into the text.
 - Stop external workers promptly on SIGTERM while PostgreSQL is unreachable. Each PostgreSQL
   connection attempt now ends within `MARKWEAVE_DATABASE_CONNECT_TIMEOUT_SECONDS` (default 5 s)
   instead of the driver's 130-second default, which outlasted container stop grace periods.

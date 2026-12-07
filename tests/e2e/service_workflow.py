@@ -1070,7 +1070,12 @@ def exercise_html_policy(client: ServiceClient, template: dict[str, Any]) -> Non
             assert_html_pptx(result.body)
         else:
             validate_docx(result.body, "standalone HTML policy")
-    for markdown, strict in ((plain, True), (b"<script>sample</script>", False)):
+    exercise_quoted_html_and_math(client, template)
+    for markdown, strict in (
+        (plain, True),
+        (b"<script>sample</script>", False),
+        (b'> <img src="figure.png"\n> onerror="sample">', False),
+    ):
         _, location = submit_conversion(
             client, template, "docx", markdown, strict=strict
         )
@@ -1082,6 +1087,39 @@ def exercise_html_policy(client: ServiceClient, template: dict[str, Any]) -> Non
             409,
             "HTML policy result denial",
         )
+
+
+QUOTED_HTML_AND_MATH = (
+    b"> Compare $a<c+ <!-- note -->onx$ and $$a<<!-- note -->b $$.\n"
+    b'> Read <a href="https://example.com/quoted"\n'
+    b'> title="Quoted guide">the quoted guide</a>.\n'
+)
+
+
+def exercise_quoted_html_and_math(
+    client: ServiceClient, template: dict[str, Any]
+) -> None:
+    """Convert T176 math comparisons and a tag continued on a quote line."""
+    _, location = submit_conversion(
+        client, template, "docx", QUOTED_HTML_AND_MATH, strict=True
+    )
+    job = wait_for_job(client, location)
+    if job.get("state") != "succeeded" or job.get("warnings"):
+        raise WorkflowFailure("HTML policy: quoted HTML and math conversion failed")
+    result = client.request("GET", f"{location}/result")
+    expect(result, 200, "download quoted HTML and math")
+    validate_docx(result.body, "quoted HTML and math")
+    with zipfile.ZipFile(io.BytesIO(result.body)) as archive:
+        document = archive.read("word/document.xml")
+        relationships = archive.read("word/_rels/document.xml.rels")
+    if (
+        document.count(b"<m:oMath>") != 2
+        or b"&amp;lt;" in document
+        or b"<w:hyperlink" not in document
+        or b"https://example.com/quoted" not in relationships
+        or b"title=" in document
+    ):
+        raise WorkflowFailure("HTML policy: quoted HTML or math rendered incorrectly")
 
 
 def validate_docx(content: bytes, operation: str) -> None:

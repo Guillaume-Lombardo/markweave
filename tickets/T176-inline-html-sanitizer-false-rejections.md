@@ -2,7 +2,7 @@
 ticket: T176
 linear_id: G1L-947
 linear_url: https://linear.app/g1lom/issue/G1L-947/t176-fix-the-remaining-inline-html-sanitizer-false-rejections
-status: Backlog
+status: In Progress
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -48,6 +48,18 @@ automaton and rules) and the HTML policy sanitizer used by forward conversion.
 
 - 2026-12-07: Created in Linear (G1L-947) from the post-merge follow-up review of the
   2026-12-06/07 deliveries. Not started.
+- 2026-12-07: Started. Reproduced on `main` (`3bb69a2`): `$a<c+ <!---->onx$` was rejected
+  (`html_active_attribute`) because the malformed-tag tail scan read `onx` as an event handler
+  once the comment was removed, `$$a<<!---->b $$` became `$$a&lt;b $$` (Pandoc keeps `&lt;`
+  literally inside TeX), and a tag continued on a blockquote line was read against the document
+  text, so the `>` quote marker closed it and its remaining attributes leaked into the text.
+- 2026-12-07: Implemented. Inside math, `<name` followed by a math operator is a comparison
+  unless markdown-it or the service grammar reads a complete tag there, which is still validated.
+  The joined-angle check after comment removal mirrors the last-operand rule using the edited
+  position of the closing delimiter. In a blockquote, tags are read from the inline text and their
+  end is mapped back to the document, and HTML code content drops the quote markers. Unit,
+  security, and linearity tests; Pandoc integration tests; a blockquote case in the HTML policy
+  golden corpus; and a final-image E2E conversion of the reported cases.
 
 ## Synchronization
 

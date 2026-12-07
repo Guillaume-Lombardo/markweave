@@ -195,8 +195,6 @@ def test_joined_declarations_in_math_are_classified_by_prefix(
         ("$x<<!-- editorial -->note words$ tail>", "$x&lt;note words$ tail>"),
         ('$x<<!---->note-tag title="1<2">$', '$x&lt;note-tag title="1<2">$'),
         ("$a<<!---->x1- [[$$>", "$a&lt;x1- [[$$>"),
-        ("$a<<!---->b- onx$", "$a&lt;b- onx$"),
-        ("$a<<!---->script+1$", "$a&lt;script+1$"),
         ("$a<<!---->b- c c>$", "$a&lt;b- c c>$"),
         ("$x<<!---->b- c <<!---->v d$ e>", "$x&lt;b- c &lt;v d$ e>"),
         ("$$a<<!---->b $ c$$", "$$a&lt;b $ c$$"),
@@ -522,3 +520,248 @@ def test_html_and_markdown_badge_have_the_same_safe_destination() -> None:
     markdown = validate_markdown("![](https://example.com/image.png)")
     assert html == markdown
     assert html.text == "[Remote image](<https://example.com/image.png>)"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        # T176: comparisons whose tail only resembles an attribute.
+        ("$a<c+ <!---->onx$", "$a<c+ onx$"),
+        ("$a<c+ onx$", "$a<c+ onx$"),
+        ("$a<<!---->b- onx$", "$a<b- onx$"),
+        ("$a<<!---->c+ onx=1>$", "$a<c+ onx=1>$"),
+        # Element names that are only variables in a comparison.
+        ("$x<input+1$", "$x<input+1$"),
+        ("$a<<!---->script+1$", "$a<script+1$"),
+        # The last operand before the closing delimiter.
+        ("$$a<<!---->b $$", "$$a<b $$"),
+        ("$$a<<!-- note -->b\n$$", "$$a<b\n$$"),
+        ("> $$a<<!---->b\n> $$", "> $$a<b\n> $$"),
+        ("> > $$a<<!---->b\n> > $$", "> > $$a<b\n> > $$"),
+        ("> $a<c+ <!---->onx$", "> $a<c+ onx$"),
+    ],
+)
+def test_math_comparisons_are_not_escaped_or_rejected(
+    source: str, expected: str
+) -> None:
+    approved = validate_markdown(source, strict=True)
+
+    assert approved.text == expected
+    assert not approved.warnings
+    assert validate_markdown(expected, html_policy="reject").text == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        # A complete tag after a joined angle is still neutralized.
+        ("$x<<!---->b- onclick=1>$", "$x&lt;b- onclick=1>$"),
+        # Text after the last operand is not a closing delimiter.
+        ("$$a<<!---->b $ c$$", "$$a&lt;b $ c$$"),
+        ("> $$a<<!---->b\n>c $$", "> $$a&lt;b\n>c $$"),
+    ],
+)
+def test_joined_math_angles_before_markup_are_escaped(
+    source: str, expected: str
+) -> None:
+    approved = validate_markdown(source)
+
+    assert approved.text == expected
+    assert approved.warnings[0].startswith("html_literal at 1:")
+    assert validate_markdown(expected, html_policy="reject").text == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "category"),
+    [
+        ("$a<c+ <img src=x onerror=sample>$", "html_active_attribute at 1:7"),
+        ("$a<b- onclick=sample>$", "html_active_attribute at 1:3"),
+        ("$a<b- title=x onclick=sample>$", "html_active_attribute at 1:3"),
+        ("$a<c+ <!-- note --><script>sample$", "html_active_markup at 1:20"),
+        ("$a<c+ <style>sample</style>$", "html_active_markup at 1:7"),
+        ("$a<b-x href=javascript:sample>$", "html_active_attribute at 1:3"),
+        ("<scr<!---->ipt>sample</script>", "html_active_markup at 1:22"),
+    ],
+)
+def test_active_markup_in_math_and_split_by_comments_is_rejected(
+    source: str, category: str
+) -> None:
+    with pytest.raises(ConversionError, match=category) as caught:
+        validate_markdown(source)
+    assert "sample" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("<img src=x <!-- note -->onerror=y>", "&lt;img src=x onerror=y>"),
+        ("<b<!---->onclick=x>y</b>", "&lt;bonclick=x>y&lt;/b>"),
+        (
+            '> <img src="https://example.com/a.png"\n> <!-- c -->onerror=y>',
+            '> &lt;img src="https://example.com/a.png"\n> onerror=y>',
+        ),
+    ],
+)
+def test_comments_splitting_tags_leave_neutralized_text(
+    source: str, expected: str
+) -> None:
+    translated, warnings = sanitize_html(source)
+
+    assert translated == expected
+    assert warnings[0].startswith("html_literal at 1:")
+    assert sanitize_html(translated, policy="reject")[0] == translated
+
+
+@pytest.mark.parametrize(
+    ("source", "expected", "warnings"),
+    [
+        (
+            '> <a href="https://example.com"\n> title="Guide">guide</a>',
+            '> [guide](https://example.com "Guide")',
+            (),
+        ),
+        (
+            '> > Read <a href="https://example.com"\n> > title="Guide">the\n> > guide</a>.',
+            '> > Read [the\n> > guide](https://example.com "Guide").',
+            (),
+        ),
+        (
+            '> <img src="figure.png"\n> alt="Alt text"\n> width="32">',
+            "> ![Alt text](figure.png){width=32}",
+            (),
+        ),
+        (
+            '> a <a href="https://example.com"\ntitle="Lazy">lazy</a>',
+            '> a [lazy](https://example.com "Lazy")',
+            (),
+        ),
+        (
+            '> <span\n> class="note">kept</span>',
+            "> kept",
+            (
+                "html_unwrapped at 1:3: Presentational HTML removed; its content was kept.",
+            ),
+        ),
+        (
+            '> text\n> <span\n> class="note">\n> more',
+            "> text\n> []{.markweave-html-structure}\n> more",
+            (
+                "html_unwrapped at 2:3: Presentational HTML removed; its content was kept.",
+            ),
+        ),
+        ("> <b>multi\n> line</b>", "> [multi\n> line]{.markweave-html-strong}", ()),
+    ],
+)
+def test_tags_continued_on_blockquote_lines_are_translated(
+    source: str, expected: str, warnings: tuple[str, ...]
+) -> None:
+    translated, found = sanitize_html(source)
+
+    assert translated == expected
+    assert found == warnings
+    assert sanitize_html(translated, policy="reject")[0] == translated
+
+
+@pytest.mark.parametrize(
+    ("source", "content"),
+    [
+        ("> <code>first\n> second</code>", "first\nsecond"),
+        ("> > <kbd>a\n> > b<!-- note\n> > -->c</kbd>", "a\nbc"),
+        ("> <code>lazy\nline</code>", "lazy\nline"),
+    ],
+)
+def test_html_code_in_a_blockquote_drops_the_quote_markers(
+    source: str, content: str
+) -> None:
+    translated, warnings = sanitize_html(source)
+
+    assert f'text="{content.encode().hex()}"' in translated
+    assert not warnings
+
+
+@pytest.mark.parametrize(
+    ("source", "category"),
+    [
+        (
+            '> <img src="figure.png"\n> onerror="sample">',
+            "html_active_attribute at 1:3",
+        ),
+        ('> <a\n> href="javascript:sample">y</a>', "html_active_attribute at 1:3"),
+        ('> <a href="java\n> script:sample">y</a>', "html_active_attribute at 1:3"),
+        (
+            '> <a href="&#106;ava\n> script:sample">y</a>',
+            "html_active_attribute at 1:3",
+        ),
+        ('> > <a\n> > href="vbscript:sample">y</a>', "html_active_attribute at 1:5"),
+        (
+            "> > > <div\n> > > onmouseover=sample>y</div>",
+            "html_active_attribute at 1:7",
+        ),
+        ("> <b\n> onclick=sample", "html_active_attribute at 1:3"),
+        ("> <script\n> >sample", "html_active_markup at 1:3"),
+        ("> <iframe\n> src=sample>", "html_active_markup at 1:3"),
+        (
+            '> <a href="https://example.com"\n> onclick="sample">y</a>',
+            "html_active_attribute at 1:3",
+        ),
+    ],
+)
+def test_unsafe_tags_continued_on_blockquote_lines_are_rejected(
+    source: str, category: str
+) -> None:
+    with pytest.raises(ConversionError, match=category) as caught:
+        validate_markdown(source)
+    assert "sample" not in str(caught.value)
+
+
+def test_a_nested_quote_marker_ends_the_tag_line() -> None:
+    # The second '>' opens a nested quote, so the tag stays incomplete.
+    translated, warnings = sanitize_html("> <b\n> >x</b>")
+
+    assert translated == "> &lt;b\n> >x&lt;/b>"
+    assert warnings == ("html_literal at 1:3: Tag-like text rendered literally.",)
+
+
+def test_a_quoted_tag_without_a_mapped_end_uses_the_document_text() -> None:
+    environment = {"comments_exhausted": False}
+    view = html_policy._TagView("<b>", 0, [0, 1, None])
+
+    markup = html_policy._read_markup("<b>x", 0, 0, "", environment, view=view)
+
+    assert markup.tag is not None
+    assert markup.end == 3
+
+
+def test_edit_shifts_do_not_map_offsets_inside_an_edit() -> None:
+    shifts = html_policy._EditShifts()
+    shifts.add(2, 6, 3)
+
+    assert shifts.result_offset(1) == 1
+    assert shifts.result_offset(4) is None
+    assert shifts.result_offset(8) == 5
+
+
+def _quoted_seconds(unit: str, count: int) -> float:
+    source = unit * count
+    started = time.perf_counter()
+    validate_markdown(source)
+    return time.perf_counter() - started
+
+
+_QUOTED_PAYLOADS = {
+    "open-tags": "> <span title=x\n",
+    "nested-open-tags": "> > > <b c\n",
+    "math-comparisons": "> $a<<!---->b+c$ and $x<c+ onx$\n",
+    "unclosed-values": '> <a title="x\n',
+}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("unit", _QUOTED_PAYLOADS.values(), ids=_QUOTED_PAYLOADS)
+def test_blockquote_tags_scale_linearly(unit: str) -> None:
+    # Eight times the input costs about eight times the work when linear and
+    # about sixty-four times when each tag rescans the paragraph.
+    small = min(_quoted_seconds(unit, 1_000) for _ in range(2))
+    large = _quoted_seconds(unit, 8_000)
+
+    assert large < small * 24 + 0.5
