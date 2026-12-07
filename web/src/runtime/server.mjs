@@ -169,9 +169,13 @@ function strings(value) {
 // manifest from a deduplicated string table instead of a JSON literal. Run it
 // the way Next.js loads it, in a fresh context with only that registry and an
 // empty `process.env`, and serialize the registered entries inside the same
-// time-limited context so no manifest code runs outside that limit.
+// time-limited context, microtasks included, so no manifest code runs outside
+// that limit.
 function evaluateClientReferenceManifest(source, filename) {
-  const context = createContext({ __RSC_MANIFEST: {}, process: { env: {} } });
+  const context = createContext(
+    { __RSC_MANIFEST: {}, process: { env: {} } },
+    { microtaskMode: "afterEvaluate" },
+  );
   const options = { filename, timeout: MANIFEST_EVALUATION_TIMEOUT_MS };
   let entries;
   try {

@@ -460,8 +460,14 @@ const m = {"clientModules":{"fixture":e(1,[s[0]])},"ssrModuleMapping":{"1":{"*":
   await rm(join(staticRoot, "route-client.js"));
   await expect(createBuildIntegrity(root)).rejects.toThrow("route-client.js");
   await writeFile(join(staticRoot, "route-client.js"), "client route");
+  await writeFile(
+    manifest,
+    'Promise.resolve().then(() => { globalThis.__RSC_MANIFEST["/convert/page"] = {}; });\n',
+  );
+  await expect(createBuildIntegrity(root)).resolves.toBeTypeOf("function");
   for (const invalid of [
     "(() => {})();\n",
+    "Promise.resolve().then(() => { for (;;); });\n",
     'globalThis.__RSC_MANIFEST["/convert/page"] = 1;\n',
     "globalThis.__RSC_MANIFEST = null;\n",
     'throw new Error("broken");\n',
