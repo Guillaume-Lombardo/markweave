@@ -25,6 +25,11 @@ COPY web/project-version.mjs ./web/project-version.mjs
 COPY web/next-env.d.ts web/next.config.ts web/postcss.config.mjs web/proxy.ts web/tsconfig.json ./web/
 RUN pnpm --filter @markweave/web run build \
     && pnpm --filter @markweave/web deploy --prod --legacy /opt/markweave-web-production
+# The disabled image optimizer is the only consumer of sharp and its native packages.
+RUN rm -rf /opt/markweave-web-production/node_modules/.pnpm/sharp@* \
+    /opt/markweave-web-production/node_modules/.pnpm/@img+sharp-* \
+    && find /opt/markweave-web-production/node_modules -type l \
+        \( -name sharp -o -name 'sharp-*' \) -delete
 
 FROM ${RUNTIME_IMAGE} AS runtime
 USER 0
@@ -39,17 +44,17 @@ ENV HOME=/tmp/home \
     NODE_OPTIONS=--max-old-space-size=160 \
     PORT=3000 \
     PROBE_PORT=3001
-COPY --from=build --chown=1001:0 /opt/app-root/src/web/.next ./.next
-COPY --from=build --chown=1001:0 /opt/markweave-web-production/node_modules ./node_modules
-COPY --from=build --chown=1001:0 /opt/markweave-web-production/package.json ./package.json
-COPY --from=build --chown=1001:0 /opt/app-root/src/web/next.config.ts ./next.config.ts
-COPY --from=build --chown=1001:0 /opt/app-root/src/web/project-version.mjs ./project-version.mjs
-COPY --from=build --chown=1001:0 /opt/app-root/src/pyproject.toml /opt/pyproject.toml
-COPY --from=build --chown=1001:0 /opt/app-root/src/web/public ./public
-COPY --chown=1001:0 web/server.mjs ./server.mjs
-COPY --chown=1001:0 web/router.mjs ./router.mjs
-COPY --chown=1001:0 web/src/runtime ./src/runtime
-RUN chmod -R g=u /opt/markweave-web && chmod -R a-w /opt/markweave-web
+COPY --from=build --chown=0:0 /opt/app-root/src/web/.next ./.next
+COPY --from=build --chown=0:0 /opt/markweave-web-production/node_modules ./node_modules
+COPY --from=build --chown=0:0 /opt/markweave-web-production/package.json ./package.json
+COPY --from=build --chown=0:0 /opt/app-root/src/web/next.config.ts ./next.config.ts
+COPY --from=build --chown=0:0 /opt/app-root/src/web/project-version.mjs ./project-version.mjs
+COPY --from=build --chown=0:0 /opt/app-root/src/pyproject.toml /opt/pyproject.toml
+COPY --from=build --chown=0:0 /opt/app-root/src/web/public ./public
+COPY --chown=0:0 web/server.mjs ./server.mjs
+COPY --chown=0:0 web/router.mjs ./router.mjs
+COPY --chown=0:0 web/src/runtime ./src/runtime
+RUN chmod -R g=rX,a-w /opt/markweave-web /opt/pyproject.toml
 USER 1001
 EXPOSE 3000 3001 8080
 CMD ["node", "server.mjs"]

@@ -55,10 +55,11 @@ rows. The endpoint exposes:
   whose broker exchange completed without error; the reconciliation duration count also includes
   failed steps, so this counter is the success-only readiness signal;
 - `md_converter_job_step_duration_seconds_count` and `_sum`, labelled only by the fixed step;
-- `md_converter_job_failures_total`, labelled by stable safe error code;
+- `md_converter_job_failures_total`, labelled by stable safe error code, including
+  `lease_recovery_exhausted` when a forward job reaches its configured recovery limit;
 - `md_converter_job_saturation_total`, labelled `owner` or `global`;
-- `md_converter_job_expirations_total`, `md_converter_worker_retries_total`, and
-  `md_converter_job_recoveries_total`;
+- `md_converter_job_recoveries_total`, which excludes jobs that exhaust their recovery limit;
+- `md_converter_job_expirations_total` and `md_converter_worker_retries_total`;
 - request totals and duration sums labelled only by HTTP method and status.
 
 Counters are process-local and reset on process restart. Durable job state remains authoritative;

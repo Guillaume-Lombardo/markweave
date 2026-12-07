@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
 
+from markweave.jobs.errors import LEASE_RECOVERY_EXHAUSTED
 from markweave.jobs.ports import JobRepository
 from markweave.observability import OperationalMetrics, log_event
 from markweave.storage import ObjectKey, ObjectScope, ObjectStore
@@ -31,6 +32,7 @@ class WorkerMaintenanceService:
     incomplete_submission_seconds: float
     maintenance: MaintenanceCleaner | None
     metrics: OperationalMetrics | None
+    max_lease_recoveries: int
 
     def recover(self) -> int:
         now = self.clock()
@@ -38,12 +40,25 @@ class WorkerMaintenanceService:
             now,
             now + timedelta(seconds=self.result_retention_seconds),
             now - timedelta(seconds=self.incomplete_submission_seconds),
+            max_lease_recoveries=self.max_lease_recoveries,
         )
+        exhausted_count = len(recovered.exhausted_job_ids)
         if self.metrics is not None:
-            self.metrics.record_recovery(recovered)
-        if recovered:
+            self.metrics.record_recovery(recovered.progressed - exhausted_count)
+            if exhausted_count:
+                self.metrics.record_failure(
+                    LEASE_RECOVERY_EXHAUSTED, count=exhausted_count
+                )
+        for job_id in recovered.exhausted_job_ids:
+            log_event(
+                "job_processing_failed",
+                job_id=str(job_id),
+                operation="lease_recovery",
+                error_code=LEASE_RECOVERY_EXHAUSTED,
+            )
+        if recovered.requeued:
             log_event("job_recovery_completed", operation="lease_recovery")
-        return recovered
+        return recovered.progressed
 
     def cleanup(self, *, limit: int) -> int:
         if limit <= 0:

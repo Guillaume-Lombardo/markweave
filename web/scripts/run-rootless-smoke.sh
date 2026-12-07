@@ -21,6 +21,30 @@ if [[ "$mode" == build ]]; then
 else
   podman image exists "$image"
 fi
+
+# Test the image permissions without a read-only mount masking writable paths.
+podman run --rm --network none --user 1001:0 --cap-drop all \
+  --security-opt no-new-privileges "$image" sh -ec '
+  test -s .next/BUILD_ID
+  invalid="$(find /opt/markweave-web /opt/pyproject.toml \
+    \( ! -uid 0 -o ! -gid 0 \
+       -o -type d ! -perm -0050 \
+       -o -type f ! -perm -0040 \
+       -o -type f -perm /0111 ! -perm -0010 \
+       -o ! -type l -perm /0222 \) -print -quit)"
+  if [ -n "$invalid" ]; then
+    echo "Unexpected application ownership or permissions: $invalid" >&2
+    exit 1
+  fi
+  optimizer="$(find /opt/markweave-web \
+    \( -name sharp -o -name "@img+sharp-*" -o -name "sharp-*.node" -o -name "libvips*.so*" \) \
+    -print -quit)"
+  if [ -n "$optimizer" ]; then
+    echo "Unexpected image optimizer package: $optimizer" >&2
+    exit 1
+  fi
+'
+
 podman network create "$network_name" >/dev/null
 podman run --detach --name "$name" --network "$network_name" \
   --network-alias frontend --user 10073:0 --read-only --cap-drop all \
@@ -63,6 +87,8 @@ done
 curl --fail --silent --output /dev/null "http://127.0.0.1:${router_port}/convert"
 curl --fail --silent --output /dev/null "http://127.0.0.1:${router_port}/login"
 curl --fail --silent --output /dev/null "http://127.0.0.1:${router_port}/change-password"
+test "$(curl --silent --show-error --header 'Accept: image/webp' --write-out '%{http_code}' \
+  "http://127.0.0.1:${router_port}/_next/image?url=%2Fmarkweave-logo.png&w=64&q=75")" = "404"
 test -z "$(curl --silent --head "http://127.0.0.1:${router_port}/convert" | \
   grep --ignore-case '^x-powered-by:' || true)"
 for path in \

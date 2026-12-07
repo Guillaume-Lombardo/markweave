@@ -54,6 +54,7 @@ from tests.job_repository_contracts import (
     TEMPLATE_ID,
     TEMPLATE_VERSION_ID,
     exercise_job_repository_contract,
+    exercise_lease_recovery_cap,
     submission,
 )
 from tests.sqlite_compatibility import (
@@ -192,7 +193,7 @@ def test_recovery_never_requeues_terminal_rows_with_stale_lease_data(
             )
         )
 
-    assert repository.recover_expired_leases(now, now, now) == 0
+    assert repository.recover_expired_leases(now, now, now).progressed == 0
     with DatabaseSession(engine) as database:
         state = database.scalar(
             select(ConversionJobRow.state).where(ConversionJobRow.id == str(created.id))
@@ -536,7 +537,7 @@ def test_periodic_heartbeat_prevents_long_sqlite_stage_recovery(tmp_path: Path) 
             assert heartbeat_observed.wait(1)
             now = clock.advance(0.04)
             assert now > initial_time + timedelta(seconds=0.08)
-            assert repository.recover_expired_leases(now, now, now) == 0
+            assert repository.recover_expired_leases(now, now, now).progressed == 0
             assert repository.claim("duplicate-worker", now, now) is None
         finally:
             processor_release.set()
@@ -590,7 +591,7 @@ def test_heartbeat_covers_blocked_real_result_publication(tmp_path: Path) -> Non
             assert heartbeat_observed.wait(2)
             now = clock.advance(0.04)
             assert now > initial_time + timedelta(seconds=0.08)
-            assert repository.recover_expired_leases(now, now, now) == 0
+            assert repository.recover_expired_leases(now, now, now).progressed == 0
             assert repository.claim("duplicate-publication", now, now) is None
             release.set()
             assert future.result()
@@ -660,10 +661,22 @@ def test_real_sqlite_worker_failures_are_durable_and_recoverable(
     running = repository.get(publication_job.id)
     assert running is not None and running.state is JobState.RUNNING
     recovered_at = now + timedelta(seconds=2)
-    assert repository.recover_expired_leases(recovered_at, recovered_at, now) == 1
+    assert (
+        repository.recover_expired_leases(recovered_at, recovered_at, now).progressed
+        == 1
+    )
     recovered = repository.get(publication_job.id)
     assert recovered is not None and recovered.state is JobState.QUEUED
     engine.dispose()
+
+
+@pytest.mark.integration
+def test_sqlite_and_filesystem_lease_recovery_cap(tmp_path: Path) -> None:
+    engine = create_database_engine(standalone_database_url(tmp_path))
+    upgrade_database(engine)
+    owner = User(uuid4(), "Owner", "lease-recovery-owner", "hash:owner", Role.USER)
+    SqlUserRepository(engine).create(owner)
+    exercise_lease_recovery_cap(engine, FilesystemObjectStore(tmp_path), owner.id)
 
 
 @pytest.mark.integration

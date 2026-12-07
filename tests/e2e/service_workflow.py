@@ -15,6 +15,7 @@ import json
 import os
 import secrets
 import struct
+import subprocess
 import sys
 import time
 import uuid
@@ -2338,6 +2339,104 @@ def validate_recovery_attempt(job: dict[str, Any], *, previous_attempt: int) -> 
         raise WorkflowFailure("recovery: job was not reclaimed exactly once")
 
 
+_LEASE_CAP_SOURCE = b"# Lease recovery cap fixture"
+_LEASE_CAP_PASSWORD = "lease-cap-fixture-password"  # noqa: S105 - synthetic E2E password
+
+
+def prepare_lease_recovery_cap(arguments: argparse.Namespace) -> None:
+    """Reserve a real upload and seed the final abandoned attempt with execution held."""
+    if not arguments.application_container:
+        raise WorkflowFailure("lease cap: an application container is required")
+    admin = ServiceClient(arguments.base_url)
+    admin.login(arguments.admin_username, arguments.admin_password)
+    owner_name = f"lease-cap-{uuid.uuid4().hex[:12]}"
+    create_user(admin, owner_name, _LEASE_CAP_PASSWORD)
+    create_user(admin, f"{owner_name}-other", _LEASE_CAP_PASSWORD)
+    owner = ServiceClient(arguments.base_url)
+    owner.login(owner_name, _LEASE_CAP_PASSWORD)
+    job, location = submit_conversion(
+        owner, None, "docx", _LEASE_CAP_SOURCE, idempotency_key=owner_name
+    )
+    subprocess.run(
+        [
+            "podman",
+            "exec",
+            "-i",
+            arguments.application_container,
+            "python",
+            "-",
+            job["id"],
+        ],
+        input="""\
+import sys
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+from sqlalchemy import update
+
+from markweave.config import Settings, StorageProfile
+from markweave.persistence.schema import ConversionJobRow
+from markweave.persistence.sql import managed_database_engine, standalone_database_url
+
+settings = Settings.load()
+if settings.storage_profile is StorageProfile.STANDALONE:
+    url = standalone_database_url(settings.standalone_data_directory)
+else:
+    url = settings.distributed_database_url.get_secret_value()
+now = datetime.now(UTC)
+with managed_database_engine(url) as engine, engine.begin() as connection:
+    changed = connection.execute(
+        update(ConversionJobRow)
+        .where(
+            ConversionJobRow.id == sys.argv[1],
+            ConversionJobRow.state == "queued",
+            ConversionJobRow.source_ready.is_(True),
+            ConversionJobRow.attempt == 0,
+        )
+        .values(
+            state="running",
+            step="publishing",
+            attempt=settings.worker_max_lease_recoveries + 1,
+            lease_owner="abandoned-e2e-worker",
+            lease_token=str(uuid4()),
+            heartbeat_at=now - timedelta(seconds=2),
+            lease_expires_at=now - timedelta(seconds=1),
+        )
+    )
+    if changed.rowcount != 1:
+        raise SystemExit("lease cap fixture was unexpectedly claimed")
+""",
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    write_state(arguments.state_file, {"owner": owner_name, "location": location})
+
+
+def verify_lease_recovery_cap(arguments: argparse.Namespace) -> None:
+    state = json.loads(arguments.state_file.read_text(encoding="utf-8"))
+    owner = ServiceClient(arguments.base_url)
+    owner.login(state["owner"], _LEASE_CAP_PASSWORD)
+    location = state["location"]
+    job = wait_for_job(owner, location, timeout_seconds=arguments.timeout_seconds)
+    if (
+        job.get("state") != "failed"
+        or job.get("error_code") != "lease_recovery_exhausted"
+        or job.get("error_message")
+        != "Conversion could not resume after repeated interruptions."
+    ):
+        raise WorkflowFailure("lease cap: owner did not receive the stable failure")
+    expect(owner.request("GET", f"{location}/result"), 409, "lease cap result denial")
+    replay, replay_location = submit_conversion(
+        owner, None, "docx", _LEASE_CAP_SOURCE, idempotency_key=state["owner"]
+    )
+    if replay_location != location or replay.get("state") != "failed":
+        raise WorkflowFailure("lease cap: idempotent submission changed the failed job")
+    other = ServiceClient(arguments.base_url)
+    other.login(f"{state['owner']}-other", _LEASE_CAP_PASSWORD)
+    expect(other.request("GET", location), 404, "lease cap ownership denial")
+
+
 def verify_login_origin(arguments: argparse.Namespace) -> None:
     """Exercise the browser-origin boundary without requiring valid credentials."""
     accepted = ServiceClient(arguments.base_url)
@@ -2399,6 +2498,8 @@ def build_parser() -> argparse.ArgumentParser:
             "verify-checkpoint",
             "submit-recovery",
             "verify-recovery",
+            "prepare-lease-recovery-cap",
+            "verify-lease-recovery-cap",
             "verify-expiration",
             "seed-browser-prerequisites",
         ),
@@ -2410,6 +2511,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--template", type=Path)
     parser.add_argument("--api-metrics-url")
+    parser.add_argument("--application-container")
     parser.add_argument("--worker-metrics-url", action="append")
     parser.add_argument("--state-file", type=Path)
     parser.add_argument("--expiration-state-file", type=Path)
@@ -2465,6 +2567,8 @@ def validate_arguments(
             "verify-checkpoint",
             "submit-recovery",
             "verify-recovery",
+            "prepare-lease-recovery-cap",
+            "verify-lease-recovery-cap",
             "verify-expiration",
             "seed-browser-prerequisites",
         }
@@ -2526,6 +2630,8 @@ def main(argv: list[str] | None = None) -> int:
         "verify-checkpoint": verify_checkpoint,
         "submit-recovery": submit_recovery,
         "verify-recovery": verify_recovery,
+        "prepare-lease-recovery-cap": prepare_lease_recovery_cap,
+        "verify-lease-recovery-cap": verify_lease_recovery_cap,
         "verify-expiration": verify_expiration,
         "seed-browser-prerequisites": seed_browser_prerequisites,
     }

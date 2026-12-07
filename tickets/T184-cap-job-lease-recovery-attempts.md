@@ -2,7 +2,7 @@
 ticket: T184
 linear_id: G1L-955
 linear_url: https://linear.app/g1lom/issue/G1L-955/t184-cap-job-lease-recovery-attempts-and-fail-jobs-on-persistent
-status: Backlog
+status: In Progress
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -48,6 +48,14 @@ The reverse-job clamp is tracked separately (T186).
 
 - 2026-12-07: Created in Linear (G1L-955) from the post-merge follow-up review of the
   2026-12-06/07 deliveries. Not started.
+- 2026-12-07: Started implementation on `fix/t184-lease-recovery-cap`.
+- 2026-12-07: Added a provisional default of three forward-lease requeues and the
+  `lease_recovery_exhausted` terminal failure. Recovery uses the existing durable attempt
+  counter. Added matching SQLite/files and PostgreSQL/S3 contracts, plus an owner-visible
+  terminal-failure scenario in the final-image harness for both profiles.
+- 2026-12-07: Applied review feedback on the forward worker. Limited configuration to 1,000
+  requeues, documented clock synchronization and shutdown behavior, and separated exhausted
+  job failures from requeue logs.
 
 ## Synchronization
 
