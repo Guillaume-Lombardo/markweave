@@ -557,6 +557,8 @@ podman rm --force "$first_name" "$second_name" >/dev/null
 mkdir -p "$work/input/batch"
 printf '# Good batch document\n' >"$work/input/batch/good.md"
 printf '![Missing](missing.png)\n' >"$work/input/batch/missing.md"
+mkdir -p "$work/input/batch/mounted" "$work/batch-mounted"
+printf '# Separately mounted document\n' >"$work/batch-mounted/skip.md"
 batch_output="$(new_output batch)"
 batch_status=0
 local_run "$batch_output" "$image" --json convert /work/input/batch   --local --batch --concurrency 2 --require-pinned -o /work/output   >"$work/batch.out" 2>"$work/batch.err" || batch_status=$?
@@ -572,6 +574,11 @@ from pathlib import Path
 report = json.loads(Path(sys.argv[1]).read_bytes())
 assert (report["mode"], report["succeeded"], report["failed"]) == ("local", 1, 1)
 assert report["items"][1]["error"]["code"] == "validation"
+assert report["skipped_mounts"] == [{
+    "path": "mounted",
+    "message": "skipped: separate filesystem; run a batch with it as its own root",
+}]
+assert not (Path(sys.argv[2]) / "skip.docx").exists()
 with zipfile.ZipFile(Path(sys.argv[2]) / "good.docx") as document:
     assert b"Good batch document" in document.read("word/document.xml")
 assert not (Path(sys.argv[2]) / "missing.docx").exists()

@@ -12,6 +12,7 @@ import pytest
 from markweave.cli import batch, batch_http, watch
 from markweave.cli.commands.conversion_http import ConversionHttpResponse
 from markweave.cli.errors import CliError
+from markweave.cli.local_outputs import OutputIdentities
 from markweave.cli.output import OutputWriter
 from markweave.cli.types import ExitCode, OutputFormat
 
@@ -138,9 +139,11 @@ def test_watch_debounces_changes_and_retries_when_missing_asset_appears(
         elif current == 3.0:
             cancelled.set()
 
-    def convert(path: Path, observe: watch.AssetObserver, regenerate: bool) -> dict:
+    def convert(
+        path: Path, observe: watch.AssetObserver, published: OutputIdentities
+    ) -> dict:
         assert path == Path("doc.md")
-        assert regenerate is (len(attempts) >= 2)
+        assert bool(published) is (len(attempts) >= 2)
         observe([PurePosixPath("pixel.png")])
         item = (
             source.read_text(encoding="utf-8"),
@@ -149,6 +152,7 @@ def test_watch_debounces_changes_and_retries_when_missing_asset_appears(
         attempts.append(item)
         if item[1] is None:
             raise CliError("validation", "The image is missing.")
+        published["doc.docx"] = (1, 1, 1, 1)
         return {"converted": True}
 
     mocker.patch.object(watch.time, "monotonic", side_effect=lambda: current)
@@ -203,3 +207,20 @@ def test_human_summary_includes_the_job_id_after_a_wait_failure() -> None:
         out.getvalue()
         == "'doc.md': The job timed out. (job job-1)\n0 succeeded, 1 failed.\n"
     )
+
+
+def test_mount_policy_skips_a_different_device_and_deduplicates_warnings(
+    tmp_path: Path, mocker
+) -> None:
+    child = tmp_path / "mount"
+    child.mkdir()
+    with batch.OpenDirectory(tmp_path) as root, batch.OpenDirectory(child) as mounted:
+        mounts = batch.InputMounts(root)
+        stat_result = batch.os.fstat(mounted)
+        device = mocker.Mock(st_dev=stat_result.st_dev + 1)
+        mocker.patch.object(batch.os, "fstat", return_value=device)
+        for _ in range(2):
+            with pytest.raises(batch.SeparateFilesystem):
+                mounts.check(mounted, Path("mount"))
+        assert [warning["path"] for warning in mounts.warnings()] == ["mount"]
+        assert mounts.warnings() == []

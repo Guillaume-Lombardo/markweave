@@ -98,12 +98,16 @@ def open_markdown_directory(markdown_path: Path) -> int:
     return os.open(markdown_path.parent, _BASE_DIRECTORY_FLAGS)
 
 
+AssetCheck = Callable[[int, PurePosixPath], None]
+
+
 def package_markdown(
     directory: int,
     markdown: bytes,
     *,
     upload_limit: Callable[[], int] | None = None,
     observe_assets: Callable[[list[PurePosixPath]], None] | None = None,
+    check_asset: AssetCheck | None = None,
 ) -> MarkdownPackage | None:
     """Package Markdown and referenced local images, or return ``None``.
 
@@ -132,7 +136,9 @@ def package_markdown(
     if not paths and bibliography is None:
         return None
     limit = upload_limit() if upload_limit is not None else None
-    assets = _read_images(directory, paths, references, len(markdown), limit)
+    assets = _read_images(
+        directory, paths, references, len(markdown), limit, check_asset
+    )
     if bibliography is not None:
         assets[bibliography] = _read_asset(
             directory,
@@ -141,6 +147,7 @@ def package_markdown(
             len(markdown) + sum(map(len, assets.values())),
             missing="The bibliography file is unavailable.",
             escaping="The bibliography path escapes the archive.",
+            check_asset=check_asset,
         )
     content = build_package(markdown, assets)
     if limit is not None and len(content) > limit:
@@ -216,28 +223,30 @@ def _referenced_paths(references: ModuleType, text: str) -> list[PurePosixPath]:
     return paths
 
 
-def _read_images(
+def _read_images(  # noqa: PLR0913, PLR0917 - explicit asset budget and boundary
     directory: int,
     paths: list[PurePosixPath],
     references: ModuleType,
     markdown_size: int,
     limit: int | None,
+    check_asset: AssetCheck | None,
 ) -> dict[PurePosixPath, bytes]:
     images: dict[PurePosixPath, bytes] = {}
     total = markdown_size
     for path in paths:
-        content = _read_image(directory, path, references, limit, total)
+        content = _read_image(directory, path, references, limit, total, check_asset)
         total += len(content)
         images[path] = content
     return images
 
 
-def _read_image(
+def _read_image(  # noqa: PLR0913, PLR0917 - explicit asset budget and boundary
     base: int,
     path: PurePosixPath,
     references: ModuleType,
     limit: int | None,
     total: int,
+    check_asset: AssetCheck | None,
 ) -> bytes:
     missing: str = references.missing_image_message(path.as_posix())
     if path.suffix.casefold() not in SUPPORTED_IMAGE_SUFFIXES:
@@ -249,6 +258,7 @@ def _read_image(
         total,
         missing=missing,
         escaping=references.ESCAPING_IMAGE_PATH,
+        check_asset=check_asset,
     )
 
 
@@ -260,12 +270,16 @@ def _read_asset(  # noqa: PLR0913 - shared safe read with asset-specific diagnos
     *,
     missing: str,
     escaping: str,
+    check_asset: AssetCheck | None,
 ) -> bytes:
     """Read an asset through anchored descriptors without following symlinks."""
+    verify = check_asset or (lambda _descriptor, _path: None)
     descriptors: list[int] = []
     parent = base
     try:
+        relative = PurePosixPath()
         for component in path.parts[:-1]:
+            relative /= component
             try:
                 parent = os.open(component, _DIRECTORY_FLAGS, dir_fd=parent)
             except OSError as error:
@@ -275,8 +289,10 @@ def _read_asset(  # noqa: PLR0913 - shared safe read with asset-specific diagnos
                     raise PackageError(escaping) from None
                 raise
             descriptors.append(parent)
+            verify(parent, relative)
         descriptor = os.open(path.parts[-1], _FILE_FLAGS, dir_fd=parent)
         descriptors.append(descriptor)
+        verify(descriptor, path)
         metadata = os.fstat(descriptor)
         if not stat.S_ISREG(metadata.st_mode):
             raise PackageError(missing)

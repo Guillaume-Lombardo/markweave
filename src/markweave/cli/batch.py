@@ -63,6 +63,54 @@ def checkpoint(cancelled: threading.Event | None) -> None:
         raise cancelled_error()
 
 
+class SeparateFilesystem(OSError):
+    """The input path reaches a mount beneath the selected root."""
+
+
+def _mount_id(descriptor: int) -> str:
+    # Linux gives bind mounts distinct IDs even when st_dev is identical.
+    with Path(f"/proc/self/fdinfo/{descriptor}").open(encoding="ascii") as info:
+        for line in info:
+            if line.startswith("mnt_id:"):
+                return line.split(":", 1)[1].strip()
+    raise OSError("The input filesystem identity is unavailable.")
+
+
+class InputMounts:
+    """Compare opened input paths with the root and report each mount once."""
+
+    def __init__(self, root: int) -> None:
+        self._device = os.fstat(root).st_dev
+        self._mount = _mount_id(root)
+        self._seen: set[Path] = set()
+        self._pending: set[Path] = set()
+        self._lock = threading.Lock()
+
+    def check(self, descriptor: int, relative: Path) -> None:
+        if (
+            os.fstat(descriptor).st_dev == self._device
+            and _mount_id(descriptor) == self._mount
+        ):
+            return
+        with self._lock:
+            if relative not in self._seen:
+                self._seen.add(relative)
+                self._pending.add(relative)
+        raise SeparateFilesystem
+
+    def warnings(self) -> list[dict[str, str]]:
+        with self._lock:
+            paths = sorted(self._pending)
+            self._pending.clear()
+        return [
+            {
+                "path": path.as_posix(),
+                "message": "skipped: separate filesystem; run a batch with it as its own root",
+            }
+            for path in paths
+        ]
+
+
 @dataclass(frozen=True)
 class Selection:
     """An absolute root and a pattern matched against paths relative to it."""
@@ -89,11 +137,13 @@ class Selection:
                 )
         return cls(path.parent, re.compile(re.escape(path.name)), False)
 
-    def sources(self, root: int) -> list[Path]:
+    def sources(self, root: int, mounts: InputMounts | None = None) -> list[Path]:
         """Enumerate candidates without traversing symbolic-link directories."""
-        return sorted(self._scan(root, Path()))
+        return sorted(self._scan(root, Path(), mounts))
 
-    def _scan(self, directory: int, relative: Path) -> Iterator[Path]:
+    def _scan(
+        self, directory: int, relative: Path, mounts: InputMounts | None
+    ) -> Iterator[Path]:
         try:
             with os.scandir(directory) as entries:
                 for entry in entries:
@@ -104,21 +154,47 @@ class Selection:
                                 suppress(OSError),
                                 OpenDirectory(path.name, root=directory) as child,
                             ):
-                                yield from self._scan(child, path)
+                                if mounts is not None:
+                                    mounts.check(child, path)
+                                yield from self._scan(child, path, mounts)
                     elif (
                         path.suffix.casefold() in _SOURCE_SUFFIXES
                         and self.pattern.fullmatch(path.as_posix())
                     ):
-                        yield path
+                        if mounts is not None and entry.is_file(follow_symlinks=False):
+                            with suppress(OSError):
+                                check_file_mount(directory, path.name, path, mounts)
+                                yield path
+                        else:
+                            yield path
         except OSError:
             # A directory can disappear between two watch scans.
             return
 
 
+def check_file_mount(
+    directory: int, name: str, relative: Path, mounts: InputMounts
+) -> None:
+    descriptor = os.open(
+        name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory
+    )
+    try:
+        mounts.check(descriptor, relative)
+    finally:
+        os.close(descriptor)
+
+
 class OpenDirectory:
     """Anchor a directory to its descriptor without following symlinks."""
 
-    def __init__(self, path: str | Path, *, root: int | None = None) -> None:
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        root: int | None = None,
+        mounts: InputMounts | None = None,
+    ) -> None:
+        self.mounts = mounts
         relative = Path(path)
         if root is not None and (relative.is_absolute() or ".." in relative.parts):
             raise OSError("A path relative to the batch root is required.")
@@ -131,10 +207,14 @@ class OpenDirectory:
             os.open("/", _DIRECTORY_FLAGS) if self.root is None else os.dup(self.root)
         )
         try:
+            relative = Path()
             for part in self.parts:
+                relative /= part
                 child = os.open(part, _DIRECTORY_FLAGS, dir_fd=directory)
                 os.close(directory)
                 directory = child
+                if self.mounts is not None:
+                    self.mounts.check(directory, relative)
         except BaseException:
             os.close(directory)
             raise
@@ -218,7 +298,11 @@ def convert_batch(
 
 
 def report(
-    writer: OutputWriter, results: Sequence[dict[str, Any]], *, mode: str
+    writer: OutputWriter,
+    results: Sequence[dict[str, Any]],
+    *,
+    mode: str,
+    mount_warnings: Sequence[dict[str, str]] = (),
 ) -> ExitCode:
     failures = sum(item["status"] == "failed" for item in results)
     successes = len(results) - failures
@@ -235,6 +319,8 @@ def report(
                 writer.warning(f"{label}: {warning}")
             message = "succeeded"
         lines.append(f"{label}: {message}" + (f" (job {job_id})" if job_id else ""))
+    for warning in mount_warnings:
+        writer.warning(f"{warning['path']!r}: {warning['message']}")
     lines.append(f"{successes} succeeded, {failures} failed.")
     writer.success(
         "\n".join(lines),
@@ -243,16 +329,21 @@ def report(
             "succeeded": successes,
             "failed": failures,
             "items": list(results),
+            **({"skipped_mounts": list(mount_warnings)} if mount_warnings else {}),
         },
     )
     return ExitCode.FAILURE if failures else ExitCode.SUCCESS
 
 
-def fingerprint(root: int, path: Path) -> tuple[int, ...] | None:
+def fingerprint(
+    root: int, path: Path, mounts: InputMounts | None = None
+) -> tuple[int, ...] | None:
     """Fingerprint a regular file or symlink without opening it or following links."""
     try:
-        with OpenDirectory(path.parent, root=root) as parent:
+        with OpenDirectory(path.parent, root=root, mounts=mounts) as parent:
             info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+            if mounts is not None and stat.S_ISREG(info.st_mode):
+                check_file_mount(parent, path.name, path, mounts)
         return (
             stat.S_IFMT(info.st_mode),
             info.st_dev,

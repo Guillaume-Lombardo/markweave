@@ -371,7 +371,9 @@ def _remote_document(
         action: Callable[[ConversionHttpClient], ConversionHttpResponse],
     ) -> ConversionHttpResponse:
         def request_action(remaining: float) -> ConversionHttpResponse:
-            client = _client(context, request, timeout=remaining)
+            client = _client(
+                context, request, timeout=remaining, before_send=lambda: backoff.wait(0)
+            )
             backoff.wait(0)
             return action(client)
 
@@ -701,13 +703,18 @@ def _download(
 
 
 def _client(
-    context: CommandContext, request: _Request, *, timeout: float | None = None
+    context: CommandContext,
+    request: _Request,
+    *,
+    timeout: float | None = None,
+    before_send: Callable[[], None] | None = None,
 ) -> ConversionHttpClient:
     profile_name = validate_profile_name(_string(request, "profile"))
     profile = resolve_credentials(ProfileStore().load(profile_name), context.token_file)
     return ConversionHttpClient(
         profile,
         timeout=context.timeout_seconds if timeout is None else timeout,
+        before_send=before_send,
     )
 
 

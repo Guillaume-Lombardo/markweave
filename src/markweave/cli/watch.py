@@ -10,6 +10,7 @@ from threading import Event
 from typing import Any
 
 from markweave.cli.batch import (
+    InputMounts,
     Selection,
     convert_batch,
     fingerprint,
@@ -17,6 +18,7 @@ from markweave.cli.batch import (
     output_conflicts,
     report,
 )
+from markweave.cli.local_outputs import OutputIdentities
 from markweave.cli.output import OutputWriter
 from markweave.cli.types import ExitCode
 
@@ -41,14 +43,15 @@ def watch(  # noqa: PLR0913 - explicit watch inputs and shared cancellation
     root: int,
     writer: OutputWriter,
     cancelled: Event,
-    convert: Callable[[Path, AssetObserver, bool], dict[str, Any]],
+    convert: Callable[[Path, AssetObserver, OutputIdentities], dict[str, Any]],
     *,
     workers: int,
     template: Path | None,
+    mounts: InputMounts | None = None,
 ) -> ExitCode:
     """Convert new or changed sources after their source and assets settle."""
     documents: dict[Path, _Document] = {}
-    rendered: set[Path] = set()
+    rendered: dict[Path, OutputIdentities] = {}
     failed = False
 
     def run(path: Path) -> dict[str, Any]:
@@ -58,27 +61,31 @@ def watch(  # noqa: PLR0913 - explicit watch inputs and shared cancellation
 
         def observe(paths: list[PurePosixPath]) -> None:
             document.assets = {
-                asset: fingerprint(root, asset)
+                asset: fingerprint(root, asset, mounts)
                 for asset in (path.parent / item for item in paths)
             }
 
-        return convert(path, observe, path in rendered)
+        return convert(path, observe, rendered.setdefault(path, {}))
 
     while not cancelled.is_set():
-        paths = selection.sources(root)
+        paths = selection.sources(root, mounts)
         conflicts = output_conflicts(paths)
-        template_version = fingerprint(root, template) if template is not None else None
+        template_version = (
+            fingerprint(root, template, mounts) if template is not None else None
+        )
         now = time.monotonic()
         ready: list[Path] = []
         current: dict[Path, _Document] = {}
         for path in paths:
-            source = fingerprint(root, path)
+            source = fingerprint(root, path, mounts)
             collision = path in conflicts
             previous = documents.get(path)
             if previous is None:
                 current[path] = _Document(source, template_version, collision, now)
                 continue
-            assets = {asset: fingerprint(root, asset) for asset in previous.assets}
+            assets = {
+                asset: fingerprint(root, asset, mounts) for asset in previous.assets
+            }
             if (source, template_version, collision, assets) != (
                 previous.source,
                 previous.template,
@@ -94,14 +101,15 @@ def watch(  # noqa: PLR0913 - explicit watch inputs and shared cancellation
                 previous.changed_at = None
                 ready.append(path)
         documents = current
+        results = []
         if ready and not cancelled.is_set():
             results = convert_batch(ready, run, workers=workers, cancelled=cancelled)
-            rendered.update(
-                path
-                for path, result in zip(ready, results, strict=True)
-                if result["status"] == "succeeded"
+        warnings = mounts.warnings() if mounts is not None else []
+        if results or warnings:
+            failed |= (
+                report(writer, results, mode="watch", mount_warnings=warnings)
+                == ExitCode.FAILURE
             )
-            failed |= report(writer, results, mode="watch") == ExitCode.FAILURE
             writer.flush()
         cancelled.wait(_POLL_SECONDS)
     return ExitCode.FAILURE if failed else ExitCode.SUCCESS

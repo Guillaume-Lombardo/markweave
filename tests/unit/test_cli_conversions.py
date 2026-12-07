@@ -1246,3 +1246,31 @@ def test_http_batch_cancellation_during_profile_load_prevents_http_request(
     assert report["items"][0]["error"]["code"] == "conversion_cancelled"
     client.options.assert_not_called()
     client.submit.assert_not_called()
+
+
+def test_cancellation_during_multipart_build_prevents_transport(mocker) -> None:
+    cancelled = batch.threading.Event()
+    multipart = conversion_http._multipart_body
+    opener = mocker.patch.object(conversion_http, "build_opener").return_value
+
+    def interrupt(*args, **kwargs):
+        body = multipart(*args, **kwargs)
+        cancelled.set()
+        return body
+
+    mocker.patch.object(conversion_http, "_multipart_body", side_effect=interrupt)
+    profile = ConnectionProfile("default", "http://127.0.0.1:8080")
+    client = ConversionHttpClient(
+        profile, timeout=1, before_send=lambda: batch.checkpoint(cancelled)
+    )
+    with pytest.raises(CliError, match="was cancelled"):
+        client.submit(
+            b"# Local",
+            source_kind="md",
+            output="docx",
+            template_id=None,
+            template_version_id=None,
+            idempotency_key=None,
+        )
+
+    opener.open.assert_not_called()

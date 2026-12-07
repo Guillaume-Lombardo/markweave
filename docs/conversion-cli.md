@@ -128,6 +128,12 @@ stems or stems that differ only in case or Unicode normalization fail with
 `batch_output_collision`. Give the inputs distinct stems or convert them in
 separate batches with different output directories. Use an output directory outside the
 input tree with `--overwrite` so batch outputs cannot replace a referenced asset.
+Local batches skip mounted subtrees, including bind mounts, and report each mount once by its
+path relative to the input root. The warning reads `skipped: separate filesystem; run a batch
+with it as its own root`. JSON reports include these warnings in `skipped_mounts` when present.
+Skips alone leave the exit status successful. You can select a mount as the input root. If a
+document requires an asset in a skipped subtree, that document fails and the rest of the batch
+continues.
 
 ## Watch a local input tree
 
@@ -138,6 +144,7 @@ markweave convert 'drafts/**/*.md' --local --watch --concurrency 2 -o rendered/
 
 `--watch` also accepts one file beneath the watched root. Use an existing, dedicated output
 directory separate from the input tree. A selected local template must be inside the input tree.
+The same mount boundary applies during watch mode.
 The watcher converts the initial selection, then waits for changes to settle before regenerating
 documents affected by an edit to a source, a referenced image or bibliography, or the selected
 template. Referenced assets must be inside the Markdown file's directory tree. Symlinked
@@ -145,8 +152,9 @@ directories are skipped, and symlinked sources and assets are refused. When a mi
 appears, its document is retried. Outputs stay available when a later conversion fails or the
 source is removed.
 
-Watch mode atomically replaces files it generates during the session. Pass `--overwrite`
-to replace files from an earlier session. With `--json`, each conversion cycle emits one JSON
+Watch mode atomically replaces files it generates during the session and preserves files another
+conversion replaced in the meantime. Pass `--overwrite` to replace existing outputs explicitly.
+With `--json`, each conversion cycle emits one JSON
 report on its own line. Stop the watcher with Ctrl-C or
 SIGTERM. Its exit code is 1 if any conversion failed during the session.
 

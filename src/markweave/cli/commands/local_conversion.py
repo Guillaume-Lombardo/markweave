@@ -18,7 +18,7 @@ import unicodedata
 from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from markweave.cli import batch, watch
@@ -29,7 +29,11 @@ from markweave.cli.commands.document_options import (
     selected_options,
 )
 from markweave.cli.errors import CliError
-from markweave.cli.local_outputs import check_destination, publish_outputs
+from markweave.cli.local_outputs import (
+    OutputIdentities,
+    check_destination,
+    publish_outputs,
+)
 from markweave.cli.markdown_package import PackageError, package_markdown
 from markweave.cli.output import OutputWriter
 from markweave.cli.types import CommandContext, ExitCode
@@ -258,9 +262,10 @@ def _convert_locally(
 class _BatchInput:
     root: int
     output: int
+    mounts: batch.InputMounts
     observe_assets: watch.AssetObserver
     template: Path | None  # Relative to the root for watch mode.
-    regenerate: bool = False
+    watched_outputs: OutputIdentities | None = None
 
 
 def _local_batch(
@@ -291,13 +296,16 @@ def _local_batch(
             watch_template = template.relative_to(selection.root)
 
     def convert(root: int, output_fd: int) -> ExitCode:
+        input_mounts = batch.InputMounts(root)
         if replacing and os.path.samestat(os.fstat(root), os.fstat(output_fd)):
             raise _usage(
                 "Local batch replacements require a separate input and output directory."
             )
 
         def run(
-            path: Path, observe: watch.AssetObserver, regenerate: bool = False
+            path: Path,
+            observe: watch.AssetObserver,
+            watched_outputs: OutputIdentities | None = None,
         ) -> dict[str, Any]:
             return _convert_document(
                 context,
@@ -305,7 +313,12 @@ def _local_batch(
                 path,
                 cancelled,
                 batch_input=_BatchInput(
-                    root, output_fd, observe, watch_template, regenerate
+                    root,
+                    output_fd,
+                    input_mounts,
+                    observe,
+                    watch_template,
+                    watched_outputs,
                 ),
             )
 
@@ -318,9 +331,11 @@ def _local_batch(
                 run,
                 workers=workers,
                 template=watch_template,
+                mounts=input_mounts,
             )
-        sources = selection.sources(root)
-        if not sources:
+        sources = selection.sources(root, input_mounts)
+        initial_warnings = input_mounts.warnings()
+        if not sources and not initial_warnings:
             raise batch.no_sources()
         conflicts = batch.output_conflicts(sources)
 
@@ -332,7 +347,12 @@ def _local_batch(
         results = batch.convert_batch(
             sources, run_batch, workers=workers, cancelled=cancelled
         )
-        return batch.report(writer, results, mode="local")
+        return batch.report(
+            writer,
+            results,
+            mode="local",
+            mount_warnings=[*initial_warnings, *input_mounts.warnings()],
+        )
 
     return _run_local_batch(selection, output, convert)
 
@@ -352,7 +372,7 @@ def _run_local_batch(
         ) from None
 
 
-def _convert_document(
+def _convert_document(  # noqa: PLR0915 - shared local pipeline and publication
     context: CommandContext,
     namespace: argparse.Namespace,
     source_path: Path,
@@ -367,9 +387,9 @@ def _convert_document(
     if template_path is not None and template_path.suffix.casefold() != ".docx":
         raise CliError("template_type_invalid", "The local template must be a DOCX.")
     output_directory = Path(getattr(namespace, "local_output_dir", None) or ".")
-    overwrite = getattr(namespace, "local_overwrite", False) or (
-        batch_input is not None and batch_input.regenerate
-    )
+    explicit_overwrite = getattr(namespace, "local_overwrite", False)
+    watched_outputs = batch_input.watched_outputs if batch_input is not None else None
+    overwrite = explicit_overwrite or bool(watched_outputs)
     require_pinned = getattr(namespace, "local_require_pinned", False) is True
 
     from markweave.conversion.errors import ConversionError  # noqa: PLC0415
@@ -401,7 +421,7 @@ def _convert_document(
         confirmed=getattr(namespace, "allow_large_archive", False),
     )
     batch.checkpoint(cancelled)
-    template = _local_template(
+    template, template_parent = _local_template(
         template_path, settings.template_max_archive_bytes, batch_input, cancelled
     )
     document_options = selected_options(vars(namespace))
@@ -416,8 +436,8 @@ def _convert_document(
         )
     )
     try:
-        if batch_input is not None:
-            _protect_template(directory, names, template_path, batch_input)
+        if template_path is not None and template_parent is not None:
+            _protect_template(directory, names, template_path, template_parent)
         for name in (*names, manifest_name):
             check_destination(directory, name, overwrite=overwrite)
         deadline = (
@@ -456,11 +476,14 @@ def _convert_document(
                 (name, result.outputs[LocalOutput(value)])
                 for name, value in zip(names, formats, strict=True)
             ]
-            publish_outputs(
+            identities = publish_outputs(
                 directory,
                 [*files, (manifest_name, result.manifest)],
                 overwrite=overwrite,
                 checkpoint=checkpoint,
+                expected=watched_outputs
+                if watched_outputs and not explicit_overwrite
+                else None,
                 lock_timeout_seconds=(
                     max(0.0, deadline - time.monotonic())
                     if deadline is not None
@@ -469,6 +492,8 @@ def _convert_document(
             )
     finally:
         os.close(directory)
+    if watched_outputs is not None:
+        watched_outputs.update(identities)
     return _payload(result, names, formats, manifest_name)
 
 
@@ -480,10 +505,23 @@ def _local_source(
 ) -> tuple[bytes, bool]:
     if batch_input is None:
         return _read_file(path, limit, "source"), False
+
+    def check_asset(descriptor: int, asset: PurePosixPath) -> None:
+        batch.checkpoint(cancelled)
+        batch_input.mounts.check(descriptor, path.parent / asset)
+
     try:
-        with batch.OpenDirectory(path.parent, root=batch_input.root) as directory:
+        with batch.OpenDirectory(
+            path.parent, root=batch_input.root, mounts=batch_input.mounts
+        ) as directory:
             batch.checkpoint(cancelled)
-            source = _read_file(path, limit, "source", directory=directory)
+            source = _read_file(
+                path,
+                limit,
+                "source",
+                directory=directory,
+                check=lambda descriptor: batch_input.mounts.check(descriptor, path),
+            )
             if path.suffix.casefold() not in MARKDOWN_SUFFIXES:
                 return source, False
             batch.checkpoint(cancelled)
@@ -492,6 +530,7 @@ def _local_source(
                 source,
                 upload_limit=lambda: limit,
                 observe_assets=batch_input.observe_assets,
+                check_asset=check_asset,
             )
     except OSError:
         raise CliError(
@@ -507,16 +546,28 @@ def _local_template(
     limit: int,
     batch_input: _BatchInput | None,
     cancelled: threading.Event | None,
-) -> bytes | None:
+) -> tuple[bytes | None, os.stat_result | None]:
     if path is None:
-        return None
-    if batch_input is None or batch_input.template is None:
-        return _read_file(path, limit, "template")
+        return None, None
+    if batch_input is None:
+        return _read_file(path, limit, "template"), None
     relative = batch_input.template
+    target = relative if relative is not None else path
+    mounts = batch_input.mounts if relative is not None else None
+    root = batch_input.root if relative is not None else None
     try:
-        with batch.OpenDirectory(relative.parent, root=batch_input.root) as directory:
+        with batch.OpenDirectory(target.parent, root=root, mounts=mounts) as directory:
             batch.checkpoint(cancelled)
-            return _read_file(relative, limit, "template", directory=directory)
+            template = _read_file(
+                target,
+                limit,
+                "template",
+                directory=directory,
+                check=(lambda descriptor: mounts.check(descriptor, target))
+                if mounts is not None
+                else None,
+            )
+            return template, os.fstat(directory)
     except OSError:
         raise CliError(
             "template_unavailable", "The local template is unavailable."
@@ -524,25 +575,11 @@ def _local_template(
 
 
 def _protect_template(
-    directory: int, names: list[str], template: Path | None, batch_input: _BatchInput
+    directory: int, names: list[str], template: Path, parent: os.stat_result
 ) -> None:
-    if template is None or batch.output_name_key(template.name) not in map(
+    if batch.output_name_key(template.name) in map(
         batch.output_name_key, names
-    ):
-        return
-    try:
-        if batch_input.template is None:
-            metadata = template.parent.stat()
-        else:
-            with batch.OpenDirectory(
-                batch_input.template.parent, root=batch_input.root
-            ) as parent:
-                metadata = os.fstat(parent)
-    except OSError:
-        raise CliError(
-            "template_unavailable", "The local template is unavailable."
-        ) from None
-    if os.path.samestat(os.fstat(directory), metadata):
+    ) and os.path.samestat(os.fstat(directory), parent):
         raise CliError(
             "output_input_conflict", "A local output would overwrite the template."
         )
@@ -623,7 +660,12 @@ def _source_identity(path: Path) -> tuple[str, Any]:
 
 
 def _read_file(
-    path: Path, limit: int, kind: str, *, directory: int | None = None
+    path: Path,
+    limit: int,
+    kind: str,
+    *,
+    directory: int | None = None,
+    check: Callable[[int], None] | None = None,
 ) -> bytes:
     descriptor = -1
     try:
@@ -632,6 +674,8 @@ def _read_file(
         )
         with os.fdopen(descriptor, "rb") as stream:
             descriptor = -1
+            if check is not None:
+                check(stream.fileno())
             metadata = os.fstat(stream.fileno())
             if not stat.S_ISREG(metadata.st_mode):
                 raise CliError(f"{kind}_unsafe", f"The local {kind} is unsafe.")

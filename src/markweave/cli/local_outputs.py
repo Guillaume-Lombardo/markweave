@@ -13,7 +13,7 @@ import fcntl
 import os
 import stat
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from uuid import uuid4
@@ -23,6 +23,10 @@ from markweave.cli.errors import CliError
 _OUTPUT_FILE_MODE = 0o600
 _TEMPORARY_PREFIX = ".markweave-local-"
 _LOCK_POLL_SECONDS = 0.05
+
+
+OutputIdentity = tuple[int, int, int, int]
+OutputIdentities = dict[str, OutputIdentity]
 
 
 @dataclass
@@ -66,14 +70,15 @@ def check_destination(directory: int, name: str, *, overwrite: bool) -> None:
         raise CliError("output_unsafe", "A local output destination is unsafe.")
 
 
-def publish_outputs(
+def publish_outputs(  # noqa: PLR0913 - explicit publication and watch ownership
     directory: int,
     files: Sequence[tuple[str, bytes]],
     *,
     overwrite: bool,
     checkpoint: Callable[[], None],
     lock_timeout_seconds: float,
-) -> None:
+    expected: Mapping[str, OutputIdentity] | None = None,
+) -> OutputIdentities:
     """Publish every file or none; ``checkpoint`` raises to abort and roll back.
 
     Publications into one directory are serialized with an exclusive lock on the
@@ -82,7 +87,13 @@ def publish_outputs(
     """
     _lock_directory(directory, checkpoint, lock_timeout_seconds)
     try:
-        _publish_locked(directory, files, overwrite=overwrite, checkpoint=checkpoint)
+        return _publish_locked(
+            directory,
+            files,
+            overwrite=overwrite,
+            checkpoint=checkpoint,
+            expected=expected,
+        )
     finally:
         with suppress(OSError):
             fcntl.flock(directory, fcntl.LOCK_UN)
@@ -115,7 +126,8 @@ def _publish_locked(
     *,
     overwrite: bool,
     checkpoint: Callable[[], None],
-) -> None:
+    expected: Mapping[str, OutputIdentity] | None,
+) -> OutputIdentities:
     staged: list[_Staged] = []
     committed: list[_Committed] = []
     backups: list[str] = []
@@ -124,15 +136,29 @@ def _publish_locked(
         for name, content in files:
             checkpoint()
             check_destination(directory, name, overwrite=overwrite)
+            if expected is not None:
+                _check_expected(directory, name, expected)
             staged.append(_stage(directory, name, content))
         checkpoint()
         for item in staged:
-            committed.append(_commit(directory, item, overwrite, backups))
+            replace_existing = (
+                overwrite
+                if expected is None
+                else _check_expected(directory, item.name, expected)
+            )
+            committed.append(_commit(directory, item, replace_existing, backups))
             checkpoint()
+        identities = {}
+        for item in committed:
+            identity = _output_identity(directory, item.name)
+            if identity is None or identity[:2] != item.identity:
+                raise _output_conflict()
+            identities[item.name] = identity
         _fsync(directory)
         # Final decision point: a later signal no longer withdraws the result.
         checkpoint()
         succeeded = True
+        return identities
     except BaseException:
         _rollback(directory, committed)
         raise
@@ -146,6 +172,33 @@ def _publish_locked(
                     os.unlink(backup, dir_fd=directory)
         with suppress(OSError):
             os.fsync(directory)
+
+
+def _output_conflict() -> CliError:
+    return CliError(
+        "output_conflict", "A local output was replaced by another process."
+    )
+
+
+def _output_identity(directory: int, name: str) -> OutputIdentity | None:
+    try:
+        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise output_failure() from None
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+
+def _check_expected(
+    directory: int, name: str, expected: Mapping[str, OutputIdentity]
+) -> bool:
+    current = _output_identity(directory, name)
+    if current is None:
+        return False
+    if current != expected.get(name):
+        raise _output_conflict()
+    return True
 
 
 def _stage(directory: int, name: str, content: bytes) -> _Staged:

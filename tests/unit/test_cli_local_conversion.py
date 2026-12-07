@@ -1036,3 +1036,162 @@ def test_local_batch_cancellation_while_loading_settings_prevents_source_read(
     assert status == 1
     assert json.loads(stdout)["items"][0]["error"]["code"] == "conversion_cancelled"
     read.assert_not_called()
+
+
+def test_local_batch_skips_same_device_bind_mount_and_accepts_it_as_root(
+    local: Path, mocker, capsys
+) -> None:
+    mounted = local / "mounted"
+    mounted.mkdir()
+    (mounted / "external.md").write_text("# Mounted document", encoding="utf-8")
+    (mounted / "nested").mkdir()
+    (mounted / "nested" / "hidden.md").touch()
+
+    def mount_id(descriptor: int) -> str:
+        opened = Path(os.readlink(f"/proc/self/fd/{descriptor}"))
+        return "nested-mount" if opened.is_relative_to(mounted) else "root-mount"
+
+    mocker.patch.object(batch, "_mount_id", side_effect=mount_id)
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (0, "")
+    report = json.loads(stdout)
+    assert (report["succeeded"], report["failed"]) == (1, 0)
+    assert report["skipped_mounts"] == [
+        {
+            "path": "mounted",
+            "message": "skipped: separate filesystem; run a batch with it as its own root",
+        }
+    ]
+    assert not (local / "out" / "external.docx").exists()
+
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(mounted / "*.md"),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+    assert (status, err) == (0, "")
+    assert json.loads(stdout)["items"][0]["source"] == "external.md"
+    assert (local / "out" / "external.docx").is_file()
+
+
+def test_mount_warning_alone_succeeds_and_is_reported_once(
+    local: Path, mocker, capsys
+) -> None:
+    (local / "doc.md").unlink()
+    mount = local / "mounted"
+    mount.mkdir()
+    (mount / "foreign.md").touch()
+    mocker.patch.object(
+        batch,
+        "_mount_id",
+        side_effect=lambda fd: (
+            "mounted" if Path(os.readlink(f"/proc/self/fd/{fd}")) == mount else "root"
+        ),
+    )
+
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (0, "")
+    report = json.loads(stdout)
+    assert (report["succeeded"], report["failed"], report["items"]) == (0, 0, [])
+    assert [warning["path"] for warning in report["skipped_mounts"]] == ["mounted"]
+
+
+def test_local_batch_preserves_template_after_its_directory_is_replaced(
+    local: Path, mocker, capsys
+) -> None:
+    root = local / "input"
+    root.mkdir()
+    (local / "doc.md").rename(root / "doc.md")
+    output = local / "out"
+    template = output / "doc.docx"
+    template.write_bytes(b"input model")
+    previous = local / "moved"
+    read_file = local_conversion._read_file
+
+    def replace_parent(path, limit, kind, **kwargs):
+        data = read_file(path, limit, kind, **kwargs)
+        if kind == "template":
+            output.rename(previous)
+            output.mkdir()
+        return data
+
+    mocker.patch.object(local_conversion, "_read_file", side_effect=replace_parent)
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(root),
+        "--local",
+        "--batch",
+        "--overwrite",
+        "--template",
+        str(template),
+        "-o",
+        str(output),
+    )
+
+    assert (status, err) == (1, "")
+    assert json.loads(stdout)["items"][0]["error"]["code"] == "output_input_conflict"
+    assert (previous / template.name).read_bytes() == b"input model"
+    assert not template.exists()
+
+
+def test_markdown_assets_cannot_cross_the_mount_boundary(
+    local: Path, mocker, capsys
+) -> None:
+    mount = local / "assets"
+    mount.mkdir()
+    (mount / "pixel.png").write_bytes(b"belongs to another filesystem")
+    (local / "uses-mount.md").write_text("![Image](assets/pixel.png)", encoding="utf-8")
+    mocker.patch.object(
+        batch,
+        "_mount_id",
+        side_effect=lambda fd: (
+            "mounted"
+            if Path(os.readlink(f"/proc/self/fd/{fd}")).is_relative_to(mount)
+            else "root"
+        ),
+    )
+
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local / "*.md"),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (1, "")
+    report = json.loads(stdout)
+    assert (report["succeeded"], report["failed"]) == (1, 1)
+    assert [warning["path"] for warning in report["skipped_mounts"]] == ["assets"]
+    assert report["items"][1]["error"]["code"] == "validation"
+    assert (local / "out" / "doc.docx").is_file()
