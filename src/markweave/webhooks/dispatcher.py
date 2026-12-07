@@ -29,6 +29,7 @@ from markweave.webhooks.destinations import WebhookUrlError
 from markweave.webhooks.models import DeliveryState
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from concurrent.futures import Future
 
     from markweave.persistence.webhooks import SqlWebhookStore
@@ -36,8 +37,45 @@ if TYPE_CHECKING:
     from markweave.webhooks.models import ClaimedDelivery
 
 LEASE_SECONDS = ATTEMPT_TIMEOUT_SECONDS * 6
+# Margin kept between the last moment an attempt may start and its lease
+# expiry, for recording the outcome and for clock differences between replicas.
+LEASE_SAFETY_SECONDS = 5.0
 MAINTENANCE_INTERVAL_SECONDS = 60.0
 PURGE_BATCH = 500
+
+_QUEUED = "queued"
+_STARTED = "started"
+_ABANDONED = "abandoned"
+
+
+class _Attempt:
+    """One claimed delivery handed to a slot, with the moment it may last start.
+
+    A queued attempt either starts or is abandoned, never both: whichever side
+    wins the transition owns the lease, so an attempt the executor never runs is
+    released exactly once.
+    """
+
+    __slots__ = ("_lock", "_state", "claimed", "start_by")
+
+    def __init__(self, claimed: ClaimedDelivery, start_by: float) -> None:
+        self.claimed = claimed
+        self.start_by = start_by
+        self._lock = threading.Lock()
+        self._state = _QUEUED
+
+    def _move(self, state: str) -> bool:
+        with self._lock:
+            if self._state != _QUEUED:
+                return False
+            self._state = state
+            return True
+
+    def start(self) -> bool:
+        return self._move(_STARTED)
+
+    def abandon(self) -> bool:
+        return self._move(_ABANDONED)
 
 
 class WebhookDispatcher:
@@ -52,8 +90,13 @@ class WebhookDispatcher:
         poll_seconds: float,
         retention: timedelta,
         lease_seconds: float = LEASE_SECONDS,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
-        if concurrency < 1 or poll_seconds <= 0 or lease_seconds <= 0:
+        if (
+            concurrency < 1
+            or poll_seconds <= 0
+            or lease_seconds <= sender.timeout_seconds + LEASE_SAFETY_SECONDS
+        ):
             raise ValueError("Webhook dispatcher bounds are invalid")
         self._store = store
         self._sender = sender
@@ -61,11 +104,14 @@ class WebhookDispatcher:
         self._poll_seconds = poll_seconds
         self._retention = retention
         self._lease_seconds = lease_seconds
+        self._monotonic = monotonic
         self._worker_id = f"webhooks-{uuid4().hex[:16]}"
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._executor: ThreadPoolExecutor | None = None
         self._next_maintenance = 0.0
+        self._queued: set[_Attempt] = set()
+        self._queued_lock = threading.Lock()
 
     @property
     def running(self) -> bool:
@@ -84,13 +130,30 @@ class WebhookDispatcher:
         self._thread.start()
 
     def stop(self, timeout: float = ATTEMPT_TIMEOUT_SECONDS + 5) -> None:
+        """Stop claiming, cancel attempts in flight, and release queued ones.
+
+        Attempts in flight observe the stop flag and release their lease;
+        attempts still queued in the executor are abandoned and released here
+        instead of holding their lease until it expires.
+        """
+
         self._stop.set()
         thread, self._thread = self._thread, None
         if thread is not None:
             thread.join(timeout)
         executor, self._executor = self._executor, None
+        self._release_queued()
         if executor is not None:
             executor.shutdown(wait=True, cancel_futures=True)
+        # A submission racing the shutdown may have queued one more attempt.
+        self._release_queued()
+
+    def _release_queued(self) -> None:
+        with self._queued_lock:
+            queued, self._queued = self._queued, set()
+        for attempt in queued:
+            if attempt.abandon():
+                self._release(attempt.claimed)
 
     def _run(self) -> None:
         """Keep every slot busy without waiting for the slowest attempt.
@@ -123,52 +186,97 @@ class WebhookDispatcher:
             return inflight
         unsent = self._claim(free)
         while unsent and not self._stop.is_set():
+            attempt = unsent.pop(0)
+            with self._queued_lock:
+                self._queued.add(attempt)
             try:
-                future = executor.submit(self._deliver_safely, unsent[0])
+                future = executor.submit(self._run_attempt, attempt)
             except RuntimeError:
-                # The attempt may be queued already, even while stopping: its
-                # lease is kept until it expires and the lease fences it.
-                unsent.pop(0)
+                # Whether or not the executor queued it, an attempt that never
+                # started is abandoned here and released; one that did start
+                # owns its lease and finishes normally.
+                self._forget(attempt)
+                if attempt.abandon():
+                    self._release(attempt.claimed)
                 if not self._stop.is_set():
                     _report("unexpected_failure", logging.ERROR)
                 break
             inflight = inflight | {future}
-            unsent.pop(0)
         # Hand back what was never submitted instead of holding its lease.
-        for item in unsent:
-            try:
-                self._store.release(item)
-            except PersistenceError:
-                _report("persistence_failure", logging.WARNING)
+        for attempt in unsent:
+            self._release(attempt.claimed)
         return inflight
 
-    def _claim(self, limit: int) -> list[ClaimedDelivery]:
-        if time.monotonic() >= self._next_maintenance:
+    def _forget(self, attempt: _Attempt) -> None:
+        with self._queued_lock:
+            self._queued.discard(attempt)
+
+    def _maintain(self) -> None:
+        """Run maintenance when due; a failure never blocks the claim after it."""
+
+        if self._monotonic() < self._next_maintenance:
+            return
+        self._next_maintenance = self._monotonic() + MAINTENANCE_INTERVAL_SECONDS
+        try:
             self._store.purge(retention=self._retention, limit=PURGE_BATCH)
-            self._next_maintenance = time.monotonic() + MAINTENANCE_INTERVAL_SECONDS
-        return self._store.claim(
+        except PersistenceError:
+            _report("persistence_failure", logging.WARNING)
+        except Exception:  # maintenance must not stop delivery
+            _report("unexpected_failure", logging.ERROR)
+
+    def _claim(self, limit: int) -> list[_Attempt]:
+        self._maintain()
+        # Measured before the lease is taken, so the local deadline is never
+        # later than the lease the store records.
+        start_by = (
+            self._monotonic()
+            + self._lease_seconds
+            - self._sender.timeout_seconds
+            - LEASE_SAFETY_SECONDS
+        )
+        claimed = self._store.claim(
             self._worker_id, limit=limit, lease_seconds=self._lease_seconds
         )
+        return [_Attempt(item, start_by) for item in claimed]
 
     def run_once(self) -> int:
         """Run maintenance when due, then claim and deliver one batch in turn."""
 
-        claimed = self._claim(self._concurrency)
-        for item in claimed:
-            self._deliver(item)
-        return len(claimed)
+        attempts = self._claim(self._concurrency)
+        for attempt in attempts:
+            self._deliver(attempt)
+        return len(attempts)
 
-    def _deliver_safely(self, claimed: ClaimedDelivery) -> None:
+    def _run_attempt(self, attempt: _Attempt) -> None:
+        self._forget(attempt)
+        if not attempt.start():
+            return
         try:
-            self._deliver(claimed)
+            self._deliver(attempt)
         except Exception:  # one attempt must not stop its slot
             _report("unexpected_failure", logging.ERROR)
 
-    def _deliver(self, claimed: ClaimedDelivery) -> None:
+    def _release(self, claimed: ClaimedDelivery) -> None:
+        try:
+            self._store.release(claimed)
+        except PersistenceError:
+            _report("persistence_failure", logging.WARNING)
+
+    def _deliver(self, attempt: _Attempt) -> None:
+        claimed = attempt.claimed
+        if self._stop.is_set():
+            self._release(claimed)
+            return
+        if self._monotonic() >= attempt.start_by:
+            # Too late to finish inside the lease: another dispatcher may
+            # already own this delivery, so it is handed back unsent.
+            _report("lease_lost", logging.WARNING)
+            self._release(claimed)
+            return
         try:
             outcome = self._attempt(claimed)
         except DeliveryCancelledError:
-            self._store.release(claimed)
+            self._release(claimed)
             return
         try:
             recorded = self._store.record(claimed, outcome)

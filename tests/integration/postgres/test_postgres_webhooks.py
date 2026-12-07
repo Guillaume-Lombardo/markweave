@@ -87,6 +87,28 @@ def test_dispatch_is_fair_and_survives_any_reply(
     contracts.fairness_and_resilience_contract(client, tmp_path, address)
 
 
+def test_claims_read_bounded_heads_through_partial_indexes(client: TestClient) -> None:
+    contracts.claim_plan_contract(client)
+
+
+def test_discarded_candidates_take_no_slot(client: TestClient) -> None:
+    contracts.discarded_candidates_contract(client)
+
+
+def test_recreated_endpoints_keep_their_turn(client: TestClient) -> None:
+    contracts.recreated_endpoint_fairness_contract(client)
+
+
+def test_expired_deliveries_are_discarded_in_batches(client: TestClient) -> None:
+    contracts.expiry_batch_contract(client)
+
+
+def test_dispatcher_honours_leases_and_survives_maintenance(
+    client: TestClient, tmp_path: Path, address: str
+) -> None:
+    contracts.dispatcher_lease_contract(client, tmp_path, address)
+
+
 def test_sealed_records_bind_key_and_policy(client: TestClient, tmp_path: Path) -> None:
     contracts.key_and_disabled_contract(client, tmp_path)
 

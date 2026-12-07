@@ -134,18 +134,26 @@ receiver. Any successful delivery resets that failure window, and so does a quie
 24 hours or more after the previous one starts a new window.
 
 An endpoint has at most one attempt in flight, and owners take turns for the delivery slots, so
-one owner's slow or numerous endpoints cannot hold every slot while other owners wait.
+one owner's slow or numerous endpoints cannot hold every slot while other owners wait. Equal turns
+go to the owner served least recently. A new endpoint counts as served when it is created, so
+deleting and recreating an endpoint never moves its owner ahead. Deliveries that are discarded
+or expired take no delivery slot.
 
 Deliveries are leased, so several API replicas or a restart never send the same attempt twice in
-parallel. A delivery interrupted by shutdown returns to the queue without consuming an attempt.
+parallel. An attempt that can no longer finish within its lease returns to the queue unsent. A
+delivery interrupted or still queued at shutdown also returns to the queue, and neither case
+consumes an attempt. A failed cleanup run never stops deliveries.
 Finished delivery records are kept for seven days by default.
 
 ## Private receivers
 
 By default, endpoints must use HTTPS on port 443 and resolve only to public addresses. The
 operator can allow specific private CIDRs, additional ports, a private CA bundle, a host name
-allowlist, and plain HTTP within a subset of the private CIDRs. Loopback, link-local, and cloud
-metadata addresses can never be allowed.
+allowlist, and plain HTTP within a subset of the private CIDRs. Loopback, link-local, cloud
+metadata, multicast, reserved, unspecified, shared, benchmarking, and documentation addresses can
+never be allowed, including their IPv4-mapped and other IPv6 transition forms. Every attempt
+resolves the host again and checks each answer, so a DNS answer that changes between attempts
+cannot reach a refused address.
 
 ## Audit and logs
 
