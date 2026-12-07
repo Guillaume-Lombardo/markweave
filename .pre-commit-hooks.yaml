@@ -1,0 +1,7 @@
+- id: markweave-validate
+  name: Validate Markdown with Markweave
+  description: Check Markweave Markdown without running document engines.
+  entry: scripts/validate-pre-commit.sh
+  language: script
+  files: '(?i)\.(md|markdown|mkd)$'
+  types: [file]

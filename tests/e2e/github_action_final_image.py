@@ -1,0 +1,124 @@
+"""Exercise the action runner and validation command against the final image."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+from scripts.container import github_action
+
+
+def convert_to_artifact_directory(runner_temp: Path, output: Path, source: str) -> None:
+    os.environ["MARKWEAVE_ACTION_SOURCE"] = source
+
+    subprocess.run(["/usr/bin/python3", str(Path(github_action.__file__))], check=True)
+
+    artifact = Path(output.read_text().removeprefix("directory=").strip())
+    assert artifact.parent == runner_temp
+    expected_stems = (
+        {"report"} if source == "nested/report.md" else {"report", "appendix"}
+    )
+    assert {
+        path.name for path in artifact.iterdir() if not path.name.startswith(".")
+    } == {
+        f"{stem}.{suffix}"
+        for stem in expected_stems
+        for suffix in ("docx", "pdf", "traceability.json")
+    }
+    with ZipFile(artifact / "report.docx") as archive:
+        assert b"A CI report" in archive.read("word/document.xml")
+    assert (artifact / "report.pdf").read_bytes().startswith(b"%PDF-")
+
+
+def check_batch_failure(docs: Path, runner_temp: Path, output: Path) -> None:
+    (docs / "nested/bad.md").write_text("![Missing](missing.png)\n")
+    os.environ["MARKWEAVE_ACTION_SOURCE"] = "nested/*.md"
+
+    try:
+        github_action.run()
+    except subprocess.CalledProcessError as error:
+        assert error.returncode == 1
+    else:
+        raise AssertionError("Invalid batch unexpectedly succeeded.")
+
+    assert not output.exists()
+    assert not list(runner_temp.iterdir())
+
+
+def check_batch_with_skipped_file(docs: Path, runner_temp: Path, output: Path) -> None:
+    (docs / "nested/bad.md").unlink()
+    (docs / "nested/link.md").symlink_to("report.md")
+    os.environ["MARKWEAVE_ACTION_SOURCE"] = "nested/*.md"
+
+    try:
+        github_action.run()
+    except ValueError as error:
+        assert "did not convert every selected document" in str(error)
+    else:
+        raise AssertionError("Batch with a skipped file unexpectedly succeeded.")
+
+    assert not output.exists()
+    assert not list(runner_temp.iterdir())
+
+
+def check_validation(docs: Path, runner_temp: Path, image: str) -> None:
+    (docs / "good.md").write_text("# A CI report\n\n![Image](missing.png)\n")
+    (docs / "bad.md").write_text("<script>active content</script>\n")
+    command = github_action.podman_arguments(docs, runner_temp, image)
+    for name in ("good.md", "bad.md"):
+        result = subprocess.run(
+            [*command, "--json", "validate", "--", str(github_action.INPUT / name)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if name == "good.md":
+            assert result.returncode == 0, result.stderr
+            assert len(json.loads(result.stdout)["files"]) == 1
+        else:
+            assert result.returncode == 1, result
+            assert "html_active_markup" in json.loads(result.stderr)["error"]["message"]
+    assert not list(runner_temp.iterdir())
+
+
+def verify(image: str) -> None:
+    with TemporaryDirectory(prefix="markweave-action-e2e-") as temporary:
+        workspace = Path(temporary)
+        docs = workspace / "docs"
+        runner_temp = workspace / "runner"
+        runner_temp.mkdir()
+        (docs / "nested").mkdir(parents=True)
+        (docs / "nested/report.md").write_text("# A CI report\n")
+        (docs / "nested/appendix.md").write_text("# Appendix\n")
+        (docs / "other").mkdir()
+        (docs / "other/excluded.md").write_text("# Outside the selection\n")
+        (docs / "nested/linked-directory").symlink_to(
+            "../other", target_is_directory=True
+        )
+        output = workspace / "github-output"
+        os.environ.update(
+            GITHUB_WORKSPACE=str(workspace),
+            RUNNER_TEMP=str(runner_temp),
+            GITHUB_OUTPUT=str(output),
+            MARKWEAVE_ACTION_SOURCE_DIRECTORY="docs",
+            MARKWEAVE_ACTION_FORMATS="docx,pdf",
+            MARKWEAVE_ACTION_IMAGE=image,
+        )
+        convert_to_artifact_directory(runner_temp, output, "nested/report.md")
+        output.unlink()
+        convert_to_artifact_directory(runner_temp, output, "nested/*.md")
+        output.unlink()
+        convert_to_artifact_directory(runner_temp, output, "nested")
+        output.unlink()
+        with TemporaryDirectory(dir=workspace) as failure_dir:
+            os.environ["RUNNER_TEMP"] = failure_dir
+            check_batch_failure(docs, Path(failure_dir), output)
+            check_batch_with_skipped_file(docs, Path(failure_dir), output)
+            check_validation(docs, Path(failure_dir), image)
+
+
+if __name__ == "__main__":
+    verify(sys.argv[1])

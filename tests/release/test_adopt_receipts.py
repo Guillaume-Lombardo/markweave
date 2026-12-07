@@ -29,7 +29,7 @@ def checkout(tmp_path):
         (adoption.IMAGE_DIRECTORIES[role], f"sha256:{letter * 64}")
         for role, letter in zip(paths, "cd", strict=True)
     ]
-    for name in adoption.PIN_FILES:
+    for name, counts in adoption.PIN_FILES.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         references = [f"{package}:0.7.5@{digest}" for package, digest in images]
@@ -45,6 +45,8 @@ def checkout(tmp_path):
                 f'{role.upper()} = (\n    "{package}:0.7.5@"\n    "{digest}"\n)\n'
                 for role, (package, digest) in zip(paths, images, strict=True)
             )
+        elif counts == (1, 0):
+            before = f"env:\n  MARKWEAVE_ACTION_IMAGE: {references[0]}\n"
         else:
             before = "".join(
                 f'readonly {role}_image="{pin}"\n'
@@ -147,15 +149,14 @@ def test_receipts_generate_exact_aligned_pins(checkout, published):
             line for line in before.splitlines() if line not in after.splitlines()
         ]
         added = [line for line in after.splitlines() if line not in before.splitlines()]
+        counts = adoption.PIN_FILES[name]
         assert (
             len(removed)
             == len(added)
-            == (4 if name.endswith(".py") else 3 if name == "compose.yaml" else 2)
+            == sum(counts) * (2 if name.endswith(".py") else 1)
         )
-        assert sum(line.count(digests["backend"]) for line in added) == 1
-        assert sum(line.count(digests["frontend"]) for line in added) == (
-            2 if name == "compose.yaml" else 1
-        )
+        for role, count in zip(("backend", "frontend"), counts, strict=True):
+            assert sum(line.count(digests[role]) for line in added) == count
         (checkout / name).write_text(after)
     updated = updates["compose.yaml"][1]
     assert (

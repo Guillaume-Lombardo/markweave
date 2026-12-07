@@ -1,0 +1,25 @@
+name: Convert documents
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['docs/**', '.github/workflows/convert-documents.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  convert:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Guillaume-Lombardo/markweave@REPLACE_WITH_REVIEWED_COMMIT_SHA
+        with:
+          source-directory: docs
+          source: report.md
+          formats: docx,pdf
+          artifact-name: converted-report

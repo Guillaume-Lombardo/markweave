@@ -2,7 +2,7 @@
 ticket: T121
 linear_id: G1L-652
 linear_url: https://linear.app/g1lom/issue/G1L-652/t121-provide-a-github-action-and-a-pre-commit-hook
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -34,6 +34,13 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
   Not started.
+- 2026-12-07: Started implementation after the Composer prerequisites were completed.
+- 2026-12-07: Added the rootless, offline DOCX/PDF Action, the validation-only pre-commit
+  hook, a workflow example, and CI integration and final-image tests. Verified the Action
+  produces DOCX, PDF, and traceability output with the published 0.9.1 backend digest from
+  the GitHub release receipt and GHCR manifest. Batch selection requires a newer release
+  containing T120 and activates when release adoption updates the Action's verified pin.
+  Local conversion currently supports DOCX/PDF. The PPTX objective needs a local PPTX command.
 
 ## Synchronization
 
