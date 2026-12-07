@@ -2,7 +2,7 @@
 ticket: T120
 linear_id: G1L-650
 linear_url: https://linear.app/g1lom/issue/G1L-650/t120-add-batch-conversion-and-a-cli-watch-mode
-status: Backlog
+status: In Progress
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -30,10 +30,16 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 
 - Sequencing: start only after the in-progress Composer iterations T89, T90 and T91 are Done (work-in-progress limit accepted on 2026-10-09). This is an ordering rule, not a Linear blocking relation.
 
+## Implementation policy
+
+- Continue after each document failure, report the outcome, and return a nonzero batch status if any document fails.
+- Honor HTTP 429 and Retry-After using the existing authenticated API. Local watch mode debounces changes, confines reads to the watched root without following symlinks, and protects inputs from output writes.
+- Keep the web UI outside this change.
+
 ## Progress
 
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
-  Not started.
+- 2026-12-07: Started from main after verifying the delivery dependencies and green CI.
 
 ## Synchronization
 

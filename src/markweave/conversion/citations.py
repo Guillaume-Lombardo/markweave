@@ -125,6 +125,27 @@ def selected_catalogue_style(markdown: str) -> tuple[UUID, UUID] | None:
     return None
 
 
+def _bibliography_path(bibliography: ScalarNode) -> PurePosixPath:
+    relative = PurePosixPath(bibliography.value)
+    if (
+        relative.is_absolute()
+        or ".." in relative.parts
+        or any(char in bibliography.value for char in "\\:%?#")
+        or relative.suffix.casefold() not in {".bib", ".json"}
+    ):
+        raise _selector_error(
+            bibliography,
+            "Select a .bib or CSL-JSON file inside the archive.",
+        )
+    return relative
+
+
+def bibliography_path(markdown: str) -> PurePosixPath | None:
+    """Return the validated archive-relative bibliography named in Markdown."""
+    bibliography = _selected_metadata(markdown).get("bibliography")
+    return _bibliography_path(bibliography) if bibliography is not None else None
+
+
 def select_citation_inputs(
     document: ApprovedDocument,
     resolve_style: StyleResolver | None,
@@ -135,18 +156,7 @@ def select_citation_inputs(
     if not selectors:
         return None
     bibliography = selectors["bibliography"]
-    relative = PurePosixPath(bibliography.value)
-    path = document.entrypoint.parent / relative
-    if (
-        relative.is_absolute()
-        or ".." in relative.parts
-        or any(char in bibliography.value for char in "\\:%?#")
-        or path.suffix.casefold() not in {".bib", ".json"}
-    ):
-        raise _selector_error(
-            bibliography,
-            "Select a .bib or CSL-JSON file inside the archive.",
-        )
+    path = document.entrypoint.parent / _bibliography_path(bibliography)
     if path in document.skipped_archive_paths:
         raise invalid_bibliography()
     content = next(

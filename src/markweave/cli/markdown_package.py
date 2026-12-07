@@ -103,6 +103,7 @@ def package_markdown(
     markdown: bytes,
     *,
     upload_limit: Callable[[], int] | None = None,
+    observe_assets: Callable[[list[PurePosixPath]], None] | None = None,
 ) -> MarkdownPackage | None:
     """Package Markdown and referenced local images, or return ``None``.
 
@@ -125,14 +126,36 @@ def package_markdown(
             raise PackageError(PACKAGING_UNAVAILABLE, PACKAGING_UNAVAILABLE_CODE)
         return None
     paths = _referenced_paths(references, text)
-    if not paths:
+    bibliography = _selected_bibliography(text) if observe_assets is not None else None
+    if observe_assets is not None:
+        observe_assets([*paths, *([bibliography] if bibliography is not None else [])])
+    if not paths and bibliography is None:
         return None
     limit = upload_limit() if upload_limit is not None else None
-    images = _read_images(directory, paths, references, len(markdown), limit)
-    content = build_package(markdown, images)
+    assets = _read_images(directory, paths, references, len(markdown), limit)
+    if bibliography is not None:
+        assets[bibliography] = _read_asset(
+            directory,
+            bibliography,
+            limit,
+            len(markdown) + sum(map(len, assets.values())),
+            missing="The bibliography file is unavailable.",
+            escaping="The bibliography path escapes the archive.",
+        )
+    content = build_package(markdown, assets)
     if limit is not None and len(content) > limit:
         raise PackageError(UPLOAD_LIMIT, UPLOAD_LIMIT_CODE)
-    return MarkdownPackage(content, len(images))
+    return MarkdownPackage(content, len(paths))
+
+
+def _selected_bibliography(text: str) -> PurePosixPath | None:
+    from markweave.conversion.citations import bibliography_path  # noqa: PLC0415
+    from markweave.conversion.errors import ConversionError  # noqa: PLC0415
+
+    try:
+        return bibliography_path(text)
+    except ConversionError as error:
+        raise PackageError(str(error)) from None
 
 
 def _may_reference_images(text: str) -> bool:
@@ -216,17 +239,29 @@ def _read_image(
     limit: int | None,
     total: int,
 ) -> bytes:
-    """Read one image by walking anchored directory descriptors.
-
-    Every component is opened relative to its parent's descriptor with
-    ``O_NOFOLLOW``, so a symbolic link anywhere in the path, or a directory
-    swapped for one after resolution, is refused instead of followed.
-    """
-
     missing: str = references.missing_image_message(path.as_posix())
-    escaping: str = references.ESCAPING_IMAGE_PATH
     if path.suffix.casefold() not in SUPPORTED_IMAGE_SUFFIXES:
         raise PackageError(missing)
+    return _read_asset(
+        base,
+        path,
+        limit,
+        total,
+        missing=missing,
+        escaping=references.ESCAPING_IMAGE_PATH,
+    )
+
+
+def _read_asset(  # noqa: PLR0913 - shared safe read with asset-specific diagnostics
+    base: int,
+    path: PurePosixPath,
+    limit: int | None,
+    total: int,
+    *,
+    missing: str,
+    escaping: str,
+) -> bytes:
+    """Read an asset through anchored descriptors without following symlinks."""
     descriptors: list[int] = []
     parent = base
     try:

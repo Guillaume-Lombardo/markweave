@@ -11,6 +11,7 @@ from typing import Any, ClassVar
 
 import pytest
 
+from markweave.cli import watch
 from markweave.cli.commands import conversions, local_conversion
 from markweave.cli.commands.local_conversion import LocalInvocation
 from markweave.cli.main import build_parser, main
@@ -754,3 +755,162 @@ def test_local_options_accept_their_own_unambiguous_prefixes() -> None:
     local = namespace.command_name.namespace
     assert (local.local_output_dir, local.local_require_pinned) == ("out", True)
     assert local.local_overwrite is True
+
+
+def test_local_batch_reports_collisions_and_invalid_sources_and_continues(
+    local: Path, capsys, mocker
+) -> None:
+    mocker.patch.object(
+        LocalConversionSettings, "load", return_value=local_conversion_settings()
+    )
+    (local / "duplicate.md").write_text("# First", encoding="utf-8")
+    (local / "Duplicate.markdown").write_text("# Second", encoding="utf-8")
+    (local / "empty.md").touch()
+    (local / "link.md").symlink_to(local / "doc.md")
+    (local / "nested").mkdir()
+    (local / "nested" / "asset.mkd").write_text("![Image](photo.png)", encoding="utf-8")
+    (local / "nested" / "photo.png").write_bytes(b"image")
+    (local / "skip.txt").write_text("ignored", encoding="utf-8")
+
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local / "**" / "*"),
+        "--batch",
+        "--local",
+        "--concurrency",
+        "2",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (1, "")
+    report = json.loads(stdout)
+    assert (report["mode"], report["succeeded"], report["failed"]) == ("local", 2, 4)
+    failures = {
+        item["source"]: item["error"]["code"]
+        for item in report["items"]
+        if "error" in item
+    }
+    assert failures == {
+        "Duplicate.markdown": "batch_output_collision",
+        "duplicate.md": "batch_output_collision",
+        "empty.md": "source_empty",
+        "link.md": "source_unsafe",
+    }
+    assert {item.requests[0].source_kind for item in FakeConverter.instances} == {
+        SourceKind.MARKDOWN,
+        SourceKind.ARCHIVE,
+    }
+    assert (local / "out" / "asset.docx").read_bytes() == b"docx-bytes"
+
+
+def test_local_batch_never_replaces_its_template(local: Path, capsys) -> None:
+    template = local / "out" / "doc.docx"
+    template.write_bytes(b"template")
+    status, stdout, _ = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local),
+        "--local",
+        "--batch",
+        "--template",
+        str(template),
+        "--overwrite",
+        "-o",
+        str(template.parent),
+    )
+
+    assert status == 1
+    assert json.loads(stdout)["items"][0]["error"]["code"] == "output_input_conflict"
+    assert template.read_bytes() == b"template"
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        (("--concurrency", "2"), ("invalid_request", 2)),
+        (("--batch",), ("batch_empty", 1)),
+        (("--batch", "-o", "missing"), ("output_directory_invalid", 1)),
+        (("--watch",), ("invalid_request", 2)),
+        (
+            ("--watch", "-o", "sibling", "--template", "external.docx"),
+            ("invalid_request", 2),
+        ),
+    ],
+)
+def test_local_batch_option_and_selection_errors(
+    local: Path,
+    capsys,
+    monkeypatch,
+    arguments: tuple[str, ...],
+    expected: tuple[str, int],
+) -> None:
+    monkeypatch.chdir(local)
+    (local / "inputs").mkdir()
+    (local / "sibling").mkdir()
+    status, stdout, err = run(
+        capsys, "--json", "convert", "inputs", "--local", *arguments
+    )
+
+    assert (json.loads(err)["error"]["code"], status) == expected
+    assert stdout == ""
+
+
+def test_watch_invocation_packages_a_bibliography_and_reloads_template(
+    local: Path, capsys, mocker
+) -> None:
+    mocker.patch.object(
+        LocalConversionSettings, "load", return_value=local_conversion_settings()
+    )
+    root = local / "drafts"
+    root.mkdir()
+    source = root / "report.md"
+    source.write_text(
+        "---\nbibliography: references.bib\n---\n\nSee [@note].", encoding="utf-8"
+    )
+    (root / "references.bib").write_text("@book{note,title={Sample}}", encoding="utf-8")
+    template = root / "style.docx"
+    template.write_bytes(b"first template")
+    current = 0.0
+    mocker.patch.object(watch.time, "monotonic", side_effect=lambda: current)
+    original_wait = local_conversion.threading.Event.wait
+
+    def advance(event, seconds=None):
+        nonlocal current
+        if seconds != watch._POLL_SECONDS:
+            return original_wait(event, seconds)
+        current += 0.25
+        if current == 0.75:
+            template.write_bytes(b"second template")
+        if current == 1.5:
+            event.set()
+        return event.is_set()
+
+    mocker.patch.object(local_conversion.threading.Event, "wait", new=advance)
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(source),
+        "--local",
+        "--watch",
+        "--template",
+        str(template),
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (0, "")
+    assert len(stdout.splitlines()) == 2
+    assert [item.requests[0].template for item in FakeConverter.instances] == [
+        b"first template",
+        b"second template",
+    ]
+    assert all(
+        item.requests[0].source_kind is SourceKind.ARCHIVE
+        for item in FakeConverter.instances
+    )
+    assert (local / "out" / "report.docx").read_bytes() == b"docx-bytes"

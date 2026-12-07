@@ -93,6 +93,59 @@ retries, and requires an explicit idempotency key.
 Use `--profile NAME` on any remote command to select a non-default connection profile. Global
 options such as `--json` and `--timeout` precede the command name.
 
+## Convert a batch
+
+Use `--batch` with a directory or a quoted glob. A directory is searched recursively. A glob
+matches relative paths, and `**` includes subdirectories. Both forms select Markdown
+(`.md`, `.markdown`, `.mkd`) and ZIP inputs.
+
+```text
+markweave --json --timeout 120 convert 'reports/**/*.md' --batch --concurrency 2 --output docx
+markweave convert reports --local --batch --concurrency 2 --to docx,pdf -o out/
+```
+
+The default is one conversion at a time. Use `--concurrency` to select between one and eight.
+Each document has its own outcome, and the final exit code is 1 if any document failed. The JSON
+report has `succeeded` and `failed` counts and an `items` array with one result or error per input.
+Reports identify local inputs by their path relative to the selection root. Confirm larger
+archives in advance with `--allow-large-archive` when needed.
+
+An HTTP batch waits for each job's terminal state. Supply `--timeout` as a per-document deadline
+for service requests and polling. The client shares the server's `Retry-After` delay across the
+batch and retries quota and capacity responses within each document's deadline. A successful
+item provides the job ID for `markweave jobs download`. If a job was accepted but could not be
+waited on, its ID is still included so you can inspect or cancel it. A timeout does not cancel
+a server job. When using `--idempotency-key`, repeat the same key and selection to resume with
+the same job IDs. The client derives an individual key from the supplied key and each relative
+input path. With no supplied key it generates new keys for the current batch, so retries within
+that batch can safely reuse them.
+
+Local batches package referenced images and local bibliography files with their Markdown
+before validation. Outputs share the directory given by `-o`. Inputs with identical filename
+stems or stems that differ only in case or Unicode normalization fail with
+`batch_output_collision`. Give the inputs distinct stems or convert them in
+separate batches with different output directories.
+
+## Watch a local input tree
+
+```text
+markweave --json convert drafts --local --watch -o rendered/
+markweave convert 'drafts/**/*.md' --local --watch --concurrency 2 -o rendered/
+```
+
+`--watch` also accepts one file beneath the watched root. Use an existing, dedicated output
+directory separate from the input tree. A selected local template must be inside the input tree.
+The watcher converts the initial selection, then waits for changes to settle before regenerating
+documents affected by an edit to a source, a referenced image or bibliography, or the selected
+template. Referenced assets must be inside the Markdown file's directory tree. Symlinked
+directories are skipped, and symlinked sources and assets are refused. When a missing resource
+appears, its document is retried. Outputs stay available when a later conversion fails or the
+source is removed.
+
+Watch mode atomically replaces generated files in the chosen output directory. With `--json`,
+each conversion cycle emits one JSON report on its own line. Stop the watcher with Ctrl-C or
+SIGTERM. Its exit code is 1 if any conversion failed during the session.
+
 ## Inspect and control jobs
 
 ```text
@@ -214,8 +267,9 @@ traceability records its digest. A missing, invalid, conflicting, or removed var
 `SOURCE` is a `.md`, `.markdown`, `.mkd`, or `.zip` file in the [approved layout](archive-images.md). The local
 file is read without following a final symbolic link, must be a non-empty regular file, and is
 bounded by `MARKWEAVE_CONVERSION_UPLOAD_MAX_BYTES` by default. Local mode also honors
-`--allow-large-archive` and the configured hard ceilings. A standalone Markdown file must not reference
-local images; package it with its images as a ZIP archive. `--template` accepts a `.docx` reference
+`--allow-large-archive` and the configured hard ceilings. For a single local conversion without
+`--batch` or `--watch`, package Markdown and its local images together as a ZIP archive.
+`--template` accepts a `.docx` reference
 document bounded by `MARKWEAVE_TEMPLATE_MAX_ARCHIVE_BYTES`; it passes the same static package,
 active-content, relationship, style, and approved-font checks as template activation. Without
 `--template`, Pandoc's default reference document is used.

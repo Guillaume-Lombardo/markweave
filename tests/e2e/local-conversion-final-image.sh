@@ -11,6 +11,7 @@ readonly repository
 readonly seccomp_profile="$repository/toolchain/document-engines/chrome-seccomp.json"
 readonly env_file="$repository/examples/local-conversion.env"
 readonly cancel_name="markweave-t106-local-cancel-$$"
+readonly watch_name="markweave-t120-local-watch-$$"
 readonly locked_name="markweave-t106-local-locked-$$"
 readonly first_name="markweave-t106-local-first-$$"
 readonly second_name="markweave-t106-local-second-$$"
@@ -21,7 +22,7 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/markweave-t106-local.XXXXXX")"
 readonly work
 cleanup() {
   podman rm --force --ignore "$cancel_name" "$locked_name" "$first_name" \
-    "$second_name" >/dev/null 2>&1 || true
+    "$second_name" "$watch_name" >/dev/null 2>&1 || true
   if [[ -n "$lock_holder" ]]; then
     kill "$lock_holder" >/dev/null 2>&1 || true
     wait "$lock_holder" 2>/dev/null || true
@@ -552,4 +553,97 @@ assert (output / "document.pdf").read_bytes().startswith(b"%PDF-")
 PY
 podman rm --force "$first_name" "$second_name" >/dev/null
 
-echo "Final-image local conversion E2E passed for $image."
+# Batch results remain available when another input fails.
+mkdir -p "$work/input/batch"
+printf '# Good batch document\n' >"$work/input/batch/good.md"
+printf '![Missing](missing.png)\n' >"$work/input/batch/missing.md"
+batch_output="$(new_output batch)"
+batch_status=0
+local_run "$batch_output" "$image" --json convert /work/input/batch   --local --batch --concurrency 2 --require-pinned -o /work/output   >"$work/batch.out" 2>"$work/batch.err" || batch_status=$?
+test "$batch_status" = 1 || fail "batch did not report mixed outcomes"
+test ! -s "$work/batch.err" || fail "batch emitted an unexpected error"
+reclaim "$batch_output"
+uv run python - "$work/batch.out" "$batch_output" <<'PY'
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+report = json.loads(Path(sys.argv[1]).read_bytes())
+assert (report["mode"], report["succeeded"], report["failed"]) == ("local", 1, 1)
+assert report["items"][1]["error"]["code"] == "validation"
+with zipfile.ZipFile(Path(sys.argv[2]) / "good.docx") as document:
+    assert b"Good batch document" in document.read("word/document.xml")
+assert not (Path(sys.argv[2]) / "missing.docx").exists()
+PY
+
+# Watch must reject an escaping asset and recover after it becomes a real file.
+mkdir -p "$work/input/watch"
+printf '# Initial text\n\n![Pixel](pixel.png)\n' >"$work/input/watch/document.md"
+printf 'Outside the watched input tree\n' >"$work/input/external.png"
+ln -s ../external.png "$work/input/watch/pixel.png"
+watch_output="$(new_output watch)"
+local_run "$watch_output" --name "$watch_name" "$image" --json convert /work/input/watch   --local --watch --require-pinned -o /work/output   >"$work/watch.out" 2>"$work/watch.err" &
+watch_pid=$!
+
+wait_watch_results() {
+  local expected="$1"
+  for _ in $(seq 1 200); do
+    if [[ "$(wc -l <"$work/watch.out")" -ge "$expected" ]]; then
+      return
+    fi
+    kill -0 "$watch_pid" || fail "watch stopped before reporting"
+    sleep 0.1
+  done
+  fail "watch did not emit $expected reports"
+}
+
+write_watch_image() {
+  uv run python - "$work/input/watch/pixel.png" "$1" <<'PY'
+import sys
+from pathlib import Path
+
+from PIL import Image
+
+path = Path(sys.argv[1])
+temporary = path.with_suffix(".tmp")
+Image.new("RGB", (8, 8), sys.argv[2]).save(temporary, format="PNG")
+temporary.replace(path)
+PY
+}
+
+wait_watch_results 1
+test -L "$work/input/watch/pixel.png" || fail "watch modified the input link"
+write_watch_image red
+wait_watch_results 2
+podman unshare cat "$watch_output/document.traceability.json" >"$work/watch-first.json"
+write_watch_image blue
+wait_watch_results 3
+podman unshare cat "$watch_output/document.traceability.json" >"$work/watch-second.json"
+printf '# Edited text\n\n![Pixel](pixel.png)\n' >"$work/input/watch/document.md"
+wait_watch_results 4
+podman kill --signal TERM "$watch_name" >/dev/null
+watch_status=0
+wait "$watch_pid" || watch_status=$?
+test "$watch_status" = 1 || fail "watch did not retain the earlier failure"
+test ! -s "$work/watch.err" || fail "watch emitted an unexpected error"
+reclaim "$watch_output"
+uv run python - "$work" "$watch_output" <<'PY'
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+work, output = map(Path, sys.argv[1:])
+waves = [json.loads(line) for line in (work / "watch.out").read_text().splitlines()]
+assert [(wave["succeeded"], wave["failed"]) for wave in waves] == [(0, 1), (1, 0), (1, 0), (1, 0)]
+assert waves[0]["items"][0]["error"]["code"] == "validation"
+first = json.loads((work / "watch-first.json").read_bytes())
+second = json.loads((work / "watch-second.json").read_bytes())
+assert first["source"]["sha256"] != second["source"]["sha256"]
+with zipfile.ZipFile(output / "document.docx") as document:
+    assert b"Edited text" in document.read("word/document.xml")
+assert (work / "input/external.png").read_text() == "Outside the watched input tree\n"
+PY
+
+echo "Final-image local conversion, batch, and watch E2E passed for $image."

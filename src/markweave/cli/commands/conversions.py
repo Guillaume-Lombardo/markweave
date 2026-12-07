@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import argparse
 import errno
+import hashlib
 import math
 import os
 import stat
 import sys
 import time
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
+from markweave.cli import batch
+from markweave.cli.batch_http import ServerBackoff
 from markweave.cli.commands import reversions
 from markweave.cli.commands.conversion_http import (
     ConversionHttpClient,
@@ -27,13 +30,14 @@ from markweave.cli.commands.document_options import (
 from markweave.cli.credentials import resolve_credentials
 from markweave.cli.errors import CliError
 from markweave.cli.markdown_package import (
+    MarkdownPackage,
     PackageError,
     open_markdown_directory,
     package_markdown,
 )
 from markweave.cli.output import OutputWriter
 from markweave.cli.profiles import ProfileStore, validate_profile_name
-from markweave.cli.types import CommandContext
+from markweave.cli.types import CommandContext, ExitCode
 from markweave.conversion.source_format import MARKDOWN_SUFFIXES
 
 _DEFAULT_PROFILE = "default"
@@ -135,6 +139,20 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     convert.add_argument(
         "--slide-level", type=int, choices=range(1, 7), action=_RequestOption
+    )
+    convert.add_argument(
+        "--batch",
+        dest="batch_mode",
+        action=_FlagOption,
+        help="Convert each Markdown or ZIP file in a directory or quoted glob.",
+    )
+    convert.add_argument(
+        "--concurrency",
+        type=int,
+        choices=range(1, 9),
+        action=_RequestOption,
+        metavar="COUNT",
+        help="Maximum concurrent batch conversions (1-8, default: 1).",
     )
     add_document_arguments(convert, _RequestOption)
     convert.add_argument(
@@ -254,11 +272,152 @@ def _download_command(parser: argparse.ArgumentParser, command: str, handler) ->
     _profile_argument(parser)
 
 
-def _convert(context: CommandContext, writer: OutputWriter, request: _Request) -> None:
+def _convert(
+    context: CommandContext, writer: OutputWriter, request: _Request
+) -> ExitCode | None:
     source_path = Path(_string(request, "source"))
+    if request.values.get("batch_mode"):
+        return _remote_batch(context, writer, request, str(source_path))
+    if "concurrency" in request.values:
+        raise CliError(
+            "invalid_request",
+            "--concurrency requires --batch or --watch.",
+            ExitCode.USAGE,
+        )
     source_kind, source, packaged_images = _prepared_source(
         context, request, source_path
     )
+    client = None
+
+    def send(
+        action: Callable[[ConversionHttpClient], ConversionHttpResponse],
+    ) -> ConversionHttpResponse:
+        nonlocal client
+        if client is None:
+            client = _client(context, request)
+        return action(client)
+
+    result = _submit_conversion(context, request, source_kind, source, send)
+    packaged = ""
+    if packaged_images is not None:
+        result["packaged_images"] = packaged_images
+        packaged = f" with {packaged_images} packaged local image" + (
+            "" if packaged_images == 1 else "s"
+        )
+    writer.success(
+        f"Submitted job {result['id']}{packaged}; poll after {result['poll_after_seconds']:g} seconds.",
+        result,
+    )
+    return None
+
+
+_Send = Callable[
+    [Callable[[ConversionHttpClient], ConversionHttpResponse]], ConversionHttpResponse
+]
+
+
+def _remote_batch(
+    context: CommandContext, writer: OutputWriter, request: _Request, source: str
+) -> ExitCode:
+    timeout = context.timeout_seconds
+    if timeout is None:
+        raise CliError(
+            "wait_timeout_required",
+            "HTTP batches require a bounded --timeout per document.",
+            ExitCode.USAGE,
+        )
+    context = replace(context, non_interactive=True)
+    selection = batch.Selection.parse(source)
+    backoff = ServerBackoff()
+    seed = _idempotency_key(request.values.get("idempotency_key")) or uuid4().hex
+
+    def run(root: int) -> ExitCode:
+        sources = selection.sources(root)
+        if not sources:
+            raise batch.no_sources()
+
+        def convert(path: Path) -> dict[str, Any]:
+            key = hashlib.sha256(
+                f"{seed}\0{path.as_posix()}".encode("utf-8", "surrogateescape")
+            ).hexdigest()
+            values = {**request.values, "idempotency_key": key}
+            return _remote_document(
+                context, _Request(request.command, values), root, path, backoff
+            )
+
+        results = batch.convert_batch(
+            sources, convert, workers=request.values.get("concurrency", 1)
+        )
+        return batch.report(writer, results, mode="http")
+
+    return batch.with_selection(selection, run)
+
+
+def _remote_document(
+    context: CommandContext,
+    request: _Request,
+    root: int,
+    path: Path,
+    backoff: ServerBackoff,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + (context.timeout_seconds or 0)
+
+    def send(
+        action: Callable[[ConversionHttpClient], ConversionHttpResponse],
+    ) -> ConversionHttpResponse:
+        return backoff.request(
+            deadline,
+            lambda remaining: action(_client(context, request, timeout=remaining)),
+        )
+
+    try:
+        with batch.OpenDirectory(path.parent, root=root) as directory:
+            limit = _upload_limit(
+                context, request, response=send(lambda client: client.options())
+            )
+            source_kind, source = _read_source(path, directory=directory, limit=limit)
+            packaged = (
+                _package_source(directory, source, lambda: limit)
+                if source_kind == "md" and not request.values.get("no_package")
+                else None
+            )
+    except OSError:
+        raise CliError(
+            "source_unavailable", "The conversion source is unavailable."
+        ) from None
+    if packaged is not None:
+        source_kind, source = "zip", packaged.content
+    submitted = _submit_conversion(context, request, source_kind, source, send)
+    job_id = submitted["id"]
+    job = submitted
+    try:
+        interval = submitted["poll_after_seconds"]
+        while job["state"] not in _TERMINAL_STATES:
+            remaining = deadline - time.monotonic()
+            if remaining <= interval:
+                raise CliError(
+                    "wait_timeout", "The job did not finish before the timeout."
+                )
+            time.sleep(interval)
+            response = send(lambda client: client.get_job(job_id))
+            job = _job(
+                _payload(response, expected_status=_SUCCESS, fallback="job_wait_failed")
+            )
+            if job["id"] != job_id:
+                raise _invalid_response()
+        _raise_terminal_failure(job)
+    except CliError as error:
+        raise replace(error, details={"job_id": job_id}) from None
+    return job
+
+
+def _submit_conversion(
+    context: CommandContext,
+    request: _Request,
+    source_kind: str,
+    source: bytes,
+    send: _Send,
+) -> dict[str, Any]:
     output = _string(request, "output")
     template_id = _optional_uuid(request, "template_id")
     template_version_id = _optional_uuid(request, "template_version_id")
@@ -274,31 +433,32 @@ def _convert(context: CommandContext, writer: OutputWriter, request: _Request) -
             "idempotency_key_required",
             "Retries require an explicit idempotency key.",
         )
-    client = _client(context, request)
     document_options = selected_options(request.values)
 
     def submit(*, confirmed: bool) -> ConversionHttpResponse:
         for attempt in range(retries + 1):
             try:
-                return client.submit(
-                    source,
-                    source_kind=source_kind,
-                    output=output,
-                    template_id=template_id,
-                    template_version_id=template_version_id,
-                    idempotency_key=idempotency_key,
-                    **{
-                        name: request.values[name]
-                        for name in ("presentation_dialect", "slide_level")
-                        if request.values.get(name) is not None
-                    },
-                    **(
-                        {"document_options": document_options}
-                        if document_options is not None
-                        else {}
-                    ),
-                    **({"allow_large_archive": True} if confirmed else {}),
-                    **({"strict": True} if request.values.get("strict") else {}),
+                return send(
+                    lambda client: client.submit(
+                        source,
+                        source_kind=source_kind,
+                        output=output,
+                        template_id=template_id,
+                        template_version_id=template_version_id,
+                        idempotency_key=idempotency_key,
+                        **{
+                            name: request.values[name]
+                            for name in ("presentation_dialect", "slide_level")
+                            if request.values.get(name) is not None
+                        },
+                        **(
+                            {"document_options": document_options}
+                            if document_options is not None
+                            else {}
+                        ),
+                        **({"allow_large_archive": True} if confirmed else {}),
+                        **({"strict": True} if request.values.get("strict") else {}),
+                    )
                 )
             except CliError as error:
                 if error.code != "network_error" or attempt == retries:
@@ -316,20 +476,19 @@ def _convert(context: CommandContext, writer: OutputWriter, request: _Request) -
         response, expected_status=_ACCEPTED, fallback="submission_failed"
     )
     job = _job(payload)
-    poll_after = _retry_after(response)
+    try:
+        poll_after = _retry_after(
+            response,
+            maximum=math.inf
+            if request.values.get("batch_mode")
+            else _MAX_POLL_INTERVAL,
+        )
+    except CliError as error:
+        raise replace(error, details={"job_id": job["id"]}) from None
     result = {**job, "poll_after_seconds": poll_after}
     if idempotency_key is not None:
         result["idempotency_key"] = idempotency_key
-    packaged = ""
-    if packaged_images is not None:
-        result["packaged_images"] = packaged_images
-        packaged = f" with {packaged_images} packaged local image" + (
-            "" if packaged_images == 1 else "s"
-        )
-    writer.success(
-        f"Submitted job {job['id']}{packaged}; poll after {poll_after:g} seconds.",
-        result,
-    )
+    return result
 
 
 def _confirm_large_archive(context: CommandContext, message: str) -> None:
@@ -367,19 +526,23 @@ def _prepared_source(
         ) from error
     try:
         source_kind, source = _read_source(source_path, directory=directory)
-        try:
-            package = package_markdown(
-                directory,
-                source,
-                upload_limit=lambda: _upload_limit(context, request),
-            )
-        except PackageError as error:
-            raise CliError(error.code, error.message) from None
+        package = _package_source(
+            directory, source, lambda: _upload_limit(context, request)
+        )
     finally:
         os.close(directory)
     if package is None:
         return source_kind, source, None
     return "zip", package.content, package.image_count
+
+
+def _package_source(
+    directory: int, source: bytes, limit: Callable[[], int]
+) -> MarkdownPackage | None:
+    try:
+        return package_markdown(directory, source, upload_limit=limit)
+    except PackageError as error:
+        raise CliError(error.code, error.message) from None
 
 
 def _conversion_options(
@@ -398,9 +561,15 @@ def _conversion_options(
     )
 
 
-def _upload_limit(context: CommandContext, request: _Request) -> int:
+def _upload_limit(
+    context: CommandContext,
+    request: _Request,
+    *,
+    response: ConversionHttpResponse | None = None,
+) -> int:
     """Read the authoritative upload limit before reading local images."""
-    response = _client(context, request).options()
+    if response is None:
+        response = _client(context, request).options()
     payload = _payload(
         response, expected_status=_SUCCESS, fallback="conversion_options_read_failed"
     )
@@ -534,7 +703,9 @@ def _client(
     )
 
 
-def _read_source(path: Path, *, directory: int | None = None) -> tuple[str, bytes]:
+def _read_source(
+    path: Path, *, directory: int | None = None, limit: int | None = None
+) -> tuple[str, bytes]:
     suffix = path.suffix.casefold()
     if suffix not in MARKDOWN_SUFFIXES | {".zip"}:
         raise CliError(
@@ -554,7 +725,12 @@ def _read_source(path: Path, *, directory: int | None = None) -> tuple[str, byte
                 raise CliError("source_unsafe", "The conversion source is unsafe.")
             if metadata.st_size == 0:
                 raise CliError("source_empty", "The conversion source is empty.")
-            content = stream.read()
+            if limit is not None and metadata.st_size > limit:
+                raise CliError(
+                    "conversion_request_invalid",
+                    "The conversion source exceeds the server's hard upload limit.",
+                )
+            content = stream.read() if limit is None else stream.read(limit + 1)
     except CliError:
         raise
     except OSError as error:
@@ -570,6 +746,11 @@ def _read_source(path: Path, *, directory: int | None = None) -> tuple[str, byte
             os.close(descriptor)
     if not content:
         raise CliError("source_empty", "The conversion source is empty.")
+    if limit is not None and len(content) > limit:
+        raise CliError(
+            "conversion_request_invalid",
+            "The conversion source exceeds the server's hard upload limit.",
+        )
     return ("zip" if suffix == ".zip" else "md"), content
 
 
@@ -735,13 +916,15 @@ def _raise_terminal_failure(job: dict[str, Any]) -> None:
     raise CliError(f"job_{state}", f"{messages[state]} Correlation ID: {correlation}.")
 
 
-def _retry_after(response: ConversionHttpResponse) -> float:
+def _retry_after(
+    response: ConversionHttpResponse, *, maximum: float = _MAX_POLL_INTERVAL
+) -> float:
     raw = response.headers.get("retry-after")
     try:
         value = float(raw) if raw is not None else math.nan
     except ValueError as error:
         raise _invalid_response() from error
-    if not math.isfinite(value) or value <= 0 or value > _MAX_POLL_INTERVAL:
+    if not math.isfinite(value) or value <= 0 or value > maximum:
         raise _invalid_response()
     return value
 
