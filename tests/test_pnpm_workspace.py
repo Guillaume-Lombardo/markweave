@@ -29,9 +29,9 @@ def test_lock_preserves_the_audited_npm_package_versions_and_integrities() -> No
     serialized = "\n".join(
         f"{name}@{version}" for name, version in sorted(package_versions)
     )
-    assert len(package_versions) == 639
+    assert len(package_versions) == 650
     assert hashlib.sha256(serialized.encode()).hexdigest() == (
-        "d204ea0373dd879c98448c8c438e1d8b2ad2e02ea7ca886d69599880900be8ae"
+        "a3d6fb761fd6ffd844a241e1bfb3f384bdc8aa85f749fd2b92bb8eaead768751"
     )
     assert hashlib.sha256(
         Path("toolchain/document-engines/package-lock.json").read_bytes()

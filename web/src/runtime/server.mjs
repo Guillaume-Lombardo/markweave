@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, relative } from "node:path";
+import { runInNewContext } from "node:vm";
 
 export const MAX_IN_FLIGHT = 128;
+const MANIFEST_EVALUATION_TIMEOUT_MS = 1_000;
 export const MAX_HEADER_SIZE = 16_384;
 export const SHUTDOWN_TIMEOUT_MS = 30_000;
 
@@ -162,6 +164,32 @@ function strings(value) {
   return [];
 }
 
+// Next.js emits each client-reference manifest as a script that registers
+// itself on `globalThis.__RSC_MANIFEST`; since 16.5 the script builds the
+// manifest from a deduplicated string table instead of a JSON literal. Run it
+// the way Next.js loads it, in a fresh context with only that registry and an
+// empty `process.env`, and keep the registered entries as plain data.
+function evaluateClientReferenceManifest(source, filename) {
+  const context = { __RSC_MANIFEST: {}, process: { env: {} } };
+  try {
+    runInNewContext(source, context, {
+      filename,
+      timeout: MANIFEST_EVALUATION_TIMEOUT_MS,
+    });
+  } catch {
+    throw new Error("Invalid client-reference manifest");
+  }
+  const registry = context.__RSC_MANIFEST;
+  const entries =
+    registry && typeof registry === "object" ? Object.values(registry) : [];
+  if (
+    entries.length === 0 ||
+    entries.some((entry) => !entry || typeof entry !== "object")
+  )
+    throw new Error("Invalid client-reference manifest");
+  return JSON.parse(JSON.stringify(entries));
+}
+
 async function clientReferences(nextRoot, routeFiles) {
   const manifests = [];
   const references = [];
@@ -171,10 +199,10 @@ async function clientReferences(nextRoot, routeFiles) {
       "server",
       routeFile.replace(/\.js$/, "_client-reference-manifest.js"),
     );
-    const source = await readFile(manifest, "utf8");
-    const match = source.match(/\]\s*=\s*(\{.*\});\s*$/s);
-    if (!match) throw new Error("Invalid client-reference manifest");
-    const parsed = JSON.parse(match[1]);
+    const parsed = evaluateClientReferenceManifest(
+      await readFile(manifest, "utf8"),
+      manifest,
+    );
     manifests.push(manifest);
     for (const path of strings(parsed)) {
       if (path.startsWith("/_next/static/"))
