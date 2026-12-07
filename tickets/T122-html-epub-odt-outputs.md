@@ -44,8 +44,8 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   Mermaid diagrams are embedded as data images; Word template styles produce a
   `template_not_applied` warning. ODT is exported by LibreOffice from the template-styled DOCX,
   with populated indexes, and validated as an inert OpenDocument package. Golden helpers,
-  real-engine integration tests, and final-image local and service E2E scenarios cover both
-  outputs. The browser output selector follows the web redesign (#400).
+  real-engine integration tests, and final-image E2E scenarios for the API, remote CLI, local CLI,
+  and MCP cover both outputs. The browser output selector follows the web redesign (#400).
 
 ## Synchronization
 

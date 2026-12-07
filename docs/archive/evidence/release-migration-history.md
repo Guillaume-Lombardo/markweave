@@ -285,10 +285,9 @@ On the `0.9.1` to `0.10.0` transition, the response field `output` may expand fr
 Clients that exhaustively validate conversion responses or history must regenerate their bindings
 or accept the two new values before upgrading.
 
-The OpenAPI gate still classifies this as incompatible. A narrowly scoped exception accepts only
-these exact old/new versions and enum sets; unrelated changes and later transitions remain
-blocking. The exception is visible in CI output and is not a general permission to widen response
-enums.
+The OpenAPI gate still classifies this as incompatible. The exception accepts only these exact
+versions and enum sets. Other incompatible changes still fail the gate. CI reports when it
+applies this exception.
 
 ## T67 package-manager migration
 

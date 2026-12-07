@@ -19,6 +19,8 @@ _REVERSE_SOURCE = "/tmp/markweave-t71-source.rtf"  # noqa: S108 - container tmpf
 _REVERSE_RESULT = "/tmp/markweave-t71-result.md"  # noqa: S108 - container tmpfs
 _RESULT = "/tmp/markweave-t33-result.zip"  # noqa: S108 - container tmpfs
 _MANIFEST = "/tmp/markweave-t33-manifest.json"  # noqa: S108 - container tmpfs
+_HTML_RESULT = "/work/markweave-t122-result.html"
+_ODT_RESULT = "/work/markweave-t122-result.odt"
 _LOCAL_IMAGES = "/tmp/markweave-t104"  # noqa: S108 - container tmpfs
 _BATCH_ROOT = "/tmp/markweave-t120"  # noqa: S108 - container tmpfs
 _MISSING_IMAGE = "Markdown image is missing or unapproved."
@@ -221,6 +223,9 @@ def main() -> int:  # noqa: PLR0911, PLR0912, PLR0915 - bounded E2E driver
     )
     if validation.returncode != 0:
         return _failure("download validation", validation.returncode)
+    document_output_failure = _exercise_document_outputs(prefix, arguments.container)
+    if document_output_failure is not None:
+        return _failure(document_output_failure, 1)
     local_images = _exercise_local_images(prefix, arguments.container)
     if local_images is not None:
         return _failure(local_images, 1)
@@ -237,12 +242,37 @@ def main() -> int:  # noqa: PLR0911, PLR0912, PLR0915 - bounded E2E driver
         f"shutil.rmtree({_LOCAL_IMAGES!r}, ignore_errors=True); "
         f"shutil.rmtree({_BATCH_ROOT!r}, ignore_errors=True); "
         f"[Path(path).unlink(missing_ok=True) for path in "
-        f"{[_SOURCE, _REVERSE_SOURCE, _REVERSE_RESULT, _RESULT, _MANIFEST]!r}]",
+        f"{[_SOURCE, _REVERSE_SOURCE, _REVERSE_RESULT, _RESULT, _MANIFEST, _HTML_RESULT, _ODT_RESULT]!r}]",
     )
     if cleanup.returncode != 0:
         return _failure("cleanup", cleanup.returncode)
     print(f"Conversion CLI final-image E2E passed for {arguments.profile}.")
     return 0
+
+
+def _exercise_document_outputs(prefix: list[str], container: str) -> str | None:
+    for output, destination in (("html", _HTML_RESULT), ("odt", _ODT_RESULT)):
+        submitted = _json_result(
+            _run([*prefix, "--json", "convert", _SOURCE, "--output", output])
+        )
+        if submitted is None or submitted.get("output") != output:
+            return f"{output} submission"
+        job_id = str(submitted["id"])
+        if _wait(prefix, job_id).get("state") != "succeeded":
+            return f"{output} job wait"
+        downloaded = _json_result(
+            _run([*prefix, "--json", "jobs", "download", job_id, destination])
+        )
+        if downloaded is None or downloaded.get("status") != "downloaded":
+            return f"{output} download"
+    validation = _inside(
+        container,
+        "from pathlib import Path; from zipfile import ZipFile; "
+        f"assert b'Content-Security-Policy' in Path({_HTML_RESULT!r}).read_bytes(); "
+        f"assert ZipFile({_ODT_RESULT!r}).read('mimetype') == "
+        "b'application/vnd.oasis.opendocument.text'",
+    )
+    return None if validation.returncode == 0 else "HTML or ODT download validation"
 
 
 def _exercise_batch(prefix: list[str], container: str) -> str | None:
