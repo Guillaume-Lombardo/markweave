@@ -405,16 +405,7 @@ test(
                 : "Convert",
             exact: true,
           });
-          if (reverseRoute)
-            assert.match(
-              await download.getAttribute("class"),
-              /primary-button/,
-            );
-          else
-            assert.equal(
-              await download.getAttribute("data-variant"),
-              "primary",
-            );
+          assert.equal(await download.getAttribute("data-variant"), "primary");
           assert.equal(await page.getByRole("progressbar").count(), 0);
           assert.equal(
             await download.evaluate(
