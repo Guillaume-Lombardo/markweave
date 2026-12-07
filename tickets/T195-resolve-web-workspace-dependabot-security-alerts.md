@@ -2,7 +2,7 @@
 ticket: T195
 linear_id: G1L-967
 linear_url: https://linear.app/g1lom/issue/G1L-967/t195-resolve-web-workspace-dependabot-security-alerts
-status: In Progress
+status: Done
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -31,3 +31,5 @@ Resolve all 11 open Dependabot alerts in the root pnpm workspace for cross-spawn
 - 2026-12-07: Verified npm registry integrity and licenses for all 21 changed or added package identities, including the 15 platform-specific Rolldown bindings, and recorded the refreshed 651-package inventory. The full workspace audit went from 11 advisories to zero. The production audit also returned zero.
 - 2026-12-07: The three updated workspace packages were absent from the production deployment graph and Next.js build traces. Next.js bundles a separate cross-spawn 7.0.3 copy for tooling, while the three targeted cross-spawn advisories require Windows and the shipped image uses Linux.
 - 2026-12-07: The frozen workspace install, lint, type checks, production build, 1,040 Vitest tests with coverage, six production tests, and workspace inventory tests passed. Final-image E2E and default-branch alert closure remain pending.
+- 2026-12-07: Merged in PR #430 (`fa0af705`) after required checks; open Dependabot alerts on the default branch dropped to zero. Done in Linear.
+

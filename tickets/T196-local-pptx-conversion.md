@@ -2,7 +2,7 @@
 ticket: T196
 linear_id: G1L-968
 linear_url: https://linear.app/g1lom/issue/G1L-968/t196-add-local-pptx-conversion-for-the-cli-and-the-github-action
-status: Backlog
+status: In Progress
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
