@@ -61,7 +61,10 @@ def test_uno_load_update_export_and_cleanup(
 
     argv = start.call_args.args[0]
     assert argv[0] == "/trusted/soffice"
-    assert argv[-2] == f"-env:UserInstallation={(tmp_path / 'profile').as_uri()}"
+    installation = tmp_path / (
+        "profile-indexes" if case == "prepare-odt" else "profile"
+    )
+    assert argv[-2] == f"-env:UserInstallation={installation.as_uri()}"
     assert (
         argv[-1]
         == "--accept=pipe,name=markweave_fixture/uno;urp;StarOffice.ComponentContext"

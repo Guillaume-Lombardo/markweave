@@ -20,6 +20,7 @@ def export_with_indexes(
     )
     no_connection = uno.getClass("com.sun.star.connection.NoConnectException")
     connection = f"pipe,name={pipe_name};urp;StarOffice.ComponentContext"
+    installation = workspace / ("profile-indexes" if prepare_odt else "profile")
     office = subprocess.Popen(  # noqa: S603 - fixed arguments and inherited isolation
         [
             soffice,
@@ -27,7 +28,7 @@ def export_with_indexes(
             "--nologo",
             "--nodefault",
             "--nofirststartwizard",
-            f"-env:UserInstallation={(workspace / 'profile').as_uri()}",
+            f"-env:UserInstallation={installation.as_uri()}",
             f"--accept={connection}",
         ],
         close_fds=True,

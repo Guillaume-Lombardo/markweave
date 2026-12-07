@@ -238,19 +238,9 @@ reclaim "$empty_output"
 test -s "$empty_output/empty-diagram.docx"
 grep -q 'mermaid_empty at 1:1' "$work/empty-diagram.json"
 
-# An exporter that ignores the profile can still return a validated PDF with a warning.
-cat >"$work/input/standard-pdf-only" <<'ENGINE'
-#!/usr/bin/env python3
-import os
-import sys
-
-arguments = [
-    "pdf:writer_pdf_Export" if value.startswith("pdf:writer_pdf_Export:") else value
-    for value in sys.argv[1:]
-]
-os.execv("/usr/local/bin/soffice", ["soffice", *arguments])
-ENGINE
-chmod 0755 "$work/input/standard-pdf-only"
+# A failed profile export can still return a validated PDF with a warning.
+install -m 0755 "$repository/scripts/container/profile-export-unavailable.py" \
+  "$work/input/standard-pdf-only"
 fallback_output="$(new_output pdf-profile-fallback)"
 local_run "$fallback_output" \
   --env MARKWEAVE_TEMPLATE_LIBREOFFICE_EXECUTABLE=/work/input/standard-pdf-only \

@@ -17,6 +17,7 @@ from pypdf import PdfWriter, get_configuration
 from pypdf import filters as pypdf_filters
 from pypdf.errors import LimitReachedError, PyPdfError
 from pypdf.generic import (
+    ArrayObject,
     BooleanObject,
     ContentStream,
     DecodedStreamObject,
@@ -87,7 +88,11 @@ def _pdf(*, pages: int = 1, active: bool = False, encrypted: bool = False) -> by
 
 
 def _profile_pdf(
-    *, tagged: bool = False, xmp: bytes | None = None, font: str = "embedded"
+    *,
+    tagged: bool = False,
+    empty_tags: bool = False,
+    xmp: bytes | None = None,
+    font: str = "embedded",
 ) -> bytes:
     writer = PdfWriter()
     writer.add_blank_page(width=612, height=792)
@@ -95,8 +100,15 @@ def _profile_pdf(
         writer.root_object[NameObject("/MarkInfo")] = writer._add_object(
             DictionaryObject({NameObject("/Marked"): BooleanObject(True)})
         )
+        elements = ArrayObject()
+        if not empty_tags:
+            elements.append(
+                writer._add_object(
+                    DictionaryObject({NameObject("/S"): NameObject("/Document")})
+                )
+            )
         writer.root_object[NameObject("/StructTreeRoot")] = writer._add_object(
-            DictionaryObject({NameObject("/K"): DictionaryObject()})
+            DictionaryObject({NameObject("/K"): elements})
         )
     if xmp is not None:
         metadata = DecodedStreamObject()
@@ -139,6 +151,7 @@ _PDF_A_XMP = b"""<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#
         (PdfProfile.TAGGED, _profile_pdf(tagged=True), True),
         (PdfProfile.TAGGED, _profile_pdf(tagged=True, font="type3"), True),
         (PdfProfile.TAGGED, _profile_pdf(tagged=True, font="missing"), False),
+        (PdfProfile.TAGGED, _profile_pdf(tagged=True, empty_tags=True), False),
         (PdfProfile.TAGGED, _profile_pdf(), False),
     ],
 )

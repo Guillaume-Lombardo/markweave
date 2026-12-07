@@ -203,6 +203,8 @@ podman run --detach \
   --shm-size=128m \
   --publish 127.0.0.1::8080 \
   "${settings[@]}" \
+  --env MARKWEAVE_TEMPLATE_LIBREOFFICE_EXECUTABLE=/profile-export-unavailable \
+  --volume "$repository/scripts/container/profile-export-unavailable.py:/profile-export-unavailable:ro,Z" \
   "$image" serve >/dev/null
 created=true
 
@@ -233,5 +235,37 @@ uv run python -m scripts.container.api_workflow_smoke \
   --base-url "http://127.0.0.1:$port" \
   --template "$template_directory/template.docx" \
   "${reversion_capability_arguments[@]}"
+
+uv run python - "$port" <<'PY'
+import sys
+
+from tests.e2e.service_workflow import (
+    ServiceClient,
+    decode_object,
+    expect,
+    submit_conversion,
+    validate_result,
+    wait_for_job,
+)
+
+owner = ServiceClient(f"http://127.0.0.1:{sys.argv[1]}")
+owner.login("admin", "t20-test-password")
+_, location = submit_conversion(
+    owner, None, "pdf", b"# Archival export fallback",
+    document_options=(("pdf_profile", "pdf-a-2b"),),
+)
+terminal = wait_for_job(owner, location)
+assert terminal["state"] == "succeeded", terminal
+assert any(
+    warning.startswith("[pdf_profile_unavailable]") for warning in terminal["warnings"]
+), terminal
+validate_result(owner, terminal, "pdf")
+response = owner.request("GET", f"{location}/result/manifest")
+expect(response, 200, "PDF profile fallback manifest")
+manifest = decode_object(response, "PDF profile fallback manifest")
+assert manifest["schema_version"] == 4
+assert manifest["document_options"]["pdf_profile"] == "pdf-a-2b"
+assert manifest["pdf_profile_applied"] is False
+PY
 
 echo "Final-image standalone conversion workflow smoke passed for $image."

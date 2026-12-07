@@ -32,6 +32,7 @@ from pypdf.generic import (
     BooleanObject,
     DictionaryObject,
     IndirectObject,
+    NameObject,
     StreamObject,
 )
 
@@ -656,11 +657,19 @@ def _has_profile(reader: PdfReader, profile: PdfProfile) -> bool:
         if isinstance(structure, IndirectObject):
             structure = structure.get_object()
         marked = mark.get("/Marked") if isinstance(mark, DictionaryObject) else None
-        return (
+        if not (
             isinstance(marked, BooleanObject)
             and marked.value
             and isinstance(structure, DictionaryObject)
             and "/K" in structure
+        ):
+            return False
+        children = structure["/K"]
+        entries = children if isinstance(children, ArrayObject) else (children,)
+        return any(
+            isinstance(element := entry.get_object(), DictionaryObject)
+            and isinstance(element.get("/S"), NameObject)
+            for entry in entries
         )
     metadata = root.get("/Metadata")
     if isinstance(metadata, IndirectObject):
