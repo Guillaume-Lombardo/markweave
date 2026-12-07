@@ -23,7 +23,7 @@ runs:
         MARKWEAVE_ACTION_SOURCE_DIRECTORY: ${{ inputs.source-directory }}
         MARKWEAVE_ACTION_SOURCE: ${{ inputs.source }}
         MARKWEAVE_ACTION_FORMATS: ${{ inputs.formats }}
-        MARKWEAVE_ACTION_IMAGE: ghcr.io/guillaume-lombardo/md-converter:0.9.1@sha256:e2a334fb49b7ed10970c9909a4e35d438359614ffe715703076ee131487e0e6c
+        MARKWEAVE_ACTION_IMAGE: ghcr.io/guillaume-lombardo/md-converter:0.10.0@sha256:3acdca288ee88d89460d805c273dfe83a2a53f62914fbd603347e70a2e919b91
       run: python3 "$GITHUB_ACTION_PATH/scripts/container/github_action.py"
     - name: Upload converted documents
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
