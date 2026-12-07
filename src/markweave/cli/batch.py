@@ -172,23 +172,44 @@ class InputMounts:
         ]
 
 
+LITERAL_MATCH = (
+    "pattern matched an existing path literally; it was not expanded as a glob"
+)
+
+
 @dataclass(frozen=True)
 class Selection:
-    """An absolute root and a pattern matched against paths relative to it."""
+    """An absolute root and a pattern matched against paths relative to it.
+
+    ``literal`` is the root-relative path of an existing file or directory
+    whose name contains glob characters and that was selected literally
+    instead of being expanded as a pattern.
+    """
 
     root: Path
     pattern: re.Pattern[str]
     recursive: bool
+    literal: Path | None = None
 
     @classmethod
     def parse(cls, source: str) -> Selection:
+        # Only glob characters the operator typed make a literal match notable;
+        # those of the current directory are never expanded.
+        requested = any(map(glob.has_magic, Path(source).parts))
         path = Path(source).absolute()
         if path.is_dir():
-            return cls(resolved_path(path), re.compile(".*", re.DOTALL), True)
+            return cls(
+                resolved_path(path),
+                re.compile(".*", re.DOTALL),
+                True,
+                Path() if requested else None,
+            )
+        literal = False
         parts = path.parts
         for index, part in enumerate(parts):
             if glob.has_magic(part):
                 if path.exists(follow_symlinks=False):
+                    literal = requested
                     break
                 root = resolved_path(Path(*parts[:index]))
                 suffix = Path(os.path.normpath("/".join(parts[index:])))
@@ -208,7 +229,18 @@ class Selection:
                 if path.is_dir():
                     return cls(resolved_path(path), re.compile(".*", re.DOTALL), True)
                 break
-        return cls(resolved_path(path.parent), re.compile(re.escape(path.name)), False)
+        return cls(
+            resolved_path(path.parent),
+            re.compile(re.escape(path.name)),
+            False,
+            Path(path.name) if literal else None,
+        )
+
+    def notices(self) -> list[dict[str, str]]:
+        """Report a literal match of a pattern-like path once per batch."""
+        if self.literal is None:
+            return []
+        return [{"path": self.literal.as_posix(), "message": LITERAL_MATCH}]
 
     def sources(self, root: int, mounts: InputMounts | None = None) -> list[Path]:
         """Enumerate candidates without traversing symbolic-link directories."""
@@ -395,9 +427,15 @@ def output_collision() -> CliError:
     )
 
 
-def no_sources() -> CliError:
+def no_sources(selection: Selection | None = None) -> CliError:
+    literal = (
+        " The pattern matched an existing path literally."
+        if selection is not None and selection.literal is not None
+        else ""
+    )
     return CliError(
-        "batch_empty", "No Markdown or ZIP inputs matched the batch selection."
+        "batch_empty",
+        f"No Markdown or ZIP inputs matched the batch selection.{literal}",
     )
 
 

@@ -12,7 +12,18 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ## [Unreleased]
 
+### Added
+
+- Let local and HTTP CLI batches package images anywhere inside the batch root, such as
+  `../shared/logo.png`, with the same symbolic-link, mount, and output-alias checks. Images
+  outside the batch root fail their document with a message naming the reference. Watch mode
+  regenerates documents when a shared image changes. Single-document conversion keeps its
+  directory boundary.
+
 ### Changed
+
+- Report a warning when a `--batch` or `--watch` pattern matches an existing path literally,
+  instead of silently narrowing the selection.
 
 - Refresh the browser interface libraries, including the Markdown parser and native Composer
   PDF and PowerPoint renderers. The preview continues to ship the full upstream license notices.

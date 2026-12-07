@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import errno
+import io
 import json
 import os
 import signal
+import zipfile
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -1367,3 +1369,154 @@ def test_batch_resolves_symlinked_parent_and_output(local: Path, capsys) -> None
     assert (status, err) == (0, "")
     assert json.loads(stdout)["items"][0]["source"] == "doc.md"
     assert (local / "out" / "doc.docx").is_file()
+
+
+def _archive_members(content: bytes) -> dict[str, bytes]:
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        return {info.filename: archive.read(info) for info in archive.infolist()}
+
+
+def test_local_batch_packages_shared_assets_and_rejects_escapes(
+    local: Path, capsys, mocker
+) -> None:
+    mocker.patch.object(
+        LocalConversionSettings, "load", return_value=local_conversion_settings()
+    )
+    root = local / "tree"
+    (root / "docs" / "a").mkdir(parents=True)
+    (root / "docs" / "shared").mkdir()
+    (root / "docs" / "shared" / "logo.png").write_bytes(b"\x89PNG shared")
+    (root / "docs" / "a" / "report.md").write_text(
+        "![Logo](../shared/logo.png)", encoding="utf-8"
+    )
+    (root / "escape.md").write_text("![Doc](../doc.md.png)", encoding="utf-8")
+    (local / "doc.md.png").write_bytes(b"\x89PNG outside")
+    (root / "docs" / "linked").mkdir()
+    (root / "docs" / "linked" / "logo.png").symlink_to(local / "doc.md.png")
+    (root / "docs" / "a" / "link.md").write_text(
+        "![Link](../linked/logo.png)", encoding="utf-8"
+    )
+
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(root),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (1, "")
+    items = {item["source"]: item for item in json.loads(stdout)["items"]}
+    assert items["docs/a/report.md"]["status"] == "succeeded"
+    assert items["escape.md"]["error"]["message"] == (
+        "Referenced asset '../doc.md.png' is outside the batch root. Move it inside "
+        "the batch root or select a batch root that contains it."
+    )
+    assert items["docs/a/link.md"]["error"]["message"] == (
+        "Referenced asset '../linked/logo.png' reaches a symbolic link, which batch "
+        "conversion does not follow."
+    )
+    (converter,) = FakeConverter.instances
+    assert converter.requests[0].source_kind is SourceKind.ARCHIVE
+    assert _archive_members(converter.requests[0].source) == {
+        "a/document.md": b"![Logo](../shared/logo.png)",
+        "shared/logo.png": b"\x89PNG shared",
+    }
+
+
+def test_local_batch_reports_a_literal_pattern_match(local: Path, capsys) -> None:
+    (local / "inputs").mkdir()
+    (local / "inputs" / "*.md").write_text("# Literal", encoding="utf-8")
+    (local / "inputs" / "other.md").write_text("# Other", encoding="utf-8")
+
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local / "inputs" / "*.md"),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (0, "")
+    report = json.loads(stdout)
+    assert [item["source"] for item in report["items"]] == ["*.md"]
+    assert report["warnings"] == [{"path": "*.md", "message": batch.LITERAL_MATCH}]
+
+
+def test_local_batch_explains_an_empty_literal_match(local: Path, capsys) -> None:
+    (local / "inputs").mkdir()
+    (local / "inputs" / "*.txt").touch()
+
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local / "inputs" / "*.txt"),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, stdout) == (1, "")
+    assert json.loads(err)["error"] == {
+        "code": "batch_empty",
+        "message": "No Markdown or ZIP inputs matched the batch selection. "
+        "The pattern matched an existing path literally.",
+    }
+
+
+def test_watch_reconverts_a_document_when_its_shared_asset_changes(
+    local: Path, capsys, mocker
+) -> None:
+    mocker.patch.object(
+        LocalConversionSettings, "load", return_value=local_conversion_settings()
+    )
+    root = local / "drafts [v1]"
+    (root / "docs").mkdir(parents=True)
+    (root / "shared").mkdir()
+    shared = root / "shared" / "logo.png"
+    shared.write_bytes(b"\x89PNG first")
+    (root / "docs" / "report.md").write_text(
+        "![Logo](../shared/logo.png)", encoding="utf-8"
+    )
+    current = 0.0
+    mocker.patch.object(watch.time, "monotonic", side_effect=lambda: current)
+    original_wait = local_conversion.threading.Event.wait
+
+    def advance(event, seconds=None):
+        nonlocal current
+        if seconds != watch._POLL_SECONDS:
+            return original_wait(event, seconds)
+        current += 0.25
+        if current == 0.75:
+            shared.write_bytes(b"\x89PNG second, longer")
+        if current == 1.5:
+            event.set()
+        return event.is_set()
+
+    mocker.patch.object(local_conversion.threading.Event, "wait", new=advance)
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(root),
+        "--local",
+        "--watch",
+        "-o",
+        str(local / "out"),
+    )
+
+    assert (status, err) == (0, "")
+    reports = [json.loads(line) for line in stdout.splitlines()]
+    assert reports[0]["warnings"] == [{"path": ".", "message": batch.LITERAL_MATCH}]
+    assert [
+        _archive_members(item.requests[0].source)["shared/logo.png"]
+        for item in FakeConverter.instances
+    ] == [b"\x89PNG first", b"\x89PNG second, longer"]

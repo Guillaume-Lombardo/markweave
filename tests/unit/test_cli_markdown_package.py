@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import io
 import json
@@ -18,6 +19,7 @@ from markweave import conversion as conversion_package
 from markweave.cli import batch, markdown_package
 from markweave.cli.commands import conversions
 from markweave.cli.commands.conversion_http import ConversionHttpResponse
+from markweave.cli.errors import CliError
 from markweave.cli.main import main
 from markweave.cli.markdown_package import (
     ENTRYPOINT,
@@ -30,7 +32,8 @@ from markweave.cli.markdown_package import (
     open_markdown_directory,
     package_markdown,
 )
-from markweave.conversion import image_references, validation
+from markweave.conversion import archive, image_references, validation
+from markweave.conversion.archive import ArchiveLimits
 from markweave.conversion.errors import ConversionError
 from markweave.conversion.image_references import (
     ESCAPING_IMAGE_PATH,
@@ -38,7 +41,7 @@ from markweave.conversion.image_references import (
     INVALID_METADATA,
     missing_image_message,
 )
-from markweave.conversion.images import SUPPORTED_IMAGE_SUFFIXES
+from markweave.conversion.images import SUPPORTED_IMAGE_SUFFIXES, ImageLimits
 from tests.markdown_image_references import FIXTURE, render
 
 pytestmark = pytest.mark.unit
@@ -703,3 +706,282 @@ def test_utf16_markdown_packages_the_base_image_path(
     package = _package(tmp_path / filename, markdown)
     assert package is not None
     assert _members(package.content) == {ENTRYPOINT: markdown, "logo.png": PNG}
+
+
+def _scoped_package(
+    root: Path,
+    source: str,
+    markdown: bytes,
+    *,
+    check_asset: Callable[[int, PurePosixPath], None] | None = None,
+    observe_assets: Callable[[list[PurePosixPath]], None] | None = None,
+) -> MarkdownPackage | None:
+    """Package one batch document as the local and HTTP batch modes do."""
+    with batch.OpenDirectory(root) as root_fd:
+        scope_mounts = batch.InputMounts(root_fd)
+        with batch.OpenDirectory(
+            Path(source).parent, root=root_fd, mounts=scope_mounts
+        ) as directory:
+            return package_markdown(
+                directory,
+                markdown,
+                check_asset=check_asset,
+                observe_assets=observe_assets,
+                scope=markdown_package.batch_asset_scope(
+                    Path(source), root_fd, scope_mounts
+                ),
+            )
+
+
+def _shared_tree(root: Path) -> None:
+    (root / "docs" / "a").mkdir(parents=True)
+    (root / "docs" / "shared").mkdir()
+    (root / "docs" / "shared" / "logo.png").write_bytes(PNG)
+    (root / "docs" / "a" / "local.png").write_bytes(b"\x89PNG local")
+
+
+def test_batch_scope_packages_a_shared_asset_inside_the_batch_root(
+    tmp_path: Path,
+) -> None:
+    _shared_tree(tmp_path)
+    markdown = b"![Logo](../shared/logo.png)\n\n![Local](./local.png)"
+    checked: list[PurePosixPath] = []
+    observed: list[list[PurePosixPath]] = []
+
+    package = _scoped_package(
+        tmp_path,
+        "docs/a/report.md",
+        markdown,
+        check_asset=lambda _descriptor, path: checked.append(path),
+        observe_assets=observed.append,
+    )
+
+    assert package is not None
+    assert package.image_count == 2
+    assert _members(package.content) == {
+        "a/document.md": markdown,
+        "a/local.png": b"\x89PNG local",
+        "shared/logo.png": PNG,
+    }
+    assert observed == [
+        [PurePosixPath("docs/shared/logo.png"), PurePosixPath("docs/a/local.png")]
+    ]
+    assert checked == [
+        PurePosixPath("docs/shared"),
+        PurePosixPath("docs/shared/logo.png"),
+        PurePosixPath("docs/a"),
+        PurePosixPath("docs/a/local.png"),
+    ]
+    approved = archive.prepare_archive(
+        package.content,
+        ArchiveLimits(200_000, 20, 100_000, 150_000, 100.0, 50_000, 5),
+        ImageLimits(100_000, 1_000, 1_000, 1_000_000, 10_000, 64),
+        image_normalizer=lambda path, content, _limits: content,
+    )
+    assert approved.entrypoint == PurePosixPath("a/document.md")
+    assert {resource.path for resource in approved.resources} == {
+        PurePosixPath("a/local.png"),
+        PurePosixPath("shared/logo.png"),
+    }
+
+
+def test_batch_scope_keeps_the_root_layout_without_shared_assets(
+    tmp_path: Path,
+) -> None:
+    _shared_tree(tmp_path)
+    observed: list[list[PurePosixPath]] = []
+
+    package = _scoped_package(
+        tmp_path,
+        "docs/a/report.md",
+        b"![Local](local.png)",
+        observe_assets=observed.append,
+    )
+
+    assert package is not None
+    assert set(_members(package.content)) == {ENTRYPOINT, "local.png"}
+    assert observed == [[PurePosixPath("docs/a/local.png")]]
+
+
+def test_batch_scope_places_a_bibliography_beside_the_nested_markdown(
+    tmp_path: Path,
+) -> None:
+    _shared_tree(tmp_path)
+    (tmp_path / "docs" / "a" / "refs.bib").write_text("@book{x}", encoding="utf-8")
+    markdown = b"---\nbibliography: refs.bib\n---\n\n![Logo](../shared/logo.png)"
+    observed: list[list[PurePosixPath]] = []
+
+    package = _scoped_package(
+        tmp_path, "docs/a/report.md", markdown, observe_assets=observed.append
+    )
+
+    assert package is not None
+    assert set(_members(package.content)) == {
+        "a/document.md",
+        "a/refs.bib",
+        "shared/logo.png",
+    }
+    assert observed == [
+        [PurePosixPath("docs/shared/logo.png"), PurePosixPath("docs/a/refs.bib")]
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "reference"),
+    [
+        ("docs/a/report.md", "../../../outside.png"),
+        ("docs/a/report.md", "../../../root/docs/shared/logo.png"),
+        ("report.md", "../outside.png"),
+        ("docs/a/report.md", "../shared/../../../outside.png"),
+    ],
+)
+def test_batch_scope_rejects_an_asset_outside_the_batch_root(
+    tmp_path: Path, source: str, reference: str
+) -> None:
+    root = tmp_path / "root"
+    _shared_tree(root)
+    (tmp_path / "outside.png").write_bytes(PNG)
+
+    with pytest.raises(PackageError) as raised:
+        _scoped_package(root, source, f"![x]({reference})".encode())
+
+    assert raised.value.code == "validation"
+    assert raised.value.message == (
+        f"Referenced asset {reference!r} is outside the batch root. Move it inside "
+        "the batch root or select a batch root that contains it."
+    )
+
+
+def test_single_document_packaging_keeps_its_directory_boundary(
+    tmp_path: Path,
+) -> None:
+    _shared_tree(tmp_path)
+
+    with pytest.raises(PackageError) as raised:
+        _package(tmp_path / "docs" / "a" / "report.md", b"![x](../shared/logo.png)")
+
+    assert raised.value.message == ESCAPING_IMAGE_PATH
+
+
+@pytest.mark.parametrize("link", ["file", "directory"])
+def test_batch_scope_does_not_follow_symlinks_to_shared_assets(
+    tmp_path: Path, link: str
+) -> None:
+    root = tmp_path / "root"
+    _shared_tree(root)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "logo.png").write_bytes(b"\x89PNG outside secret")
+    if link == "file":
+        (root / "docs" / "shared" / "logo.png").unlink()
+        (root / "docs" / "shared" / "logo.png").symlink_to(outside / "logo.png")
+    else:
+        (root / "docs" / "shared").rename(root / "docs" / "moved")
+        (root / "docs" / "shared").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(PackageError) as raised:
+        _scoped_package(root, "docs/a/report.md", b"![x](../shared/logo.png)")
+
+    assert raised.value.message == (
+        "Referenced asset '../shared/logo.png' reaches a symbolic link, which batch "
+        "conversion does not follow."
+    )
+
+
+def test_batch_scope_names_missing_and_separately_mounted_shared_assets(
+    tmp_path: Path,
+) -> None:
+    _shared_tree(tmp_path)
+
+    with pytest.raises(PackageError) as raised:
+        _scoped_package(tmp_path, "docs/a/report.md", b"![x](../shared/missing.png)")
+    assert raised.value.message == missing_image_message("../shared/missing.png")
+
+    def separate(_descriptor: int, path: PurePosixPath) -> None:
+        if path == PurePosixPath("docs/shared"):
+            raise batch.SeparateFilesystem
+
+    with pytest.raises(PackageError) as raised:
+        _scoped_package(
+            tmp_path,
+            "docs/a/report.md",
+            b"![x](../shared/logo.png)",
+            check_asset=separate,
+        )
+    assert raised.value.message == (
+        "Referenced asset '../shared/logo.png' is on a separate filesystem."
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (
+            batch.SeparateFilesystem(),
+            "Referenced asset directory '..' is on a separate filesystem.",
+        ),
+        (
+            OSError(errno.ENOENT, "gone"),
+            "Referenced asset directory '..' is unavailable.",
+        ),
+    ],
+)
+def test_batch_scope_reports_an_unopenable_shared_directory(
+    tmp_path: Path, error: OSError, message: str
+) -> None:
+    _shared_tree(tmp_path)
+
+    def refuse(_directory: PurePosixPath) -> contextlib.AbstractContextManager[int]:
+        raise error
+
+    with (
+        batch.OpenDirectory(tmp_path / "docs" / "a") as directory,
+        pytest.raises(PackageError) as raised,
+    ):
+        package_markdown(
+            directory,
+            b"![x](../shared/logo.png)",
+            scope=markdown_package.AssetScope(PurePosixPath("docs/a"), refuse),
+        )
+
+    assert raised.value.message == message
+
+
+def test_batch_scope_rejects_invalid_references_before_reading(
+    tmp_path: Path,
+) -> None:
+    _shared_tree(tmp_path)
+
+    with pytest.raises(PackageError) as raised:
+        _scoped_package(tmp_path, "docs/a/report.md", b"![x](../%2e%2e/logo.png)")
+
+    assert raised.value.message == INVALID_IMAGE_PATH
+
+
+def test_batch_scope_detects_an_output_alias_on_the_shared_path(
+    tmp_path: Path,
+) -> None:
+    _shared_tree(tmp_path)
+    with (
+        batch.OpenDirectory(tmp_path) as root_fd,
+        batch.OpenDirectory(tmp_path / "docs" / "shared") as output_fd,
+    ):
+        mounts = batch.InputMounts(root_fd, output=output_fd)
+        with (
+            batch.OpenDirectory(
+                Path("docs/a"), root=root_fd, mounts=mounts
+            ) as directory,
+            pytest.raises(CliError) as raised,
+        ):
+            package_markdown(
+                directory,
+                b"![x](../shared/logo.png)",
+                check_asset=lambda descriptor, path: mounts.check(
+                    descriptor, Path(path)
+                ),
+                scope=markdown_package.batch_asset_scope(
+                    Path("docs/a/report.md"), root_fd, mounts
+                ),
+            )
+
+    assert raised.value.code == "output_input_conflict"
