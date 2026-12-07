@@ -210,7 +210,8 @@ Keep status, scope, acceptance criteria, dependencies, and progress aligned with
 | 3 | 8.0 | 8.8 | 8.6 |
 | 4 | 8.7 | 9.1 | 9.2 |
 | 5 | 9.1 | 9.3 | 9.6 |
-| 6 | Pending | Pending | Pending |
+| 6 | 9.3 | 9.4 | 9.8 |
+| 7 | Pending | Pending | Pending |
 
 - Stack management rows on mobile with wrapping text and a stable trailing action grid. Keep
   Download, Reset password, and Revoke visible. Put other actions in a keyboard-accessible menu.
@@ -278,3 +279,18 @@ Keep status, scope, acceptance criteria, dependencies, and progress aligned with
   card, form, and list styles. Keep existing routes, capabilities, and the production CSP.
 - Capture the full round 6 matrix with neutral pointer positions, short fixture names, a
   375 px header, and both template provenance states.
+
+## Design council round 6 follow-up
+
+- Keep the shared header to one row at 375 and 390 px with both menu states across application
+  routes. Verify the constant menu width and compact layout from 360 px in Chromium.
+- Keep immutable CSL selectors in the management sheet. Present Composer permissions, connection
+  status, and upload limits without raw identifiers or internal policy revision counters.
+- Match the Output legend to the section-heading scale. Explain the DOCX + PDF ZIP and distinguish
+  an explicitly selected result from the current source, with Download as the primary action.
+  Keep the Composer source action beside the file controls and use a card for empty history.
+- Simplify LLM policy and credential guidance, finish the library and Composer cards, and reveal
+  author and typed template creation forms through their New actions. Keep behavior within D15/D16.
+- Give two-action dialogs equal mobile columns and prioritize copying a token during disclosure.
+- Capture the complete round 7 matrix with open and closed headers at 320, 375, and 390 px, ZIP
+  output, a past result beside a different source, LLM settings, permissions, and a library document.

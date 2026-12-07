@@ -326,10 +326,8 @@
     @apply pt-5;
   }
 
-  .ui-dialog[data-size="confirmation"]:not([data-side-sheet])
-    .dialog-actions
-    > button {
-    @apply max-sm:flex-1;
+  .dialog-actions:has(> button:nth-child(2):last-child) {
+    @apply max-sm:grid max-sm:grid-cols-2;
   }
 
   .ui-dialog form label {

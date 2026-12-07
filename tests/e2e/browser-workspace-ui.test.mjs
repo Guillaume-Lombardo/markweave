@@ -380,7 +380,7 @@ test(
           if (!reverseRoute && width === 390) {
             const controlled = await history.getAttribute("aria-controls");
             const jobCard = page.locator(`[id="${controlled}"]`);
-            await jobCard.getByRole("heading", { name: "Conversion status" }).waitFor();
+            await jobCard.getByRole("heading", { name: "Selected conversion" }).waitFor();
             await page.waitForFunction((id) => {
               const { top, bottom } = document.getElementById(id).getBoundingClientRect();
               return top >= 0 && bottom <= innerHeight - 60;
@@ -408,20 +408,13 @@ test(
             name: reverseRoute
               ? "Start conversion"
               : route === "/presentations"
-                ? "Create slides"
-                : "Convert",
+                ? "Create slides from current source"
+                : "Convert current source",
             exact: true,
           });
           assert.equal(await download.getAttribute("data-variant"), "primary");
           assert.equal(await page.getByRole("progressbar").count(), 0);
-          assert.equal(
-            await download.evaluate(
-              (node) => getComputedStyle(node).backgroundColor,
-            ),
-            await start.evaluate(
-              (node) => getComputedStyle(node).backgroundColor,
-            ),
-          );
+          assert.equal(await start.getAttribute("data-variant"), reverseRoute ? "primary" : "secondary");
           if (route !== "/revert") {
             const searching = page.getByText("Searching templates…", {
               exact: true,
@@ -454,3 +447,62 @@ test(
     }
   },
 );
+
+test("every application shell holds one row at phone widths with the menu open or closed", { timeout: 90000 }, async () => {
+  const routes = [
+    "/",
+    "/convert",
+    "/presentations",
+    "/revert",
+    "/templates",
+    "/composer",
+    "/composer/library",
+    "/composer/authors",
+    "/composer/fill-templates",
+    "/composer/connections",
+    "/admin",
+    "/admin/llm",
+    "/users",
+    "/session-policy",
+    "/tokens",
+  ];
+  const browser = await chromium.launch({
+    executablePath: process.env.MARKWEAVE_E2E_CHROMIUM || "/usr/bin/google-chrome-stable",
+    chromiumSandbox: true,
+  });
+  try {
+    const page = await browser.newPage({ baseURL, reducedMotion: "reduce" });
+    await page.route("**/api/v1/**", async (route) => {
+      if (new URL(route.request().url()).pathname === "/api/v1/session") {
+        await route.fulfill({ json: user });
+      } else {
+        await route.fulfill({
+          status: 503,
+          json: { error: { code: "SERVICE_UNAVAILABLE", message: "Unavailable for this test." } },
+        });
+      }
+    });
+    for (const path of routes) {
+      await page.goto(path);
+      const nav = page.getByRole("navigation", { name: "Primary" });
+      const open = nav.getByRole("button", { name: /^Open menu,/ });
+      const close = nav.getByRole("button", { name: "Close menu", exact: true });
+      const header = nav.locator("..");
+      for (const width of [360, 375, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        await open.waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        assert.ok(await header.evaluate((element) => element.offsetHeight <= 57), `${path} at ${width}px, closed`);
+        assert.equal((await open.boundingBox()).width, 56);
+        await open.click();
+        await close.waitFor();
+        assert.ok(await header.evaluate((element) => element.offsetHeight <= 57), `${path} at ${width}px, open`);
+        assert.equal((await close.boundingBox()).width, 56);
+        await close.press("Escape");
+        assert.ok(await open.evaluate((element) => document.activeElement === element));
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});

@@ -193,11 +193,10 @@ export function AdminComposerPolicyWorkspace({
       )}
       {policy && (
         <div className="space-y-2">
-          <h2>1. Destination policy</h2>
+          <h2>Destination policy</h2>
           <Card className="grid gap-4 p-4">
             <p className="text-sm text-muted">
-              First approve where Composer may connect. Then add credentials,
-              select a model, and test the connection below.
+              Approve an endpoint before adding a connection.
             </p>
             <dl className="policy-facts">
               <dt>Policy mode</dt>
@@ -238,7 +237,7 @@ export function AdminComposerPolicyWorkspace({
                     }}
                   />
                   <Button
-                    className="sm:shrink-0"
+                    className="max-sm:w-full sm:shrink-0"
                     disabled={pending}
                     type="submit"
                   >
@@ -260,6 +259,7 @@ export function AdminComposerPolicyWorkspace({
                       current policy and enables Composer egress.
                     </p>
                     <Button
+                      className="max-sm:w-full"
                       disabled={pending || preview.addresses.length === 0}
                       onClick={() => void save(true, preview)}
                       size="sm"
@@ -272,14 +272,12 @@ export function AdminComposerPolicyWorkspace({
               </>
             ) : (
               <p className="text-sm text-muted">
-                Destination policy is managed by the operator outside this page.
-                Ask the operator to approve an endpoint before configuring a
-                connection.
+                The operator manages destination policy.
               </p>
             )}
             {policy.enabled ? (
               <Button
-                className="justify-self-start"
+                className="justify-self-start max-sm:w-full"
                 disabled={pending}
                 onClick={() => void save(false)}
                 size="sm"
@@ -289,7 +287,7 @@ export function AdminComposerPolicyWorkspace({
               </Button>
             ) : policy.allowed_destinations.length > 0 ? (
               <Button
-                className="justify-self-start"
+                className="justify-self-start max-sm:w-full"
                 disabled={pending}
                 onClick={() => void save(true)}
                 size="sm"
@@ -298,17 +296,6 @@ export function AdminComposerPolicyWorkspace({
                 Enable approved destinations
               </Button>
             ) : null}
-            {policy.enabled ? (
-              <p className="text-sm text-muted">
-                2. Configure a connection below. Its endpoint must match an
-                approved destination. Credentials are write-only.
-              </p>
-            ) : (
-              <p className="text-sm text-muted">
-                Enable an approved destination to configure and test a
-                connection.
-              </p>
-            )}
           </Card>
         </div>
       )}

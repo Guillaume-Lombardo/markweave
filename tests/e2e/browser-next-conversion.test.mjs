@@ -324,7 +324,7 @@ test(
       await resized.waitFor();
       assert.equal(await resized.getAttribute("title"), "image_resize");
       const card = alicePage.locator(".ui-card").filter({
-        has: alicePage.getByRole("heading", { name: "Conversion status", exact: true }),
+        has: alicePage.getByRole("heading", { name: "Selected conversion", exact: true }),
       });
       const jobTitle = card.getByTitle(filename, { exact: true });
       assert.ok(
@@ -343,7 +343,7 @@ test(
       assert.equal(fits, true, "The download button fits inside the card padding");
       await card.getByRole("button", { name: "Open result in Composer" }).waitFor();
       assert.equal(await alicePage.getByRole("button", { name: "Open source in Composer" }).count(), 0);
-      const convert = alicePage.getByRole("button", { name: "Convert", exact: true });
+      const convert = alicePage.getByRole("button", { name: "Convert current source", exact: true });
       await convert.waitFor();
       await alicePage.mouse.move(-1, -1);
       for (const width of [390, 1280]) {
@@ -362,11 +362,13 @@ test(
         assert.ok(height >= 44 && width >= 24);
       }
       await alicePage.getByText("DOCX", { exact: true }).click();
-      assert.equal(await convert.getAttribute("data-variant"), "primary");
-      await alicePage.getByRole("button", { name: "Open source in Composer" }).waitFor();
+      assert.equal(await convert.getAttribute("data-variant"), "secondary");
+      await alicePage.locator("[data-source-dropzone]").getByRole("button", {
+        name: "Open source in Composer",
+      }).waitFor();
       assert.equal(await card.getByRole("button", { name: "Open result in Composer" }).count(), 0);
       await alicePage.locator(`button[title="${completed.id}"]`).click();
-      assert.equal(await convert.getAttribute("data-variant"), "primary");
+      assert.equal(await convert.getAttribute("data-variant"), "secondary");
       assert.equal(
         await alicePage.evaluate(
           () => document.documentElement.scrollWidth <= window.innerWidth,

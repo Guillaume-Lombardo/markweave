@@ -477,7 +477,7 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
     await login(bobPage, bob.username, bob.password);
 
     await alicePage.goto(`${baseURL}/composer/connections`);
-    await alicePage.getByText("Composer status: unconfigured").waitFor();
+    await alicePage.getByText("Unconfigured", { exact: true }).waitFor();
     assert.equal(
       await alicePage
         .getByRole("heading", { name: "Add a connection" })
@@ -502,7 +502,7 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
       { allowedUserIds: [adminIdentity.id] },
     );
     await alicePage.reload({ waitUntil: "networkidle" });
-    await alicePage.getByText("Composer status: unauthorized").waitFor();
+    await alicePage.getByText("Unauthorized", { exact: true }).waitFor();
     assert.equal(
       (
         await api(

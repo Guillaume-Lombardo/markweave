@@ -1189,9 +1189,10 @@ test("the shared catalogue manages CSL styles with an administrator and exposes 
       user={alice}
     />,
   );
+  await screen.findByRole("heading", { name: "House citations" });
   expect(
-    await screen.findByText(`${style.id}/${style.current_version_id}`),
-  ).toBeVisible();
+    screen.queryByText(`${style.id}/${style.current_version_id}`),
+  ).toBeNull();
   expect(
     screen.queryByLabelText("More actions for House citations"),
   ).toBeNull();
@@ -1251,6 +1252,9 @@ test("the shared catalogue manages CSL styles with an administrator and exposes 
   const manage = within(
     await screen.findByRole("dialog", { name: "Manage House citations" }),
   );
+  expect(
+    manage.getByText(`${style.id}/${style.current_version_id}`),
+  ).toBeVisible();
   expect(manage.getByLabelText("Replacement CSL")).toHaveAttribute(
     "accept",
     ".csl",

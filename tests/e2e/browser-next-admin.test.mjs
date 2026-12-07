@@ -990,7 +990,7 @@ test(
       const styleSelector = `${style.id}/${style.current_version_id}`;
       await adminPage.getByRole("combobox", { name: "Filter template format" }).selectOption("csl");
       const styleRow = templateCard(adminPage, styleName);
-      await styleRow.getByText(styleSelector, { exact: true }).waitFor();
+      assert.equal(await styleRow.getByText(styleSelector, { exact: true }).count(), 0);
       await styleRow.getByRole("button", { name: `Download current CSL for ${styleName}`, exact: true }).waitFor();
       const styleManagement = await manage(adminPage, styleName);
       await styleManagement.getByLabel("Replacement CSL", { exact: true }).waitFor({ state: "attached" });

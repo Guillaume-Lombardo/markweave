@@ -350,6 +350,7 @@ export function FillTemplatesWorkspace({
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [selected, setSelected] = useState<FillTemplate | null>(null);
+  const [creating, setCreating] = useState(false);
   const [activeVersion, setActiveVersion] =
     useState<FillTemplateVersion | null>(null);
   const [versions, setVersions] = useState<FillTemplateVersion[]>([]);
@@ -398,6 +399,7 @@ export function FillTemplatesWorkspace({
       ]);
       const template = response.data;
       setSelected(template);
+      setCreating(false);
       setName(template.name);
       setVersions(history);
       setVersionOffset(0);
@@ -422,6 +424,7 @@ export function FillTemplatesWorkspace({
 
   function newTemplate(): void {
     setSelected(null);
+    setCreating(true);
     setActiveVersion(null);
     setVersions([]);
     setInspectedVersionId("");
@@ -534,9 +537,11 @@ export function FillTemplatesWorkspace({
         className="grid gap-4 rounded-card border border-line bg-surface p-4"
       >
         <h2>Authorized typed templates</h2>
-        <Button size="sm" disabled={busy} onClick={newTemplate} type="button">
-          New typed template
-        </Button>
+        {!creating && (
+          <Button size="sm" disabled={busy} onClick={newTemplate} type="button">
+            New typed template
+          </Button>
+        )}
         {templates.length === 0 ? (
           <p className="text-[13px]/[18px] text-muted">
             No typed filling templates are available.
@@ -576,114 +581,123 @@ export function FillTemplatesWorkspace({
           </Button>
         )}
       </section>
-      <section
-        aria-label="Typed template details"
-        className="grid gap-4 rounded-card border border-line bg-surface p-4"
-      >
-        <h2>{selected ? selected.name : "Create typed template"}</h2>
-        {selected && (
-          <p>
-            Owner:{" "}
-            <span className="font-mono text-xs wrap-anywhere text-muted">
-              {selected.owner_id}
-            </span>{" "}
-            · Catalog version: {selected.version}
-          </p>
-        )}
-        {activeVersion && (
-          <div className="space-y-2">
+      {(selected || creating) && (
+        <section
+          aria-label="Typed template details"
+          className="grid gap-4 rounded-card border border-line bg-surface p-4"
+        >
+          <h2>{selected ? selected.name : "Create typed template"}</h2>
+          {selected && (
             <p>
-              Active immutable version {activeVersion.number} ·{" "}
-              {activeVersion.id}
+              Owner:{" "}
+              <span className="font-mono text-xs wrap-anywhere text-muted">
+                {selected.owner_id}
+              </span>{" "}
+              · Catalog version: {selected.version}
             </p>
-            <label className="grid gap-1">
-              Inspect template version
-              <select
-                value={inspectedVersionId}
-                onChange={(event) => setInspectedVersionId(event.target.value)}
-              >
-                {versions.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    Version {item.number} ·{" "}
-                    <span className="font-mono break-all text-muted">
-                      {item.id}
-                    </span>
-                  </option>
-                ))}
-              </select>
-            </label>
-            {moreVersions && selected && (
+          )}
+          {activeVersion && (
+            <div className="space-y-2">
+              <p>
+                Active immutable version {activeVersion.number} ·{" "}
+                {activeVersion.id}
+              </p>
+              <label className="grid gap-1">
+                Inspect template version
+                <select
+                  value={inspectedVersionId}
+                  onChange={(event) =>
+                    setInspectedVersionId(event.target.value)
+                  }
+                >
+                  {versions.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      Version {item.number} ·{" "}
+                      <span className="font-mono break-all text-muted">
+                        {item.id}
+                      </span>
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {moreVersions && selected && (
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    void api
+                      .versions(selected.id, versionOffset + 100)
+                      .then((page) => {
+                        setVersions((previous) => [...previous, ...page]);
+                        setVersionOffset((previous) => previous + 100);
+                        setMoreVersions(page.length === 100);
+                      })
+                      .catch((reason: unknown) =>
+                        setError(failureMessage(reason, expire)),
+                      );
+                  }}
+                  type="button"
+                >
+                  Load older versions
+                </Button>
+              )}
+              <p>
+                DOCX SHA-256:{" "}
+                {versions.find((item) => item.id === inspectedVersionId)
+                  ?.docx_sha256 ?? activeVersion.docx_sha256}
+              </p>
               <Button
                 size="sm"
                 disabled={busy}
-                onClick={() => {
-                  void api
-                    .versions(selected.id, versionOffset + 100)
-                    .then((page) => {
-                      setVersions((previous) => [...previous, ...page]);
-                      setVersionOffset((previous) => previous + 100);
-                      setMoreVersions(page.length === 100);
-                    })
-                    .catch((reason: unknown) =>
-                      setError(failureMessage(reason, expire)),
-                    );
-                }}
+                onClick={() => void download()}
                 type="button"
               >
-                Load older versions
-              </Button>
-            )}
-            <p>
-              DOCX SHA-256:{" "}
-              {versions.find((item) => item.id === inspectedVersionId)
-                ?.docx_sha256 ?? activeVersion.docx_sha256}
-            </p>
-            <Button
-              size="sm"
-              disabled={busy}
-              onClick={() => void download()}
-              type="button"
-            >
-              Download selected DOCX
-            </Button>
-          </div>
-        )}
-        {editable && (
-          <form className="space-y-4" onSubmit={(event) => void save(event)}>
-            {!selected && (
-              <label className="grid gap-1">
-                Template name
-                <input
-                  disabled={busy}
-                  required
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                />
-              </label>
-            )}
-            <SchemaEditor
-              key={activeVersion?.id ?? "new"}
-              schema={schema}
-              onChange={setSchema}
-            />
-            <div className="mt-2 flex flex-wrap items-end gap-2">
-              <FilePick
-                accept=".docx"
-                aria-label="DOCX file"
-                choose="Choose DOCX file"
-                disabled={busy}
-                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-                required
-                showFilename
-              />
-
-              <Button disabled={busy} type="submit">
-                {selected ? "Create new version" : "Create typed template"}
+                Download selected DOCX
               </Button>
             </div>
-          </form>
-        )}
-      </section>
+          )}
+          {editable && (
+            <form className="space-y-4" onSubmit={(event) => void save(event)}>
+              {!selected && (
+                <label className="grid gap-1">
+                  Template name
+                  <input
+                    autoFocus
+                    disabled={busy}
+                    required
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                  />
+                </label>
+              )}
+              <SchemaEditor
+                key={activeVersion?.id ?? "new"}
+                schema={schema}
+                onChange={setSchema}
+              />
+              <div className="mt-2 flex flex-wrap items-end gap-2">
+                <FilePick
+                  accept=".docx"
+                  aria-label="DOCX file"
+                  choose="Choose DOCX file"
+                  disabled={busy}
+                  onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+                  required
+                  showFilename
+                />
+
+                <Button
+                  disabled={busy}
+                  type="submit"
+                  variant={selected ? "secondary" : "primary"}
+                >
+                  {selected ? "Create new version" : "Create typed template"}
+                </Button>
+              </div>
+            </form>
+          )}
+        </section>
+      )}
       {selected && editable && (
         <section
           aria-label="Typed template sharing"

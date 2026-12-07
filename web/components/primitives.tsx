@@ -62,14 +62,14 @@ function MarkweaveIcon({
 
 export function Wordmark({ version = false }: { version?: boolean }) {
   return (
-    <span className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+    <span className="flex shrink-0 items-center gap-1 sm:gap-2">
       <MarkweaveIcon loading="eager" size="small" />
       <span className="text-[15px] font-semibold whitespace-nowrap">
         Markweave
         {version && (
           <sub
             aria-label={`Version ${process.env.NEXT_PUBLIC_MARKWEAVE_VERSION}`}
-            className="ml-1 font-mono text-[11px] font-normal text-muted"
+            className="ml-0.5 font-mono text-[11px] font-normal text-muted sm:ml-1"
           >
             v{process.env.NEXT_PUBLIC_MARKWEAVE_VERSION}
           </sub>
@@ -158,7 +158,7 @@ export function AppShell({
       <header className="relative z-30 border-b border-line bg-surface">
         <nav
           aria-label="Primary"
-          className="relative mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-2.5 gap-y-1 px-4 py-1.5 text-sm/5 lg:gap-x-5 lg:px-8 lg:py-0"
+          className="relative mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-1.5 gap-y-1 px-4 py-1.5 text-sm/5 min-[360px]:max-[375px]:px-2 lg:gap-x-5 lg:px-8 lg:py-0"
           onKeyDown={(event) => {
             if (event.key !== "Escape") return;
             if (mobileOpen) mobileTrigger.current?.focus();
@@ -167,10 +167,10 @@ export function AppShell({
           }}
         >
           <Wordmark version />
-          <div className="flex min-w-max flex-1 items-center gap-x-2.5 lg:contents">
+          <div className="flex min-w-max flex-1 items-center gap-x-1.5 lg:contents">
             <div
               aria-label="Workspace"
-              className="segmented shrink-0 [&>*]:px-1 sm:[&>*]:px-1.5 lg:[&>*]:px-2"
+              className="segmented shrink-0 max-sm:text-[13px] [&>*]:px-0.5 sm:[&>*]:px-1.5 lg:[&>*]:px-2"
               role="group"
             >
               <NavigationLink
@@ -199,7 +199,7 @@ export function AppShell({
               aria-controls={mobileId}
               aria-expanded={mobileOpen}
               aria-label={mobileOpen ? "Close menu" : `Open menu, ${workflow}`}
-              className="ml-auto min-h-11 min-w-11 shrink-0 flex-col gap-0 px-1 lg:hidden"
+              className="ml-auto min-h-11 w-14 min-w-0 shrink-0 flex-col gap-0 px-0.5 lg:hidden"
               onClick={() => setMobileOpen((value) => !value)}
               ref={mobileTrigger}
               variant="ghost"
@@ -207,23 +207,21 @@ export function AppShell({
               {mobileOpen ? (
                 <CloseIcon />
               ) : (
-                <>
-                  <svg
-                    aria-hidden="true"
-                    width="16"
-                    height="16"
-                    viewBox="0 0 20 20"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                  >
-                    <path d="M3 5h14M3 10h14M3 15h14" />
-                  </svg>
-                  <span className="text-[10px]/[12px] font-medium">
-                    {workflow}
-                  </span>
-                </>
+                <svg
+                  aria-hidden="true"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                >
+                  <path d="M3 5h14M3 10h14M3 15h14" />
+                </svg>
               )}
+              <span className="max-w-full truncate text-[10px]/[12px] font-medium">
+                {mobileOpen ? "Close" : workflow}
+              </span>
             </Button>
           </div>
           <div

@@ -606,16 +606,6 @@ export function TemplatesWorkspace({
                           · <span>{template.description}</span>
                         </>
                       )}
-                      {template.kind === "csl" &&
-                        template.status === "active" &&
-                        template.current_version_id && (
-                          <p className="mt-1">
-                            CSL selector{" "}
-                            <code className="font-mono text-xs wrap-anywhere text-muted">
-                              {template.id}/{template.current_version_id}
-                            </code>
-                          </p>
-                        )}
                     </>
                   }
                   tag={
@@ -845,9 +835,12 @@ export function TemplatesWorkspace({
                   }
                   meta={
                     managed.template.kind === "csl" && (
-                      <code className="font-mono text-xs wrap-anywhere text-muted">
-                        {managed.template.id}/{version.id}
-                      </code>
+                      <p className="font-mono text-[13px] break-all text-muted">
+                        CSL selector{" "}
+                        <code>
+                          {managed.template.id}/{version.id}
+                        </code>
+                      </p>
                     )
                   }
                   actions={

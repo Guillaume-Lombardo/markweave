@@ -251,7 +251,7 @@ test(
       installRoutes(alicePage, alice, state);
 
       await alicePage.goto("/composer/connections");
-      await alicePage.getByText("Composer status: unauthorized").waitFor();
+      await alicePage.getByText("Unauthorized", { exact: true }).waitFor();
       await alicePage
         .getByText("No authorized connections are visible to this account.")
         .waitFor();

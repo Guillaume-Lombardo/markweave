@@ -164,7 +164,7 @@ export function ReversionWorkspace({
     >
       <header className="space-y-2">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-3xl font-semibold">Revert to Markdown</h1>
+          <h1>Revert to Markdown</h1>
           <span className="experimental-stamp">Experimental</span>
         </div>
         <p className="max-w-prose text-muted">

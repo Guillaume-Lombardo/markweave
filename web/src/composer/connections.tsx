@@ -191,29 +191,34 @@ export function ComposerConnectionsWorkspace({
 
   return (
     <section className="space-y-6" aria-labelledby="connections-title">
-      <div>
-        <Heading id="connections-title">Composer connections</Heading>
-        <p>
-          Configure an approved OpenAI-compatible endpoint. Credentials and
-          private keys are write-only and disappear from this page after
-          submission.
-        </p>
-      </div>
+      <Heading id="connections-title">
+        {embedded ? "Connections" : "Composer connections"}
+      </Heading>
       {error && <Alert tone="danger">{error}</Alert>}
       {notice && <Alert tone="success">{notice}</Alert>}
       {capabilities && (
-        <Alert>
-          Composer status:{" "}
-          <Badge tone={capabilities.status === "ready" ? "success" : "info"}>
-            {capabilities.status}
-          </Badge>
-          {capabilities.status_message
-            ? ` — ${capabilities.status_message}`
-            : ""}
-          {capabilities.maximum_upload_bytes === null
-            ? " — Source uploads disabled"
-            : ` — Source upload limit ${formatBytes(capabilities.maximum_upload_bytes)}`}
-        </Alert>
+        <Card className="grid gap-3 p-4">
+          <dl className="policy-facts">
+            <dt>Status</dt>
+            <dd>
+              <Badge
+                tone={capabilities.status === "ready" ? "success" : "info"}
+              >
+                {capabilities.status.charAt(0).toUpperCase() +
+                  capabilities.status.slice(1)}
+              </Badge>
+            </dd>
+            <dt>Upload limit</dt>
+            <dd>
+              {capabilities.maximum_upload_bytes === null
+                ? "Disabled"
+                : formatBytes(capabilities.maximum_upload_bytes)}
+            </dd>
+          </dl>
+          {capabilities.status_message && (
+            <p className="text-sm text-muted">{capabilities.status_message}</p>
+          )}
+        </Card>
       )}
 
       {user.role === "admin" && (
@@ -301,12 +306,9 @@ function PersonalPermissions({
                 className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
                 key={permission.user_id}
               >
-                <div className="grid min-w-0 gap-1">
-                  <span className="font-medium wrap-anywhere">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="min-w-0 font-medium wrap-anywhere">
                     {permission.username}
-                  </span>
-                  <span className="font-mono text-xs wrap-anywhere text-muted">
-                    {permission.user_id}
                   </span>
                   <Badge tone={permission.allowed ? "success" : "info"}>
                     {permission.allowed ? "Allowed" : "Denied"}

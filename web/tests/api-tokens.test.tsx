@@ -77,6 +77,14 @@ describe("API token settings", () => {
         )) as HTMLInputElement
       ).value === secret,
     ).toBe(true);
+    expect(screen.getByRole("button", { name: "New token" })).toHaveAttribute(
+      "data-variant",
+      "secondary",
+    );
+    expect(screen.getByRole("button", { name: "Copy token" })).toHaveAttribute(
+      "data-variant",
+      "primary",
+    );
     const settings = fetcher.mock.calls.find(
       ([, options]) => options?.method === "POST",
     )?.[1];

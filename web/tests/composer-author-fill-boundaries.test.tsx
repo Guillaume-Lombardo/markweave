@@ -119,6 +119,14 @@ test("author creation preserves unknown facts and rejects duplicate field names 
     />,
   );
   await waitFor(() => expect(api.list).toHaveBeenCalled());
+  expect(screen.queryByRole("heading", { name: "Create author" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "New author" }));
+  expect(screen.getByLabelText("Author name")).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "New author" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Create author" })).toHaveAttribute(
+    "data-variant",
+    "primary",
+  );
   fireEvent.change(screen.getByLabelText("Author name"), {
     target: { value: "Alice" },
   });
@@ -140,7 +148,7 @@ test("author creation preserves unknown facts and rejects duplicate field names 
       fields: { office: { value: null, provenance: "unresolved" } },
     }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "New author" }));
+  fireEvent.click(await screen.findByRole("button", { name: "New author" }));
   fireEvent.change(screen.getByLabelText("Author name"), {
     target: { value: "Duplicate" },
   });
@@ -180,7 +188,7 @@ test("shared author is readable without edit or share controls", async () => {
   fireEvent.click(
     await screen.findByRole("button", { name: "Alice (shared)" }),
   );
-  expect(screen.getByLabelText("Author name")).toBeDisabled();
+  expect(await screen.findByLabelText("Author name")).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Save author" })).toBeNull();
   expect(screen.queryByRole("region", { name: "Author sharing" })).toBeNull();
 });
@@ -294,6 +302,7 @@ test("author creation keeps cited source references and handles a server rejecti
     />,
   );
   await waitFor(() => expect(api.list).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "New author" }));
   fireEvent.change(screen.getByLabelText("Author name"), {
     target: { value: "Alice" },
   });
@@ -421,6 +430,7 @@ test("author form rejects an unnamed value but omits a completely blank row", as
     />,
   );
   await waitFor(() => expect(api.list).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "New author" }));
   fireEvent.change(screen.getByLabelText("Author name"), {
     target: { value: "Alice" },
   });
@@ -547,6 +557,7 @@ test("invalid DOCX and malformed constraints keep template creation local", asyn
     />,
   );
   await waitFor(() => expect(api.list).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "New typed template" }));
   fireEvent.change(screen.getByLabelText("Template name"), {
     target: { value: "Report" },
   });
@@ -608,6 +619,7 @@ test("typed schema editor sends explicit defaults, optional fields, and edited r
     />,
   );
   await waitFor(() => expect(api.list).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "New typed template" }));
   fireEvent.change(screen.getByLabelText("Template name"), {
     target: { value: "Report" },
   });
@@ -938,6 +950,7 @@ test("typed schema editor can clear a default and remove fields and repeats", as
     />,
   );
   await waitFor(() => expect(api.list).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "New typed template" }));
   fireEvent.click(screen.getByRole("button", { name: "Add field" }));
   fireEvent.change(screen.getByLabelText(/Explicit default/), {
     target: { value: '"Example"' },

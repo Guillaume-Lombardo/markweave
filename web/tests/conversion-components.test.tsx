@@ -121,7 +121,8 @@ test("workspace loads authoritative defaults and exposes accessible conversion c
   expect(screen.getByLabelText(/Source file/)).not.toHaveAttribute("required");
   expect(screen.getByRole("radio", { name: "DOCX" })).toBeChecked();
   expect(screen.getByText("Pandoc default")).toBeVisible();
-  expect(screen.getByText("No recent conversions.")).toBeVisible();
+  expect(screen.getByText("No recent conversions.")).toHaveClass("ui-card");
+  expect(screen.getByText("No active job.")).toBeVisible();
   expect(screen.getByText(/Up to 1 MB/)).toBeVisible();
 });
 
@@ -713,6 +714,10 @@ test("edited inputs remain unsent when reopening the same job or remounting", as
   });
   const primary = screen.getByRole("button", { name: "Convert" });
   fireEvent.click(recent);
+  expect(
+    await screen.findByRole("heading", { name: "Selected conversion" }),
+  ).toBeVisible();
+  expect(primary).toHaveAccessibleName("Convert current source");
   expect(primary).toHaveAttribute("data-variant", "secondary");
   expect(
     screen.getByRole("button", { name: "Open result in Composer" }),
@@ -722,11 +727,24 @@ test("edited inputs remain unsent when reopening the same job or remounting", as
     type: "application/zip",
   });
   fireEvent.change(input, { target: { files: [source] } });
-  fireEvent.click(screen.getByRole("radio", { name: "PDF" }));
-  fireEvent.click(recent);
-  expect(primary).toHaveAttribute("data-variant", "primary");
+  fireEvent.click(screen.getByRole("radio", { name: "DOCX + PDF" }));
   expect(
-    screen.getByRole("button", { name: "Open source in Composer" }),
+    screen.getByText("Downloads as one ZIP containing both files."),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("radio", { name: "PDF" }));
+  expect(
+    screen.queryByText("Downloads as one ZIP containing both files."),
+  ).toBeNull();
+  fireEvent.click(recent);
+  expect(primary).toHaveAttribute("data-variant", "secondary");
+  expect(screen.getByRole("button", { name: /^Download \./ })).toHaveAttribute(
+    "data-variant",
+    "primary",
+  );
+  expect(
+    within(input.closest("[data-source-dropzone]")!).getByRole("button", {
+      name: "Open source in Composer",
+    }),
   ).toBeVisible();
   expect(
     screen.queryByRole("button", { name: "Open result in Composer" }),

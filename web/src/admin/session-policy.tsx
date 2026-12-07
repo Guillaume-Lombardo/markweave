@@ -262,9 +262,6 @@ export function SessionPolicyWorkspace({
               <Button disabled={pending} type="submit" variant="primary">
                 {pending ? "Saving…" : "Save session policy"}
               </Button>
-              <p className="text-sm text-muted">
-                Current revision <span>{policy.revision}</span>
-              </p>
             </form>
           ) : (
             <Button onClick={() => void load()} type="button">

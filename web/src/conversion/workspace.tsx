@@ -130,10 +130,6 @@ export function ConversionWorkspace({
     (!inputsChanged || !source) &&
     active?.state === "succeeded" &&
     ["docx", "pdf", "pptx"].includes(active.output);
-  const submitSecondary =
-    active &&
-    !inputsChanged &&
-    ["queued", "running", "succeeded"].includes(active.state);
   const [query, setQuery] = useState("");
   const [dragging, setDragging] = useState(false);
   const [restored, setRestored] = useState(false);
@@ -143,6 +139,22 @@ export function ConversionWorkspace({
   const [readAttempt, setReadAttempt] = useState(0);
   const [storageError, setStorageError] = useState(false);
   const [recentSelection, setRecentSelection] = useState<{ jobId: string }>();
+  const selectedConversion =
+    !state.submitting &&
+    recentSelection !== undefined &&
+    recentSelection.jobId === activeJobId;
+  const submitSecondary =
+    active &&
+    ((selectedConversion && active.state === "succeeded") ||
+      (!inputsChanged &&
+        ["queued", "running", "succeeded"].includes(active.state)));
+  const submitLabel = selectedConversion
+    ? presentation
+      ? "Create slides from current source"
+      : "Convert current source"
+    : presentation
+      ? "Create slides"
+      : "Convert";
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const recentRequest = useRef(0);
   const queryVersion = useRef(0);
@@ -487,7 +499,7 @@ export function ConversionWorkspace({
                     </>
                   )}
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <FilePick
                     accept={SOURCE_ACCEPT}
                     aria-describedby={
@@ -513,6 +525,24 @@ export function ConversionWorkspace({
                     onChange={pickFiles}
                     ref={folderInput}
                   />
+                  {source && !hasComposerResult && (
+                    <Button
+                      disabled={
+                        state.composerPending || storageError || !restored
+                      }
+                      onClick={() =>
+                        void openComposer(() =>
+                          controller.createComposerDraft(),
+                        )
+                      }
+                      size="sm"
+                      variant="ghost"
+                    >
+                      {state.composerPending
+                        ? "Creating Composer draft…"
+                        : "Open source in Composer"}
+                    </Button>
+                  )}
                 </div>
               </div>
               {sourceRequired && (
@@ -525,8 +555,10 @@ export function ConversionWorkspace({
                 </p>
               )}
             </section>
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-semibold">Output</legend>
+            <fieldset className="grid gap-2">
+              <legend className="mb-2 text-[18px]/[24px] font-semibold">
+                Output
+              </legend>
               <div className="segmented flex-wrap">
                 {(presentation
                   ? ([
@@ -555,6 +587,11 @@ export function ConversionWorkspace({
               {output === "pptx-bundle" && (
                 <p className="text-[13px]/[18px] text-muted">
                   The ZIP includes the original Markdown and its assets.
+                </p>
+              )}
+              {output === "both" && (
+                <p className="text-[13px]/[18px] text-muted">
+                  Downloads as one ZIP containing both files.
                 </p>
               )}
             </fieldset>
@@ -724,42 +761,25 @@ export function ConversionWorkspace({
             {state.archiveConfirmation && (
               <Alert tone="warning">{state.archiveConfirmation}</Alert>
             )}
-            <div className="flex items-center gap-3 max-lg:contents lg:sticky lg:bottom-4">
-              <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-canvas px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:static lg:w-fit lg:rounded-control lg:border-0 lg:bg-transparent lg:p-0">
-                {state.archiveConfirmation ? (
-                  <Button
-                    aria-controls={`${sourceId} ${jobPanelId}`}
-                    className="h-11 w-full lg:h-10 lg:w-auto"
-                    onClick={() => void submit(true)}
-                    variant="primary"
-                  >
-                    Confirm and start conversion
-                  </Button>
-                ) : (
-                  <Button
-                    aria-controls={`${sourceId} ${jobPanelId}`}
-                    className="h-11 w-full lg:h-10 lg:w-auto"
-                    disabled={state.submitting || state.packaging}
-                    type="submit"
-                    variant={submitSecondary ? "secondary" : "primary"}
-                  >
-                    {presentation ? "Create slides" : "Convert"}
-                  </Button>
-                )}
-              </div>
-              {source && !hasComposerResult && (
+            <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-canvas px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:sticky lg:bottom-4 lg:w-fit lg:rounded-control lg:border-0 lg:bg-transparent lg:p-0">
+              {state.archiveConfirmation ? (
                 <Button
-                  className="-ml-2.5 justify-self-start max-lg:mt-0 lg:ml-0"
-                  disabled={state.composerPending || storageError || !restored}
-                  onClick={() =>
-                    void openComposer(() => controller.createComposerDraft())
-                  }
-                  size="sm"
-                  variant="ghost"
+                  aria-controls={`${sourceId} ${jobPanelId}`}
+                  className="h-11 w-full lg:h-10 lg:w-auto"
+                  onClick={() => void submit(true)}
+                  variant="primary"
                 >
-                  {state.composerPending
-                    ? "Creating Composer draft…"
-                    : "Open source in Composer"}
+                  Confirm and start conversion
+                </Button>
+              ) : (
+                <Button
+                  aria-controls={`${sourceId} ${jobPanelId}`}
+                  className="h-11 w-full lg:h-10 lg:w-auto"
+                  disabled={state.submitting || state.packaging}
+                  type="submit"
+                  variant={submitSecondary ? "secondary" : "primary"}
+                >
+                  {submitLabel}
                 </Button>
               )}
             </div>
@@ -779,6 +799,7 @@ export function ConversionWorkspace({
                 submittingFilename={state.submitting ? source?.name : undefined}
                 actionError={errorInJobCard ? actionError : undefined}
                 hideSlideLayout={Boolean(state.plan)}
+                selected={selectedConversion}
                 composerAction={
                   hasComposerResult && (
                     <Button
@@ -882,7 +903,9 @@ export function ConversionWorkspace({
                   ))}
                 </ItemList>
               ) : (
-                <p className="text-muted">No recent conversions.</p>
+                <p className="ui-card p-4 text-sm text-muted">
+                  No recent conversions.
+                </p>
               )}
             </section>
           </aside>

@@ -256,6 +256,17 @@ test("typed template authoring keeps named fields and repeat bounds in its multi
     />,
   );
   await waitFor(() => expect(api.list).toHaveBeenCalled());
+  expect(
+    screen.queryByRole("heading", { name: "Create typed template" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "New typed template" }));
+  expect(screen.getByLabelText("Template name")).toHaveFocus();
+  expect(
+    screen.queryByRole("button", { name: "New typed template" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Create typed template" }),
+  ).toHaveAttribute("data-variant", "primary");
   fireEvent.change(screen.getByLabelText("Template name"), {
     target: { value: "Structured report" },
   });
@@ -322,6 +333,7 @@ test("removing an earlier typed field keeps the next field's visible JSON and sa
     />,
   );
   await waitFor(() => expect(api.list).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "New typed template" }));
   fireEvent.change(screen.getByLabelText("Template name"), {
     target: { value: "Structured report" },
   });

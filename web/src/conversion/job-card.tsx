@@ -58,6 +58,7 @@ export function JobCard({
   submittingFilename,
   actionError,
   hideSlideLayout,
+  selected = false,
 }: {
   job?: ConversionResponse;
   cancelling: boolean;
@@ -67,6 +68,7 @@ export function JobCard({
   submittingFilename?: string;
   actionError?: ConversionState["actionError"];
   hideSlideLayout?: boolean;
+  selected?: boolean;
 }) {
   if (submittingFilename !== undefined) {
     return (
@@ -91,7 +93,7 @@ export function JobCard({
   const failed = job && ["failed", "cancelled", "expired"].includes(job.state);
   return (
     <Card className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 p-4">
-      <h2>Conversion status</h2>
+      <h2>{selected && job ? "Selected conversion" : "Conversion status"}</h2>
       <div
         aria-live="polite"
         className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2"
@@ -123,7 +125,7 @@ export function JobCard({
             )}
           </>
         ) : (
-          <p className="text-muted">No active job</p>
+          <p className="text-muted">No active job.</p>
         )}
       </div>
       {inProgress && (

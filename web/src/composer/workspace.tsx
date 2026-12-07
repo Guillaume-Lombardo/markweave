@@ -1701,13 +1701,6 @@ function ComposerWorkspaceInner({
             className="min-w-0 space-y-5"
           >
             <div className="grid gap-4 rounded-card border border-line bg-surface p-4">
-              <p className="text-sm text-muted">
-                Draft{" "}
-                <span className="font-mono text-xs wrap-anywhere text-muted">
-                  {draft.id}
-                </span>{" "}
-                · {draft.source_media_type}
-              </p>
               <label className="grid gap-1">
                 Draft title{" "}
                 <input
@@ -1796,7 +1789,7 @@ function ComposerWorkspaceInner({
                 )}
               </div>
             </div>
-            <div className="rounded-card border border-line bg-surface p-4">
+            <div className="grid gap-4 rounded-card border border-line bg-surface p-4">
               <h2>Conversation</h2>
               <ol
                 className="max-h-80 space-y-3 overflow-y-auto"
@@ -1823,7 +1816,7 @@ function ComposerWorkspaceInner({
                     : "Load older messages"}
                 </Button>
               )}
-              <label className="mt-3 grid gap-1">
+              <label className="grid gap-1">
                 Message or answer
                 <textarea
                   className="min-h-24"
@@ -1840,7 +1833,7 @@ function ComposerWorkspaceInner({
                   }}
                 />
               </label>
-              <div className="mt-2 flex flex-wrap items-end gap-2">
+              <div className="flex flex-wrap items-end gap-2">
                 <Button
                   size="sm"
                   type="button"
@@ -1870,13 +1863,13 @@ function ComposerWorkspaceInner({
                 </Button>
               </div>
             </div>
-            <div className="rounded-card border border-line bg-surface p-4">
+            <div className="grid gap-4 rounded-card border border-line bg-surface p-4">
               <h2>Ask a model</h2>
               <p className="text-sm">
                 Only the text below is sent. Review the destination and model
                 first. Draft files are not attached.
               </p>
-              <label className="mt-3 grid gap-1">
+              <label className="grid gap-1">
                 Model step purpose
                 <select
                   value={stepIntent}
@@ -1900,7 +1893,7 @@ function ComposerWorkspaceInner({
                   <option value="question">Ask for missing information</option>
                 </select>
               </label>
-              <label className="mt-3 grid gap-1">
+              <label className="grid gap-1">
                 Connection
                 <select
                   value={connectionId}
@@ -1930,7 +1923,7 @@ function ComposerWorkspaceInner({
                   ))}
                 </select>
               </label>
-              <label className="mt-3 grid gap-1">
+              <label className="grid gap-1">
                 Model
                 <select
                   value={model}
@@ -1952,11 +1945,11 @@ function ComposerWorkspaceInner({
                 </select>
               </label>
               {chosen && (
-                <p className="mt-3">
+                <p>
                   Destination: <code>{chosen.endpoint}</code>
                 </p>
               )}
-              <label className="mt-3 grid gap-1">
+              <label className="grid gap-1">
                 Exact approved text for transmission
                 <textarea
                   className="min-h-32"
@@ -1971,7 +1964,7 @@ function ComposerWorkspaceInner({
                   }}
                 />
               </label>
-              <label className="mt-3 grid gap-1">
+              <label className="grid gap-1">
                 Maximum output tokens (1–
                 {capabilities?.maximum_output_tokens ?? "unavailable"})
                 <input
@@ -1989,7 +1982,7 @@ function ComposerWorkspaceInner({
                   }}
                 />
               </label>
-              <fieldset className="mt-3 space-y-2">
+              <fieldset className="space-y-2">
                 <legend>Author entries for this model step</legend>
                 <p className="text-sm">
                   Only selected, currently authorized author facts may be added
@@ -2028,7 +2021,7 @@ function ComposerWorkspaceInner({
                 )}
               </fieldset>
               {api.library && (
-                <fieldset className="mt-3 space-y-2">
+                <fieldset className="space-y-2">
                   <legend>Library excerpts to cite</legend>
                   <p className="text-sm">
                     Only selected excerpts you may read are added to the prompt
@@ -2122,7 +2115,7 @@ function ComposerWorkspaceInner({
               )}
               {previewError && <Alert tone="danger">{previewError}</Alert>}
               {needsPromptPreview && (
-                <div className="mt-3 space-y-2">
+                <div className="space-y-2">
                   <Button
                     size="sm"
                     disabled={

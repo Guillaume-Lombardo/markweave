@@ -155,7 +155,7 @@ export function ApiTokensWorkspace({
               setProblem(undefined);
               setCreating(true);
             }}
-            variant="primary"
+            variant={created ? "secondary" : "primary"}
           >
             New token
           </Button>

@@ -819,7 +819,11 @@ export function ComposerFillPanel({
           Save fill plan
         </Button>
       )}
-      {!sourceRevisionId && <p>Capture a source revision before filling.</p>}
+      {!sourceRevisionId && (
+        <p className="text-[13px]/[18px] text-muted">
+          Capture a source revision before filling.
+        </p>
+      )}
       {plan && (
         <div className="space-y-3">
           <p>

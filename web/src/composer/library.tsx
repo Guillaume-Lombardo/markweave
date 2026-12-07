@@ -344,7 +344,7 @@ export function LibraryWorkspace({
           {owned && (
             <>
               <form
-                className="mt-2 flex flex-wrap items-end gap-2"
+                className="flex flex-wrap items-center gap-2"
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (!replacement) return;
@@ -370,7 +370,9 @@ export function LibraryWorkspace({
                 </Button>
               </form>
               <div className="space-y-2">
-                <h3>Share with named accounts</h3>
+                <h3 className="text-sm font-medium">
+                  Share with named accounts
+                </h3>
                 <label className="grid gap-1">
                   Account ID
                   <input
@@ -423,6 +425,7 @@ export function LibraryWorkspace({
               </div>
               <Button
                 size="sm"
+                variant="danger-outline"
                 disabled={busy}
                 onClick={() =>
                   void run(async () => {
