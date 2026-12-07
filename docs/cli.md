@@ -11,6 +11,7 @@ markweave [--json] [--non-interactive] [--timeout SECONDS] COMMAND
 
 login | logout | whoami | password change
 convert [--local] [--batch | --watch] | jobs {list,show,wait,cancel,download,manifest,reverse}
+validate [--strict] -- SOURCE [SOURCE ...]
 templates {list,search,show,create,download,update,replace,archive,delete,versions,version-download,restore,preferred,fallback}
 composer {capabilities,policy,connections,personal-permissions,drafts,messages,model-steps,proposals,revisions,authors,fill-templates,fill-plans}
 users {list,create,activate,deactivate,reset-password,require-password-change}
@@ -157,6 +158,9 @@ manifest, warns when one differs from its approved pin, and fails with `--requir
 outputs. Remote options are refused in local mode. See
 [Conversion CLI](conversion-cli.md#convert-locally-without-a-server) for output and reproducibility
 details.
+
+Run `markweave validate -- doc.md` to check a Markdown source before converting it. For CI
+conversion and staged-file validation, see the [GitHub Action and pre-commit guide](github-action-pre-commit.md).
 
 ## Reverse-conversion jobs
 

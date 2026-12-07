@@ -296,7 +296,8 @@ the retained exact staged bytes without rebuilding, or fail the release. Never p
 frontend with a newer backend, infer a digest, or use a mutable tag as rollback identity.
 
 The post-publication adoption pull request pins both exact public manifest digests in Compose,
-quickstarts, and deployment evidence before unrelated integration resumes. The existing GHCR
+quickstarts, and deployment evidence before unrelated integration resumes. It also updates the
+backend digest in the [Markdown conversion Action](github-action-pre-commit.md). The existing GHCR
 preflight, exact-copy verification, narrow external-writer race disclosure, permissions,
 concurrency, provenance, attachment, and anonymous verification rules apply separately to each
 package. See [the reviewed migration architecture](archive/nextjs-migration-architecture.md) for the image

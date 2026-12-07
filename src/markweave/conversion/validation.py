@@ -109,10 +109,13 @@ def _is_raw_attribute(value: str, *, complete: bool) -> bool:
 def _resolve_local_image(
     resource: str,
     entrypoint: PurePosixPath,
-    approved_paths: frozenset[PurePosixPath],
+    approved_paths: frozenset[PurePosixPath] | None,
 ) -> None:
     path = _references.resolve_local_image_path(resource, entrypoint)
-    if path not in approved_paths:
+    if approved_paths is None:
+        if path.suffix.casefold() not in SUPPORTED_IMAGE_SUFFIXES:
+            raise validation_error("Markdown input contains an unapproved image type.")
+    elif path not in approved_paths:
         raise validation_error(_references.missing_image_message(resource))
 
 
@@ -267,7 +270,7 @@ def _validate_tokens(  # noqa: PLR0913 - source positions are optional for metad
     blocks: list[Token],
     *,
     entrypoint: PurePosixPath,
-    approved_paths: frozenset[PurePosixPath],
+    approved_paths: frozenset[PurePosixPath] | None,
     lines: list[str] | None = None,
     source_lines: tuple[int, ...] = (),
     metadata_location: tuple[int, int | None] | None = None,
@@ -341,7 +344,7 @@ def _validate_tokens(  # noqa: PLR0913 - source positions are optional for metad
 def _validate_token(
     token: Token,
     entrypoint: PurePosixPath,
-    approved_paths: frozenset[PurePosixPath],
+    approved_paths: frozenset[PurePosixPath] | None,
     location: tuple[int, int | None] | None,
 ) -> None:
     if token.type in {"html_block", "html_inline"}:
@@ -371,7 +374,7 @@ def _validate_destination(
     *,
     image: bool,
     entrypoint: PurePosixPath,
-    approved_paths: frozenset[PurePosixPath],
+    approved_paths: frozenset[PurePosixPath] | None,
 ) -> None:
     if not isinstance(resource, str):
         raise validation_error("Markdown input contains an unapproved image.")
@@ -390,7 +393,7 @@ def _validate_destination(
 def _validate_text(
     markdown: str,
     entrypoint: PurePosixPath,
-    approved_paths: frozenset[PurePosixPath],
+    approved_paths: frozenset[PurePosixPath] | None,
     source_lines: tuple[int, ...],
     positions: _SourcePositions | None,
 ) -> None:
@@ -419,7 +422,7 @@ def _validate_text(
 def _validate_metadata(
     tokens: list[Token],
     entrypoint: PurePosixPath,
-    approved_paths: frozenset[PurePosixPath],
+    approved_paths: frozenset[PurePosixPath] | None,
     source_lines: tuple[int, ...],
     *,
     sanitize_scalars: bool = False,
@@ -585,14 +588,19 @@ def _original_metadata_warning(
 
 
 def validate_markdown(
-    markdown: str, *, html_policy: HtmlPolicy = "sanitize", strict: bool = False
+    markdown: str,
+    *,
+    html_policy: HtmlPolicy = "sanitize",
+    strict: bool = False,
+    allow_local_images: bool = False,
 ) -> ApprovedMarkdown:
-    """Translate approved HTML and reject forbidden constructs before conversion."""
+    """Validate Markdown, optionally checking image paths without binding files."""
     entrypoint = PurePosixPath("input.md")
     text, warnings, source_lines, positions = _prepare_source(
         markdown, policy=html_policy, strict=strict
     )
-    _validate_text(text, entrypoint, frozenset(), source_lines, positions)
+    approved_paths = None if allow_local_images else frozenset()
+    _validate_text(text, entrypoint, approved_paths, source_lines, positions)
     return ApprovedMarkdown(
         text, entrypoint=entrypoint, source_lines=source_lines, warnings=warnings
     )

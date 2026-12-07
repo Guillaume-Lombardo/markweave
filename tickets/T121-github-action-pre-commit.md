@@ -2,7 +2,7 @@
 ticket: T121
 linear_id: G1L-652
 linear_url: https://linear.app/g1lom/issue/G1L-652/t121-provide-a-github-action-and-a-pre-commit-hook
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -34,6 +34,24 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
   Not started.
+- 2026-12-07: Started implementation after the Composer prerequisites were completed.
+- 2026-12-07: Added the rootless, offline DOCX/PDF Action, the validation-only pre-commit
+  hook, a workflow example, and CI integration and final-image tests. Verified the Action
+  produces DOCX, PDF, and traceability output with the published 0.9.1 backend digest from
+  the GitHub release receipt and GHCR manifest. Batch selection requires a newer release
+  containing T120 and activates when release adoption updates the Action's verified pin.
+  Local conversion currently supports DOCX/PDF. The PPTX objective needs a local PPTX command.
+- 2026-12-07: Applied the security review follow-up on PR #409. Added a path-filtered workflow
+  that runs the composite Action and downloads its artifact. Enabled checkout-root conversion
+  with Git metadata masked in the container. The hook reports errors for every input file.
+- 2026-12-07: Extended masking to Git metadata at any depth, in-tree Git pointer and symlink
+  targets, and credential files at the workspace root. The Action smoke workflow also runs when
+  the conversion fixture, environment, or seccomp profile changes.
+- 2026-12-07: Switched Git masks to CSV-encoded Podman mounts so unusual directory names
+  preserve adjacent documents. Non-UTF-8 fallback warns and protects the selected source.
+  Added coverage for Git symlinks pointing to pointer files.
+- 2026-12-07: Applied the same fallback to metadata paths containing CRLF, which Podman's
+  CSV parser normalizes. Tests cover masking an ancestor and preserving an overlapping selection.
 
 ## Synchronization
 
