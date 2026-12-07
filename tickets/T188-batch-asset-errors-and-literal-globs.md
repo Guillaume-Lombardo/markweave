@@ -2,7 +2,7 @@
 ticket: T188
 linear_id: G1L-959
 linear_url: https://linear.app/g1lom/issue/G1L-959/t188-clarify-batch-asset-errors-and-literal-glob-file-names
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -41,6 +41,12 @@ Catch `SeparateFilesystem` in `_read_asset`; `lstat` the argument before treatin
 
 - 2026-12-07: Created in Linear (G1L-959) from the post-merge follow-up review of the
   2026-12-06/07 deliveries. Not started.
+- 2026-12-07: Started implementation from `main` after confirming T120 was delivered.
+- 2026-12-07: Added asset-specific mount diagnostics, literal selection before glob expansion,
+  and concurrent-rename documentation. Added unit, Linux mount integration, and final-image
+  regression coverage.
+- 2026-12-07: Independent review approved the implementation after the permission-denied mount
+  case was fixed and verified on a real Linux mount.
 
 ## Synchronization
 

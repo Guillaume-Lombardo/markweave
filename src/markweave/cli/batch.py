@@ -188,6 +188,8 @@ class Selection:
         parts = path.parts
         for index, part in enumerate(parts):
             if glob.has_magic(part):
+                if path.exists(follow_symlinks=False):
+                    break
                 root = resolved_path(Path(*parts[:index]))
                 suffix = Path(os.path.normpath("/".join(parts[index:])))
                 for start, component in enumerate(suffix.parts):
