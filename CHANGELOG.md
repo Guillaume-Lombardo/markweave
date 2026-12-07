@@ -12,6 +12,10 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ## [Unreleased]
 
+<a id="release-0-10-0"></a>
+
+## [0.10.0] - 2026-12-07
+
 ### Added
 
 - Document conversions can produce one self-contained HTML file or an ODT file through the API,
@@ -42,6 +46,15 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 - Match raw HTML opening tags in linear time in every Markdown parser of the service and the
   CLI packager. A tag with many unquoted attributes separated by Unicode spaces, such as a
   no-break space, could occupy a worker for seconds to minutes from a few hundred bytes.
+### Release notes
+
+- Conversion responses and history can return `html` and `odt` in `output`. Clients that
+  exhaustively validate the former output set must regenerate their bindings or accept these
+  values before upgrading. See [API compatibility in 0.10.0](docs/html-odt-outputs.md#api-compatibility-in-0100).
+- Migrations `20261206_30` through `20261207_36` follow `20261127_29`. See the
+  [upgrade guide](docs/upgrading.md#upgrading-to-0100) before upgrading.
+- Repository Compose and quickstart defaults use the verified `0.9.1` backend and frontend
+  digests until the `0.10.0` images are published and their exact receipts are adopted.
 
 <a id="release-0-9-1"></a>
 

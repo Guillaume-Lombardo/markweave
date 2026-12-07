@@ -64,3 +64,15 @@ version. In job history, HTML and ODT belong to the `document` output family.
 
 Local mode writes `NAME.html` and `NAME.odt` next to the other outputs and records them in the
 local traceability manifest. LibreOffice is required only when ODT or PDF is requested.
+
+## API compatibility in 0.10.0
+
+Starting with `0.10.0`, conversion responses and job history can return `html` and `odt` in
+`output`. Clients that exhaustively validate the former
+`docx|pptx|pdf|both|pptx-bundle` set must regenerate their bindings or accept these two values
+before upgrading. Existing requests and output formats are unchanged.
+
+The OpenAPI gate classifies this response enum expansion as incompatible. A narrowly scoped,
+owner-approved exception accepts only the exact `0.9.1` to `0.10.0` versions and enum sets; any
+other change remains blocking. See the
+[release migration history](archive/evidence/release-migration-history.md#html-and-odt-0100-api-exception).
