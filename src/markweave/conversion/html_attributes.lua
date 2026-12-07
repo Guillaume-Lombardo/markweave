@@ -86,6 +86,9 @@ local function clean_table(table)
 end
 
 function Pandoc(document)
+  -- The internal template inserts this variable verbatim into its stylesheet;
+  -- only Pandoc's own highlighting styles may fill it, never document metadata.
+  document.meta["highlighting-css"] = nil
   document = document:walk({
     Code = clean,
     CodeBlock = clean,

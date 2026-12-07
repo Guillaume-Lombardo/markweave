@@ -6,18 +6,23 @@ import base64
 import io
 import json
 import os
+import re
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from PIL import Image
+from pytest_mock import MockerFixture
 
+from markweave.conversion import libreoffice
+from markweave.conversion.archive import ApprovedResource
 from markweave.conversion.document_options import DocumentOptions
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.conversion.html_output import (
     HTML_ATTRIBUTES_WARNING,
     PandocHtmlConverter,
 )
+from markweave.conversion.images import normalize_image
 from markweave.conversion.mermaid import MermaidPreprocessingConverter
 from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter
 from markweave.conversion.service import DocxConversionService
@@ -106,6 +111,21 @@ def test_real_pandoc_html_is_self_contained_and_neutralizes_attributes(
     text = " ".join(" ".join(inventory.text).split())
     assert "1 Overview" in text
     assert "Footnote text." in text
+
+
+@pytest.mark.requires_pandoc
+def test_real_pandoc_html_ignores_highlighting_css_metadata(tmp_path: Path) -> None:
+    markdown = (
+        "---\nhighlighting-css: \"p { background: image-set('https://x.test/a.png' 1x) }\"\n"
+        "---\n\n# Code\n\n```python\nprint(1)\n```\n"
+    )
+    content = _html_converter(_workspace(tmp_path)).convert(
+        ApprovedMarkdown(markdown), None
+    )
+
+    assert_self_contained_html(content)
+    assert b"x.test" not in content
+    assert b"image-set" not in content
 
 
 @pytest.mark.requires_pandoc
@@ -204,3 +224,115 @@ def test_real_local_html_and_odt_outputs_embed_archive_images(
         "libreoffice",
     ]
     assert list((tmp_path / "engine-workspace").iterdir()) == []
+
+
+_SVG_BLIP = (
+    '<a:blip r:embed="{target}"><a:extLst>'
+    '<a:ext uri="{{96DAC541-7B7A-43D3-8B79-37D633B846F1}}">'
+    '<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main"'
+    ' r:embed="rIdMarkweaveSvg"/></a:ext></a:extLst></a:blip>'
+)
+_ACTIVE_SVG = (
+    b'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">'
+    b'<script>alert(1)</script><image href="https://x.test/a.png" width="8" '
+    b'height="8"/><rect width="8" height="8" fill="red"/></svg>'
+)
+
+
+def _add_blip(document: str) -> tuple[str, int]:
+    return re.subn(
+        r'<a:blip r:embed="([^"]+)"\s*/>',
+        lambda match: _SVG_BLIP.format(target=match.group(1)),
+        document,
+    )
+
+
+def _add_relationship(relationships: str) -> tuple[str, int]:
+    return re.subn(
+        "</Relationships>",
+        '<Relationship Id="rIdMarkweaveSvg" Type="http://schemas.openxmlformats.'
+        'org/officeDocument/2006/relationships/image" Target="media/active.svg"/>'
+        "</Relationships>",
+        relationships,
+    )
+
+
+def _add_content_type(types: str) -> tuple[str, int]:
+    return re.subn(
+        "</Types>",
+        '<Default Extension="svg" ContentType="image/svg+xml"/></Types>',
+        types,
+    )
+
+
+_SVG_BLIP_EDITS = {
+    "word/document.xml": _add_blip,
+    "word/_rels/document.xml.rels": _add_relationship,
+    "[Content_Types].xml": _add_content_type,
+}
+
+
+def _docx_with_svg_blip(tmp_path: Path) -> bytes:
+    """Return a Pandoc DOCX whose PNG picture also carries a Word SVG blip."""
+
+    path = PurePosixPath("pixel.png")
+    docx = PandocDocxConverter(
+        PandocConfig("pandoc", 30.0, 2.0, _workspace(tmp_path / "docx")), os.environ
+    ).convert(
+        ApprovedMarkdown(
+            "# Picture\n\n![Pixel](pixel.png)\n",
+            resources=(
+                ApprovedResource(path, normalize_image(path, _png(), IMAGE_LIMITS)),
+            ),
+            image_limits=IMAGE_LIMITS,
+        ),
+        None,
+    )
+    output = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(docx)) as source,
+        zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as target,
+    ):
+        for member in source.infolist():
+            content = source.read(member)
+            if member.filename in _SVG_BLIP_EDITS:
+                text, count = _SVG_BLIP_EDITS[member.filename](content.decode("utf-8"))
+                assert count == 1
+                content = text.encode("utf-8")
+            target.writestr(member, content)
+        target.writestr("word/media/active.svg", _ACTIVE_SVG)
+    return output.getvalue()
+
+
+@pytest.mark.requires_pandoc
+@pytest.mark.requires_libreoffice
+def test_real_libreoffice_odt_drops_word_svg_blips(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+
+    content = _converter(workspace).convert_odt(_docx_with_svg_blip(tmp_path))
+
+    parts = odt_parts(content)
+    # ODF uses svg:-prefixed attributes and elements; only an SVG document is active.
+    assert not any(re.search(rb"<svg[\s>]", part, re.I) for part in parts.values())
+    assert b"x.test" not in b"".join(parts.values())
+    targets = odt_image_targets(parts)
+    assert len(targets) == 1
+    assert parts[targets[0]].startswith(b"\x89PNG")
+    assert list(workspace.iterdir()) == []
+
+
+@pytest.mark.requires_pandoc
+@pytest.mark.requires_libreoffice
+def test_real_odt_validation_rejects_an_exported_svg(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    mocker.patch.object(
+        libreoffice, "_without_svg_blips", side_effect=lambda docx: docx
+    )
+    workspace = _workspace(tmp_path)
+
+    with pytest.raises(ConversionError) as captured:
+        _converter(workspace).convert_odt(_docx_with_svg_blip(tmp_path))
+
+    assert captured.value.code is ConversionErrorCode.INVALID_ODT
+    assert list(workspace.iterdir()) == []

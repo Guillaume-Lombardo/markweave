@@ -18,6 +18,7 @@ from markweave.conversion.html_output import (
     validate_html_output,
 )
 from markweave.conversion.pandoc import PandocConfig
+from markweave.conversion.service import DocxConversionService
 from markweave.conversion.validation import ApprovedMarkdown
 from tests.unit.conversion.test_pandoc import _mock_pandoc
 
@@ -119,6 +120,13 @@ def test_validator_rejects_active_remote_or_unexpected_markup(body: str) -> None
         _HEAD.replace("p { margin: 0; }", "p { color: \\72 ed }"),
         _HEAD.replace("p { margin: 0; }", "p::before { content: '<b>' }"),
         _HEAD.replace("p { margin: 0; }", "p { margin: 0; } <!-- x -->"),
+        _HEAD.replace("p { margin: 0; }", "p { background: image-set('x.png' 1x) }"),
+        _HEAD.replace("p { margin: 0; }", "p { background: -webkit-image-set(a 1x) }"),
+        _HEAD.replace("p { margin: 0; }", "p { background: image('x.png') }"),
+        _HEAD.replace("p { margin: 0; }", "p { background: cross-fade(a, b) }"),
+        _HEAD.replace("p { margin: 0; }", "p { background: element(#x) }"),
+        _HEAD.replace("p { margin: 0; }", "@font-face { font-family: x; }"),
+        _HEAD.replace("p { margin: 0; }", "p { background: src('x.png') }"),
         _HEAD.replace('<meta charset="utf-8" />', '<meta charset="latin1" />'),
         _HEAD.replace('<meta charset="utf-8" />', '<meta name="author" content="x" />'),
         _HEAD.replace("</style>", ""),
@@ -249,3 +257,35 @@ def test_html_adapter_fails_closed_on_empty_unsafe_or_oversized_output(
 def test_html_adapter_rejects_invalid_output_limits(tmp_path: Path, limit) -> None:
     with pytest.raises(ValueError, match="HTML output limit must be positive"):
         _converter(tmp_path, limit)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("strict", "warning", "expected"),
+    [
+        (True, HTML_ATTRIBUTES_WARNING, ConversionErrorCode.VALIDATION),
+        (False, HTML_ATTRIBUTES_WARNING, None),
+        (True, "[image_resize] Image resized.", None),
+    ],
+)
+def test_strict_service_rejects_html_with_removed_attributes(
+    mocker, strict: bool, warning: str, expected: ConversionErrorCode | None
+) -> None:
+    converter = mocker.Mock()
+
+    def convert(*_args, warnings, **_kwargs):
+        warnings.append(warning)
+        return b"<html>"
+
+    converter.convert.side_effect = convert
+    service = DocxConversionService(converter)
+    if expected is None:
+        assert service.convert("# Safe", None, strict=strict, warnings=[]) == b"<html>"
+        return
+    with pytest.raises(ConversionError) as captured:
+        service.convert("# Safe", None, strict=strict)
+    assert captured.value.code is expected
+    assert str(captured.value) == (
+        "[html_attributes_removed] Markdown attributes are not supported in HTML "
+        "output."
+    )

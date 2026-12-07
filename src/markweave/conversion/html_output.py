@@ -126,7 +126,20 @@ _SAFE_STYLE = re.compile(r"[A-Za-z0-9 .,:;%#-]*")
 _DATA_IMAGE = re.compile(
     r"data:image/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}"
 )
-_UNSAFE_STYLESHEET = ("\\", "<", "@import", "expression", "javascript:", "url(")
+_UNSAFE_STYLESHEET = (
+    "\\",
+    "<",
+    "@font-face",
+    "@import",
+    "cross-fade(",
+    "element(",
+    "expression",
+    "image(",
+    "image-set(",
+    "javascript:",
+    "src(",
+    "url(",
+)
 _META_NAMES = frozenset({"referrer", "viewport"})
 
 

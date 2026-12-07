@@ -8,6 +8,7 @@ import json
 import math
 import os
 import pwd
+import re
 import shutil
 import signal
 import stat
@@ -67,6 +68,14 @@ _ODF_ACTIVE_ELEMENTS = frozenset(
     }
 )
 _ODF_SCRIPT_DIRECTORIES = ("Basic/", "Scripts/")
+# Word stores an SVG beside a required PNG fallback in this blip extension.
+# Removing it makes LibreOffice import the fallback, so no SVG reaches the ODT.
+_SVG_BLIP_EXTENSION = re.compile(
+    rb"<(?P<prefix>(?:[A-Za-z_][\w.-]*:)?)ext\b[^>]*"
+    rb'uri="\{96DAC541-7B7A-43D3-8B79-37D633B846F1\}"[^>]*>.*?</(?P=prefix)ext>',
+    re.DOTALL,
+)
+_SVG_SUFFIXES = (".svg", ".svgz")
 _PROFILE_FILTER_OPTIONS = {
     PdfProfile.PDF_A_2B: {"SelectPdfVersion": {"type": "long", "value": "2"}},
     PdfProfile.TAGGED: {"UseTaggedPDF": {"type": "boolean", "value": "true"}},
@@ -485,6 +494,34 @@ def _check_odf_part(archive: zipfile.ZipFile, part: str, names: set[str]) -> Non
             node.clear()
 
 
+def _without_svg_blips(docx: bytes) -> bytes:
+    """Return the bounded DOCX with SVG blip extensions removed from Word parts."""
+
+    output = io.BytesIO()
+    changed = False
+    with (
+        zipfile.ZipFile(io.BytesIO(docx)) as source,
+        zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as target,
+    ):
+        for member in source.infolist():
+            content = source.read(member)
+            if member.filename.startswith("word/") and member.filename.endswith(".xml"):
+                content, count = _SVG_BLIP_EXTENSION.subn(b"", content)
+                changed = changed or count > 0
+            target.writestr(member, content)
+    return output.getvalue() if changed else docx
+
+
+def _is_svg_member(archive: zipfile.ZipFile, member: zipfile.ZipInfo) -> bool:
+    name = member.filename.casefold()
+    if name.endswith(_SVG_SUFFIXES):
+        return True
+    if name.endswith((".xml", "/")) or name == "mimetype":
+        return False
+    with archive.open(member) as content:
+        return b"<svg" in content.read(1024).lower()
+
+
 def _validate_odt(data: bytes, limits: PdfLimits) -> None:
     """Require one bounded, script-free text document with local references."""
 
@@ -501,8 +538,10 @@ def _validate_odt(data: bytes, limits: PdfLimits) -> None:
             names: set[str] = set()
             total_uncompressed = 0
             for member in members:
-                if not _safe_docx_member(member, names, limits) or (
-                    member.filename.startswith(_ODF_SCRIPT_DIRECTORIES)
+                if (
+                    not _safe_docx_member(member, names, limits)
+                    or member.filename.startswith(_ODF_SCRIPT_DIRECTORIES)
+                    or _is_svg_member(archive, member)
                 ):
                     raise ValueError
                 total_uncompressed += member.file_size
@@ -1080,7 +1119,7 @@ class LibreOfficePdfConverter:
             for directory in ("home", "tmp", "cache", "config", "data", "profile"):
                 (workspace / directory).mkdir(mode=0o700)
             output.mkdir(mode=0o700)
-            (workspace / "source.docx").write_bytes(docx)
+            (workspace / "source.docx").write_bytes(_without_svg_blips(docx))
         except OSError:
             self._workspace_error()
         with ExitStack() as cleanup:

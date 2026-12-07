@@ -270,6 +270,9 @@ def test_odt_validator_accepts_internal_and_safe_navigation(body: str) -> None:
         (_odt('<draw:image xlink:href="../Pictures/image.png"/>'), LIMITS),
         (_odt('<draw:image xlink:href="/Pictures/image.png"/>'), LIMITS),
         (_odt('<draw:image xlink:href=""/>'), LIMITS),
+        (_odt(extra={"Pictures/vector.svg": b"<x/>"}), LIMITS),
+        (_odt(extra={"Pictures/vector.SVGZ": b"x"}), LIMITS),
+        (_odt(extra={"Pictures/sniffed.png": b"<?xml?><SVG onload=''/>"}), LIMITS),
     ],
 )
 def test_odt_validator_rejects_unsafe_or_unbounded_packages(
@@ -279,3 +282,52 @@ def test_odt_validator_rejects_unsafe_or_unbounded_packages(
         libreoffice._validate_odt(odt, limits)
     assert captured.value.code is ConversionErrorCode.INVALID_ODT
     assert str(captured.value) == "LibreOffice produced an invalid ODT."
+
+
+_SVG_EXTENSION = (
+    b'<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">'
+    b'<asvg:svgBlip r:embed="rId9"/></a:ext></a:extLst>'
+)
+
+
+def test_svg_blip_extensions_are_removed_before_odt_export() -> None:
+    document = (
+        b'<w:document><a:blip r:embed="rId8">' + _SVG_EXTENSION + b"</a:blip>"
+        b'<a:ext uri="{28A0092B-C50C-407E-A947-70E740481C1C}"/></w:document>'
+    )
+    source = io.BytesIO()
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("word/document.xml", document)
+        archive.writestr("word/header1.xml", b"<w:hdr>" + _SVG_EXTENSION + b"</w:hdr>")
+        archive.writestr("word/media/image.svg", b"<svg><script/></svg>")
+    cleaned = libreoffice._without_svg_blips(source.getvalue())
+
+    with zipfile.ZipFile(io.BytesIO(cleaned)) as archive:
+        assert archive.read("word/document.xml") == (
+            b'<w:document><a:blip r:embed="rId8"><a:extLst></a:extLst></a:blip>'
+            b'<a:ext uri="{28A0092B-C50C-407E-A947-70E740481C1C}"/></w:document>'
+        )
+        assert (
+            archive.read("word/header1.xml") == b"<w:hdr><a:extLst></a:extLst></w:hdr>"
+        )
+        assert archive.read("word/media/image.svg") == b"<svg><script/></svg>"
+    unchanged = _docx()
+    assert libreoffice._without_svg_blips(unchanged) is unchanged
+
+
+def test_odt_export_receives_the_docx_without_svg_blips(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    exported: list[bytes] = []
+    popen = _odt_process(mocker)
+    start = popen.side_effect
+
+    def capture(arguments: list[str], **kwargs: object) -> Any:
+        exported.append((Path(str(kwargs["cwd"])) / "source.docx").read_bytes())
+        return start(arguments, **kwargs)
+
+    popen.side_effect = capture
+    _converter(tmp_path).convert_odt(_docx(_SVG_EXTENSION.decode()))
+
+    with zipfile.ZipFile(io.BytesIO(exported[0])) as archive:
+        assert archive.read("word/document.xml") == b"<a:extLst></a:extLst>"
