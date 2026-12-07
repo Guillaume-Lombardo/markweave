@@ -44,6 +44,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-12-07: Implemented and independently reviewed local and HTTP batches and debounced local watch. Verified mount exclusion and output alias protection, 393 focused Python tests, and rootless final-image scenarios for local and HTTP conversion in both storage profiles.
 
 - Security review follow-up on PR #406 covers resilient discovery and watch scans, equivalent mount boundaries for HTTP batches, and explicit path resolution before descriptor-relative input walks.
+- 2026-12-07: Security follow-up verified with 405 focused Python tests and rootless final-image scenarios for batch and watch plus HTTP conversion in both storage profiles. The follow-up review approved the delta.
 
 ## Synchronization
 
