@@ -2,7 +2,7 @@
 ticket: T177
 linear_id: G1L-948
 linear_url: https://linear.app/g1lom/issue/G1L-948/t177-bound-pending-oidc-flows-per-client-and-test-revocation-on
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -18,11 +18,16 @@ M1) is tested on SQLite only.
 
 ## Acceptance criteria
 
-- Either cap pending OIDC flows per client, or replace server-side pending flows with a signed,
-  single-use flow cookie. Record the choice and its D8 rationale in the ticket and the
-  documentation.
-- Under the documented limits, one client cannot evict another client's pending flow. State,
-  nonce, and PKCE stay single-use.
+Amended 2026-12-07 after the owner chose option C (see Blocking points). The original first two
+criteria asked for a per-client cap or a signed flow cookie, and for one client being unable to
+evict another client's pending flow. Option C replaces them.
+
+- Pending OIDC flows keep the global bound with oldest-flow replacement. The choice and its D8
+  rationale are recorded in this ticket, in section 3.7 (D8) of the product specification, and in
+  the documentation.
+- The documentation names per-client ingress rate limiting of the unauthenticated sign-in start,
+  `GET /api/v1/auth/oidc/login`, as the operator control (`docs/authentication.md` and
+  `docs/container-deployment.md`). State, nonce, and PKCE stay single-use.
 - A PostgreSQL integration test covers credential revocation on admission loss (M1), matching the
   SQLite coverage.
 - Canonical checks and final-image E2E for SSO pass in both profiles.
@@ -49,6 +54,12 @@ M1) is tested on SQLite only.
     server-side replay set.
   - C: keep the global eviction, document ingress rate limiting as the control, and amend these
     acceptance criteria.
+- 2026-12-07 owner decision: option C. Rationale under D8: server-side state, nonce, and PKCE
+  stay single-use, as D8 requires. A per-client bound would need a trusted-proxy contract that
+  Markweave does not have; keyed on the shared proxy address it would make eviction worse. The
+  ingress already sees the real client address and can rate-limit the SSO start endpoint without
+  a new application contract. Global eviction only costs a displaced user a restarted sign-in; it
+  grants no access. Options A and B need a new owner decision.
 
 ## Implementation notes
 
@@ -66,6 +77,13 @@ under Blocking points would add it.
   accounts, checking session and API token revocation and the system-actor audit rows. The
   per-client flow bound stays open in this ticket until the owner chooses A, B, or C under
   Blocking points.
+- 2026-12-07: The PostgreSQL M1 coverage merged in PR #426 (`7c69c346`).
+- 2026-12-07: The owner chose option C. Section 3.7 (D8) records the global bound and the
+  ingress rate limit as the operator control; `docs/authentication.md` and
+  `docs/container-deployment.md` document the limit on `GET /api/v1/auth/oidc/login`. Acceptance
+  criteria amended accordingly. No runtime change: the global eviction, its tests, and the T115
+  SSO final-image E2E scenarios cover the unchanged behavior; PR #426 changed tests only, so its CI
+  ran no image build. Closed with the decision record PR.
 
 ## Synchronization
 

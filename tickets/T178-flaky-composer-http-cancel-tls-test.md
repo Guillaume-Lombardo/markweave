@@ -2,7 +2,7 @@
 ticket: T178
 linear_id: G1L-949
 linear_url: https://linear.app/g1lom/issue/G1L-949/t178-fix-the-flaky-composer-http-cancellation-tls-integration-test
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -65,6 +65,7 @@ process tree. All six lifecycle tests passed with that invocation, including bot
   generated Python fixture under the worktree and passed when checked with those fixtures
   outside the source tree. The full engine suite requires Pandoc, Mermaid/Chromium, and
   LibreOffice, which are unavailable locally.
+- 2026-12-07: Merged in PR #423 (`cf14e2dd`) after required checks; Done in Linear.
 
 ## Synchronization
 

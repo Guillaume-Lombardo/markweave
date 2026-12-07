@@ -2,7 +2,7 @@
 ticket: T180
 linear_id: G1L-951
 linear_url: https://linear.app/g1lom/issue/G1L-951/t180-fix-mcp-server-root-checks-import-cycle-and-version-metadata
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -55,6 +55,7 @@ moved the server to the MCP 2 `MCPServer` API; set the server version there.
   `markweave.mcp` at module level. The handshake advertises `markweave.version.VERSION`. Unit,
   integration (standalone and PostgreSQL), and E2E assertions cover each item. The OpenAPI
   components nit stays in T189.
+- 2026-12-07: Merged in PR #422 (`7772db05`) after required checks; Done in Linear.
 
 ## Synchronization
 
