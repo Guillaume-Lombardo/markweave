@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -15,7 +15,11 @@ from markdown_it.rules_block import StateBlock, blockquote
 from markdown_it.token import Token
 from markdown_it.utils import EnvType
 
-from markweave.conversion.errors import ConversionErrorDetail, validation_error
+from markweave.conversion.errors import (
+    ConversionError,
+    ConversionErrorDetail,
+    validation_error,
+)
 
 DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS = 256
 DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS = 3.0
@@ -46,6 +50,33 @@ def blockquote_limits(line_visits: int, timeout_seconds: float) -> Generator[Non
         _blockquote_time_budget.set(_TimeBudget(timeout_seconds)),
     ):
         yield
+
+
+@contextmanager
+def blockquote_error_locations(
+    source_lines: Sequence[int] | Callable[[int], int],
+) -> Generator[None]:
+    """Report a normalized document's blockquote errors on its original lines."""
+    try:
+        yield
+    except ConversionError as error:
+        if error.detail is not ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY:
+            raise
+        if error.location is None:
+            raise
+        line, column = error.location
+        if isinstance(source_lines, Sequence):
+            if not 1 <= line <= len(source_lines):
+                raise
+            original = source_lines[line - 1]
+        else:
+            original = source_lines(line)
+        raise validation_error(
+            error.reason,
+            category=error.category,
+            location=(original, column),
+            detail=error.detail,
+        ) from None
 
 
 class _LineEnds(list[int]):

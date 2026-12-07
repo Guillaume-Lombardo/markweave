@@ -143,7 +143,7 @@ finishes. Its budget is shared across the Markdown parses of one forward request
 only time inside blockquote rules. Other callers of the shared parser use the defaults per
 parse. Exhausting either the time or scan budgets returns a `markdown_blockquote_complexity`
 validation diagnostic. Split the surrounding quotation into separate blocks or simplify its
-nesting. Large-archive confirmation does not raise these limits. Set the same values in the API
+nesting. These limits also apply to confirmed large archives. Set the same values in the API
 and workers when deploying the distributed profile.
 
 PDF export profiles are selected on the job or inherited from a Word template. Both profiles

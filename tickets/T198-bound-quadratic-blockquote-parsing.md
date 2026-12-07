@@ -74,7 +74,8 @@ upstream, coordinate any upstream report with T182's private advisory channel; d
   Added controlled-clock regression tests for default limits, including both upload sizes,
   validation, HTML sanitization, and real Pandoc conversion. The standalone image exercises the
   default limits; the distributed image exercises rejection and recovery with a reduced visit
-  limit.
+  limit. Blockquote diagnostics map positions back to the uploaded source after presentation
+  and HTML normalization.
 
 ## Synchronization
 

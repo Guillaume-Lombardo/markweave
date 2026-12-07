@@ -35,10 +35,17 @@ from markweave.conversion.image_references import (
     yaml_mapping,
 )
 from markweave.conversion.images import ImageLimits
-from markweave.conversion.markdown_blockquote import bounded_blockquote_plugin
+from markweave.conversion.markdown_blockquote import (
+    blockquote_error_locations,
+    bounded_blockquote_plugin,
+)
 from markweave.conversion.markdown_html import linear_html_plugin
 from markweave.conversion.source_format import INVALID_ENCODING, decode_markdown
-from markweave.conversion.validation import MetadataLocations, validate_document
+from markweave.conversion.validation import (
+    MetadataLocations,
+    _SourcePositions,
+    validate_document,
+)
 from markweave.presentations.models import PresentationDialect, PresentationOptions
 
 _PARSER = (
@@ -252,7 +259,8 @@ def plan_presentation(
     final = validate_document(prepared, html_policy="reject", strict=strict)
     warnings.extend(final.warnings)
     if final.text != normalized:
-        tokens = _PARSER.parse(final.text)
+        with blockquote_error_locations(final.source_lines):
+            tokens = _PARSER.parse(final.text)
     prepared = replace(prepared, markdown=final.text, source_lines=final.source_lines)
     outline_tokens = _visible_tokens(tokens, len(final.source_lines))
     explicit = any(t.type == "hr" and t.level == 0 for t in outline_tokens)
@@ -288,24 +296,39 @@ def _normalize_divs(
     source_lines = list(original_lines)
     div_edits, synthetic_quote_lines = _div_edits(lines, source_lines, warnings)
     _apply_edits(lines, source_lines, div_edits)
-    tokens = _PARSER.parse("".join(lines))
-    if _remove_empty_quote_wrappers(lines, source_lines, tokens, synthetic_quote_lines):
+    with blockquote_error_locations(source_lines):
         tokens = _PARSER.parse("".join(lines))
+        if _remove_empty_quote_wrappers(
+            lines, source_lines, tokens, synthetic_quote_lines
+        ):
+            tokens = _PARSER.parse("".join(lines))
     return "".join(lines), tuple(source_lines), tokens
 
 
 def presentation_images(markdown: str, dialect: PresentationDialect) -> tuple[str, ...]:
     """Return the image destinations a presentation of ``markdown`` reads."""
-    text, _, warnings, _, _ = _apply_marp(markdown, dialect)
-    try:
-        text, _ = sanitize_html(text)
-    except ConversionError as error:
-        if error.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY:
-            raise
-    normalized, _, _ = _normalize_divs(
-        text, tuple(range(1, len(markdown_lines(text)) + 1)), warnings
-    )
-    return (*image_destinations(text), *image_destinations(normalized))
+    text, _, warnings, source_lines, _ = _apply_marp(markdown, dialect)
+    html_edits: list[tuple[int, int, str]] = []
+    with blockquote_error_locations(source_lines):
+        try:
+            sanitized, _ = sanitize_html(text, source_edits=html_edits)
+        except ConversionError as error:
+            if error.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY:
+                raise
+            sanitized = text
+    if text != sanitized:
+        positions = _SourcePositions.from_edits(
+            text, sanitized, html_edits, source_lines
+        )
+        source_lines = tuple(
+            positions.original_line(index)
+            for index in range(1, len(markdown_lines(sanitized)) + 1)
+        )
+    normalized, normalized_lines, _ = _normalize_divs(sanitized, source_lines, warnings)
+    with blockquote_error_locations(source_lines):
+        destinations = image_destinations(sanitized)
+    with blockquote_error_locations(normalized_lines):
+        return (*destinations, *image_destinations(normalized))
 
 
 def _apply_marp(
@@ -524,7 +547,8 @@ def _div_edits(
 ) -> tuple[list[tuple[int, int, str]], set[int]]:
     edits: list[tuple[int, int, str]] = []
     synthetic_quote_lines: set[int] = set()
-    tokens = _PARSER.parse("".join(lines))
+    with blockquote_error_locations(source_lines):
+        tokens = _PARSER.parse("".join(lines))
     item_ends = {
         token.map[0]: token.map[1]
         for token in tokens

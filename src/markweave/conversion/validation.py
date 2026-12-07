@@ -38,6 +38,7 @@ from markweave.conversion.images import (
     validate_resized_raster,
 )
 from markweave.conversion.link_policy import link_action
+from markweave.conversion.markdown_blockquote import blockquote_error_locations
 from markweave.conversion.markdown_html import html_inline_linear
 from markweave.conversion.markdown_resources import (
     ResourceWarning,
@@ -218,6 +219,9 @@ class _SourcePositions:
         if self.previous is not None:
             return self.previous.locate(source_row, source_column)
         return line, source_column
+
+    def original_line(self, line: int) -> int:
+        return self.locate(line - 1, None)[0]
 
 
 def _line_starts(text: str) -> tuple[int, ...]:
@@ -404,7 +408,8 @@ def _validate_text(
     source_lines: tuple[int, ...],
     positions: _SourcePositions | None,
 ) -> None:
-    tokens = _MARKDOWN.parse(markdown)
+    with blockquote_error_locations(source_lines):
+        tokens = _MARKDOWN.parse(markdown)
     _validate_tokens(
         tokens,
         entrypoint=entrypoint,
@@ -416,11 +421,14 @@ def _validate_text(
     if positions is not None:
         # Metadata serialization can change line numbers. Check the original
         # scalar positions before rechecking the translated metadata.
+        original = positions.previous or positions
+        with blockquote_error_locations(original.source_lines):
+            original_tokens = _MARKDOWN.parse(original.original)
         _validate_metadata(
-            _MARKDOWN.parse((positions.previous or positions).original),
+            original_tokens,
             entrypoint,
             approved_paths,
-            (positions.previous or positions).source_lines,
+            original.source_lines,
             sanitize_scalars=True,
         )
     _validate_metadata(tokens, entrypoint, approved_paths, source_lines)
@@ -512,9 +520,12 @@ def _prepare_source(  # noqa: PLR0913 - explicit policy and source location inpu
         )
         positions = _SourcePositions.from_edits(original, text, edits, source_lines)
     resource_edits: list[tuple[int, int, str]] = []
-    rewritten, resource_warnings = rewrite_destinations(
-        text, source_edits=resource_edits
-    )
+    with blockquote_error_locations(
+        positions.original_line if positions else source_lines
+    ):
+        rewritten, resource_warnings = rewrite_destinations(
+            text, source_edits=resource_edits
+        )
     for warning in resource_warnings:
         original_warning = _locate_resource_warning(
             warning, positions, source_lines, metadata_locations or {}
@@ -569,7 +580,9 @@ def _original_metadata_warning(
     category: str, positions: _SourcePositions, metadata_locations: MetadataLocations
 ) -> tuple[int, int] | None:
     # HTML translation may serialize the whole mapping and remove blank lines.
-    for token in _MARKDOWN.parse(positions.original):
+    with blockquote_error_locations(positions.source_lines):
+        tokens = _MARKDOWN.parse(positions.original)
+    for token in tokens:
         if token.type != "front_matter" or token.map is None:
             continue
         opening_line = token.map[0] + 1

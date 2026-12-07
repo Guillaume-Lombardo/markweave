@@ -241,6 +241,46 @@ def test_small_document_can_afford_repeat_visits(mocker: MockerFixture) -> None:
     guarded.parse(quote * 300 + "A line of prose " * 120 + "\n")
 
 
+@pytest.mark.parametrize(
+    ("discover_images", "completed_parses"),
+    [
+        (False, 2),  # Destination rewriting after Marp normalization
+        (False, 3),  # Validation parse
+        (False, 4),  # Fenced div discovery
+        (True, 1),  # HTML sanitization during archive image discovery
+        (True, 2),  # Fenced div discovery during archive image discovery
+        (True, 4),  # Image discovery on HTML-sanitized Markdown
+    ],
+)
+def test_marp_quote_deadline_reports_the_original_line(
+    mocker: MockerFixture, discover_images: bool, completed_parses: int
+) -> None:
+    source = (
+        "---\nmarp: true\ntheme: gaia\n---\n# Slide\n\n<!-- _footer: ignored -->\n"
+        "> A <em>quotation</em> from the report.\n"
+    )
+    mocker.patch.object(
+        markdown_blockquote,
+        "perf_counter",
+        side_effect=[0] * (2 * completed_parses + 1)
+        + [DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS],
+    )
+    with (
+        blockquote_limits(
+            DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS, DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS
+        ),
+        pytest.raises(ConversionError) as raised,
+    ):
+        if discover_images:
+            presentation_images(source, PresentationDialect.AUTO)
+        else:
+            document = ApprovedDocument(source, PurePosixPath("slides.md"), ())
+            plan_presentation(document, PresentationOptions())
+    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    assert raised.value.location == (8, None)
+    assert "report" not in raised.value.reason
+
+
 def test_many_ordinary_quotes_keep_converting() -> None:
     guarded = MarkdownIt().use(bounded_blockquote_plugin)
     example = "> A quotation\n> with two lines.\n\n"

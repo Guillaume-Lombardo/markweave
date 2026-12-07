@@ -43,7 +43,10 @@ from markweave.conversion.images import (
     NormalizedImage,
     normalize_conversion_image,
 )
-from markweave.conversion.markdown_blockquote import bounded_blockquote_plugin
+from markweave.conversion.markdown_blockquote import (
+    blockquote_error_locations,
+    bounded_blockquote_plugin,
+)
 from markweave.conversion.markdown_html import linear_html_plugin
 from markweave.conversion.validation import ApprovedMarkdown, validate_document
 from markweave.jobs.policy import DiagramResourceBudget
@@ -475,7 +478,8 @@ def render_mermaid(  # noqa: PLR0913 - explicit rendering policy and cancellatio
 ) -> ApprovedMarkdown:
     """Replace supported Mermaid fences with bounded approved PNG resources."""
 
-    blocks = _mermaid_blocks(markdown.text)
+    with blockquote_error_locations(markdown.source_lines):
+        blocks = _mermaid_blocks(markdown.text)
     if not blocks:
         return markdown
     image_limits = markdown.image_limits or fallback_image_limits
