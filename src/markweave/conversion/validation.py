@@ -44,7 +44,10 @@ from markweave.conversion.markdown_resources import (
     ResourceWarning,
     rewrite_destinations,
 )
-from markweave.conversion.source_format import MARKDOWN_SUFFIXES
+from markweave.conversion.source_format import (
+    MARKDOWN_SUFFIXES,
+    normalize_markdown_source,
+)
 
 PANDOC_READER = (
     "commonmark_x+pipe_tables+footnotes+attributes+yaml_metadata_block-raw_html"
@@ -175,9 +178,7 @@ class _SourcePositions:
         previous: _SourcePositions | None = None,
     ) -> _SourcePositions:
         # Both rewriters report offsets in CommonMark-normalized text.
-        original = (
-            original.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "\ufffd")
-        )
+        original = normalize_markdown_source(original)
         starts: list[int] = []
         segments: list[tuple[int, bool]] = []
         before, after = 0, 0

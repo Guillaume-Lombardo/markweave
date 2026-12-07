@@ -40,7 +40,11 @@ from markweave.conversion.markdown_blockquote import (
     bounded_blockquote_plugin,
 )
 from markweave.conversion.markdown_html import linear_html_plugin
-from markweave.conversion.source_format import INVALID_ENCODING, decode_markdown
+from markweave.conversion.source_format import (
+    INVALID_ENCODING,
+    decode_markdown,
+    normalize_markdown_source,
+)
 from markweave.conversion.validation import (
     MetadataLocations,
     _SourcePositions,
@@ -334,6 +338,7 @@ def presentation_images(markdown: str, dialect: PresentationDialect) -> tuple[st
 def _apply_marp(
     markdown: str, dialect: PresentationDialect
 ) -> tuple[str, PresentationDialect, list[str], tuple[int, ...], MetadataLocations]:
+    markdown = normalize_markdown_source(markdown)
     lines = markdown_lines(markdown)
     tokens = _PARSER.parse(markdown)
     warnings: list[str] = []

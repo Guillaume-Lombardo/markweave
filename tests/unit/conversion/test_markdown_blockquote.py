@@ -305,6 +305,24 @@ def test_marp_notes_report_the_quoted_lines_from_the_comment(
     assert raised.value.location == (line, None)
 
 
+def test_mixed_line_endings_keep_the_original_quote_line_after_marp_edit(
+    mocker: MockerFixture,
+) -> None:
+    source = (
+        "---\nmarp: true\n---\n# Slide\r<!-- _footer: ignored -->\n\n> A quotation.\n"
+    )
+    mocker.patch.object(
+        markdown_blockquote,
+        "perf_counter",
+        side_effect=[0, 0, 0, DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS],
+    )
+    document = ApprovedDocument(source, PurePosixPath("slides.md"), ())
+    with pytest.raises(ConversionError) as raised:
+        plan_presentation(document, PresentationOptions())
+    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    assert raised.value.location == (7, None)
+
+
 def test_many_ordinary_quotes_keep_converting() -> None:
     guarded = MarkdownIt().use(bounded_blockquote_plugin)
     example = "> A quotation\n> with two lines.\n\n"

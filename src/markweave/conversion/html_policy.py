@@ -35,6 +35,7 @@ from markweave.conversion.image_references import (
 )
 from markweave.conversion.markdown_blockquote import bounded_blockquote_plugin
 from markweave.conversion.markdown_html import html_inline_linear, is_open_tag
+from markweave.conversion.source_format import normalize_markdown_source
 
 HtmlPolicy = Literal["sanitize", "reject"]
 RAW_HTML = "Markdown input contains raw HTML."
@@ -931,7 +932,7 @@ def _rewrite(
     original = text
     # YAML scalars can contain decoded CR or NUL even when the document was
     # normalized. Use the same input for Markdown-it and the source offsets.
-    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "\ufffd")
+    text = normalize_markdown_source(text)
     offsets = _line_offsets(text)
     source = _SourceMarkup(offsets, metadata)
     tokens = (_SCALAR if metadata else _SOURCE).parse(
