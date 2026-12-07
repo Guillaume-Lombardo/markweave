@@ -47,13 +47,14 @@ moved the server to the MCP 2 `MCPServer` API; set the server version there.
 
 - 2026-12-07: Created in Linear (G1L-951) from the post-merge follow-up review of the
   2026-12-06/07 deliveries. Not started.
-- 2026-12-07: In progress on `fix/t180-mcp-root-checks`. The broad-root check now compares the
-  working directory with `HOME` (ignored when empty or relative) and the password database home,
-  both lexically and through symlink targets. Root-check and working-directory failures return
-  `allow_dir_required` without paths or tracebacks. The CLI owns the download-limit default, so
-  `markweave.cli` no longer imports `markweave.mcp` at module level. The handshake advertises
-  `markweave.version.VERSION`. Unit, integration (standalone and PostgreSQL), and E2E assertions
-  cover each item. The OpenAPI components nit stays in T189.
+- 2026-12-07: In progress on `fix/t180-mcp-root-checks`. The broad-root check compares the
+  working directory with the resolved `HOME` and password database home, plus `samefile` on their
+  ancestors. An empty `HOME` counts as unset. A relative home, no known home, a home below a
+  non-directory, or any other check failure returns `allow_dir_required` without paths or
+  tracebacks. The CLI owns the download-limit default, so `markweave.cli` no longer imports
+  `markweave.mcp` at module level. The handshake advertises `markweave.version.VERSION`. Unit,
+  integration (standalone and PostgreSQL), and E2E assertions cover each item. The OpenAPI
+  components nit stays in T189.
 
 ## Synchronization
 
