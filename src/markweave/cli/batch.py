@@ -83,6 +83,11 @@ class SeparateFilesystem(SkippedInput):
     """The input path reaches a mount beneath the selected root."""
 
 
+class _DirectoryVanished(Exception):
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+
 def _mount_id(descriptor: int) -> str:
     # Linux gives bind mounts distinct IDs even when st_dev is identical.
     with Path(f"/proc/self/fdinfo/{descriptor}").open(encoding="ascii") as info:
@@ -177,7 +182,7 @@ class Selection:
 
     @classmethod
     def parse(cls, source: str) -> Selection:
-        path = absolute_path(source)
+        path = Path(source).absolute()
         if path.is_dir():
             return cls(resolved_path(path), re.compile(".*", re.DOTALL), True)
         parts = path.parts
@@ -195,7 +200,19 @@ class Selection:
 
     def sources(self, root: int, mounts: InputMounts | None = None) -> list[Path]:
         """Enumerate candidates without traversing symbolic-link directories."""
-        return sorted(self._scan(root, mounts))
+        try:
+            return sorted(self._scan(root, mounts))
+        except _DirectoryVanished:
+            # A rename may move the output alias under an already listed parent.
+            # Restart the entire alias check before allowing replacements.
+            try:
+                return sorted(self._scan(root, mounts))
+            except _DirectoryVanished as error:
+                if mounts is not None:
+                    mounts.warn(
+                        error.path, "skipped: directory changed during discovery"
+                    )
+                raise CliError(_BOUNDARY_UNAVAILABLE, _INCOMPLETE_SCAN) from None
 
     def _scan(self, root: int, mounts: InputMounts | None) -> Iterator[Path]:
         descend = self.recursive or (mounts is not None and mounts.protects_output)
@@ -224,7 +241,10 @@ class Selection:
             except SkippedInput:
                 continue
             except OSError as error:
-                if error.errno not in _VANISHED:
+                if error.errno in _VANISHED:
+                    if mounts is not None and mounts.protects_output:
+                        raise _DirectoryVanished(relative) from None
+                else:
                     _skip_directory(mounts, relative, _UNREADABLE_DIRECTORY)
 
     def _is_source(
@@ -424,7 +444,7 @@ def report(
         label = repr(item["source"])
         job_id = item.get("job_id")
         if item["status"] == "failed":
-            message = item["error"]["message"]
+            message = escape_controls(item["error"]["message"])
         else:
             result = item["result"]
             job_id = result.get("id")

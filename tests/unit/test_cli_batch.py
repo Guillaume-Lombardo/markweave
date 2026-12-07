@@ -390,3 +390,86 @@ def test_watch_reports_when_asset_tracking_is_capped(tmp_path: Path, mocker) -> 
     assert json.loads(stdout.getvalue())["warnings"] == [
         {"path": "doc.md", "message": "watch: referenced asset tracking limit reached"}
     ]
+
+
+def test_replacement_rescans_if_a_directory_is_renamed_after_listing(
+    tmp_path: Path, mocker
+) -> None:
+    root = tmp_path / "input"
+    original = root / "old"
+    original.mkdir(parents=True)
+    (root / "visible.md").touch()
+    real_open = os.open
+
+    def open_path(path, flags, *args, **kwargs):
+        if path == "old" and kwargs.get("dir_fd") is not None:
+            original.rename(root / "new")
+        return real_open(path, flags, *args, **kwargs)
+
+    selection = batch.Selection.parse(str(root / "*.md"))
+    with (
+        batch.OpenDirectory(root) as directory,
+        batch.OpenDirectory(original) as output,
+    ):
+        mounts = batch.InputMounts(directory, output=output)
+        mocker.patch.object(batch.os, "open", side_effect=open_path)
+        with pytest.raises(CliError) as raised:
+            selection.sources(directory, mounts)
+    assert raised.value.code == "output_input_conflict"
+
+
+def test_replacement_suspends_writes_if_rescan_is_still_unstable(
+    tmp_path: Path, mocker
+) -> None:
+    root = tmp_path / "input"
+    (root / "unstable").mkdir(parents=True)
+    output = tmp_path / "out"
+    output.mkdir()
+    real_open = os.open
+
+    def unstable_open(path, flags, *args, **kwargs):
+        if path == "unstable":
+            raise FileNotFoundError(errno.ENOENT, "removed after listing")
+        return real_open(path, flags, *args, **kwargs)
+
+    selection = batch.Selection.parse(str(root))
+    with batch.OpenDirectory(root) as directory, batch.OpenDirectory(output) as target:
+        mounts = batch.InputMounts(directory, output=target)
+        mocker.patch.object(batch.os, "open", side_effect=unstable_open)
+        with pytest.raises(CliError) as raised:
+            selection.sources(directory, mounts)
+    assert raised.value.code == "output_input_boundary_unavailable"
+    assert mounts.notices() == [
+        {"path": "unstable", "message": "skipped: directory changed during discovery"}
+    ]
+
+
+def test_glob_resolves_symlink_before_parent_component(tmp_path: Path) -> None:
+    root = tmp_path / "typed"
+    elsewhere = tmp_path / "real [documents]"
+    root.mkdir()
+    (elsewhere / "nested").mkdir(parents=True)
+    (root / "wrong.md").touch()
+    (elsewhere / "correct.md").touch()
+    (root / "linked").symlink_to(elsewhere / "nested", target_is_directory=True)
+    assert batch.Selection.parse(str(elsewhere)).root == elsewhere
+
+    selection = batch.Selection.parse(str(root / "linked" / ".." / "*.md"))
+    assert selection.root == elsewhere
+    with batch.OpenDirectory(selection.root) as directory:
+        assert selection.sources(directory) == [Path("correct.md")]
+
+
+def test_batch_escapes_human_failures_and_preserves_json_error() -> None:
+    result = {
+        "source": "doc.md",
+        "status": "failed",
+        "error": {"code": "job_failed", "message": "line\n\x1b[31m"},
+    }
+    human = io.StringIO()
+    machine = io.StringIO()
+    batch.report(OutputWriter(OutputFormat.HUMAN, stdout=human), [result], mode="http")
+    batch.report(OutputWriter(OutputFormat.JSON, stdout=machine), [result], mode="http")
+
+    assert human.getvalue() == "'doc.md': line\\n\\x1b[31m\n0 succeeded, 1 failed.\n"
+    assert json.loads(machine.getvalue())["items"] == [result]
