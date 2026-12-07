@@ -1,6 +1,7 @@
 """Check action wiring and input confinement before the final-image smoke test."""
 
 import ast
+import csv
 import json
 import subprocess
 from pathlib import Path
@@ -13,6 +14,12 @@ from scripts.release.public_alignment import parse_compose_identity
 
 pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def tmpfs_mount(destination: str) -> str:
+    return ",".join(
+        ("type=tmpfs", *github_action.EMPTY_TMPFS, f"destination={destination}")
+    )
 
 
 def test_action_runner_uses_supported_system_python_syntax():
@@ -69,8 +76,8 @@ def test_root_can_be_selected_and_git_paths_are_not_rejected_by_name(tmp_path):
     assert github_action.input_mounts(
         metadata, github_action.input_masks(tmp_path, metadata)
     ) == [
-        "--tmpfs",
-        f"/work/input:{github_action.EMPTY_TMPFS}",
+        "--mount",
+        tmpfs_mount("/work/input"),
     ]
 
 
@@ -88,10 +95,10 @@ def test_input_mounts_mask_root_and_nested_git_metadata(tmp_path):
 
     assert mounts[:2] == ["--volume", f"{tmp_path}:/work/input:ro,Z"]
     assert set(zip(mounts[2::2], mounts[3::2], strict=True)) == {
-        ("--tmpfs", f"/work/input/.git:{github_action.EMPTY_TMPFS}"),
-        ("--volume", "/dev/null:/work/input/module/.git:ro"),
-        ("--tmpfs", f"/work/input/tree/nested/.git:{github_action.EMPTY_TMPFS}"),
-        ("--tmpfs", f"/work/input/tree/nested/deeper/.git:{github_action.EMPTY_TMPFS}"),
+        ("--mount", tmpfs_mount("/work/input/.git")),
+        ("--mount", "type=bind,src=/dev/null,ro,destination=/work/input/module/.git"),
+        ("--mount", tmpfs_mount("/work/input/tree/nested/.git")),
+        ("--mount", tmpfs_mount("/work/input/tree/nested/deeper/.git")),
     }
 
 
@@ -101,13 +108,13 @@ def test_git_pointer_at_checkout_root_is_masked(tmp_path):
     assert github_action.input_mounts(
         tmp_path, github_action.input_masks(tmp_path, tmp_path)
     )[2:] == [
-        "--volume",
-        "/dev/null:/work/input/.git:ro",
+        "--mount",
+        "type=bind,src=/dev/null,ro,destination=/work/input/.git",
     ]
 
 
 @pytest.mark.parametrize("kind", ["symlink", "pointer"])
-def test_internal_git_target_is_masked(tmp_path, kind):
+def test_internal_git_target_is_masked(tmp_path, kind, capsys):
     (tmp_path / "module").mkdir()
     (tmp_path / "metadata/cache").mkdir(parents=True)
     metadata = tmp_path / "module/.git"
@@ -122,6 +129,19 @@ def test_internal_git_target_is_masked(tmp_path, kind):
     if kind == "pointer":
         expected[Path("module/.git")] = False
     assert masks == expected
+    assert "hidden Git metadata target 'metadata/cache'" in capsys.readouterr().err
+
+
+def test_git_symlink_to_pointer_masks_the_file_and_its_gitdir(tmp_path):
+    (tmp_path / "module/metadata").mkdir(parents=True)
+    (tmp_path / "pointers/metadata").mkdir(parents=True)
+    (tmp_path / "pointers/pointer").write_text("gitdir: metadata\n")
+    (tmp_path / "module/.git").symlink_to("../pointers/pointer")
+
+    assert github_action.input_masks(tmp_path, tmp_path) == {
+        Path("module/metadata"): True,
+        Path("pointers/pointer"): False,
+    }
 
 
 def test_git_target_already_under_a_mask_is_not_mounted_twice(tmp_path):
@@ -156,24 +176,67 @@ def test_only_workspace_root_auth_files_are_masked(tmp_path):
     masks = github_action.input_masks(tmp_path, tmp_path)
 
     assert github_action.input_mounts(tmp_path, masks)[2:] == [
-        "--volume",
-        "/dev/null:/work/input/gha-creds-test.json:ro",
+        "--mount",
+        "type=bind,src=/dev/null,ro,destination=/work/input/gha-creds-test.json",
     ]
     assert github_action.input_masks(tmp_path, tmp_path / "docs") == {}
 
 
-@pytest.mark.parametrize("name", ["unmountable:here", "line\nbreak"])
-def test_masks_nearest_ancestor_of_unmountable_git_path(tmp_path, name):
-    (tmp_path / "safe" / name / ".git").mkdir(parents=True)
+@pytest.mark.parametrize("name", ["with:colon", "line\nbreak", 'comma,quote"'])
+@pytest.mark.parametrize("directory", [True, False])
+def test_mounts_special_git_paths_without_masking_the_parent(tmp_path, name, directory):
+    metadata = tmp_path / "safe" / name / ".git"
+    metadata.parent.mkdir(parents=True)
+    if directory:
+        metadata.mkdir()
+    else:
+        metadata.write_text("gitdir: /example\n")
 
-    assert github_action.input_masks(tmp_path, tmp_path) == {Path("safe"): True}
+    masks = github_action.input_masks(tmp_path, tmp_path, Path("safe/report.md"))
+    assert masks == {Path("safe") / name / ".git": directory}
+    flag, encoded = github_action.input_mounts(tmp_path, masks)[2:]
+    assert flag == "--mount"
+    fields = next(csv.reader([encoded], strict=True))
+    expected = (
+        ["type=tmpfs", *github_action.EMPTY_TMPFS]
+        if directory
+        else ["type=bind", "src=/dev/null", "ro"]
+    )
+    assert fields == [*expected, f"destination=/work/input/safe/{name}/.git"]
+
+
+def test_masks_nearest_ancestor_of_non_utf8_git_path(tmp_path, capsys):
+    (tmp_path / "safe/name\udcff/.git").mkdir(parents=True)
+
+    masks = github_action.input_masks(tmp_path, tmp_path, Path("docs/report.md"))
+
+    assert masks == {Path("safe"): True}
+    assert "masked 'safe' as the nearest mountable parent" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "source", ["safe/nested/report.md", "safe/nested", "safe", "."]
+)
+def test_warns_without_masking_a_non_utf8_fallback_overlapping_source(
+    tmp_path, capsys, source
+):
+    (tmp_path / "safe/nested/name\udcff/.git").mkdir(parents=True)
+
+    masks = github_action.input_masks(tmp_path, tmp_path, Path(source))
+
+    assert masks == {}
+    assert "mountable parent 'safe/nested' overlaps the selected source" in (
+        capsys.readouterr().err
+    )
 
 
 def test_warns_when_no_mountable_ancestor_exists_below_root(tmp_path, capsys):
-    (tmp_path / "unmountable:here/.git").mkdir(parents=True)
+    (tmp_path / "name\udcff/.git").mkdir(parents=True)
 
-    assert github_action.input_masks(tmp_path, tmp_path) == {}
-    assert "no mountable path below the document root" in capsys.readouterr().err
+    assert github_action.input_masks(tmp_path, tmp_path, Path("report.md")) == {}
+    assert (
+        "mountable parent '.' overlaps the selected source" in capsys.readouterr().err
+    )
 
 
 def test_reject_symlinks_in_literal_and_glob_paths(tmp_path):
@@ -238,10 +301,7 @@ def test_pin_without_batch_support_fails_before_conversion(
     ):
         assert argument in help_text.call_args.args[0]
     if not image_present:
-        assert (
-            f"/work/input/.git:{github_action.EMPTY_TMPFS}"
-            in help_text.call_args.args[0]
-        )
+        assert tmpfs_mount("/work/input/.git") in help_text.call_args.args[0]
     assert not output.exists()
     assert not list(tmp_path.glob("markweave-*"))
 

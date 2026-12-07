@@ -44,8 +44,9 @@ no service or registry credentials.
 Inside the container, the Action masks `.git` metadata in real directories throughout the selected
 tree. It covers Git directories with empty read-only mounts and Git pointer files with `/dev/null`.
 It also masks targets of Git symlinks and pointer files that resolve below the mounted directory.
-When Podman cannot represent a metadata path, the Action masks the nearest mountable parent below
-the root or prints a warning if it cannot mask the path.
+The job log identifies hidden Git targets outside `.git` directories. If a metadata path cannot be
+encoded as UTF-8, the Action warns and masks the nearest mountable parent outside the selected
+source. It warns and leaves the path visible when the only fallback would overlap the selection.
 
 With `source-directory: .`, the mount includes untracked files at the workspace root. The Action
 masks top-level `gha-creds-*.json` credential files with `/dev/null`. If your workflow uses Google

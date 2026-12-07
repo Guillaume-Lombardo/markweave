@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -86,7 +87,17 @@ def check_validation(docs: Path, runner_temp: Path, image: str) -> None:
 
 
 def check_git_masks(workspace: Path, runner_temp: Path, image: str) -> None:
-    for metadata in (".git", "tree/nested/deeper/.git", "pointer-data", "link-data"):
+    directories = (
+        ".git",
+        "tree/nested/deeper/.git",
+        "pointer-data",
+        "link-data",
+        "file-link-data",
+        "docs/nested/name:with-colon/.git",
+        "docs/nested/line\nbreak/.git",
+        'docs/nested/comma,quote"/.git',
+    )
+    for metadata in directories:
         directory = workspace / metadata
         directory.mkdir(parents=True)
         (directory / "config").write_text("test repository metadata\n")
@@ -95,8 +106,14 @@ def check_git_masks(workspace: Path, runner_temp: Path, image: str) -> None:
     (workspace / "linked-checkout/.git").symlink_to(
         "../link-data", target_is_directory=True
     )
+    (workspace / "linked-pointer").mkdir()
+    (workspace / "git-pointers").mkdir()
+    (workspace / "git-pointers/pointer").write_text("gitdir: ../file-link-data\n")
+    (workspace / "linked-pointer/.git").symlink_to("../git-pointers/pointer")
+    special_pointer = workspace / 'docs/nested/pointer,"line\nbreak/.git'
+    special_pointer.parent.mkdir()
+    special_pointer.write_text("gitdir: /example\n")
     (workspace / "gha-creds-test.json").write_text("test credential marker\n")
-    (workspace / "mountable/name:with-colon/.git").mkdir(parents=True)
     masks = github_action.input_masks(workspace, workspace)
     command = github_action.podman_arguments(workspace, runner_temp, image, masks)
     subprocess.run(
@@ -106,18 +123,20 @@ def check_git_masks(workspace: Path, runner_temp: Path, image: str) -> None:
             "/bin/sh",
             image,
             "-ec",
-            """
-            for path in .git tree/nested/deeper/.git pointer-data link-data linked-checkout/.git; do
+            f"""
+            for path in {shlex.join((*directories, "linked-checkout/.git"))}; do
               test -d "/work/input/$path"
               test ! -e "/work/input/$path/config"
               test ! -w "/work/input/$path"
             done
             test -c /work/input/docs/nested/.git
             test ! -s /work/input/docs/nested/.git
+            test -c {shlex.quote(str(github_action.INPUT / special_pointer.relative_to(workspace)))}
+            test -c /work/input/linked-pointer/.git
+            test ! -s /work/input/linked-pointer/.git
             test -c /work/input/gha-creds-test.json
             test ! -s /work/input/gha-creds-test.json
-            test -d /work/input/mountable
-            test ! -e /work/input/mountable/name:with-colon
+            test -f /work/input/docs/nested/report.md
             """,
         ],
         check=True,

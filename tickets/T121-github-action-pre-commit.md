@@ -47,6 +47,9 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-12-07: Extended masking to Git metadata at any depth, in-tree Git pointer and symlink
   targets, and credential files at the workspace root. The Action smoke workflow also runs when
   the conversion fixture, environment, or seccomp profile changes.
+- 2026-12-07: Switched Git masks to CSV-encoded Podman mounts so unusual directory names
+  preserve adjacent documents. Non-UTF-8 fallback warns and protects the selected source.
+  Added coverage for Git symlinks pointing to pointer files.
 
 ## Synchronization
 

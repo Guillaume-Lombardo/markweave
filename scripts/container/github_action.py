@@ -1,5 +1,6 @@
 """Run the composite action's local conversion step on a Linux runner."""
 
+import csv
 import glob
 import json
 import os
@@ -8,7 +9,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from fnmatch import fnmatchcase
+from io import StringIO
 from itertools import takewhile
 from pathlib import Path
 
@@ -21,7 +24,7 @@ CLEANUP_ERRORS = (OSError, ValueError, subprocess.CalledProcessError)
 MOUNT_PATH_DELIMITERS = ":\r\n"
 GIT_POINTER_MAX_BYTES = 4096
 # Ask Podman to shadow the directory without copying its existing contents.
-EMPTY_TMPFS = "ro,nosuid,nodev,noexec,size=64k,notmpcopyup"
+EMPTY_TMPFS = ("ro", "nosuid", "nodev", "noexec", "tmpfs-size=64k", "notmpcopyup")
 
 
 def relative_path(value: str) -> Path:
@@ -72,7 +75,9 @@ def mount_path(path: Path) -> str:
     return value
 
 
-def git_target(metadata: Path, mode: int) -> Path | None:
+def git_target(
+    metadata: Path, mode: int, *, relative_to: Path | None = None
+) -> Path | None:
     """Resolve a Git metadata symlink or pointer without reading its target."""
     try:
         if stat.S_ISLNK(mode):
@@ -86,29 +91,67 @@ def git_target(metadata: Path, mode: int) -> Path | None:
             if line.startswith(b"gitdir:") and len(line) <= GIT_POINTER_MAX_BYTES:
                 destination = line.removeprefix(b"gitdir:").strip()
                 if destination:
-                    return (metadata.parent / os.fsdecode(destination)).resolve(
-                        strict=True
-                    )
+                    return (
+                        (relative_to or metadata.parent) / os.fsdecode(destination)
+                    ).resolve(strict=True)
     except (OSError, RuntimeError, ValueError) as _error:
         return None
     return None
 
 
-def add_mask(masks: dict[Path, bool], path: Path, *, directory: bool) -> None:
-    """Use a mountable parent when Podman's mount syntax cannot represent a name."""
-    while any(character in str(path) for character in MOUNT_PATH_DELIMITERS):
+def git_targets(metadata: Path, mode: int, root: Path) -> Iterator[Path]:
+    target = git_target(metadata, mode)
+    if target is None or target == root or not target.is_relative_to(root):
+        return
+    yield target
+    if stat.S_ISLNK(mode) and target.is_file():
+        # Git resolves relative gitdir paths against the original .git entry.
+        linked = git_target(target, stat.S_IFREG, relative_to=metadata.parent)
+        if linked is not None and linked != root and linked.is_relative_to(root):
+            yield linked
+
+
+def is_utf8_path(path: Path) -> bool:
+    try:
+        str(path).encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def add_mask(
+    masks: dict[Path, bool],
+    path: Path,
+    *,
+    directory: bool,
+    source: Path,
+    indirect: bool = False,
+) -> None:
+    """Fall back for names OCI cannot encode, without shadowing the selection."""
+    original = path
+    while not is_utf8_path(path):
         path = path.parent
         directory = True
-    if path.parts:
-        masks[path] = directory or masks.get(path, False)
-    else:
-        print(
-            "Warning: no mountable path below the document root for an input mask.",
-            file=sys.stderr,
-        )
+    if path != original:
+        if source.is_relative_to(path) or path.is_relative_to(source):
+            print(
+                f"Warning: left {str(original)!r} unmasked because its mountable "
+                f"parent {str(path)!r} overlaps the selected source.",
+                file=sys.stderr,
+            )
+            return
+        if path not in masks:
+            print(
+                f"Warning: masked {str(path)!r} as the nearest mountable parent "
+                f"of {str(original)!r}.",
+                file=sys.stderr,
+            )
+    elif indirect and ".git" not in path.parts and path not in masks:
+        print(f"Warning: hidden Git metadata target {str(path)!r}.", file=sys.stderr)
+    masks[path] = directory or masks.get(path, False)
 
 
-def input_masks(workspace: Path, root: Path) -> dict[Path, bool]:
+def input_masks(workspace: Path, root: Path, source: Path = Path()) -> dict[Path, bool]:
     """Find Git metadata and checkout-root credential files to shadow."""
     if ".git" in root.relative_to(workspace).parts:
         # A directory selected inside Git metadata must itself appear empty.
@@ -121,7 +164,7 @@ def input_masks(workspace: Path, root: Path) -> dict[Path, bool]:
                 if fnmatchcase(name, "gha-creds-*.json"):
                     credential = current / name
                     if not credential.is_symlink() and credential.is_file():
-                        add_mask(masks, Path(name), directory=False)
+                        add_mask(masks, Path(name), directory=False, source=source)
         if ".git" in directories:
             directories.remove(".git")
         elif ".git" not in files:
@@ -132,15 +175,21 @@ def input_masks(workspace: Path, root: Path) -> dict[Path, bool]:
         except FileNotFoundError:
             continue
         if stat.S_ISDIR(mode) or stat.S_ISREG(mode):
-            add_mask(masks, metadata.relative_to(root), directory=stat.S_ISDIR(mode))
-        target = git_target(metadata, mode)
-        if (
-            target is not None
-            and target != root
-            and target.is_relative_to(root)
-            and (target.is_dir() or target.is_file())
-        ):
-            add_mask(masks, target.relative_to(root), directory=target.is_dir())
+            add_mask(
+                masks,
+                metadata.relative_to(root),
+                directory=stat.S_ISDIR(mode),
+                source=source,
+            )
+        for target in git_targets(metadata, mode, root):
+            if target.is_dir() or target.is_file():
+                add_mask(
+                    masks,
+                    target.relative_to(root),
+                    directory=target.is_dir(),
+                    source=source,
+                    indirect=True,
+                )
     return {
         path: directory
         for path, directory in masks.items()
@@ -152,11 +201,14 @@ def input_mounts(root: Path, masks: dict[Path, bool]) -> list[str]:
     """Expose the input tree with approved paths covered by empty mounts."""
     mounts = [] if Path() in masks else ["--volume", f"{mount_path(root)}:{INPUT}:ro,Z"]
     for path, directory in sorted(masks.items()):
-        target = mount_path(INPUT / path)
-        if directory:
-            mounts.extend(("--tmpfs", f"{target}:{EMPTY_TMPFS}"))
-        else:
-            mounts.extend(("--volume", f"/dev/null:{target}:ro"))
+        options = (
+            ("type=tmpfs", *EMPTY_TMPFS)
+            if directory
+            else ("type=bind", "src=/dev/null", "ro")
+        )
+        specification = StringIO()
+        csv.writer(specification).writerow((*options, f"destination={INPUT / path}"))
+        mounts.extend(("--mount", specification.getvalue().removesuffix("\r\n")))
     return mounts
 
 
@@ -241,7 +293,12 @@ def run() -> None:
             os.environ["MARKWEAVE_ACTION_SOURCE_DIRECTORY"],
             os.environ["MARKWEAVE_ACTION_SOURCE"],
         )
-        masks = input_masks(workspace, root)
+        base = (
+            Path(*takewhile(lambda part: not glob.has_magic(part), source.parts))
+            if batch and not (root / source).is_dir()
+            else source
+        )
+        masks = input_masks(workspace, root, base)
         command = podman_arguments(root, output, image, masks)
         options = ["--local", "--to", formats, "--require-pinned", "-o", OUTPUT]
         if batch:
@@ -269,13 +326,6 @@ def run() -> None:
         sys.stdout.write(conversion.stdout)
         conversion.check_returncode()
         if batch:
-            base = (
-                source
-                if (root / source).is_dir()
-                else Path(
-                    *takewhile(lambda part: not glob.has_magic(part), source.parts)
-                )
-            )
             require_complete_batch(
                 conversion.stdout,
                 {path.relative_to(base) for path in masks if path.is_relative_to(base)},
