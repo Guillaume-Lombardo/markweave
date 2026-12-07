@@ -19,6 +19,9 @@ RESULT_OBJECT_NAME_PREFIX = "result-attempt:"
 RESULT_MANIFEST_OBJECT_NAME_PREFIX = "result-manifest-attempt:"
 MAX_SOURCE_FILENAME_CHARACTERS = 255
 MAX_JOB_ERROR_MESSAGE_CHARACTERS = 1024
+DEFAULT_MAX_LEASE_RECOVERIES = 3
+# Cleanup enumerates each attempt's result and manifest keys.
+MAX_LEASE_RECOVERIES = 1000
 MAX_TEMPLATE_VERSION_CHARACTERS = 255
 FIRST_CONTROL_CODEPOINT = 32
 DELETE_CODEPOINT = 127
@@ -63,6 +66,15 @@ class JobStep(StrEnum):
     PDF = "pdf"
     PUBLISHING = "publishing"
     COMPLETE = "complete"
+
+
+@dataclass(frozen=True, slots=True)
+class LeaseRecoveryResult:
+    """Committed queue transitions, requeues, and jobs that exhausted recovery."""
+
+    progressed: int
+    requeued: int
+    exhausted_job_ids: tuple[UUID, ...] = ()
 
 
 class JobOutputFamily(StrEnum):
@@ -236,6 +248,7 @@ class ConversionJob:
     result_object_id: UUID | None = None
     error_code: str | None = None
     error_message: str | None = None
+    error_detail: str | None = None
     expires_at: datetime | None = None
     source_filename: str | None = None
     source_kind: SourceKind | None = None
@@ -331,7 +344,11 @@ class ConversionJob:
         if self.state is JobState.FAILED:
             if self.error_code is None or self.error_message is None:
                 raise ValueError("Failed jobs require a safe error")
-        elif self.error_code is not None or self.error_message is not None:
+        elif (
+            self.error_code is not None
+            or self.error_message is not None
+            or self.error_detail is not None
+        ):
             raise ValueError("Only failed jobs may expose an error")
 
     @property
@@ -444,6 +461,7 @@ class JobFailure:
     message: str
     now: datetime
     expires_at: datetime
+    detail: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

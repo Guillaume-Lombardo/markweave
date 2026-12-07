@@ -10,7 +10,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Alert, AppShell } from "../../components/primitives";
+import { formatBytes } from "../format";
+import { Button, Alert, AppShell } from "../../components/primitives";
 import { useAuth } from "../auth/context";
 import {
   ownerStorageEpoch,
@@ -163,23 +164,19 @@ export function ReversionWorkspace({
     >
       <header className="space-y-2">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-3xl font-semibold">Revert to Markdown</h1>
+          <h1>Revert to Markdown</h1>
           <span className="experimental-stamp">Experimental</span>
         </div>
-        <p>
-          Convert a supported document locally to Markdown using a CPU-only,
-          low-compute workflow.
-        </p>
-        <p className="text-sm text-muted">
-          OCR is not available. Scanned or image-only PDFs cannot be converted,
-          and no document is sent to a hosted fallback service.
+        <p className="max-w-prose text-muted">
+          Converts documents to Markdown locally. Scanned PDFs aren&apos;t
+          supported.
         </p>
       </header>
       {readError && (
         <Alert tone="danger">
           Saved browser inputs could not be loaded. Your current selection is
           still available. Try loading them again before opening Composer.
-          <button
+          <Button
             disabled={reading}
             onClick={() => {
               setReading(true);
@@ -188,7 +185,7 @@ export function ReversionWorkspace({
             type="button"
           >
             {reading ? "Loading saved inputs…" : "Try loading saved inputs"}
-          </button>
+          </Button>
         </Alert>
       )}
       {storageError && state.source && (
@@ -202,15 +199,15 @@ export function ReversionWorkspace({
       )}
       {state.phase === "unavailable" && (
         <section aria-labelledby="reversion-unavailable" className="space-y-3">
-          <h2 id="reversion-unavailable">Revert is unavailable</h2>
+          <h2 className="sr-only" id="reversion-unavailable">
+            2md is unavailable
+          </h2>
           <Alert tone="danger">
-            The reverse-conversion service is unavailable or its configuration
-            could not be loaded. Try again or contact your administrator.
-            Submission is disabled.
+            2md is unavailable. Try again or contact your administrator.
           </Alert>
-          <button type="button" onClick={() => void controller.load()}>
+          <Button type="button" onClick={() => void controller.load()}>
             Try again
-          </button>
+          </Button>
         </section>
       )}
       {state.phase === "ready" && (
@@ -219,9 +216,7 @@ export function ReversionWorkspace({
             aria-labelledby="new-reversion-heading"
             className="space-y-5"
           >
-            <h2 className="text-xl font-semibold" id="new-reversion-heading">
-              New conversion to Markdown
-            </h2>
+            <h2 id="new-reversion-heading">New conversion to Markdown</h2>
             <p>
               The server currently accepts {extensionHint}. Extensions are a
               selection hint; the server verifies the document content.
@@ -234,14 +229,14 @@ export function ReversionWorkspace({
             {state.error && <Alert tone="danger">{state.error}</Alert>}
             <form
               aria-busy={state.submitting}
-              className="space-y-5"
+              className="space-y-5 rounded-card border border-line bg-surface p-4"
               onSubmit={(event: FormEvent) => {
                 event.preventDefault();
                 void controller.submit();
               }}
             >
               <label
-                className="grid gap-2 rounded-control border border-muted p-4 font-medium focus-within:outline-2 focus-within:outline-accent"
+                className="grid gap-2 rounded-card border border-line bg-surface p-4 font-medium focus-within:outline-2 focus-within:outline-accent"
                 onDragEnter={(event) => {
                   event.preventDefault();
                   setDragging(true);
@@ -272,18 +267,20 @@ export function ReversionWorkspace({
                   {dragging
                     ? "Drop the document now."
                     : state.source
-                      ? `Selected ${state.source.name} (${state.source.size} bytes).`
-                      : `Choose or drop exactly one supported document (maximum ${state.capabilities?.maximum_upload_bytes} bytes).`}
+                      ? `Selected ${state.source.name} (${formatBytes(state.source.size)}).`
+                      : `Choose or drop exactly one supported document (maximum ${formatBytes(state.capabilities?.maximum_upload_bytes ?? 0)}).`}
                 </span>
                 <span
                   aria-hidden="true"
-                  className="w-fit cursor-pointer rounded-control border border-muted px-2 py-1 text-xs font-normal text-muted"
+                  className="ui-button w-fit"
+                  data-size="sm"
+                  data-variant="secondary"
                 >
                   {state.source ? "Change file" : "Choose file"}
                 </span>
               </label>
               {supportsStructuredSource && state.options && (
-                <fieldset className="space-y-3 rounded-control border border-muted p-4">
+                <fieldset className="space-y-3 rounded-card border border-line bg-surface p-4">
                   <legend className="px-1 font-medium">
                     PowerPoint extraction
                   </legend>
@@ -351,16 +348,16 @@ export function ReversionWorkspace({
                   )}
                 </fieldset>
               )}
-              <button
-                className="primary-button"
+              <Button
+                variant="primary"
                 disabled={state.submitting}
                 type="submit"
               >
                 {state.submitting ? "Submitting document…" : "Start conversion"}
-              </button>
+              </Button>
               {state.source && (
                 <div className="space-y-2">
-                  <button
+                  <Button
                     disabled={
                       state.composerPending || storageError || !restored
                     }
@@ -372,7 +369,7 @@ export function ReversionWorkspace({
                     {state.composerPending
                       ? "Creating Composer draft…"
                       : "Open selected source in Composer"}
-                  </button>
+                  </Button>
                   <p className="text-sm text-muted">
                     Composer accepts DOCX, PPTX, and PDF sources. Opening one
                     saves an unchanged copy as a draft. Office editing is not
@@ -385,16 +382,14 @@ export function ReversionWorkspace({
           </section>
           <aside className="space-y-6">
             <section aria-labelledby="reversion-status" className="space-y-3">
-              <h2 className="text-xl font-semibold" id="reversion-status">
-                Conversion status
-              </h2>
+              <h2 id="reversion-status">Conversion status</h2>
               <p aria-live="polite">
                 {state.active
                   ? statusPresentation(state.active)
                   : "Submit a document or choose a recent conversion."}
               </p>
               {state.active && isCancellable(state.active) && (
-                <button
+                <Button
                   disabled={state.cancelling}
                   onClick={() => void controller.cancel()}
                   type="button"
@@ -402,12 +397,13 @@ export function ReversionWorkspace({
                   {state.cancelling
                     ? "Requesting cancellation…"
                     : "Cancel conversion"}
-                </button>
+                </Button>
               )}
               {state.active?.state === "succeeded" && (
                 <>
-                  <button
-                    className="primary-button w-full"
+                  <Button
+                    className="w-full"
+                    variant="primary"
                     type="button"
                     onClick={() =>
                       void controller.download().then((download) => {
@@ -416,8 +412,8 @@ export function ReversionWorkspace({
                     }
                   >
                     Download result
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     disabled={
                       state.composerPending ||
                       ((storageError || !restored) && Boolean(state.source))
@@ -430,14 +426,12 @@ export function ReversionWorkspace({
                     {state.composerPending
                       ? "Creating Composer draft…"
                       : "Open Markdown result in Composer"}
-                  </button>
+                  </Button>
                 </>
               )}
             </section>
             <section aria-labelledby="recent-reversions">
-              <h2 className="text-xl font-semibold" id="recent-reversions">
-                Recent conversions
-              </h2>
+              <h2 id="recent-reversions">Recent conversions</h2>
               {state.recent.length === 0 ? (
                 <p>No recent document conversions.</p>
               ) : (
@@ -447,14 +441,14 @@ export function ReversionWorkspace({
                 >
                   {state.recent.map((job) => (
                     <li key={job.id}>
-                      <button
+                      <Button
                         type="button"
                         title={job.id}
                         onClick={() => void controller.openJob(job.id)}
                       >
                         {job.source_stem}
                         {job.source_extension} · {job.state}
-                      </button>
+                      </Button>
                     </li>
                   ))}
                 </ul>

@@ -70,6 +70,9 @@ const generation = {
   source_revision_id: revision.id,
   job_id: "00000000-0000-4000-8000-000000000801",
   status: "succeeded",
+  error_code: null as string | null,
+  error_message: null as string | null,
+  error_detail: null as string | null,
   output: "docx" as const,
   template_id: null,
   template_version_id: null,
@@ -144,7 +147,7 @@ function setup({
   savedStep?: string;
   generationError?: ApiError;
   generationList?: object[];
-  generationListError?: ApiError;
+  generationListError?: Error;
   generationResponse?: typeof generation;
   stepError?: ApiError;
   revisionBarrier?: Promise<typeof generatedRevision>;
@@ -370,26 +373,132 @@ test("a generation poll reaching publishable success protects the old revision o
   expect(api.startGeneration).not.toHaveBeenCalled();
 });
 
-test("a failed generation poll exposes a safe status and keeps the previous revision", async () => {
-  vi.useFakeTimers();
-  const api = setup({
-    savedGeneration: generation.id,
-    generationResponses: [
-      queuedGeneration,
-      { ...queuedGeneration, status: "failed" },
-    ],
-  });
-  await settleInitial();
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(2000);
-  });
-  expect(screen.getByText(/Generation · DOCX · failed/)).toBeVisible();
-  expect(
-    screen.getByRole("textbox", { name: "Editable Markdown" }),
-  ).toHaveValue(draft.content);
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
-  expect(api.publishGeneration).not.toHaveBeenCalled();
-});
+const rawHtmlGuidance =
+  "Remove the HTML or put literal angle-bracket text in a code span.";
+const markdownGuidance = "Review the Markdown and generate again.";
+
+test.each([
+  [
+    "validation",
+    "raw_html",
+    "Markdown input contains raw HTML. [html_active_markup at 3:1]",
+    rawHtmlGuidance,
+  ],
+  // Guidance follows the stable detail, not the wording of the message.
+  ["validation", "raw_html", "Reworded raw markup failure.", rawHtmlGuidance],
+  ["validation", null, "Markdown input contains raw HTML.", markdownGuidance],
+  ["validation", null, "Markdown is empty.", markdownGuidance],
+  ["pandoc_failed", "raw_html", "Pandoc could not convert the document.", null],
+  [null, null, null, null],
+])(
+  "a failed generation (%s, %s) shows its reason and keeps the previous revision",
+  async (code, detail, message, guidance) => {
+    vi.useFakeTimers();
+    const api = setup({
+      savedGeneration: generation.id,
+      generationResponses: [
+        queuedGeneration,
+        {
+          ...queuedGeneration,
+          status: "failed",
+          error_code: code,
+          error_message: message,
+          error_detail: detail,
+        },
+      ],
+    });
+    await settleInitial();
+    expect(screen.getByText("Generating DOCX…")).toBeVisible();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.getByText(/Generation · DOCX · failed/)).toBeVisible();
+    expect(screen.queryByText("Generating DOCX…")).toBeNull();
+    const alert = screen
+      .getByText(message ?? "Generation failed.")
+      .closest('[role="alert"]');
+    expect(alert).toBeVisible();
+    expect(alert).toHaveTextContent(message ?? "Generation failed.");
+    for (const text of [rawHtmlGuidance, markdownGuidance]) {
+      if (text === guidance) expect(alert).toHaveTextContent(text);
+      else expect(alert).not.toHaveTextContent(text);
+    }
+    expect(
+      screen.getByRole("textbox", { name: "Editable Markdown" }),
+    ).toHaveValue(draft.content);
+    expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+    expect(api.publishGeneration).not.toHaveBeenCalled();
+  },
+);
+
+test.each([false, true])(
+  "recovery skips a failure superseded by a published generation (saved handle: %s)",
+  async (savedHandle) => {
+    const failed = {
+      ...queuedGeneration,
+      status: "failed",
+      error_code: "validation",
+      error_message: "Markdown input contains raw HTML.",
+    };
+    const published = {
+      ...generation,
+      id: "00000000-0000-4000-8000-000000000702",
+      status: "published",
+      result_revision_id: generatedRevision.id,
+      publishable: false,
+    };
+    const api = setup({
+      initialGenerated: true,
+      generationList: [published, failed],
+      ...(savedHandle
+        ? { savedGeneration: failed.id, generationResponse: failed }
+        : {}),
+    });
+    await settleInitial();
+    expect(screen.getByText(/Selected revision 2/)).toBeVisible();
+    expect(screen.queryByText(failed.error_message)).toBeNull();
+    expect(sessionStorage.getItem(generationKey)).toBeNull();
+    expect(api.generations).toHaveBeenCalledWith(draft.id);
+  },
+);
+
+test.each([
+  [
+    "service outage",
+    new ApiError(503, "UNAVAILABLE", "List unavailable."),
+    true,
+  ],
+  ["network outage", new TypeError("Failed to fetch"), true],
+  [
+    "expired session",
+    new ApiError(401, "AUTHENTICATION_REQUIRED", "Sign in again."),
+    false,
+  ],
+])(
+  "a generation list failure preserves the known reason when access still holds (%s)",
+  async (_scenario, failure, visible) => {
+    const message = "Markdown input contains raw HTML.";
+    setup({
+      savedGeneration: generation.id,
+      generationResponse: {
+        ...queuedGeneration,
+        status: "failed",
+        error_code: "validation",
+        error_message: message,
+        error_detail: "raw_html",
+      },
+      generationListError: failure,
+    });
+    await settleInitial();
+    if (visible) {
+      expect(screen.getByText(message)).toBeVisible();
+      expect(screen.getByText(/put literal angle-bracket text/)).toBeVisible();
+    } else {
+      expect(screen.queryByText(message)).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Composer" })).toBeNull();
+    }
+  },
+);
 
 test("a successful generation poll publishes and opens only its exact committed revision", async () => {
   vi.useFakeTimers();
@@ -557,6 +666,7 @@ test("a delayed exact result fetch cannot displace a draft selected while it was
     savedGeneration: generation.id,
     generationResponse: {
       ...generation,
+      status: "published",
       publishable: false,
       result_revision_id: generatedRevision.id,
     },
@@ -566,6 +676,7 @@ test("a delayed exact result fetch cannot displace a draft selected while it was
   await settleInitial();
   expect(api.revision).toHaveBeenCalledWith(draft.id, generatedRevision.id);
   expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(screen.queryByText("Generating DOCX…")).toBeNull();
   fireEvent.change(screen.getByRole("combobox", { name: "Saved drafts" }), {
     target: { value: secondDraft.id },
   });

@@ -77,10 +77,12 @@ test("outage remains explicit while authorized connection metadata stays usable"
       user={user}
     />,
   );
-  expect(await screen.findByText(/Composer status:/)).toHaveTextContent(
-    "outage",
-  );
+  expect(await screen.findByText("Outage", { exact: true })).toBeVisible();
+  expect(screen.getByText("Upload limit", { exact: true })).toBeVisible();
   expect(screen.getByText("Primary")).toBeVisible();
+  expect(
+    screen.queryByRole("navigation", { name: "Connection pages" }),
+  ).toBeNull();
   expect(
     screen.getByText("The provider is temporarily unavailable."),
   ).toBeVisible();
@@ -118,6 +120,7 @@ test("authorized connection pages remain reachable beyond the first page", async
   expect(await screen.findByText("Connection 51")).toBeVisible();
   expect(connections).toHaveBeenLastCalledWith(50, 50, expect.any(AbortSignal));
   expect(screen.getByText("Page 2")).toBeVisible();
+  expect(within(pages).getByRole("button", { name: "Previous" })).toBeEnabled();
 }, 20_000);
 
 test("admin can change a personal connection grant using its exact revision", async () => {
@@ -152,7 +155,16 @@ test("admin can change a personal connection grant using its exact revision", as
       user={admin}
     />,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Grant" }));
+  const alice = (await screen.findByText("Alice", { exact: true })).closest(
+    "li",
+  )!;
+  expect(within(alice).getByText("Denied")).toBeVisible();
+  expect(
+    screen.queryByRole("navigation", { name: "Personal permission pages" }),
+  ).toBeNull();
+  expect(within(alice).queryByText(user.id)).toBeNull();
+  expect(screen.getByText("1 MB", { exact: true })).toBeVisible();
+  fireEvent.click(within(alice).getByRole("button", { name: "Grant" }));
   expect(screen.getByRole("button", { name: "Revoke" })).toBeVisible();
   await waitFor(() =>
     expect(service.updatePersonalPermission).toHaveBeenCalledWith(
@@ -415,7 +427,7 @@ test("loading, expired-session, and ordinary failure states stay safe", async ()
     status: "unconfigured",
     status_message: null,
   });
-  await screen.findByText(/Composer status:/);
+  await screen.findByText("Unconfigured", { exact: true });
   view.unmount();
 
   const expired = api({

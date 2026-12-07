@@ -2,23 +2,52 @@
 
 from __future__ import annotations
 
+import io
+import json
+import logging
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import Engine, event, insert, select
+from sqlalchemy.exc import OperationalError
 
-from markweave.jobs.errors import JobLeaseLostError
+from markweave.jobs.errors import (
+    JobLeaseLostError,
+    JobNotFoundError,
+    JobRepositoryError,
+)
 from markweave.jobs.models import (
+    ConversionJob,
     JobFailure,
     JobOutput,
     JobOutputFamily,
+    JobProcessResult,
+    JobRequest,
     JobState,
     JobStep,
     JobSubmission,
     LeaseHeartbeat,
+    LeaseRecoveryResult,
     SourceKind,
+    result_object_id,
+)
+from markweave.jobs.ports import CancellationProbe
+from markweave.jobs.service import JobService, JobServicePolicy
+from markweave.jobs.worker import ConversionWorker, WorkerPolicy, WorkerRuntime
+from markweave.observability import (
+    JsonLogFormatter,
+    OperationalMetrics,
+    QueueSnapshot,
+    configure_application_logging,
 )
 from markweave.persistence.jobs import SqlJobRepository
+from markweave.persistence.schema import WebhookDeliveryRow, WebhookEndpointRow
+from markweave.storage import ObjectKey, ObjectScope, ObjectStore
 
 NOW = datetime(2026, 8, 24, 12, tzinfo=UTC)
 LEASE_END = NOW + timedelta(seconds=30)
@@ -212,10 +241,15 @@ def exercise_job_repository_contract(  # noqa: PLR0915
             "Conversion failed safely. " + "Long diagnostic. " * 120,
             NOW,
             RETENTION_END,
+            detail="raw_html",
         )
     )
     assert failure.state is JobState.FAILED
     assert failure.error_code == "safe_failure"
+    assert failure.error_detail == "raw_html"
+    persisted_failure = repository.get(failed.id)
+    assert persisted_failure is not None
+    assert persisted_failure.error_detail == "raw_html"
     assert failure.error_message is not None
     assert failure.error_message.startswith("Conversion failed safely.")
     assert len(failure.error_message) == 1024
@@ -226,12 +260,9 @@ def exercise_job_repository_contract(  # noqa: PLR0915
     recover_claim = repository.claim("worker-recover", NOW, NOW + timedelta(seconds=1))
     assert recover_claim is not None and recover_claim.id == recoverable.id
     recovery_time = NOW + timedelta(seconds=2)
-    assert (
-        repository.recover_expired_leases(
-            recovery_time, RETENTION_END, NOW - timedelta(days=1)
-        )
-        == 1
-    )
+    assert repository.recover_expired_leases(
+        recovery_time, RETENTION_END, NOW - timedelta(days=1)
+    ) == LeaseRecoveryResult(1, requeued=1)
     recovered = repository.get(recoverable.id)
     assert recovered is not None and recovered.state is JobState.QUEUED
     assert recovered.attempt == 1
@@ -295,13 +326,13 @@ def exercise_job_repository_contract(  # noqa: PLR0915
     abandoned, _ = repository.create(
         submission(owner_id, created_at=NOW - timedelta(days=1))
     )
-    assert (
-        repository.recover_expired_leases(NOW, RETENTION_END, NOW - timedelta(hours=1))
-        == 1
-    )
+    assert repository.recover_expired_leases(
+        NOW, RETENTION_END, NOW - timedelta(hours=1)
+    ) == LeaseRecoveryResult(1, requeued=0)
     abandoned = repository.get(abandoned.id)
     assert abandoned is not None and abandoned.state is JobState.FAILED
     assert abandoned.error_code == "source_upload_incomplete"
+    assert abandoned.error_detail is None
 
     expired_objects = repository.expire_terminal(
         "cleanup-a",
@@ -319,6 +350,10 @@ def exercise_job_repository_contract(  # noqa: PLR0915
         RETENTION_END + timedelta(seconds=31),
         20,
     )
+    expired_failure = repository.get(failed.id)
+    assert expired_failure is not None
+    assert expired_failure.state is JobState.EXPIRED
+    assert expired_failure.error_detail is None
 
     prior_document_total = repository.list_owner(
         owner_id,
@@ -421,3 +456,203 @@ def exercise_job_repository_contract(  # noqa: PLR0915
     )
     assert expired_page.total == prior_expired_presentation_total + 1
     assert expired_page.items[0].id == presentation_expired.id
+
+
+class _RecoveryProcessor:
+    def process(
+        self,
+        job: ConversionJob,
+        *,
+        cancelled: CancellationProbe,
+        progress: Callable[[JobStep, int], None],
+    ) -> JobProcessResult:
+        return JobProcessResult(b"converted")
+
+
+def _reject_terminal_publication(
+    _connection: object, _cursor: object, statement: str, *_args: object
+) -> None:
+    if (
+        statement.startswith("UPDATE conversion_jobs SET ")
+        and "result_object_id=" in statement
+    ):
+        raise OperationalError(
+            statement, None, RuntimeError("private database diagnostic")
+        )
+
+
+def exercise_lease_recovery_cap(  # noqa: PLR0915 - shared lifecycle assertions
+    engine: Engine,
+    objects: ObjectStore,
+    owner_id: UUID,
+) -> None:
+    repository = SqlJobRepository(engine, webhook_events=True)
+    service = JobService(repository, objects, JobServicePolicy(60))
+    now = datetime.now(UTC)
+    with engine.begin() as connection:
+        connection.execute(
+            insert(WebhookEndpointRow).values(
+                id=str(uuid4()),
+                owner_id=str(owner_id),
+                url_ciphertext=b"unused",
+                secret_ciphertext=b"unused",
+                secret_generation=1,
+                enabled=True,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+    metrics = OperationalMetrics()
+    worker = ConversionWorker(
+        worker_id="recovery-cap",
+        runtime=WorkerRuntime(
+            repository, objects, _RecoveryProcessor(), lambda: now, metrics=metrics
+        ),
+        policy=WorkerPolicy(10, 1, 60, 30, max_lease_recoveries=1),
+    )
+    request = JobRequest(
+        owner_id,
+        b"# Private source",
+        None,
+        None,
+        JobOutput.DOCX,
+        (("md-converter", "0.1.0"),),
+        now,
+    )
+    persistent, _ = service.submit(request, "persistent")
+    event.listen(engine, "before_cursor_execute", _reject_terminal_publication)
+    try:
+        with pytest.raises(JobRepositoryError) as first_error:
+            worker.run_once()
+        assert "private database diagnostic" not in str(first_error.value)
+        now += timedelta(seconds=11)
+        assert worker.recover() == 1
+        with pytest.raises(JobRepositoryError):
+            worker.run_once()
+        last_attempt = repository.get(persistent.id)
+        assert last_attempt is not None and last_attempt.lease_token is not None
+        assert last_attempt.state is JobState.RUNNING and last_attempt.attempt == 2
+        now += timedelta(seconds=11)
+        barrier = Barrier(2)
+
+        def recover_concurrently() -> int:
+            barrier.wait(timeout=10)
+            return worker.recover()
+
+        logger = configure_application_logging()
+        with io.StringIO() as stream:
+            handler = logging.StreamHandler(stream)
+            handler.setFormatter(JsonLogFormatter())
+            logger.addHandler(handler)
+            try:
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    attempts = [executor.submit(recover_concurrently) for _ in range(2)]
+                    assert sorted(
+                        attempt.result(timeout=15) for attempt in attempts
+                    ) == [0, 1]
+            finally:
+                logger.removeHandler(handler)
+                handler.close()
+            recovery_log = stream.getvalue()
+    finally:
+        event.remove(engine, "before_cursor_execute", _reject_terminal_publication)
+
+    failed = service.get_visible(persistent.id, actor_id=owner_id, actor_is_admin=False)
+    assert failed.state is JobState.FAILED and failed.attempt == 2
+    assert failed.error_code == "lease_recovery_exhausted"
+    assert (
+        failed.error_message
+        == "Conversion could not resume after repeated interruptions."
+    )
+    assert failed.expires_at == now + timedelta(seconds=60)
+    assert failed.lease_owner is None and failed.lease_token is None
+    assert failed.lease_expires_at is None and failed.heartbeat_at is None
+    assert failed.result_object_id is None
+    assert not objects.exists(
+        ObjectKey(ObjectScope.RESULT, owner_id, result_object_id(failed.id, 2))
+    )
+    assert worker.recover() == 0
+    assert not worker.run_once()
+    assert service.submit(request, "persistent") == (failed, True)
+    with pytest.raises(JobNotFoundError):
+        service.get_visible(failed.id, actor_id=uuid4(), actor_is_admin=False)
+    assert not repository.heartbeat(
+        LeaseHeartbeat(
+            failed.id,
+            "recovery-cap",
+            last_attempt.lease_token,
+            now,
+            now + timedelta(seconds=10),
+            JobStep.DOCX,
+            50,
+        )
+    )
+    with pytest.raises(JobLeaseLostError):
+        repository.succeed(
+            failed.id,
+            "recovery-cap",
+            last_attempt.lease_token,
+            uuid4(),
+            now,
+            RETENTION_END,
+        )
+    rendered = metrics.render(QueueSnapshot(0, 0, 0))
+    assert "md_converter_job_recoveries_total 1\n" in rendered
+    assert (
+        'md_converter_job_failures_total{code="lease_recovery_exhausted"} 1' in rendered
+    )
+    assert "private database diagnostic" not in recovery_log
+    assert "Private source" not in recovery_log
+    (failure_log,) = map(json.loads, recovery_log.splitlines())
+    assert failure_log["event"] == "job_processing_failed"
+    assert failure_log["error_code"] == "lease_recovery_exhausted"
+    assert failure_log["job_id"] == str(failed.id)
+    with engine.connect() as connection:
+        payload = connection.execute(
+            select(WebhookDeliveryRow.payload).where(
+                WebhookDeliveryRow.job_id == str(failed.id)
+            )
+        ).scalar_one()
+    assert json.loads(payload) == {
+        "type": "conversion.failed",
+        "job_id": str(failed.id),
+        "kind": "conversion",
+        "state": "failed",
+        "error_code": "lease_recovery_exhausted",
+        "occurred_at": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
+    }
+
+    transient, _ = service.submit(replace(request, now=now), "transient")
+    event.listen(engine, "before_cursor_execute", _reject_terminal_publication)
+    try:
+        with pytest.raises(JobRepositoryError):
+            worker.run_once()
+    finally:
+        event.remove(engine, "before_cursor_execute", _reject_terminal_publication)
+    now += timedelta(seconds=11)
+    assert worker.recover() == 1
+    assert worker.run_once()
+    succeeded, content = service.download(
+        transient.id, actor_id=owner_id, actor_is_admin=False
+    )
+    assert succeeded.state is JobState.SUCCEEDED and succeeded.attempt == 2
+    assert content == b"converted"
+
+    cancelled, _ = service.submit(replace(request, now=now), "cancelled")
+    claimed = repository.claim("cancel-at-cap", now, now + timedelta(seconds=1))
+    assert claimed is not None and claimed.id == cancelled.id
+    repository.request_cancel(cancelled.id, owner_id, now, RETENTION_END)
+    now += timedelta(seconds=2)
+    outcome = repository.recover_expired_leases(
+        now, now + timedelta(seconds=60), now, max_lease_recoveries=0
+    )
+    assert outcome.progressed == 1
+    assert outcome.requeued == 0
+    assert not outcome.exhausted_job_ids
+    cancelled = service.get_visible(
+        cancelled.id, actor_id=owner_id, actor_is_admin=False
+    )
+    assert cancelled.state is JobState.CANCELLED and cancelled.error_code is None
+
+    now += timedelta(seconds=61)
+    assert worker.cleanup(limit=3) == 3

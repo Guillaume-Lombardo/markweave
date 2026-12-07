@@ -1,4 +1,9 @@
-import type { PresentationDialect } from "../api/generated/types.gen";
+import { Button } from "../../components/primitives";
+import { ConversionWarnings, slideLayoutHint } from "./warnings";
+import type {
+  PresentationDialect,
+  PresentationPlanResponse,
+} from "../api/generated/types.gen";
 import type { ConversionController, ConversionState } from "./controller";
 
 export function PresentationControls({
@@ -9,15 +14,7 @@ export function PresentationControls({
   state: ConversionState;
 }) {
   return (
-    <details className="space-y-3">
-      <summary className="cursor-pointer font-semibold">
-        Slide structure
-      </summary>
-      <p>
-        Use headings or horizontal rules (---) to separate slides. Marp styling
-        is adapted to editable PowerPoint layouts. Review the outline and
-        compatibility warnings before generating.
-      </p>
+    <div className="grid gap-5">
       <label className="grid gap-2">
         Markdown format
         <select
@@ -52,51 +49,76 @@ export function PresentationControls({
           ))}
         </select>
       </label>
-      <button
+    </div>
+  );
+}
+
+export function PresentationPreview({
+  controller,
+  outlineId,
+  state,
+}: {
+  controller: ConversionController;
+  outlineId: string;
+  state: ConversionState;
+}) {
+  return (
+    <>
+      <Button
+        aria-controls={outlineId}
         type="button"
+        className="mt-2 min-[375px]:absolute min-[375px]:top-0 min-[375px]:right-0 min-[375px]:mt-0"
         disabled={state.planning}
         onClick={() => void controller.preview()}
       >
         {state.planning ? "Preparing outline…" : "Preview slide outline"}
-      </button>
+      </Button>
       {state.planConfirmation && (
-        <div role="status">
+        <div className="mt-2 grid justify-items-start gap-2" role="status">
           <p>{state.planConfirmation}</p>
-          <button type="button" onClick={() => void controller.preview(true)}>
+          <Button
+            aria-controls={outlineId}
+            type="button"
+            onClick={() => void controller.preview(true)}
+          >
             Confirm large upload for preview
-          </button>
+          </Button>
         </div>
       )}
-      {state.plan && (
-        <div aria-live="polite" className="space-y-2">
-          <h4 className="font-semibold">Slide outline</h4>
-          <ol className="list-inside list-decimal">
-            {state.plan.titles.map((title, index) => (
-              <li key={index}>{title}</li>
-            ))}
-          </ol>
-          <ul aria-label="Presentation warnings">
-            {state.plan.warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <p>
-        No template is required: Pandoc provides its native PowerPoint design.
-        To customize it,{" "}
-        <a
-          className="text-accent underline"
-          href="/api/v1/presentation-reference"
-        >
-          download the default PowerPoint template
-        </a>{" "}
-        and upload your edited copy in templates.
+    </>
+  );
+}
+
+export function PresentationOutline({
+  plan,
+}: {
+  plan: PresentationPlanResponse;
+}) {
+  return (
+    <section aria-live="polite" className="ui-card grid gap-2 p-4">
+      <h2>Slide outline</h2>
+      <ol className="-mx-4 max-h-64 list-inside list-decimal divide-y divide-line overflow-auto border-y border-line tabular-nums marker:text-muted [&>li]:px-4 [&>li]:py-2">
+        {plan.titles.map((title, index) => (
+          <li className="wrap-anywhere" key={index}>
+            {title}
+          </li>
+        ))}
+      </ol>
+      <p
+        className="text-sm text-muted"
+        title={
+          plan.warnings.some((warning) => warning.startsWith("[slide_layout]"))
+            ? "slide_layout"
+            : undefined
+        }
+      >
+        {slideLayoutHint}
       </p>
-      <p>
-        The source ZIP preserves the original input, including images in an
-        uploaded ZIP. It does not incorporate edits made later in PowerPoint.
-      </p>
-    </details>
+      <ConversionWarnings
+        label="Presentation warnings"
+        warnings={plan.warnings}
+        hideSlideLayout
+      />
+    </section>
   );
 }

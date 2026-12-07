@@ -416,3 +416,77 @@ test("readiness memoizes briefly and detects tampering after expiry", async () =
   expect(await ready()).toBe(false);
   await rm(root, { recursive: true });
 });
+
+test("readiness evaluates string-table client-reference manifests", async () => {
+  const root = await mkdtemp(join(tmpdir(), "markweave-build-table-"));
+  const staticRoot = join(root, ".next/static/chunks");
+  const serverRoot = join(root, ".next/server/app/convert");
+  const ssrRoot = join(root, ".next/server/chunks/ssr");
+  await mkdir(staticRoot, { recursive: true });
+  await mkdir(serverRoot, { recursive: true });
+  await mkdir(ssrRoot, { recursive: true });
+  await writeFile(join(root, ".next/BUILD_ID"), "build-id\n");
+  await writeFile(
+    join(root, ".next/routes-manifest.json"),
+    '{"staticRoutes":[{"page":"/convert"}]}',
+  );
+  await writeFile(join(root, ".next/build-manifest.json"), "{}");
+  await writeFile(
+    join(root, ".next/server/app-paths-manifest.json"),
+    '{"/convert/page":"app/convert/page.js"}',
+  );
+  await writeFile(join(serverRoot, "page.js"), "route");
+  const manifest = join(serverRoot, "page_client-reference-manifest.js");
+  await writeFile(
+    manifest,
+    `(() => {
+const p0 = "/_next/static/chunks/", p1 = "server/chunks/ssr/";
+const s = [p0+"route-client.js",p1+"route-ssr.js"];
+const e = (id, chunks, async = false) => ({ id, name: "*", chunks, async });
+const m = {"clientModules":{"fixture":e(1,[s[0]])},"ssrModuleMapping":{"1":{"*":e(2,[s[1]])}},"deploymentId":process.env.NEXT_DEPLOYMENT_ID};
+(globalThis.__RSC_MANIFEST ??= {})["/convert/page"] = m;
+})();
+`,
+  );
+  const serverChunk = join(ssrRoot, "route-ssr.js");
+  await writeFile(join(staticRoot, "route-client.js"), "client route");
+  await writeFile(serverChunk, "server route");
+  const ready = await createBuildIntegrity(root, { cacheMs: 0 });
+  expect(await ready()).toBe(true);
+  await writeFile(serverChunk, "tampered");
+  expect(await ready()).toBe(false);
+  await writeFile(serverChunk, "server route");
+  await writeFile(join(staticRoot, "other.js"), "other");
+  await rm(join(staticRoot, "route-client.js"));
+  await expect(createBuildIntegrity(root)).rejects.toThrow("route-client.js");
+  await writeFile(join(staticRoot, "route-client.js"), "client route");
+  await writeFile(
+    manifest,
+    'Promise.resolve().then(() => { globalThis.__RSC_MANIFEST["/convert/page"] = {}; });\n',
+  );
+  await expect(createBuildIntegrity(root)).resolves.toBeTypeOf("function");
+  for (const invalid of [
+    "(() => {})();\n",
+    "Promise.resolve().then(() => { for (;;); });\n",
+    'globalThis.__RSC_MANIFEST["/convert/page"] = 1;\n',
+    "globalThis.__RSC_MANIFEST = null;\n",
+    'throw new Error("broken");\n',
+    "while (true) {}\n",
+    'globalThis.__RSC_MANIFEST["/convert/page"] = { get chunks() { for (;;); } };\n',
+    "JSON.stringify = () => ({});\n",
+    ...[
+      'process.constructor.constructor("return process")()',
+      '__RSC_MANIFEST.constructor.constructor("return 1")()',
+      'this.constructor.constructor("return 1")()',
+    ].map(
+      (escape) =>
+        `${escape};\nglobalThis.__RSC_MANIFEST["/convert/page"] = {};\n`,
+    ),
+  ]) {
+    await writeFile(manifest, invalid);
+    await expect(createBuildIntegrity(root)).rejects.toThrow(
+      "Invalid client-reference manifest",
+    );
+  }
+  await rm(root, { recursive: true });
+});

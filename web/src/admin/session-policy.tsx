@@ -4,13 +4,21 @@ import {
   type FormEvent,
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
 import type { IdleSessionPolicyResponse } from "../api/generated/types.gen";
 import { ApiError } from "../api/transport";
 import type { EffectiveUser } from "../auth/controller";
-import { Alert, LoadingStatus, TextField } from "../../components/primitives";
+import {
+  Alert,
+  Button,
+  Card,
+  LoadingStatus,
+  TextField,
+} from "../../components/primitives";
+import { formatDuration } from "../format";
 import { AdministrationApi } from "./api";
 import { useStableVoidCallback } from "./hooks";
 import {
@@ -30,10 +38,12 @@ export function SessionPolicyWorkspace({
 }: {
   api?: AdministrationApi;
   expire: () => void;
-  headingLevel?: "h1" | "h3";
+  headingLevel?: "h1" | "h2" | "h3";
   user: EffectiveUser;
 }) {
   const Heading = headingLevel;
+  const userRangeId = useId();
+  const adminRangeId = useId();
   const fence = useRef(new RequestFence());
   const expireSession = useStableVoidCallback(expire);
   const [policy, setPolicy] = useState<IdleSessionPolicyResponse>();
@@ -168,101 +178,96 @@ export function SessionPolicyWorkspace({
   if (user.role !== "admin")
     return (
       <section aria-labelledby="session-policy-title">
-        <Heading className="text-3xl font-semibold" id="session-policy-title">
-          Session policy
-        </Heading>
+        <Heading id="session-policy-title">Session policy</Heading>
         <Alert tone="danger">Administrator access is required.</Alert>
       </section>
     );
 
   return (
-    <section className="space-y-6" aria-labelledby="session-policy-title">
-      <div>
-        <Heading className="text-3xl font-semibold" id="session-policy-title">
-          Session policy
-        </Heading>
-        <p>Set the system-wide inactivity duration for each role.</p>
-      </div>
-      {error && <Alert tone="danger">{error}</Alert>}
-      {notice && <Alert>{notice}</Alert>}
-      <Alert>
-        Tightening this policy can require currently signed-in users, including
-        you, to sign in again immediately.
-      </Alert>
-      <LoadingStatus loading={loading}>
-        {policy ? (
-          <form className="space-y-6" onSubmit={(event) => void save(event)}>
-            <dl className="grid gap-2">
-              <div>
-                <dt className="font-medium">Current revision</dt>
-                <dd>{policy.revision}</dd>
-              </div>
-              <div>
-                <dt className="font-medium">Absolute session lifetime</dt>
-                <dd>{policy.absolute_lifetime_seconds} seconds</dd>
-              </div>
-              <div>
-                <dt className="font-medium">Allowed increment</dt>
-                <dd>{policy.idle_minutes_granularity} minute(s)</dd>
-              </div>
-            </dl>
-            <fieldset className="space-y-4">
-              <legend className="text-xl font-semibold">Role durations</legend>
-              <div>
-                <TextField
-                  inputMode="numeric"
-                  label="User inactivity duration (minutes)"
-                  name="user-idle-minutes"
-                  onChange={(event) => setUserMinutes(event.target.value)}
-                  required
-                  value={userMinutes}
-                />
-                <p className="text-sm text-muted">
-                  Default {policy.user_idle_minutes_bounds.default_minutes};
-                  approved range{" "}
-                  {policy.user_idle_minutes_bounds.minimum_minutes}–
-                  {policy.user_idle_minutes_bounds.maximum_minutes} minutes. The
-                  absolute lifetime currently limits this role to at most{" "}
-                  {effectiveIdleMaximum(
-                    policy.user_idle_minutes_bounds,
-                    policy.absolute_lifetime_seconds,
-                  )}{" "}
-                  minutes.
-                </p>
-              </div>
-              <div>
-                <TextField
-                  inputMode="numeric"
-                  label="Administrator inactivity duration (minutes)"
-                  name="admin-idle-minutes"
-                  onChange={(event) => setAdminMinutes(event.target.value)}
-                  required
-                  value={adminMinutes}
-                />
-                <p className="text-sm text-muted">
-                  Default {policy.admin_idle_minutes_bounds.default_minutes};
-                  approved range{" "}
-                  {policy.admin_idle_minutes_bounds.minimum_minutes}–
-                  {policy.admin_idle_minutes_bounds.maximum_minutes} minutes.
-                  The absolute lifetime currently limits this role to at most{" "}
-                  {effectiveIdleMaximum(
-                    policy.admin_idle_minutes_bounds,
-                    policy.absolute_lifetime_seconds,
-                  )}{" "}
-                  minutes.
-                </p>
-              </div>
-            </fieldset>
-            <button disabled={pending} type="submit">
-              {pending ? "Saving…" : "Save session policy"}
-            </button>
-          </form>
-        ) : (
-          <button onClick={() => void load()} type="button">
-            Reload policy
-          </button>
-        )}
-      </LoadingStatus>
+    <section
+      className="space-y-4"
+      aria-labelledby="session-policy-title"
+      id="session-policy"
+    >
+      <Heading id="session-policy-title">Session policy</Heading>
+      <Card className="grid gap-4 p-4">
+        {error && <Alert tone="danger">{error}</Alert>}
+        {notice && <Alert>{notice}</Alert>}
+        <Alert>
+          Tightening this policy can require currently signed-in users,
+          including you, to sign in again immediately.
+        </Alert>
+        <LoadingStatus loading={loading}>
+          {policy ? (
+            <form
+              className="space-y-6"
+              noValidate
+              onSubmit={(event) => void save(event)}
+            >
+              <dl className="policy-facts">
+                <dt>Absolute session lifetime</dt>
+                <dd>{formatDuration(policy.absolute_lifetime_seconds)}</dd>
+                <dt>Allowed increment</dt>
+                <dd>{formatDuration(policy.idle_minutes_granularity * 60)}</dd>
+              </dl>
+              <fieldset className="space-y-4">
+                <legend className="dialog-group">Role durations</legend>
+                <div>
+                  <TextField
+                    className="w-28 tabular-nums"
+                    inputMode="numeric"
+                    type="number"
+                    aria-describedby={userRangeId}
+                    label="User inactivity"
+                    name="user-idle-minutes"
+                    onChange={(event) => setUserMinutes(event.target.value)}
+                    required
+                    value={userMinutes}
+                  />
+                  <p className="text-sm text-muted" id={userRangeId}>
+                    {policy.user_idle_minutes_bounds.minimum_minutes}–
+                    {effectiveIdleMaximum(
+                      policy.user_idle_minutes_bounds,
+                      policy.absolute_lifetime_seconds,
+                    )}{" "}
+                    min · default{" "}
+                    {policy.user_idle_minutes_bounds.default_minutes}
+                  </p>
+                </div>
+                <div>
+                  <TextField
+                    className="w-28 tabular-nums"
+                    inputMode="numeric"
+                    type="number"
+                    aria-describedby={adminRangeId}
+                    label="Administrator inactivity"
+                    name="admin-idle-minutes"
+                    onChange={(event) => setAdminMinutes(event.target.value)}
+                    required
+                    value={adminMinutes}
+                  />
+                  <p className="text-sm text-muted" id={adminRangeId}>
+                    {policy.admin_idle_minutes_bounds.minimum_minutes}–
+                    {effectiveIdleMaximum(
+                      policy.admin_idle_minutes_bounds,
+                      policy.absolute_lifetime_seconds,
+                    )}{" "}
+                    min · default{" "}
+                    {policy.admin_idle_minutes_bounds.default_minutes}
+                  </p>
+                </div>
+              </fieldset>
+              <Button disabled={pending} type="submit" variant="primary">
+                {pending ? "Saving…" : "Save session policy"}
+              </Button>
+            </form>
+          ) : (
+            <Button onClick={() => void load()} type="button">
+              Reload policy
+            </Button>
+          )}
+        </LoadingStatus>
+      </Card>
     </section>
   );
 }

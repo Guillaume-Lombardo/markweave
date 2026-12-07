@@ -1,7 +1,7 @@
 """Allow self-contained HTML and ODT conversion outputs.
 
-Revision ID: 20261207_36
-Revises: 20261206_35
+Revision ID: 20261207_38
+Revises: 20261207_37
 """
 
 from collections.abc import Sequence
@@ -9,8 +9,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20261207_36"
-down_revision: str | None = "20261206_35"
+revision: str = "20261207_38"
+down_revision: str | None = "20261207_37"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

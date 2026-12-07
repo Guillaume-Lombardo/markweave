@@ -41,7 +41,7 @@ test("the login page shows the configured SSO link and a generic callback error"
       <LoginPage />,
     );
     expect(
-      await screen.findByRole("link", { name: "Sign in with SSO" }),
+      await screen.findByRole("link", { name: "Continue with SSO" }),
     ).toHaveAttribute("href", "/api/v1/auth/oidc/login");
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Single sign-on failed.",
@@ -131,10 +131,7 @@ test("renewal provides labelled fields, logout, and fresh-login navigation", asy
   ).toBeVisible();
   expect(screen.queryByText(/minutes of inactivity/)).toBeNull();
   expect(screen.queryByRole("link", { name: "templates" })).toBeNull();
-  expect(screen.getByText("templates")).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
+  expect(screen.getByText("Set a new password to continue.")).toBeVisible();
   expect(screen.queryByText("Users")).toBeNull();
   expect(screen.queryByText("Session policy")).toBeNull();
   const fields = screen.getAllByLabelText(/password/i);

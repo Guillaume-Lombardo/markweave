@@ -4,7 +4,7 @@ Composer is an optional, permission-gated workspace beside the quick **Convert**
 The selector near the logo opens Composer without changing a conversion job. **2docx**,
 **2pptx**, and experimental **2md** remain separate. Administrators configure an instance
 connection through **Administration → LLM settings**; users with permission can configure a
-personal connection at **My connections**. Managing a connection does not grant model use.
+personal connection at **Connections**. Managing a connection does not grant model use.
 
 ## Start or reopen a draft
 
@@ -79,7 +79,7 @@ author entry.
 
 ## Cite the reference library
 
-**Reference library** keeps private Markdown, text, Word, and PowerPoint sources that a model step
+**Library** keeps private Markdown, text, Word, and PowerPoint sources that a model step
 may quote. Uploads are scanned before they are read, and their text is split into numbered
 excerpts. A replacement creates a new version; earlier versions stay available, so an earlier
 citation still names its exact text. The owner may share a document with a named account and
@@ -155,6 +155,9 @@ remains available while work is pending or if conversion fails. A concurrent cha
 fresh review before publication. The selected template version, render options, approved text,
 and model provenance are recorded with the generated revision. The generation card supports
 cancellation and can be recovered after refresh.
+If generation fails, Composer shows the conversion error beside **Generate**. For raw HTML,
+reported by the `raw_html` error detail, remove the HTML or put literal angle-bracket text in a
+Markdown code span before trying again.
 
 ## Inspect and restore revisions
 

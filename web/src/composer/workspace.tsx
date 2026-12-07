@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { AppShell, Alert } from "../../components/primitives";
+import { Button, AppShell, Alert, FilePick } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import { useAuth } from "../auth/context";
 import { type ComposerCapabilities, type ComposerConnection } from "./api";
@@ -48,6 +48,7 @@ const authorDirectoryApi = new AuthorDirectoryApi();
 const settled = new Set(["completed", "failed", "cancelled"]);
 const generationSettled = new Set([
   "succeeded",
+  "published",
   "failed",
   "cancelled",
   "expired",
@@ -734,33 +735,44 @@ function ComposerWorkspaceInner({
           const savedGenerationId = readLocal(
             `composer:generation:${ownerId}:${id}`,
           );
+          const restoreRecent = async () => {
+            const recent = await api.generations(id);
+            const candidate = recent.find((item) => !item.result_revision_id);
+            if (candidate?.status === "failed" && candidate !== recent[0])
+              return null;
+            return candidate ?? null;
+          };
           void (
             savedGenerationId
-              ? api.generation(id, savedGenerationId).catch(async (failure) => {
-                  if (expireIfUnauthorized(failure)) return null;
-                  removeLocal(`composer:generation:${ownerId}:${id}`);
-                  const recent = await api.generations(id);
-                  return (
-                    recent.find((item) => !item.result_revision_id) ?? null
-                  );
-                })
-              : api
-                  .generations(id)
-                  .then(
-                    (recent) =>
-                      recent.find((item) => !item.result_revision_id) ?? null,
-                  )
+              ? api.generation(id, savedGenerationId).then(
+                  (restored) => {
+                    if (restored.status !== "failed") return restored;
+                    return restoreRecent().catch((failure) => {
+                      if (
+                        failure instanceof ApiError &&
+                        [401, 403, 404].includes(failure.status)
+                      )
+                        throw failure;
+                      return restored;
+                    });
+                  },
+                  (failure) => {
+                    if (expireIfUnauthorized(failure)) return null;
+                    removeLocal(`composer:generation:${ownerId}:${id}`);
+                    return restoreRecent();
+                  },
+                )
+              : restoreRecent()
           )
             .then((restored) => {
               if (request !== refreshCounter.current || !currentOwner()) return;
-              if (restored?.result_revision_id === revision?.id) {
+              if (!restored || restored.result_revision_id === revision?.id) {
                 removeLocal(`composer:generation:${ownerId}:${id}`);
                 setGeneration(null);
                 return;
               }
               setGeneration(restored);
-              if (restored)
-                writeLocal(`composer:generation:${ownerId}:${id}`, restored.id);
+              writeLocal(`composer:generation:${ownerId}:${id}`, restored.id);
             })
             .catch((failure) => {
               if (expireIfUnauthorized(failure)) return;
@@ -1436,9 +1448,6 @@ function ComposerWorkspaceInner({
       setGeneration(accepted.data);
       if (ownerId)
         remember(`composer:generation:${ownerId}:${draftId}`, accepted.data.id);
-      setNotice(
-        `Generating ${output.toUpperCase()} from approved content. The current preview remains available.`,
-      );
       await load(draftId, view.revision?.id);
     } catch (failure) {
       if (expireIfUnauthorized(failure)) return;
@@ -1578,30 +1587,20 @@ function ComposerWorkspaceInner({
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-semibold">Composer</h1>
+          <h1>Composer</h1>
           <p>
             Prepare a document with reviewed suggestions and exact revisions.
           </p>
         </div>
-        <nav aria-label="Composer tools" className="flex flex-wrap gap-3">
-          <a className="text-accent underline" href="/composer/authors">
-            Author directory
-          </a>
-          <a className="text-accent underline" href="/composer/fill-templates">
-            Typed filling templates
-          </a>
-          <a className="text-accent underline" href="/composer/library">
-            Reference library
-          </a>
-          <a className="text-accent underline" href="/composer/connections">
-            My connections
-          </a>
-        </nav>
       </div>
       {loading && <p aria-live="polite">Loading Composer…</p>}
       {error && <Alert tone="danger">{error}</Alert>}
       {connectionWarning && <Alert>{connectionWarning}</Alert>}
-      {notice && <p role="status">{notice}</p>}
+      {notice && (
+        <Alert role="status" tone="success">
+          {notice}
+        </Alert>
+      )}
       {capabilities && capabilities.status !== "ready" && (
         <Alert>
           {availability[capabilities.status] ??
@@ -1611,13 +1610,12 @@ function ComposerWorkspaceInner({
       )}
       <section
         aria-label="Choose a draft"
-        className="flex flex-wrap items-end gap-3"
+        className="flex flex-wrap items-end gap-2"
       >
         <label className="grid gap-1">
           Saved drafts
           <select
             aria-label="Saved drafts"
-            className="rounded-control border border-muted p-2"
             value={draft?.id ?? ""}
             onChange={(event) => {
               selectionCounter.current += 1;
@@ -1649,16 +1647,16 @@ function ComposerWorkspaceInner({
           </select>
         </label>
         {pages.drafts.hasMore && (
-          <button
+          <Button
             type="button"
             disabled={loadingMore !== null}
             onClick={() => void loadMore("drafts")}
           >
             {loadingMore === "drafts" ? "Loading drafts…" : "Load older drafts"}
-          </button>
+          </Button>
         )}
-        <label
-          className="grid gap-1 rounded-control border border-muted p-2"
+        <div
+          className="grid min-w-0 gap-1 wrap-anywhere"
           onDragOver={(event) => event.preventDefault()}
           onDragEnter={(event) => {
             event.preventDefault();
@@ -1668,28 +1666,28 @@ function ComposerWorkspaceInner({
             event.preventDefault();
             setDragging(false);
           }}
-          onDrop={(event: DragEvent<HTMLLabelElement>) => {
+          onDrop={(event: DragEvent<HTMLDivElement>) => {
             event.preventDefault();
             setDragging(false);
             setFile(event.dataTransfer.files[0] ?? null);
           }}
         >
-          Markdown or Office source
-          <input
-            accept=".md,.zip,.docx,.pptx,.pdf"
-            aria-label="Markdown or Office source"
-            onChange={chooseFile}
-            type="file"
-          />
-          <span>
-            {dragging
-              ? "Drop the file now."
-              : file
-                ? `${file.name} (${file.size} bytes)`
-                : "Choose or drop a source file."}
-          </span>
-        </label>
-        <button
+          <p className="text-sm font-medium">Markdown or Office source</p>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <FilePick
+              accept=".md,.zip,.docx,.pptx,.pdf"
+              aria-label="Markdown or Office source"
+              onChange={chooseFile}
+              choose="Choose source file"
+            />
+            {dragging ? (
+              <span>Drop the file now.</span>
+            ) : file ? (
+              <span className="wrap-anywhere">{file.name}</span>
+            ) : null}
+          </div>
+        </div>
+        <Button
           type="button"
           disabled={
             !file ||
@@ -1700,7 +1698,7 @@ function ComposerWorkspaceInner({
           onClick={() => void createDraft()}
         >
           Create draft
-        </button>
+        </Button>
       </section>
       {draft && (
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -1708,14 +1706,10 @@ function ComposerWorkspaceInner({
             aria-label="Composer conversation"
             className="min-w-0 space-y-5"
           >
-            <div className="rounded-control border border-muted p-4">
-              <p className="text-sm text-muted">
-                Draft {draft.id} · {draft.source_media_type}
-              </p>
+            <div className="grid gap-4 rounded-card border border-line bg-surface p-4">
               <label className="grid gap-1">
                 Draft title{" "}
                 <input
-                  className="rounded-control border border-muted p-2"
                   value={draftTitle}
                   onChange={(event) => {
                     setDraftTitle(event.target.value);
@@ -1727,10 +1721,10 @@ function ComposerWorkspaceInner({
                   }}
                 />
               </label>
-              <label className="mt-3 grid gap-1">
+              <label className="grid gap-1">
                 {publishableMarkdown ? "Editable Markdown" : "Draft notes"}{" "}
                 <textarea
-                  className="min-h-24 rounded-control border border-muted p-2"
+                  className="min-h-24"
                   value={draftContent}
                   onChange={(event) => {
                     setDraftContent(event.target.value);
@@ -1743,7 +1737,7 @@ function ComposerWorkspaceInner({
                 />
               </label>
               {!publishableMarkdown && (
-                <p className="mt-2 text-sm">
+                <p className="text-[13px]/[18px] text-muted">
                   Office source files and their revisions remain available to
                   preview and download. These notes do not edit the Office file;
                   <a className="text-accent underline" href="/revert">
@@ -1752,54 +1746,59 @@ function ComposerWorkspaceInner({
                   to convert it to Markdown before publishing edited content.
                 </p>
               )}
-              <button
-                type="button"
-                disabled={
-                  busy ||
-                  !draftTitle.trim() ||
-                  (draftTitle === draft.title && draftContent === draft.content)
-                }
-                onClick={() =>
-                  void mutate(async () => {
-                    const result = await api.saveDraft(
-                      draft,
-                      draftTitle,
-                      draftContent,
-                    );
-                    if (ownerId) {
-                      removeLocal(localKey("title", ownerId, draft.id));
-                      removeLocal(localKey("content", ownerId, draft.id));
-                    }
-                    return result;
-                  }, "Draft saved.")
-                }
-              >
-                Save draft
-              </button>
-              {publishableMarkdown && (
-                <button
+              <div className="flex flex-wrap items-end gap-2">
+                <Button
+                  size="sm"
                   type="button"
                   disabled={
                     busy ||
-                    !draft.content.trim() ||
-                    draftTitle !== draft.title ||
-                    draftContent !== draft.content
+                    !draftTitle.trim() ||
+                    (draftTitle === draft.title &&
+                      draftContent === draft.content)
                   }
                   onClick={() =>
-                    void mutate(
-                      () => api.publishDraft(draft, crypto.randomUUID()),
-                      "Saved Markdown published as an immutable revision.",
-                    )
+                    void mutate(async () => {
+                      const result = await api.saveDraft(
+                        draft,
+                        draftTitle,
+                        draftContent,
+                      );
+                      if (ownerId) {
+                        removeLocal(localKey("title", ownerId, draft.id));
+                        removeLocal(localKey("content", ownerId, draft.id));
+                      }
+                      return result;
+                    }, "Draft saved.")
                   }
                 >
-                  Publish saved Markdown
-                </button>
-              )}
+                  Save draft
+                </Button>
+                {publishableMarkdown && (
+                  <Button
+                    size="sm"
+                    type="button"
+                    disabled={
+                      busy ||
+                      !draft.content.trim() ||
+                      draftTitle !== draft.title ||
+                      draftContent !== draft.content
+                    }
+                    onClick={() =>
+                      void mutate(
+                        () => api.publishDraft(draft, crypto.randomUUID()),
+                        "Saved Markdown published as an immutable revision.",
+                      )
+                    }
+                  >
+                    Publish saved Markdown
+                  </Button>
+                )}
+              </div>
             </div>
-            <div className="rounded-control border border-muted p-4">
-              <h2 className="text-xl font-semibold">Conversation</h2>
+            <div className="grid gap-4 rounded-card border border-line bg-surface p-4">
+              <h2>Conversation</h2>
               <ol
-                className="max-h-80 space-y-3 overflow-y-auto"
+                className="max-h-80 space-y-3 overflow-y-auto empty:hidden"
                 aria-label="Messages"
               >
                 {view.messages.map((item) => (
@@ -1812,7 +1811,8 @@ function ComposerWorkspaceInner({
                 ))}
               </ol>
               {pages.messages.hasMore && (
-                <button
+                <Button
+                  size="sm"
                   type="button"
                   disabled={loadingMore !== null}
                   onClick={() => void loadMore("messages")}
@@ -1820,12 +1820,12 @@ function ComposerWorkspaceInner({
                   {loadingMore === "messages"
                     ? "Loading messages…"
                     : "Load older messages"}
-                </button>
+                </Button>
               )}
-              <label className="mt-3 grid gap-1">
+              <label className="grid gap-1">
                 Message or answer
                 <textarea
-                  className="min-h-24 rounded-control border border-muted p-2"
+                  className="min-h-24"
                   value={message}
                   onDragOver={(event) => event.preventDefault()}
                   onDrop={(event) => void dropConversation(event)}
@@ -1839,40 +1839,43 @@ function ComposerWorkspaceInner({
                   }}
                 />
               </label>
-              <button
-                type="button"
-                disabled={busy || !message.trim()}
-                onClick={() =>
-                  void mutate(async (stillSelected) => {
-                    await api.addMessage(
-                      draft,
-                      message.trim(),
-                      crypto.randomUUID(),
-                    );
-                    if (stillSelected()) {
-                      setModelContent(message.trim());
-                      setMessage("");
-                    }
-                    if (ownerId)
-                      remember(
-                        localKey("model", ownerId, draft.id),
+              <div className="flex flex-wrap items-end gap-2">
+                <Button
+                  size="sm"
+                  type="button"
+                  disabled={busy || !message.trim()}
+                  onClick={() =>
+                    void mutate(async (stillSelected) => {
+                      await api.addMessage(
+                        draft,
                         message.trim(),
+                        crypto.randomUUID(),
                       );
-                    if (ownerId)
-                      removeLocal(localKey("message", ownerId, draft.id));
-                  }, "Message saved. Review the exact text below before asking a model.")
-                }
-              >
-                Save message
-              </button>
+                      if (stillSelected()) {
+                        setModelContent(message.trim());
+                        setMessage("");
+                      }
+                      if (ownerId)
+                        remember(
+                          localKey("model", ownerId, draft.id),
+                          message.trim(),
+                        );
+                      if (ownerId)
+                        removeLocal(localKey("message", ownerId, draft.id));
+                    }, "Message saved. Review the exact text below before asking a model.")
+                  }
+                >
+                  Save message
+                </Button>
+              </div>
             </div>
-            <div className="rounded-control border border-muted p-4">
-              <h2 className="text-xl font-semibold">Ask a model</h2>
+            <div className="grid gap-4 rounded-card border border-line bg-surface p-4">
+              <h2>Ask a model</h2>
               <p className="text-sm">
                 Only the text below is sent. Review the destination and model
                 first. Draft files are not attached.
               </p>
-              <label className="mt-3 grid gap-1">
+              <label className="grid gap-1">
                 Model step purpose
                 <select
                   value={stepIntent}
@@ -1896,7 +1899,7 @@ function ComposerWorkspaceInner({
                   <option value="question">Ask for missing information</option>
                 </select>
               </label>
-              <label className="mt-3 grid gap-1">
+              <label className="grid gap-1">
                 Connection
                 <select
                   value={connectionId}
@@ -1926,7 +1929,7 @@ function ComposerWorkspaceInner({
                   ))}
                 </select>
               </label>
-              <label className="mt-3 grid gap-1">
+              <label className="grid gap-1">
                 Model
                 <select
                   value={model}
@@ -1948,14 +1951,14 @@ function ComposerWorkspaceInner({
                 </select>
               </label>
               {chosen && (
-                <p className="mt-3">
+                <p>
                   Destination: <code>{chosen.endpoint}</code>
                 </p>
               )}
-              <label className="mt-3 grid gap-1">
+              <label className="grid gap-1">
                 Exact approved text for transmission
                 <textarea
-                  className="min-h-32 rounded-control border border-muted p-2"
+                  className="min-h-32"
                   value={modelContent}
                   onChange={(event) => {
                     setModelContent(event.target.value);
@@ -1967,7 +1970,7 @@ function ComposerWorkspaceInner({
                   }}
                 />
               </label>
-              <label className="mt-3 grid gap-1">
+              <label className="grid gap-1">
                 Maximum output tokens (1–
                 {capabilities?.maximum_output_tokens ?? "unavailable"})
                 <input
@@ -1985,7 +1988,7 @@ function ComposerWorkspaceInner({
                   }}
                 />
               </label>
-              <fieldset className="mt-3 space-y-2">
+              <fieldset className="space-y-2">
                 <legend>Author entries for this model step</legend>
                 <p className="text-sm">
                   Only selected, currently authorized author facts may be added
@@ -1996,7 +1999,7 @@ function ComposerWorkspaceInner({
                   <p>No authorized author entries are available.</p>
                 ) : (
                   availableAuthors.map((author) => (
-                    <label className="block" key={author.id}>
+                    <label key={author.id}>
                       <input
                         checked={modelAuthorIds.includes(author.id)}
                         onChange={(event) =>
@@ -2013,23 +2016,24 @@ function ComposerWorkspaceInner({
                   ))
                 )}
                 {moreAuthors && (
-                  <button
+                  <Button
+                    size="sm"
                     disabled={authorLoading || busy}
                     onClick={() => void loadMoreModelAuthors()}
                     type="button"
                   >
                     Load more model authors
-                  </button>
+                  </Button>
                 )}
               </fieldset>
               {api.library && (
-                <fieldset className="mt-3 space-y-2">
+                <fieldset className="space-y-2">
                   <legend>Library excerpts to cite</legend>
                   <p className="text-sm">
                     Only selected excerpts you may read are added to the prompt
                     as reference data. Preview the exact text before sending.
                   </p>
-                  <div className="flex flex-wrap items-end gap-3">
+                  <div className="mt-2 flex flex-wrap items-end gap-2">
                     <label className="grid gap-1">
                       Search the library
                       <input
@@ -2040,7 +2044,7 @@ function ComposerWorkspaceInner({
                         value={citationQuery}
                       />
                     </label>
-                    <button
+                    <Button
                       disabled={busy || !citationQuery.trim()}
                       onClick={() => {
                         setCitationError("");
@@ -2056,7 +2060,7 @@ function ComposerWorkspaceInner({
                       type="button"
                     >
                       Search excerpts
-                    </button>
+                    </Button>
                   </div>
                   {citationError && (
                     <Alert tone="danger">{citationError}</Alert>
@@ -2117,8 +2121,9 @@ function ComposerWorkspaceInner({
               )}
               {previewError && <Alert tone="danger">{previewError}</Alert>}
               {needsPromptPreview && (
-                <div className="mt-3 space-y-2">
-                  <button
+                <div className="space-y-2">
+                  <Button
+                    size="sm"
                     disabled={
                       previewPending ||
                       !resumeAuthorsAvailable ||
@@ -2169,11 +2174,11 @@ function ComposerWorkspaceInner({
                     type="button"
                   >
                     Preview exact prompt
-                  </button>
+                  </Button>
                   {currentPromptPreview ? (
                     <div className="space-y-2">
                       <p>Exact text selected for transmission:</p>
-                      <pre className="max-h-64 overflow-auto rounded-control border border-muted p-3 whitespace-pre-wrap">
+                      <pre className="max-h-64 overflow-auto rounded-card border border-line bg-surface p-3 whitespace-pre-wrap">
                         {currentPromptPreview.transmitted_content}
                       </pre>
                     </div>
@@ -2185,7 +2190,8 @@ function ComposerWorkspaceInner({
                   )}
                 </div>
               )}
-              <button
+              <Button
+                size="sm"
                 type="button"
                 disabled={
                   busy ||
@@ -2244,10 +2250,10 @@ function ComposerWorkspaceInner({
                 }
               >
                 Send reviewed text
-              </button>
+              </Button>
               {step?.draft_id === draft.id && (
                 <details
-                  className="mt-3 rounded-control border border-muted p-3"
+                  className="mt-3 rounded-card border border-line bg-surface p-3"
                   open={!settled.has(step.status)}
                 >
                   <summary>
@@ -2266,7 +2272,8 @@ function ComposerWorkspaceInner({
                   <p>Changes: none until you approve and publish a proposal.</p>
                   {step.error_code && <p>Safe error: {step.error_code}</p>}
                   {!settled.has(step.status) && (
-                    <button
+                    <Button
+                      size="sm"
                       type="button"
                       onClick={() =>
                         void mutate(async (stillSelected) => {
@@ -2279,15 +2286,16 @@ function ComposerWorkspaceInner({
                       }
                     >
                       Cancel step
-                    </button>
+                    </Button>
                   )}
                 </details>
               )}
             </div>
             <section aria-label="Questions" className="space-y-3">
-              <h2 className="text-xl font-semibold">Missing information</h2>
+              <h2>Missing information</h2>
               {pages.questions.hasMore && (
-                <button
+                <Button
+                  size="sm"
                   type="button"
                   disabled={loadingMore !== null}
                   onClick={() => void loadMore("questions")}
@@ -2295,7 +2303,7 @@ function ComposerWorkspaceInner({
                   {loadingMore === "questions"
                     ? "Loading questions…"
                     : "Load older questions"}
-                </button>
+                </Button>
               )}
               {view.questions.length === 0 && (
                 <p>No unanswered model questions for this draft.</p>
@@ -2303,7 +2311,7 @@ function ComposerWorkspaceInner({
               {view.questions.map((question) => (
                 <details
                   key={question.id}
-                  className="rounded-control border border-muted p-4"
+                  className="rounded-card border border-line bg-surface p-4"
                   open={question.state === "pending"}
                 >
                   <summary>
@@ -2316,7 +2324,7 @@ function ComposerWorkspaceInner({
                       <label className="mt-3 grid gap-1">
                         Your answer
                         <textarea
-                          className="min-h-24 rounded-control border border-muted p-2"
+                          className="min-h-24"
                           value={answerFor(question)}
                           onChange={(event) => {
                             setQuestionAnswers((previous) => ({
@@ -2331,7 +2339,8 @@ function ComposerWorkspaceInner({
                           }}
                         />
                       </label>
-                      <button
+                      <Button
+                        size="sm"
                         type="button"
                         disabled={busy || !answerFor(question).trim()}
                         onClick={() =>
@@ -2360,14 +2369,15 @@ function ComposerWorkspaceInner({
                         }
                       >
                         Save answer
-                      </button>
+                      </Button>
                     </>
                   ) : (
                     <>
                       <p className="mt-2 whitespace-pre-wrap">
                         Your answer: {question.answer_content}
                       </p>
-                      <button
+                      <Button
+                        size="sm"
                         type="button"
                         disabled={busy || !question.answer_content}
                         onClick={() =>
@@ -2378,16 +2388,17 @@ function ComposerWorkspaceInner({
                         }
                       >
                         Prepare answer for model
-                      </button>
+                      </Button>
                     </>
                   )}
                 </details>
               ))}
             </section>
             <section aria-label="Proposals" className="space-y-3">
-              <h2 className="text-xl font-semibold">Proposals and questions</h2>
+              <h2>Proposals and questions</h2>
               {pages.proposals.hasMore && (
-                <button
+                <Button
+                  size="sm"
                   type="button"
                   disabled={loadingMore !== null}
                   onClick={() => void loadMore("proposals")}
@@ -2395,7 +2406,7 @@ function ComposerWorkspaceInner({
                   {loadingMore === "proposals"
                     ? "Loading proposals…"
                     : "Load older proposals"}
-                </button>
+                </Button>
               )}
               {view.proposals.length === 0 && (
                 <p>
@@ -2406,7 +2417,7 @@ function ComposerWorkspaceInner({
               {view.proposals.map((proposal) => (
                 <details
                   key={proposal.id}
-                  className="rounded-control border border-muted p-4"
+                  className="rounded-card border border-line bg-surface p-4"
                 >
                   <summary>
                     Suggestion · {proposal.state} · version{" "}
@@ -2440,7 +2451,7 @@ function ComposerWorkspaceInner({
                         <label className="grid gap-1">
                           Corrected value
                           <textarea
-                            className="min-h-24 rounded-control border border-muted p-2"
+                            className="min-h-24"
                             value={correctionFor(proposal)}
                             onChange={(event) => {
                               setEditing((previous) => ({
@@ -2455,8 +2466,9 @@ function ComposerWorkspaceInner({
                             }}
                           />
                         </label>
-                        <div className="flex flex-wrap gap-2">
-                          <button
+                        <div className="mt-2 flex flex-wrap items-end gap-2">
+                          <Button
+                            size="sm"
                             type="button"
                             disabled={busy}
                             onClick={() =>
@@ -2464,8 +2476,9 @@ function ComposerWorkspaceInner({
                             }
                           >
                             Accept
-                          </button>
-                          <button
+                          </Button>
+                          <Button
+                            size="sm"
                             type="button"
                             disabled={
                               busy ||
@@ -2478,8 +2491,9 @@ function ComposerWorkspaceInner({
                             }
                           >
                             Save correction
-                          </button>
-                          <button
+                          </Button>
+                          <Button
+                            size="sm"
                             type="button"
                             disabled={busy}
                             onClick={() =>
@@ -2487,7 +2501,7 @@ function ComposerWorkspaceInner({
                             }
                           >
                             Reject
-                          </button>
+                          </Button>
                         </div>
                       </>
                     )}
@@ -2504,7 +2518,8 @@ function ComposerWorkspaceInner({
                     {officeChanges(proposal) &&
                       (proposal.state === "accepted" ||
                         proposal.state === "edited") && (
-                        <button
+                        <Button
+                          size="sm"
                           type="button"
                           disabled={busy}
                           onClick={() =>
@@ -2520,13 +2535,14 @@ function ComposerWorkspaceInner({
                           }
                         >
                           Publish approved text edits
-                        </button>
+                        </Button>
                       )}
                     {publishableMarkdown &&
                       !officeChanges(proposal) &&
                       (proposal.state === "accepted" ||
                         proposal.state === "edited") && (
-                        <button
+                        <Button
+                          size="sm"
                           type="button"
                           disabled={busy}
                           onClick={() =>
@@ -2542,7 +2558,7 @@ function ComposerWorkspaceInner({
                           }
                         >
                           Publish approved text
-                        </button>
+                        </Button>
                       )}
                   </div>
                 </details>
@@ -2605,8 +2621,9 @@ function ComposerWorkspaceInner({
               />
             )}
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-xl font-semibold">Revision preview</h2>
-              <button
+              <h2>Revision preview</h2>
+              <Button
+                size="sm"
                 type="button"
                 disabled={busy}
                 onClick={() =>
@@ -2617,10 +2634,10 @@ function ComposerWorkspaceInner({
                 }
               >
                 Capture source revision
-              </button>
+              </Button>
             </div>
             {publishableMarkdown && (
-              <div className="space-y-3 rounded-control border border-muted p-4">
+              <div className="space-y-3 rounded-card border border-line bg-surface p-4">
                 <h3 className="font-semibold">
                   Generate from approved content
                 </h3>
@@ -2629,7 +2646,7 @@ function ComposerWorkspaceInner({
                   source. Generation runs in the background; the current
                   revision remains available until the new one is ready.
                 </p>
-                <div className="flex flex-wrap gap-3">
+                <div className="mt-2 flex flex-wrap items-end gap-2">
                   <label className="grid gap-1">
                     Output format
                     <select
@@ -2678,7 +2695,7 @@ function ComposerWorkspaceInner({
                   </label>
                 </div>
                 {output === "pptx" && (
-                  <div className="flex flex-wrap gap-3">
+                  <div className="mt-2 flex flex-wrap items-end gap-2">
                     <label className="grid gap-1">
                       Markdown format
                       <select
@@ -2728,15 +2745,17 @@ function ComposerWorkspaceInner({
                       Templates could not be loaded. Generation is paused to
                       preserve your selected style.
                     </p>
-                    <button
+                    <Button
+                      size="sm"
                       type="button"
                       onClick={() => setTemplateRefresh((value) => value + 1)}
                     >
                       Retry templates
-                    </button>
+                    </Button>
                   </div>
                 )}
-                <button
+                <Button
+                  size="sm"
                   type="button"
                   disabled={
                     busy ||
@@ -2750,10 +2769,29 @@ function ComposerWorkspaceInner({
                   onClick={() => void generateDocument()}
                 >
                   {busy ? "Preparing…" : `Generate ${output.toUpperCase()}`}
-                </button>
+                </Button>
+                {generation?.draft_id === draft.id &&
+                  !generationSettled.has(generation.status) && (
+                    <Alert role="status">
+                      Generating {generation.output.toUpperCase()}…
+                    </Alert>
+                  )}
+                {generation?.draft_id === draft.id &&
+                  generation.status === "failed" && (
+                    <Alert tone="danger">
+                      <p>{generation.error_message ?? "Generation failed."}</p>
+                      {generation.error_code === "validation" && (
+                        <p>
+                          {generation.error_detail === "raw_html"
+                            ? "Remove the HTML or put literal angle-bracket text in a code span."
+                            : "Review the Markdown and generate again."}
+                        </p>
+                      )}
+                    </Alert>
+                  )}
                 {generation && generation.draft_id === draft.id && (
                   <details
-                    className="rounded-control border border-muted p-3"
+                    className="rounded-card border border-line bg-surface p-3"
                     open={
                       !generationSettled.has(generation.status) ||
                       (generation.status === "succeeded" &&
@@ -2772,14 +2810,15 @@ function ComposerWorkspaceInner({
                     )}
                     {generation.result_revision_id &&
                       revision?.id !== generation.result_revision_id && (
-                        <button
+                        <Button
+                          size="sm"
                           type="button"
                           onClick={() =>
                             void load(draft.id, generation.result_revision_id!)
                           }
                         >
                           Open generated revision
-                        </button>
+                        </Button>
                       )}
                     {generation.status === "succeeded" &&
                       !generation.publishable &&
@@ -2799,7 +2838,8 @@ function ComposerWorkspaceInner({
                         </p>
                       )}
                     {!generationSettled.has(generation.status) && (
-                      <button
+                      <Button
+                        size="sm"
                         type="button"
                         disabled={busy}
                         onClick={() =>
@@ -2813,14 +2853,15 @@ function ComposerWorkspaceInner({
                         }
                       >
                         Cancel generation
-                      </button>
+                      </Button>
                     )}
                     {generation.status === "succeeded" &&
                       generation.publishable &&
                       !generation.result_revision_id &&
                       draftContent === draft.content &&
                       draftTitle === draft.title && (
-                        <button
+                        <Button
+                          size="sm"
                           type="button"
                           onClick={() => {
                             const selectedAtStart = selectionCounter.current;
@@ -2844,7 +2885,7 @@ function ComposerWorkspaceInner({
                           }}
                         >
                           Retry publication
-                        </button>
+                        </Button>
                       )}
                   </details>
                 )}
@@ -2860,13 +2901,17 @@ function ComposerWorkspaceInner({
                 <option value="">No revision selected</option>
                 {view.revisions.map((item) => (
                   <option key={item.id} value={item.id}>
-                    Revision {item.number} · {item.operation}
+                    Revision {item.number} ·{" "}
+                    {item.operation === "capture_source"
+                      ? "Source captured"
+                      : item.operation}
                   </option>
                 ))}
               </select>
             </label>
             {pages.revisions.hasMore && (
-              <button
+              <Button
+                size="sm"
                 type="button"
                 disabled={loadingMore !== null}
                 onClick={() => void loadMore("revisions")}
@@ -2874,11 +2919,11 @@ function ComposerWorkspaceInner({
                 {loadingMore === "revisions"
                   ? "Loading revisions…"
                   : "Load older revisions"}
-              </button>
+              </Button>
             )}
             {revision ? (
               <>
-                <p>
+                <p className="font-mono text-xs wrap-anywhere text-muted">
                   Selected revision {revision.number} · {revision.id} ·{" "}
                   {revision.provenance}
                 </p>
@@ -2911,7 +2956,7 @@ function ComposerWorkspaceInner({
                     onDownload={downloadActiveRevision}
                   />
                 ) : activeTextPreview !== null ? (
-                  <pre className="max-h-[40rem] overflow-auto rounded-control border border-muted p-3 whitespace-pre-wrap">
+                  <pre className="max-h-[40rem] overflow-auto rounded-card border border-line bg-surface p-3 whitespace-pre-wrap">
                     {activeTextPreview}
                   </pre>
                 ) : (
@@ -2920,11 +2965,12 @@ function ComposerWorkspaceInner({
                     the exact revision to inspect it.
                   </p>
                 )}
-                <div className="flex flex-wrap gap-3">
+                <div className="mt-2 flex flex-wrap items-end gap-2">
                   {!format && (
-                    <button
+                    <Button
+                      size="sm"
                       type="button"
-                      className="text-accent underline"
+                      variant="ghost"
                       onClick={() => {
                         const mediaType = revision.artifacts.find(
                           (item) => item.kind === "download",
@@ -2942,9 +2988,10 @@ function ComposerWorkspaceInner({
                       }}
                     >
                       Download revision {revision.number}
-                    </button>
+                    </Button>
                   )}
-                  <button
+                  <Button
+                    size="sm"
                     type="button"
                     disabled={busy}
                     onClick={() =>
@@ -2956,9 +3003,9 @@ function ComposerWorkspaceInner({
                     }
                   >
                     Restore as new revision
-                  </button>
+                  </Button>
                 </div>
-                <details className="rounded-control border border-muted p-3">
+                <details className="rounded-card border border-line bg-surface p-3">
                   <summary>Changes and source details</summary>
                   <p>Operation: {revision.operation}</p>
                   <p>Source SHA-256: {revision.source_sha256}</p>

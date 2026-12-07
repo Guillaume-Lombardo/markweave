@@ -17,6 +17,7 @@ from markweave.broker.models import (
     RuntimeChannelLimits,
     RuntimeLimits,
 )
+from markweave.jobs.models import LeaseRecoveryResult
 from markweave.jobs.ports import JobProcessor, JobRepository
 from markweave.jobs.runner import (
     EmbeddedWorker,
@@ -73,7 +74,7 @@ def _components(
     policies.schedule = WorkerSchedule(0.1, 1, 7, 0.2)
     repository = mocker.Mock(spec=JobRepository)
     repository.claim.return_value = None
-    repository.recover_expired_leases.return_value = 0
+    repository.recover_expired_leases.return_value = LeaseRecoveryResult(0, 0)
     repository.expire_terminal.return_value = ()
     retention = _RecordingRetention()
     return AppComponents(

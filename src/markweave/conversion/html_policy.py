@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from html import unescape
 from typing import Literal
 from urllib.parse import quote
@@ -23,7 +23,11 @@ from mdit_py_plugins.footnote.index import footnote_inline
 from mdit_py_plugins.front_matter import front_matter_plugin
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
-from markweave.conversion.errors import ConversionError, validation_error
+from markweave.conversion.errors import (
+    ConversionError,
+    ConversionErrorDetail,
+    validation_error,
+)
 from markweave.conversion.image_references import (
     MARKDOWN,
     decoded_destination_variants,
@@ -130,10 +134,12 @@ _HTML_START = re.compile(rf"<(?={_TAG_LIKE_LEAD})")
 _AFTER_ANGLE = re.compile(_TAG_LIKE_LEAD)
 _ANGLE_DESTINATION = re.compile(r"[^<>\s]+(?=>)")
 _ANGLE_CONTENT = re.compile(r"[^<>\s]*$")
+_ANGLE_REACH = re.compile(r"[^<>]*$")
 _INDENT_MARGIN = re.compile(r"[ \t]+")
 _MATH_END_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*")
 _MATH_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*(?=[$+*^_=,.)}\]\\-])")
-_QUOTE_MARK = re.compile("[\"']")
+# A quote marker left at a line start may separate a value from its ``=``.
+_VALUE_QUOTE = re.compile(r"=[^\S\n]*(?:\n[^\S\n]*(?:>[^\S\n]*)*)*[\"']")
 _INLINE_MATH = math_inline_dollar(allow_space=False, allow_double=True)
 _ESCAPED_PIPE = re.compile(r"\\(?=\|)")
 _ENTITY_PUNCTUATION = re.compile(r"[!-/:-@\[-`{-~]")
@@ -141,6 +147,21 @@ _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
 _INDENTED_CODE_COLUMNS = 4
 _QUOTE_PREFIX = re.compile(r"[ \t]*>[ \t]?")
 _STRUCTURE_SPAN = "[]{.markweave-html-structure}"
+
+
+def raw_html_error(
+    marker: str = "",
+    *,
+    category: str = "validation",
+    location: tuple[int, int | None] | None = None,
+) -> ConversionError:
+    """Build a raw HTML rejection that carries its stable error detail."""
+    return validation_error(
+        RAW_HTML + marker,
+        category=category,
+        location=location,
+        detail=ConversionErrorDetail.RAW_HTML,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +194,8 @@ class _SourceMarkup:
     line_indents: dict[int, int] = field(default_factory=dict)
     quote_prefixes: dict[int, tuple[int, list[int]]] = field(default_factory=dict)
     math_ranges: list[tuple[int, int]] = field(default_factory=list)
+    math_content_ends: dict[tuple[int, int], int] = field(default_factory=dict)
+    math_line_starts: dict[int, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,10 +301,28 @@ def _track_math(state: StateInline, silent: bool) -> bool:
         state.env["math_ranges"].append((start, finish + 1))
         state.env["math_end"][scope] = end
         closing = end - len("$$" if inline.startswith("$$", begin) else "$")
-        state.env["math_operand_end"][scope] = _last_math_content(
-            inline, closing, comment_ends
-        )
+        content_end = _last_math_content(inline, closing, comment_ends)
+        state.env["math_operand_end"][scope] = content_end
+        # Comments inside math are removed, so this is also where the last
+        # operand ends in the sanitized text.
+        last = positions[base + content_end - 1] if content_end > begin else None
+        if last is not None:
+            state.env["math_content_ends"][(start, finish + 1)] = last + 1
+        _track_math_lines(state, begin, end)
     return False
+
+
+def _track_math_lines(state: StateInline, begin: int, end: int) -> None:
+    """Record where the inline text resumes after a quoted line's prefix."""
+    positions = state.env["inline_positions"]
+    base = state.env["inline_offset"]
+    prefixes = state.env["quote_prefixes"]
+    newline = state.src.find("\n", begin, end)
+    while newline >= 0:
+        line_end, resume = positions[base + newline], positions[base + newline + 1]
+        if line_end is not None and resume is not None and line_end + 1 in prefixes:
+            state.env["math_line_starts"][line_end] = resume
+        newline = state.src.find("\n", newline + 1, end)
 
 
 def _mask_comment_dollars(inline: str) -> tuple[str, dict[int, int]]:
@@ -326,24 +367,15 @@ def _source_markup(state: StateInline, silent: bool) -> bool:
     else:
         text = state.env["source"]
         scope = state.env["inline_scope"]
-        math_end = state.env["math_end"].get(scope, 0)
-        if state.pos < math_end:
-            operand = _MATH_END_OPERAND.match(state.src, state.pos)
-            if operand and operand.end() == state.env["math_operand_end"].get(scope):
-                return False
         location = _location(state.env["lines"], start, metadata=state.env["metadata"])
-        markup = _read_markup(text, start, scope, location, state.env)
-        if markup.end == start + 1 and (
-            _broken_angle_destination(state)
-            or (
-                state.pos < math_end
-                and _MATH_OPERAND.match(state.src, state.pos)
-                and not is_open_tag(text, start)
-            )
-        ):
+        view = _tag_view(state, start)
+        if _is_math_operator(state, view, location):
+            return False
+        markup = _read_markup(text, start, scope, location, state.env, view=view)
+        if markup.end == start + 1 and _broken_angle_destination(state):
             return False
         if state.env["policy"] == "reject":
-            raise validation_error(f"{RAW_HTML} [html_rejected{location}]")
+            raise raw_html_error(f" [html_rejected{location}]")
         state.env["markup"].append(markup)
         end = markup.end
         state.env["covered_until"] = end
@@ -358,8 +390,73 @@ def _source_markup(state: StateInline, silent: bool) -> bool:
     return True
 
 
-def _read_markup(
-    text: str, start: int, scope: int, location: str, environment: EnvType
+@dataclass(frozen=True, slots=True)
+class _TagView:
+    """The text a tag is read from, and the document offset of each character."""
+
+    text: str
+    start: int
+    positions: list[int | None] | None = None
+    offset: int = 0
+
+    def source_end(self, end: int) -> int | None:
+        if self.positions is None:
+            return end
+        last = self.positions[self.offset + end - 1]
+        return None if last is None else last + 1
+
+
+def _tag_view(state: StateInline, start: int) -> _TagView:
+    """Read tags in a blockquote from the inline text, without its line prefixes.
+
+    A ``>`` quote marker on a continuation line belongs to the Markdown
+    container, not to the tag, as in markdown-it's own inline parse.
+    """
+    lines = state.env["lines"]
+    line = lines[bisect_right(lines, start) - 1]
+    if line not in state.env["quote_prefixes"]:
+        return _TagView(state.env["source"], start)
+    return _TagView(
+        state.src,
+        state.pos,
+        state.env["inline_positions"],
+        state.env["inline_offset"],
+    )
+
+
+def _is_math_operator(state: StateInline, view: _TagView, location: str) -> bool:
+    """Whether native math keeps the angle at ``state.pos`` as a comparison."""
+    scope = state.env["inline_scope"]
+    if state.pos >= state.env["math_end"].get(scope, 0):
+        return False
+    operand = _MATH_END_OPERAND.match(state.src, state.pos)
+    if operand and operand.end() == state.env["math_operand_end"].get(scope):
+        return True
+    return _MATH_OPERAND.match(state.src, state.pos) is not None and (
+        _is_math_comparison(view.text, view.start, location)
+    )
+
+
+def _is_math_comparison(text: str, start: int, location: str) -> bool:
+    """Whether ``<name`` followed by a math operator is only a comparison.
+
+    Neither markdown-it nor the service grammar reads a complete tag there,
+    so the text after the operator is math, not attributes.
+    """
+    return (
+        not is_open_tag(text, start)
+        and _parse_tag(text, start, location, operand=True) is None
+    )
+
+
+def _read_markup(  # noqa: PLR0913 - the tag view mirrors the inline parser
+    text: str,
+    start: int,
+    scope: int,
+    location: str,
+    environment: EnvType,
+    *,
+    view: _TagView | None = None,
 ) -> _Markup:
     if text.startswith("<!--", start):
         end = -1 if environment["comments_exhausted"] else text.find("-->", start + 4)
@@ -368,7 +465,14 @@ def _read_markup(
             return _Markup(start, start + 4, scope, location, comment="unclosed")
         return _Markup(start, end + 3, scope, location, comment="complete")
     if _ACTIVE_DECLARATION.match(text, start):
-        raise validation_error(f"{RAW_HTML} [html_active_markup{location}]")
+        raise raw_html_error(f" [html_active_markup{location}]")
+    if view is not None and view.positions is not None:
+        tag = _parse_tag(view.text, view.start, location)
+        end = None if tag is None else view.source_end(tag.end)
+        if tag is not None and end is not None:
+            return _Markup(start, end, scope, location, replace(tag, end=end))
+        # A tag the document text cannot hold is escaped.
+        return _Markup(start, start + 1, scope, location)
     tag = _parse_tag(text, start, location)
     return _Markup(start, tag.end if tag else start + 1, scope, location, tag)
 
@@ -589,7 +693,7 @@ def _unsafe_value(value: str) -> bool:
 
 def _validate_attribute(key: str, value: str, location: str) -> None:
     if key.startswith("on") or key in {"srcdoc", "formaction"} or _unsafe_value(value):
-        raise validation_error(f"{RAW_HTML} [html_active_attribute{location}]")
+        raise raw_html_error(f" [html_active_attribute{location}]")
 
 
 def _validate_malformed_tail(text: str, offset: int, location: str) -> None:
@@ -607,27 +711,50 @@ def _validate_malformed_tail(text: str, offset: int, location: str) -> None:
             offset += 1
 
 
-def _parse_tag(text: str, start: int, location: str) -> _Tag | None:
+def _parse_tag(
+    text: str,
+    start: int,
+    location: str,
+    *,
+    operand: bool = False,
+) -> _Tag | None:
+    """Read a tag with the service grammar, rejecting active names and attributes.
+
+    With ``operand``, the text starts a math comparison such as ``<c+ x``. Its
+    tail is not a list of attributes: only a complete tag is validated.
+    """
     match = _TAG_START.match(text, start)
     if match is None:
         return None
     name = match[1].casefold()
-    if name in _ACTIVE:
-        raise validation_error(f"{RAW_HTML} [html_active_markup{location}]")
+    if name in _ACTIVE and not operand:
+        raise raw_html_error(f" [html_active_markup{location}]")
     closing = text.startswith("</", start)
     attributes: dict[str, str] = {}
+    pending: list[tuple[str, str]] = []
     offset = match.end()
     duplicate = False
     while attribute := _TAG_ATTRIBUTE.match(text, offset):
         key = attribute[1].casefold()
         raw = next((value for value in attribute.groups()[1:] if value is not None), "")
-        _validate_attribute(key, raw, location)
+        if operand:
+            pending.append((key, raw))
+        else:
+            _validate_attribute(key, raw, location)
         duplicate |= key in attributes
         attributes[key] = unescape(raw)
         offset = attribute.end()
     end = _TAG_END.match(text, offset)
+    if operand:
+        if end is None:
+            return None
+        if name in _ACTIVE:
+            raise raw_html_error(f" [html_active_markup{location}]")
+        for key, raw in pending:
+            _validate_attribute(key, raw, location)
     if end is None or duplicate or (closing and (attributes or end[1])):
-        _validate_malformed_tail(text, offset, location)
+        if not operand:
+            _validate_malformed_tail(text, offset, location)
         return None
     return _Tag(name, end.end(), closing, bool(end[1]), attributes)
 
@@ -640,7 +767,7 @@ def _literal(text: str) -> str:
 def _destination(attributes: dict[str, str], name: str) -> str:
     value = attributes[name]
     if not value or _CONTROL_CHARACTER.search(value):
-        raise validation_error(RAW_HTML)
+        raise raw_html_error()
     # Protect the Markdown destination and YAML punctuation while preserving URI escapes.
     url = quote(value, safe="/:@?&=+$,;#%~-_.!\u0027*[]")
     url = url.replace("&", "&amp;").replace("|", "%7C")
@@ -737,17 +864,34 @@ def _code_pairs(markup: list[_Markup]) -> dict[int, int]:
     return pairs
 
 
-def _render_code(text: str, markup: list[_Markup], start: int, stop: int) -> str:
+def _render_code(
+    text: str, markup: list[_Markup], start: int, stop: int, source: _SourceMarkup
+) -> str:
     opening, closing = markup[start], markup[stop]
     tag = opening.tag
     if tag is None:
-        raise validation_error(RAW_HTML)
+        raise raw_html_error()
+    # Skip complete comments and the blockquote markers of continuation lines.
+    skipped = [
+        (element.start, element.end)
+        for element in markup[start + 1 : stop]
+        if element.comment == "complete"
+    ]
+    opening_line = source.lines[bisect_right(source.lines, opening.start) - 1]
+    quote_depth = source.quote_prefixes.get(opening_line, (0, []))[0]
+    if quote_depth:
+        first_line = bisect_right(source.lines, opening.end)
+        last_line = bisect_right(source.lines, closing.start)
+        for line in source.lines[first_line:last_line]:
+            marker_end = _comment_quote_end(source, line, quote_depth)
+            if marker_end > line:
+                skipped.append((line, marker_end))
     cursor = opening.end
     pieces: list[str] = []
-    for element in markup[start + 1 : stop]:
-        if element.comment == "complete":
-            pieces.append(text[cursor : element.start])
-            cursor = element.end
+    for begin, end in sorted(skipped):
+        if begin >= cursor:
+            pieces.append(text[cursor:begin])
+            cursor = end
     content = unescape("".join((*pieces, text[cursor : closing.start])))
     return f'[]{{.markweave-html-{_FORMATS[tag.name]} text="{content.encode("utf-8").hex()}"}}'
 
@@ -765,6 +909,8 @@ def _source_environment(
         "line_indents": source.line_indents,
         "quote_prefixes": source.quote_prefixes,
         "math_ranges": source.math_ranges,
+        "math_content_ends": source.math_content_ends,
+        "math_line_starts": source.math_line_starts,
         "math_end": {},
         "math_operand_end": {},
         "math_sources": {},
@@ -818,25 +964,47 @@ def _apply_edits(
     cursor = 0
     size = 0
     ordered = sorted(edits)
+    shifts = _EditShifts()
     if diagnostics.source_edits is not None and not source.metadata:
         diagnostics.source_edits.extend(ordered)
     for start, end, replacement in ordered:
         gap = text[cursor:start]
         angle = gap.rfind("<")
-        if angle >= 0 and _ANGLE_CONTENT.fullmatch(gap, angle + 1):
+        # In math, a comparison kept literal can also reach the edit across
+        # spaces or lines: ``$$x<b-\n<!---->c>$$`` joins into a tag.
+        if angle >= 0 and (
+            _ANGLE_CONTENT.fullmatch(gap, angle + 1)
+            or _reaches_math_edit(source, text, cursor + angle, start)
+        ):
             angles.append((size + angle, cursor + angle))
         pieces.extend((gap, replacement))
         size += len(gap) + len(replacement)
         cursor = end
+        shifts.add(start, end, size)
     result = "".join((*pieces, text[cursor:]))
     # Decide from the surviving text. Separate deletions can both contribute
     # to a tag or autolink after a literal angle bracket. Go from right to
     # left: escaping a later angle can extend the text an earlier one reaches.
     literal: set[int] = set()
+    # Where each quoted math line resumes after its prefix, in the result.
+    line_starts = {}
+    if angles:
+        for line_end, resume in source.math_line_starts.items():
+            mapped = shifts.result_offset(line_end)
+            last = shifts.result_offset(resume - 1)
+            if mapped is not None and last is not None:
+                line_starts[mapped] = last + 1
     for angle, original in reversed(angles):
-        in_math = _math_contains(source.math_ranges, original, original + 1)
+        equation = _enclosing_math(source.math_ranges, original, original + 1)
+        context = None
+        if equation is not None:
+            content_end = source.math_content_ends.get(equation)
+            last = (
+                None if content_end is None else shifts.result_offset(content_end - 1)
+            )
+            context = _MathContext(None if last is None else last + 1, line_starts)
         if _tag_or_autolink_after_angle(
-            result, angle, in_math=in_math, literal=literal
+            result, angle, math=context, literal=literal
         ) and not _is_escaped(result, angle):
             literal.add(angle)
     cursor = 0
@@ -853,6 +1021,28 @@ def _apply_edits(
                 _location(source.lines, original, metadata=source.metadata),
             )
     return "".join((*pieces, result[cursor:]))
+
+
+@dataclass(slots=True)
+class _EditShifts:
+    """Map document offsets outside the applied edits to the edited text."""
+
+    starts: list[int] = field(default_factory=list)
+    ends: list[int] = field(default_factory=list)
+    result_ends: list[int] = field(default_factory=list)
+
+    def add(self, start: int, end: int, result_end: int) -> None:
+        self.starts.append(start)
+        self.ends.append(end)
+        self.result_ends.append(result_end)
+
+    def result_offset(self, offset: int) -> int | None:
+        index = bisect_right(self.starts, offset) - 1
+        if index < 0:
+            return offset
+        if offset < self.ends[index]:
+            return None
+        return self.result_ends[index] + offset - self.ends[index]
 
 
 def _translate_markup(
@@ -882,7 +1072,7 @@ def _translate_markup(
                 (
                     start,
                     markup[skip_until].end,
-                    _render_code(text, markup, index, skip_until),
+                    _render_code(text, markup, index, skip_until, source),
                 )
             )
             continue
@@ -1019,11 +1209,41 @@ def _keep_code_boundaries(
             anchor = None
 
 
+def _reaches_math_edit(source: _SourceMarkup, text: str, angle: int, edit: int) -> bool:
+    # The edit may also follow the closing delimiter: ``$$a<x- y$$ <!---->>``.
+    if not _math_contains(source.math_ranges, angle, angle + 1):
+        return False
+    # Quote markers of continuation lines are not text of the paragraph.
+    tail = _inline_text(text, angle + 1, edit, source.math_line_starts)
+    return _ANGLE_REACH.fullmatch(tail) is not None
+
+
+def _inline_text(text: str, start: int, stop: int, line_starts: dict[int, int]) -> str:
+    """Drop the line prefixes that the inline parser does not read."""
+    pieces = []
+    cursor = start
+    newline = text.find("\n", start, stop)
+    while newline >= 0:
+        pieces.append(text[cursor : newline + 1])
+        cursor = min(max(line_starts.get(newline, newline + 1), newline + 1), stop)
+        newline = text.find("\n", cursor, stop)
+    pieces.append(text[cursor:stop])
+    return "".join(pieces)
+
+
+@dataclass(frozen=True, slots=True)
+class _MathContext:
+    """Where the equation's last operand ends, and where quoted lines resume."""
+
+    content_end: int | None
+    line_starts: dict[int, int]
+
+
 def _tag_or_autolink_after_angle(
-    text: str, angle: int, *, in_math: bool, literal: set[int]
+    text: str, angle: int, *, math: _MathContext | None, literal: set[int]
 ) -> bool:
     if _AFTER_ANGLE.match(text, angle + 1) and (
-        not in_math or _tag_after_math_angle(text, angle, literal)
+        math is None or _tag_after_math_angle(text, angle, literal, math)
     ):
         return True
     match = _ANGLE_DESTINATION.match(text, angle + 1)
@@ -1033,26 +1253,36 @@ def _tag_or_autolink_after_angle(
     )
 
 
-def _tag_after_math_angle(text: str, angle: int, literal: set[int]) -> bool:
+def _tag_after_math_angle(
+    text: str, angle: int, literal: set[int], math: _MathContext
+) -> bool:
     """Classify a joined angle in math without searching for a terminator."""
     if text.startswith(("<!", "<?", "</"), angle):
         return True
+    # Mirror the inline rule: the last operand of the equation is a
+    # comparison, as in ``$$a<b $$``.
+    operand = _MATH_END_OPERAND.match(text, angle)
+    if operand is not None and operand.end() == math.content_end:
+        return False
     # Every candidate is a literal '<', so windows ending at the next '<' never
     # overlap and the whole pass stays linear, even when no '>' follows. An
     # angle escaped later no longer ends the window: fail toward escaping.
     next_angle = text.find("<", angle + 1)
     if next_angle in literal:
         return True
-    window = text[angle : len(text) if next_angle == -1 else next_angle]
+    # The inline rule reads a quoted paragraph without its quote markers.
+    window = _inline_text(
+        text, angle, len(text) if next_angle == -1 else next_angle, math.line_starts
+    )
     head = _TAG_START.match(window)
     # A quoted value could cross the next '<'.
-    if head is None or not _MATH_OPERAND.match(window) or _QUOTE_MARK.search(window):
+    if head is None or not _MATH_OPERAND.match(window) or _VALUE_QUOTE.search(window):
         return True
     # Without quotes, both parsers read exactly the window. Keep the
-    # comparison unless the service parser raises on a name or an attribute,
-    # or either grammar sees a tag, duplicate attributes included.
+    # comparison unless the service parser raises on a complete tag, or
+    # either grammar sees a tag, duplicate attributes included.
     try:
-        _parse_tag(window, 0, "")
+        _parse_tag(window, 0, "", operand=True)
     except ConversionError:
         return True
     offset = head.end()

@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pytest_mock import MockerFixture
 
+from markweave.http.openapi import document_openapi_contract
 from scripts.openapi_contract import (
     ARTIFACT,
     _baseline_from_git,
@@ -49,6 +50,18 @@ def test_canonical_artifact_matches_generator_runtime_and_http_fixture() -> None
     with TestClient(build_contract_app()) as client:
         runtime_bytes = canonical_bytes(client.get("/openapi.json").json())
     assert runtime_bytes == artifact_bytes
+
+
+@pytest.mark.unit
+def test_document_openapi_contract_creates_missing_components() -> None:
+    app = build_contract_app()
+    schema = app.openapi()
+    del schema["components"]
+
+    document_openapi_contract(app, session_cookie_name="md_converter_session")
+
+    assert schema["components"]["schemas"] == {}
+    assert schema["components"]["securitySchemes"]["SessionCookie"]["in"] == "cookie"
 
 
 @pytest.mark.unit

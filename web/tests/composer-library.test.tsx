@@ -111,6 +111,9 @@ test("owners upload, search, read excerpts and manage a document", async () => {
   expect(
     screen.getByRole("button", { name: "Download version 1" }),
   ).toBeInTheDocument();
+  expect(screen.getByRole("list", { name: "Versions" })).toHaveTextContent(
+    "Version 1 · 1 excerpt · 42 B",
+  );
 
   fireEvent.change(screen.getByLabelText("Search terms"), {
     target: { value: "turbine" },
@@ -148,7 +151,9 @@ test("owners upload, search, read excerpts and manage a document", async () => {
     await screen.findByText("Library document shared."),
   ).toBeInTheDocument();
   expect(api.grant).toHaveBeenCalledWith(owned, "user-4");
-  fireEvent.click(screen.getByRole("button", { name: "Revoke user-2" }));
+  const revoke = screen.getByRole("button", { name: "Revoke user-2" });
+  expect(revoke).toHaveTextContent(/^Revoke$/);
+  fireEvent.click(revoke);
   expect(
     await screen.findByText("Library access revoked."),
   ).toBeInTheDocument();

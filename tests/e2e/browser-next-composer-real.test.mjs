@@ -1,3 +1,4 @@
+import { openAccountMenu } from "./browser-helpers.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -88,6 +89,76 @@ function exactStatus(result, status) {
   return result.json;
 }
 
+async function assertGenerationFailure(ownerPage, otherPages) {
+  const draft = exactStatus(
+    await api(ownerPage, "POST", "/api/v1/composer/drafts", {
+      upload: {
+        content: "# Draft\n\n<iframe></iframe>\n",
+        filename: "raw-html.md",
+        title: "Raw HTML validation",
+      },
+    }),
+    201,
+  );
+  const draftPath = `/api/v1/composer/drafts/${draft.id}`;
+  const generationsPath = `${draftPath}/generations`;
+  await ownerPage.goto(`${baseURL}/composer?draft=${draft.id}`);
+  await ownerPage
+    .getByRole("button", { name: "Generate DOCX", exact: true })
+    .click();
+  const reason = "Markdown input contains raw HTML.";
+  const guidance =
+    "Remove the HTML or put literal angle-bracket text in a code span.";
+  const alert = ownerPage.getByRole("alert").filter({ hasText: reason });
+  await alert.getByText(guidance, { exact: true }).waitFor({ timeout: 60_000 });
+  assert.match(await alert.innerText(), /html_active_markup/);
+
+  const { generations } = exactStatus(
+    await api(ownerPage, "GET", generationsPath),
+    200,
+  );
+  assert.equal(generations.length, 1);
+  const { id, job_id } = generations[0];
+  const generationPath = `${generationsPath}/${id}`;
+  const failed = exactStatus(await api(ownerPage, "GET", generationPath), 200);
+  const job = exactStatus(
+    await api(ownerPage, "GET", `/api/v1/conversions/${job_id}`),
+    200,
+  );
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.error_code, "validation");
+  assert.equal(failed.error_message, job.error_message);
+  assert.equal(failed.error_detail, "raw_html");
+  assert.equal(job.error_detail, "raw_html");
+  for (const otherPage of otherPages) {
+    for (const path of [generationPath, generationsPath]) {
+      const denied = await api(otherPage, "GET", path);
+      assert.equal(denied.status, 404);
+      assert.equal(denied.text.includes(reason), false);
+    }
+  }
+
+  await ownerPage.reload();
+  await alert.getByText(guidance, { exact: true }).waitFor();
+
+  await ownerPage
+    .getByRole("textbox", { name: "Editable Markdown" })
+    .fill("# Draft\n\n`<iframe>`\n");
+  await ownerPage
+    .getByRole("button", { name: "Generate DOCX", exact: true })
+    .click();
+  await ownerPage
+    .getByText("Generated revision is ready to preview and download.", {
+      exact: true,
+    })
+    .waitFor({ timeout: 60_000 });
+  await ownerPage.reload({ waitUntil: "networkidle" });
+  await ownerPage
+    .getByRole("button", { name: "Download this revision" })
+    .waitFor();
+  assert.equal(await alert.count(), 0);
+}
+
 async function waitForGeneratedRevision(page, draftPath, previousId, output) {
   const mediaType = {
     docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -161,26 +232,17 @@ async function createUser(adminPage, name) {
 }
 
 async function configureAdminPolicy(page, profile, providerAddress) {
-  await page.getByRole("link", { name: "Admin", exact: true }).click();
+  await openAccountMenu(page);
+  await page.getByRole("link", { name: "Administration", exact: true }).click();
   await page.getByRole("heading", { name: "Administration" }).waitFor();
-  await page
-    .getByRole("main")
-    .locator("summary")
-    .filter({ hasText: /^Templates$/ })
-    .click();
   assert.equal(
     await page
       .getByRole("main")
-      .getByRole("link", { name: "Open templates", exact: true })
+      .getByRole("link", { name: /^Templates Word/ })
       .getAttribute("href"),
     "/templates",
   );
-  await page
-    .getByRole("main")
-    .locator("summary")
-    .filter({ hasText: /^LLM settings$/ })
-    .click();
-  await page.getByRole("link", { name: "Open LLM settings" }).click();
+  await page.getByRole("link", { name: /^LLM settings Approved/ }).click();
   await page.getByRole("heading", { name: "LLM settings" }).waitFor();
   const initial = exactStatus(
     await api(page, "GET", "/api/v1/admin/composer-policy"),
@@ -270,9 +332,7 @@ async function createConnection(
       waitUntil: "networkidle",
     },
   );
-  const createForm = page.locator("form").filter({
-    has: page.getByRole("heading", { name: "Add a connection" }),
-  });
+  const createForm = page.getByRole("form", { name: "Add a connection" });
   await createForm.waitFor();
   assert.equal(await createForm.count(), 1);
   await createForm.getByLabel("Scope").selectOption(scope);
@@ -487,7 +547,7 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
     await login(bobPage, bob.username, bob.password);
 
     await alicePage.goto(`${baseURL}/composer/connections`);
-    await alicePage.getByText("Composer status: unconfigured").waitFor();
+    await alicePage.getByText("Unconfigured", { exact: true }).waitFor();
     assert.equal(
       await alicePage
         .getByRole("heading", { name: "Add a connection" })
@@ -512,7 +572,7 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
       { allowedUserIds: [adminIdentity.id] },
     );
     await alicePage.reload({ waitUntil: "networkidle" });
-    await alicePage.getByText("Composer status: unauthorized").waitFor();
+    await alicePage.getByText("Unauthorized", { exact: true }).waitFor();
     assert.equal(
       (
         await api(
@@ -691,6 +751,7 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
       { clientCertificate, clientKey },
     );
     await testConnection(alicePage, personal.card, personal.connection.id, 200);
+    await assertGenerationFailure(alicePage, [bobPage, adminPage]);
 
     const instance = exactStatus(
       await api(adminPage, "POST", "/api/v1/composer/connections", {
@@ -1080,6 +1141,7 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
         .inputValue(),
       unsavedEdit,
     );
+    await adminPage.getByRole("link", { name: "Convert", exact: true }).click();
     const [revertResponse] = await Promise.all([
       adminPage.waitForResponse(
         (response) =>
@@ -1354,6 +1416,8 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
       `${JSON.stringify({ draftId: draft.id, revisionId: first.id, restoredId: restored.id, generatedRevisions, connectionId: adminConnection.connection.id, backupConnectionId: backupConnection.id, source })}\n`,
       { mode: 0o600 },
     );
+    await openAccountMenu(adminPage);
+    await openAccountMenu(adminPage);
     const [loginResponse] = await Promise.all([
       adminPage.waitForResponse(
         (response) =>

@@ -1257,6 +1257,9 @@ export const vComposerGenerationCreateRequest = v.object({
 export const vComposerGenerationResponse = v.object({
     created_at: v.pipe(v.string(), v.isoTimestamp()),
     draft_id: v.pipe(v.string(), v.uuid()),
+    error_code: v.nullish(v.string()),
+    error_detail: v.nullish(v.string()),
+    error_message: v.nullish(v.string()),
     id: v.pipe(v.string(), v.uuid()),
     job_id: v.nullable(v.pipe(v.string(), v.uuid())),
     output: v.picklist([
@@ -1579,6 +1582,7 @@ export const vConversionResponse = v.object({
     created_at: v.pipe(v.string(), v.isoTimestamp()),
     document_options: v.nullish(vDocumentOptions),
     error_code: v.nullable(v.string()),
+    error_detail: v.nullish(v.string()),
     error_message: v.nullable(v.string()),
     expires_at: v.nullable(v.pipe(v.string(), v.isoTimestamp())),
     id: v.pipe(v.string(), v.uuid()),

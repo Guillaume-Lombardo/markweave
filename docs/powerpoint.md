@@ -10,7 +10,8 @@ Word preferences and the system Word fallback do not override this choice.
 For ordinary Markdown, choose the heading level that starts slides (default: 2).
 Horizontal rules (`---`, separated from surrounding text by blank lines) explicitly
 separate slides. A fenced div with the `.page-break` class also starts a new slide.
-The outline preview shows proposed titles and warnings before submission. It applies the same
+After selecting a source, choose **Preview slide outline** beside **Advanced** to see proposed titles and
+warnings before submission. The preview applies the same
 upload, archive, and image limits as conversion, including confirmation for large uploads.
 Text is not summarized or truncated. Check the result in PowerPoint for overflow.
 

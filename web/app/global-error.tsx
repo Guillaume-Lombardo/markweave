@@ -1,5 +1,8 @@
 "use client";
 
+import { Button, StatePage } from "../components/primitives";
+import "./globals.css";
+
 export default function GlobalError({
   reset,
 }: {
@@ -9,19 +12,12 @@ export default function GlobalError({
   return (
     <html lang="en">
       <body>
-        <main className="mx-auto max-w-xl space-y-4 p-8">
-          <h1 className="text-2xl font-semibold">Something went wrong</h1>
-          <p>
-            The page could not be displayed. No submitted content was retained.
-          </p>
-          <button
-            className="rounded-control border px-4 py-2"
-            onClick={reset}
-            type="button"
-          >
+        <StatePage title="Something went wrong">
+          <p className="text-muted">The page could not be displayed.</p>
+          <Button onClick={reset} variant="primary">
             Try again
-          </button>
-        </main>
+          </Button>
+        </StatePage>
       </body>
     </html>
   );

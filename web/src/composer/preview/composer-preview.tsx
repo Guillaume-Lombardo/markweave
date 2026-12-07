@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "../../../components/primitives";
+
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   assertRevisionUrl,
@@ -393,31 +395,36 @@ export function ComposerPreview({
           </strong>
           {loading && <span role="status">Preparing revision…</span>}
         </div>
-        <div className="flex items-center gap-2">
-          <button
+        <div className="mt-2 flex min-w-0 flex-wrap items-end gap-2">
+          <Button
+            size="sm"
             type="button"
             onClick={() => changeZoom(zoom - 0.25)}
             aria-label="Zoom out"
           >
             −
-          </button>
-          <span aria-live="polite">{Math.round(zoom * 100)}%</span>
-          <button
+          </Button>
+          <span aria-live="polite" className="self-center">
+            {Math.round(zoom * 100)}%
+          </span>
+          <Button
+            size="sm"
             type="button"
             onClick={() => changeZoom(zoom + 0.25)}
             aria-label="Zoom in"
           >
             +
-          </button>
+          </Button>
           {activeForDraft &&
             (onDownload ? (
-              <button
+              <Button
+                size="sm"
                 type="button"
                 onClick={() => void onDownload(activeForDraft)}
                 className="underline"
               >
                 Download this revision
-              </button>
+              </Button>
             ) : (
               <a
                 href={activeForDraft.downloadUrl}
@@ -433,13 +440,14 @@ export function ComposerPreview({
       {!pathError &&
         !activeForDraft &&
         (onDownload ? (
-          <button
+          <Button
+            size="sm"
             type="button"
             onClick={() => void onDownload(requested)}
             className="underline"
           >
             Download requested revision {revisionId}
-          </button>
+          </Button>
         ) : (
           <a href={expectedDownload} download className="underline">
             Download requested revision {revisionId}

@@ -79,6 +79,7 @@ class _JobCleanupRepository(_SqlJobStore):
                             state=JobState.EXPIRED.value,
                             error_code=None,
                             error_message=None,
+                            error_detail=None,
                             updated_at=now,
                             cleanup_owner=worker_id,
                             cleanup_token=str(cleanup_token),

@@ -209,7 +209,7 @@ def test_application_has_disk_workspace_and_memory_headroom() -> None:
 def test_published_compose_uses_only_canonical_environment_names() -> None:
     environment = _compose()["services"]["markweave"]["environment"]
 
-    assert len(environment) == 83
+    assert len(environment) == 84
     assert all(key.startswith("MARKWEAVE_") for key in environment)
     assert environment["MARKWEAVE_CONVERSION_HTML_POLICY"] == (
         "${MARKWEAVE_CONVERSION_HTML_POLICY:-sanitize}"
@@ -219,6 +219,9 @@ def test_published_compose_uses_only_canonical_environment_names() -> None:
     )
     assert environment["MARKWEAVE_CONVERSION_HTML_MAX_BYTES"] == (
         "${MARKWEAVE_CONVERSION_HTML_MAX_BYTES:-}"
+    )
+    assert environment["MARKWEAVE_WORKER_MAX_LEASE_RECOVERIES"] == (
+        "${MARKWEAVE_WORKER_MAX_LEASE_RECOVERIES:-3}"
     )
 
 

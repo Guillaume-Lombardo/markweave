@@ -135,6 +135,7 @@ class _JobTerminalRepository(_SqlJobStore):
             "state": JobState.FAILED.value,
             "error_code": failure.code,
             "error_message": failure.message[:MAX_JOB_ERROR_MESSAGE_CHARACTERS],
+            "error_detail": failure.detail,
             "updated_at": failure.now,
             "expires_at": failure.expires_at,
             **self._cleared_lease(),

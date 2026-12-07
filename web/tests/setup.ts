@@ -12,3 +12,10 @@ if (typeof HTMLDialogElement !== "undefined") {
 }
 
 afterEach(cleanup);
+
+if (typeof window !== "undefined" && !window.matchMedia) {
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: (media: string) => ({ matches: false, media }),
+  });
+}

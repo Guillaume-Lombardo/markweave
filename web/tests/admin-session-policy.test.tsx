@@ -56,7 +56,7 @@ function policyApi(overrides: Record<string, unknown> = {}) {
   };
 }
 
-test("administrator sees authoritative effective values and all metadata", async () => {
+test("administrator sees authoritative effective values and policy limits", async () => {
   const api = policyApi();
   render(
     <SessionPolicyWorkspace
@@ -67,15 +67,11 @@ test("administrator sees authoritative effective values and all metadata", async
   );
   expect(await screen.findByDisplayValue("27")).toBeVisible();
   expect(screen.getByDisplayValue("13")).toBeVisible();
-  expect(screen.getByText("7")).toBeVisible();
-  expect(screen.getByText("6000 seconds")).toBeVisible();
-  expect(screen.getByText("2 minute(s)")).toBeVisible();
-  expect(
-    screen.getByText(/Default 29; approved range 5–101.*at most 100 minutes/),
-  ).toBeVisible();
-  expect(
-    screen.getByText(/Default 11; approved range 5–25.*at most 25 minutes/),
-  ).toBeVisible();
+  expect(screen.queryByText(/Current revision/)).toBeNull();
+  expect(screen.getByText("100 min")).toBeVisible();
+  expect(screen.getByText("2 min")).toBeVisible();
+  expect(screen.getByText("5–100 min · default 29")).toBeVisible();
+  expect(screen.getByText("5–25 min · default 11")).toBeVisible();
   expect(screen.getByText(/including you/)).toBeVisible();
 });
 
@@ -103,8 +99,8 @@ test("dynamic validation rejects malformed, out-of-range, and off-step values wi
       user={admin}
     />,
   );
-  const userInput = await screen.findByRole("textbox", {
-    name: "User inactivity duration (minutes)",
+  const userInput = await screen.findByRole("spinbutton", {
+    name: "User inactivity",
   });
   const form = screen
     .getByRole("button", { name: "Save session policy" })
@@ -120,8 +116,8 @@ test("dynamic validation rejects malformed, out-of-range, and off-step values wi
   expect(screen.getByText(/must use 2-minute increments/)).toBeVisible();
   fireEvent.change(userInput, { target: { value: "27" } });
   fireEvent.change(
-    screen.getByRole("textbox", {
-      name: "Administrator inactivity duration (minutes)",
+    screen.getByRole("spinbutton", {
+      name: "Administrator inactivity",
     }),
     { target: { value: "14" } },
   );
@@ -136,7 +132,7 @@ test("atomic save is duplicate-safe and publishes only the authoritative follow-
     ...policy,
     admin_idle_minutes: 15,
     revision: 8,
-    user_idle_minutes: 29,
+    user_idle_minutes: 31,
   };
   const api = policyApi({
     sessionPolicy: vi
@@ -176,7 +172,12 @@ test("atomic save is duplicate-safe and publishes only the authoritative follow-
     finish({ data: { ...policy, revision: 999 }, etag: '"ignored"' });
   });
   expect(await screen.findByText("Session policy updated.")).toBeVisible();
-  expect(screen.getByText("8")).toBeVisible();
+  expect(
+    screen.getByRole("spinbutton", { name: "User inactivity" }),
+  ).toHaveValue(31);
+  expect(
+    screen.getByRole("spinbutton", { name: "Administrator inactivity" }),
+  ).toHaveValue(15);
   expect(api.sessionPolicy).toHaveBeenCalledTimes(2);
 });
 

@@ -29,9 +29,9 @@ def test_lock_preserves_the_audited_npm_package_versions_and_integrities() -> No
     serialized = "\n".join(
         f"{name}@{version}" for name, version in sorted(package_versions)
     )
-    assert len(package_versions) == 639
+    assert len(package_versions) == 651
     assert hashlib.sha256(serialized.encode()).hexdigest() == (
-        "d204ea0373dd879c98448c8c438e1d8b2ad2e02ea7ca886d69599880900be8ae"
+        "121d8341c9aa14d3eb1d08548e0be6386a6ba5c82b53d6c17a4398efc453cd84"
     )
     assert hashlib.sha256(
         Path("toolchain/document-engines/package-lock.json").read_bytes()
@@ -66,7 +66,7 @@ def test_frontend_container_uses_frozen_root_workspace_and_pruned_graph() -> Non
         "pnpm --filter @markweave/web deploy --prod --legacy",
         "/opt/markweave-web-production/node_modules",
         "COPY web/scripts ./web/scripts",
-        "COPY --from=build --chown=1001:0 /opt/app-root/src/web/public ./public",
+        "COPY --from=build --chown=0:0 /opt/app-root/src/web/public ./public",
     ):
         assert contract in containerfile
     assert containerfile.index("COPY web/scripts ./web/scripts") < containerfile.index(

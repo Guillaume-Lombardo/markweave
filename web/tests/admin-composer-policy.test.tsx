@@ -109,16 +109,11 @@ test("LLM setup keeps policy, connection, and credential labels bound to unique 
     </>,
   );
 
-  const addForm = (
-    await screen.findByRole("heading", {
-      name: "Add a connection",
-    })
-  ).closest("form");
-  expect(addForm).not.toBeNull();
+  const addForm = await screen.findByRole("form", { name: "Add a connection" });
   const policyEndpoint = screen.getByRole("textbox", {
     name: "OpenAI-compatible endpoint URL",
   });
-  const connectionEndpoint = within(addForm!).getByRole("textbox", {
+  const connectionEndpoint = within(addForm).getByRole("textbox", {
     name: /^Endpoint URL$/,
   });
   expect(policyEndpoint).not.toBe(connectionEndpoint);
@@ -179,9 +174,9 @@ test("admin must preview and explicitly approve exact destination and addresses"
       expire={vi.fn()}
     />,
   );
-  expect(await screen.findByText(/Policy mode:/)).toHaveTextContent(
-    "delegated",
-  );
+  expect(
+    (await screen.findByText("Policy mode")).nextElementSibling,
+  ).toHaveTextContent("Delegated");
   expect(api.update).not.toHaveBeenCalled();
   fireEvent.change(
     screen.getByRole("textbox", { name: "OpenAI-compatible endpoint URL" }),
@@ -291,7 +286,9 @@ test("operator destination ceiling is visible but cannot be edited", async () =>
       expire={vi.fn()}
     />,
   );
-  expect(await screen.findByText(/managed by the operator/)).toBeVisible();
+  expect(
+    await screen.findByText("The operator manages destination policy."),
+  ).toBeVisible();
   expect(
     screen.queryByRole("textbox", { name: "OpenAI-compatible endpoint URL" }),
   ).toBeNull();
@@ -508,9 +505,9 @@ test("retry reloads the policy after an initial service failure", async () => {
   fireEvent.click(
     await screen.findByRole("button", { name: "Retry loading policy" }),
   );
-  expect(await screen.findByText(/Policy mode:/)).toHaveTextContent(
-    "delegated",
-  );
+  expect(
+    (await screen.findByText("Policy mode")).nextElementSibling,
+  ).toHaveTextContent("Delegated");
   expect(api.get).toHaveBeenCalledTimes(2);
   expect(
     screen.queryByRole("button", { name: "Retry loading policy" }),

@@ -42,22 +42,20 @@ test(
       await page.getByRole("link", { name: "2pptx", exact: true }).click();
       await presentationHistory;
       await page.waitForURL("**/presentations");
-      const suffix = await page
-        .getByText("eave", { exact: true })
-        .boundingBox();
-      const version = await page
-        .getByLabel(/^Version \d+\.\d+\.\d+$/, { exact: true })
-        .boundingBox();
-      assert.ok(suffix && version);
-      assert.ok(
-        Math.abs(
-          suffix.x + suffix.width / 2 - (version.x + version.width / 2),
-        ) < 1,
+      const version = page.getByLabel(/^Version \d+\.\d+\.\d+$/, {
+        exact: true,
+      });
+      assert.equal(await version.evaluate((node) => node.tagName), "SUB");
+      assert.match(await version.locator("..").innerText(), /^Markweave/);
+      assert.equal(
+        await page
+          .getByRole("link", { name: "2pptx" })
+          .getAttribute("aria-current"),
+        "page",
       );
-      assert.ok(version.y <= suffix.y + suffix.height);
 
       await page
-        .getByRole("heading", { name: "Create a PowerPoint presentation" })
+        .getByRole("heading", { name: "Create slides" })
         .waitFor();
       assert.equal(await page.locator('input[name="source"]').inputValue(), "");
       await page.getByLabel("Source file").setInputFiles({
@@ -67,34 +65,70 @@ test(
           "---\nmarp: true\n---\n# First\n\n::: {.unsupported}\nEditable content\n:::\n\n<!-- Presenter note -->\n\n::: {.page-break}\n:::\n\n# Second\n\n- Editable bullet\n",
         ),
       });
-      await page.getByText("Slide structure", { exact: true }).click();
-      await page.getByRole("button", { name: "Preview slide outline" }).click();
-      await page.getByRole("heading", { name: "Slide outline" }).waitFor();
+      const desktop = page.viewportSize();
+      await page.setViewportSize({ width: 390, height: 844 });
+      const advanced = page
+        .locator("summary")
+        .filter({ hasText: /^Advanced/ });
+      assert.equal(await advanced.evaluate((item) => item.parentElement.open), false);
+      const preview = page.getByRole("button", {
+        name: "Preview slide outline",
+      });
+      const outlineId = await preview.getAttribute("aria-controls");
+      await page.setViewportSize({ width: 320, height: 844 });
+      const [narrowSummary, narrowPreview] = await Promise.all([advanced.boundingBox(), preview.boundingBox()]);
+      assert.ok(narrowPreview.y >= narrowSummary.y + narrowSummary.height, "Outline clears Advanced at 320px");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.setViewportSize({ width: 390, height: 844 });
+      const [summaryBox, previewBox] = await Promise.all([advanced.boundingBox(), preview.boundingBox()]);
+      assert.ok(Math.abs(summaryBox.y - previewBox.y) < 3, "Outline and Advanced start on the same row at 390px");
+      await preview.click();
+      const outline = page.locator(`[id="${outlineId}"]`);
+      await outline.getByRole("heading", { name: "Slide outline" }).waitFor();
+      await page.waitForFunction((id) => {
+        const { top, bottom } = document.getElementById(id).getBoundingClientRect();
+        return top >= 0 && bottom <= innerHeight - 60;
+      }, outlineId);
+      if (desktop) await page.setViewportSize(desktop);
       assert.equal(await page.getByText("First", { exact: true }).count(), 1);
-      await page
-        .getByRole("list", { name: "Presentation warnings" })
-        .getByText(/presentation_div at 6:1/)
-        .waitFor();
+      const planWarning = page
+        .getByRole("group", { name: "Presentation warnings" })
+        .getByText(
+          "Unsupported fenced div was unwrapped. Its content was kept.",
+        );
+      await planWarning.waitFor();
+      assert.equal(
+        await planWarning.getAttribute("title"),
+        "presentation_div at 6:1",
+      );
       const submitted = page.waitForResponse(
         (response) =>
           response.url().endsWith("/api/v1/conversions") &&
           response.request().method() === "POST",
       );
-      await page.getByRole("button", { name: "Start conversion" }).click();
+      await page.getByRole("button", { name: "Create slides" }).click();
       const accepted = await submitted;
       assert.equal(accepted.status(), 202);
       const job = await accepted.json();
       assert.equal(job.template_mode, "pandoc-default");
       assert.equal(job.output, "pptx");
       await page
-        .getByText("Your conversion is ready to download.")
+        .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
         .waitFor({ timeout: 60000 });
-      await page
-        .getByRole("list", { name: "Conversion warnings" })
-        .getByText(/presentation_div at 6:1/)
-        .waitFor();
+      const resultWarning = page
+        .getByRole("group", { name: "Conversion warnings" })
+        .getByText(
+          "Unsupported fenced div was unwrapped. Its content was kept.",
+        );
+      await resultWarning.waitFor();
+      assert.equal(
+        await resultWarning.getAttribute("title"),
+        "presentation_div at 6:1",
+      );
       const downloadEvent = page.waitForEvent("download");
-      await page.getByRole("button", { name: "Download result" }).click();
+      await page
+        .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
+        .click();
       const download = await downloadEvent;
       assert.equal(download.suggestedFilename(), "slides.pptx");
       execFileSync("python", [
@@ -106,7 +140,8 @@ test(
         "/api/v1/presentation-reference",
       );
       assert.equal(reference.status(), 200);
-      await page.getByRole("link", { name: "templates", exact: true }).click();
+      await page.getByRole("link", { name: "Templates", exact: true }).click();
+      await page.getByRole("button", { name: "New template" }).click();
       await page
         .getByRole("combobox", { name: /^Template format/ })
         .selectOption("pptx");
@@ -128,6 +163,10 @@ test(
         .getByText("Template created.", { exact: true })
         .waitFor({ timeout: 60000 });
       await page.getByRole("link", { name: "2pptx", exact: true }).click();
+      await page
+        .locator("summary")
+        .filter({ hasText: /^Pandoc default$/ })
+        .click();
       await page.getByLabel("Search active templates").fill(name);
       await page.getByRole("button", { name: new RegExp(name) }).click();
       await page.getByLabel("Source file").setInputFiles({
@@ -140,12 +179,12 @@ test(
           response.url().endsWith("/api/v1/conversions") &&
           response.request().method() === "POST",
       );
-      await page.getByRole("button", { name: "Start conversion" }).click();
+      await page.getByRole("button", { name: "Create slides" }).click();
       const selected = await (await selectedResponse).json();
       assert.ok(selected.template_id);
       assert.ok(selected.template_version_id);
       await page
-        .getByText("Your conversion is ready to download.")
+        .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
         .waitFor({ timeout: 60000 });
       const documentHistory = page.waitForRequest((request) => {
         const url = new URL(request.url());

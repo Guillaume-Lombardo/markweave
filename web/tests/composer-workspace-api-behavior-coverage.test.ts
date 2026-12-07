@@ -93,10 +93,17 @@ function apiWith(fetcher: typeof fetch) {
 }
 
 test("generation recovery lists only the selected draft's typed jobs and rejects malformed history", async () => {
+  const failed = {
+    ...generation,
+    status: "failed",
+    error_code: "validation",
+    error_message: "Markdown input contains raw HTML.",
+    error_detail: "raw_html",
+  };
   const fetcher = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(
-      jsonResponse({ generations: [generation], limit: 20, offset: 0 }),
+      jsonResponse({ generations: [failed], limit: 20, offset: 0 }),
     )
     .mockResolvedValueOnce(
       jsonResponse({
@@ -106,7 +113,7 @@ test("generation recovery lists only the selected draft's typed jobs and rejects
       }),
     );
   const api = apiWith(fetcher);
-  expect(await api.generations(draftId)).toEqual([generation]);
+  expect(await api.generations(draftId)).toEqual([failed]);
   await expect(api.generations(draftId)).rejects.toMatchObject({
     status: 200,
     code: "UNEXPECTED_RESPONSE",

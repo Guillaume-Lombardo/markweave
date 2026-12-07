@@ -2,7 +2,7 @@
 ticket: T115
 linear_id: G1L-640
 linear_url: https://linear.app/g1lom/issue/G1L-640/t115-add-oidc-single-sign-on-with-group-to-role-mapping
-status: In Progress
+status: Done
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -55,6 +55,9 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-12-06: Added durable refusal before provisioning and a bounded UserInfo retry after concurrent callbacks. Added database concurrency coverage for both profiles.
 - 2026-12-06: Revoked existing credentials on admission loss, required an explicit admission policy, and enforced the local administrator restriction on existing credentials.
 - 2026-12-06: Kept new SSO attempts available at the pending-flow limit by evicting the oldest outstanding flows. Verified eviction in both storage profiles.
+- 2026-12-06: Merged in PR #392 (`84f91ab`) and marked Done in Linear (G1L-640). Follow-ups:
+  per-client pending-flow bounds and PostgreSQL revocation coverage in T177, and the E2E mock OIDC
+  claims helper that ignores SIGTERM in T181.
 
 ## Synchronization
 

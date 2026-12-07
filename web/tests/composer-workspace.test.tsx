@@ -1467,7 +1467,7 @@ test.each([
   ["messages", "Oldest message"],
   ["questions", "Oldest question"],
   ["proposals", "Oldest suggestion"],
-  ["revisions", "Revision 1 · capture_source"],
+  ["revisions", "Revision 1 · Source captured"],
 ] as const)("older authorized %s remain reachable", async (kind, expected) => {
   const api = setup({ markdown: true });
   await screen.findByRole("textbox", { name: "Message or answer" });

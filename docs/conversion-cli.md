@@ -104,9 +104,10 @@ options such as `--json` and `--timeout` precede the command name.
 
 ## Convert a batch
 
-Use `--batch` with a directory or a quoted glob. A directory is searched recursively. A glob
-matches relative paths, and `**` includes subdirectories. Both forms select Markdown
-(`.md`, `.markdown`, `.mkd`) and ZIP inputs.
+Use `--batch` with a directory, file, or quoted glob. An existing path is matched literally,
+including names such as `'report[1].md'`. A directory is searched recursively. A glob matches
+relative paths, and `**` includes subdirectories. Batch inputs can be Markdown (`.md`,
+`.markdown`, `.mkd`) or ZIP files.
 
 ```text
 markweave --json --timeout 120 convert 'reports/**/*.md' --batch --concurrency 2 --output docx
@@ -138,16 +139,17 @@ stems or stems that differ only in case or Unicode normalization fail with
 separate batches with different output directories. Use an output directory outside the
 input tree with `--overwrite` so batch outputs cannot replace a referenced asset.
 Replacement requires a complete check of the input tree for aliases of the output directory.
-If the check cannot finish, the command stops before writing any outputs.
+If the check cannot finish, the command stops before writing any outputs. The scan is
+best-effort under concurrent renames. A rename can move an alias into a directory after that
+directory has been scanned. Keep the input tree's directory layout stable during replacement.
 Local and HTTP batches skip mounted subtrees, including bind mounts, and report each mount once by its
 path relative to the input root. The warning reads `skipped: separate filesystem; run a batch
 with it as its own root`. JSON reports include these warnings in `skipped_mounts` when present.
 Skips alone leave the exit status successful. You can select a mount as the input root. If a
-document requires an asset in a skipped subtree, that document fails and the rest of the batch
-continues. Symlinked sources and unreadable or depth-limited subdirectories are reported
-in `warnings` and skipped. A replacement still requires a complete alias check. An explicitly
-selected root, output directory or local template can use a symbolic link. Links encountered
-inside the input tree are not followed.
+document requires an asset on a skipped mount, its error names the referenced asset and the
+rest of the batch continues. Symlinked sources and unreadable or depth-limited subdirectories
+are reported in `warnings` and skipped. An explicitly selected root, output directory or local
+template can use a symbolic link. Links encountered inside the input tree are not followed.
 
 ## Watch a local input tree
 

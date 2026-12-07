@@ -48,7 +48,7 @@ from markweave.conversion.errors import (
     ConversionErrorCode,
     validation_error,
 )
-from markweave.conversion.html_policy import RAW_HTML
+from markweave.conversion.html_policy import raw_html_error
 from markweave.conversion.image_references import resolve_local_image_path
 from markweave.conversion.markdown_resources import rewrite_destinations
 from markweave.conversion.validation import (
@@ -535,7 +535,7 @@ class PandocDocxConverter:
             TypeError,
             KeyError,
         ):
-            raise validation_error(RAW_HTML) from None
+            raise raw_html_error() from None
         except OSError:
             raise self._workspace_failure() from None
         warnings = []
@@ -636,7 +636,7 @@ class PandocDocxConverter:
                         defer_link_policy=defer_link_policy,
                     )
         except ijson.JSONError, ValueError, RecursionError, StopIteration:
-            raise validation_error(RAW_HTML) from None
+            raise raw_html_error() from None
         except OSError:
             raise self._workspace_failure() from None
 

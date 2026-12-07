@@ -793,7 +793,7 @@ def _approved_pptx_transition(
 def _approved_html_odt_transition(
     change: Change, baseline: Mapping[str, Any], current: Mapping[str, Any]
 ) -> bool:
-    """Apply only the proposed 0.9.1 to 0.10.0 response enum expansion (pending owner decision)."""
+    """Apply the exact 0.9.1 to 0.10.0 response enum expansion approved on 2026-12-07."""
     return (
         baseline.get("info", {}).get("version") == "0.9.1"
         and current.get("info", {}).get("version") == "0.10.0"

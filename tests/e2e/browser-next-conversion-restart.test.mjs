@@ -39,9 +39,11 @@ test("Next conversion workspace reopens a durable result after application resta
       page.getByRole("button", { name: "Sign in" }).click(),
     ]);
     await page.getByTitle(state.job_id, { exact: true }).click();
-    await page.getByText("Your conversion is ready to download.").waitFor();
+    await page.getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ }).waitFor();
     assert.equal(
-      await page.getByRole("button", { name: "Download result" }).count(),
+      await page
+        .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
+        .count(),
       1,
     );
     const recovered = await page.evaluate(async (jobId) => {

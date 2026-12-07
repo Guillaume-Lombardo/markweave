@@ -133,6 +133,7 @@ _LOG_ERROR_CODES = frozenset(
         "cancelled",
         "timed_out",
         "lease_lost",
+        "lease_recovery_exhausted",
         "persistence_failure",
         "object_store_failure",
         "destination_not_allowed",
@@ -482,8 +483,8 @@ class OperationalMetrics:
         self._reversion_runtime_state = "disabled"
         self._composer_active_model_steps = 0
 
-    def record_failure(self, code: str) -> None:
-        self._increment("md_converter_job_failures_total", code=code)
+    def record_failure(self, code: str, *, count: int = 1) -> None:
+        self._increment("md_converter_job_failures_total", amount=count, code=code)
 
     def record_saturation(self, scope: str) -> None:
         self._increment("md_converter_job_saturation_total", scope=scope)

@@ -2,7 +2,7 @@
 ticket: T105
 linear_id: G1L-624
 linear_url: https://linear.app/g1lom/issue/G1L-624/t105-allow-a-sanitized-inline-html-subset
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -58,6 +58,8 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   stages reject residual HTML.
 - 2026-12-06: Chained the strict-option migration after the scoped API token migration.
   Verified that the upgrade and downgrade preserve the API token tables and SQLite triggers.
+- 2026-12-06: Merged in PR #389 (`725b4c9`) and marked Done in Linear (G1L-624). Remaining false
+  rejections and over-escaping cases are tracked in T176.
 
 ## Synchronization
 

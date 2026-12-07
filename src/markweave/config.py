@@ -21,6 +21,8 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from markweave.jobs.models import DEFAULT_MAX_LEASE_RECOVERIES, MAX_LEASE_RECOVERIES
+
 
 class ConfigurationError(RuntimeError):
     """Raised without configuration values when startup configuration is invalid."""
@@ -281,6 +283,9 @@ class Settings(ConversionLimitSettings):
     worker_memory_budget_bytes: int = Field(gt=0)
     worker_ephemeral_storage_budget_bytes: int = Field(gt=0)
     worker_lease_seconds: float = Field(gt=0, allow_inf_nan=False)
+    worker_max_lease_recoveries: int = Field(
+        default=DEFAULT_MAX_LEASE_RECOVERIES, ge=0, le=MAX_LEASE_RECOVERIES
+    )
     worker_heartbeat_seconds: float = Field(gt=0, allow_inf_nan=False)
     worker_incomplete_submission_seconds: float = Field(gt=0, allow_inf_nan=False)
     worker_idle_poll_seconds: float = Field(gt=0, allow_inf_nan=False)

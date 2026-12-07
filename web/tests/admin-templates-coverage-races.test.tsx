@@ -141,7 +141,7 @@ test("format, owner, status, and trimmed description filters narrow the visible 
   expect(screen.queryByRole("heading", { name: "Owned classic" })).toBeNull();
   expect(screen.getByRole("heading", { name: "Shared slides" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Old slides" })).toBeVisible();
-  fireEvent.click(screen.getByRole("checkbox", { name: "My templates" }));
+  fireEvent.click(screen.getByRole("button", { name: "Mine" }));
   expect(screen.queryByRole("heading", { name: "Shared slides" })).toBeNull();
   fireEvent.change(screen.getByRole("combobox", { name: "Status" }), {
     target: { value: "active" },
@@ -151,11 +151,11 @@ test("format, owner, status, and trimmed description filters narrow the visible 
     target: { value: "archived" },
   });
   expect(screen.getByRole("heading", { name: "Old slides" })).toBeVisible();
-  fireEvent.change(screen.getByRole("textbox", { name: /Search name/ }), {
+  fireEvent.change(screen.getByRole("searchbox", { name: /Search name/ }), {
     target: { value: "  QUARTERLY  " },
   });
   expect(screen.getByText("No templates match these filters.")).toBeVisible();
-  fireEvent.click(screen.getByRole("checkbox", { name: "My templates" }));
+  fireEvent.click(screen.getByRole("button", { name: "Mine" }));
   fireEvent.change(screen.getByRole("combobox", { name: "Status" }), {
     target: { value: "active" },
   });
@@ -167,12 +167,13 @@ test("PowerPoint creation rejects empty, wrong-kind, and oversized files before 
   const api = templateApi();
   show(api);
   await screen.findByRole("heading", { name: "Shared slides" });
+  fireEvent.click(screen.getByRole("button", { name: "New template" }));
   fireEvent.change(screen.getByRole("combobox", { name: "Template format" }), {
     target: { value: "pptx" },
   });
-  const form = screen
-    .getByRole("button", { name: "Create template" })
-    .closest("form")!;
+  const form = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Create template",
+  }).form!;
   fireEvent.submit(form);
   expect(screen.getByRole("alert")).toHaveTextContent("non-empty PPTX");
   const fileInput = screen.getByLabelText("PPTX file");
@@ -185,7 +186,7 @@ test("PowerPoint creation rejects empty, wrong-kind, and oversized files before 
     target: { files: [new File([new Uint8Array(65)], "large.pptx")] },
   });
   fireEvent.submit(form);
-  expect(screen.getByRole("alert")).toHaveTextContent("64 byte limit");
+  expect(screen.getByRole("alert")).toHaveTextContent("64 B limit");
   const accepted = new File(["deck"], "review.PPTX");
   fireEvent.change(fileInput, { target: { files: [accepted] } });
   fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
@@ -203,6 +204,7 @@ test("PowerPoint creation rejects empty, wrong-kind, and oversized files before 
     description: "Board summary",
   });
   expect(await screen.findByText("Template created.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "New template" }));
 });
 
 test("a context 401 expires the session, while a 403 preserves safe filtering controls", async () => {
@@ -256,7 +258,7 @@ test("a missing revision during 412 recovery closes stale management and allows 
   ).closest("li")!;
   fireEvent.click(within(item).getByRole("button", { name: "Manage" }));
   await screen.findByRole("heading", { name: "Manage Shared slides" });
-  fireEvent.change(screen.getByRole("textbox", { name: "Template name" }), {
+  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
     target: { value: "My update" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Save details" }));
@@ -325,12 +327,12 @@ test("PowerPoint replacement uses the managed ETag and rejects invalid files bef
     target: { files: [new File([new Uint8Array(65)], "large.pptx")] },
   });
   fireEvent.submit(form);
-  expect(screen.getByRole("alert")).toHaveTextContent("64 byte limit");
+  expect(screen.getByRole("alert")).toHaveTextContent("64 B limit");
   const accepted = new File(["deck"], "replacement.PPTX");
   fireEvent.change(input, { target: { files: [accepted] } });
   fireEvent.change(
     screen.getByRole("textbox", {
-      name: "Replacement expected fonts (comma separated)",
+      name: "Expected fonts",
     }),
     { target: { value: "Aptos, Carlito" } },
   );
@@ -372,16 +374,14 @@ test.each(["success", "401"] as const)(
     ).closest("li")!;
     fireEvent.click(within(item).getByRole("button", { name: "Manage" }));
     await screen.findByRole("heading", { name: "Manage Shared slides" });
-    fireEvent.change(screen.getByRole("textbox", { name: "Template name" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
       target: { value: "Old edit" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save details" }));
     await waitFor(() => expect(api.template).toHaveBeenCalledTimes(2));
-    fireEvent.click(screen.getByRole("button", { name: "Close management" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(staleSignal?.aborted).toBe(true);
-    expect(
-      screen.getByRole("button", { name: "Create template" }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "New template" })).toBeEnabled();
     const otherItem = screen
       .getByRole("heading", { name: "Old slides" })
       .closest("li")!;
@@ -395,7 +395,9 @@ test.each(["success", "401"] as const)(
     ).toBeVisible();
     expect(api.template).toHaveBeenCalledTimes(3);
     expect(
-      screen.getByRole("button", { name: "Delete template permanently" }),
+      within(
+        screen.getByRole("dialog", { name: "Manage Old slides" }),
+      ).getByRole("button", { name: "Delete template permanently" }),
     ).toBeEnabled();
     await act(async () => {
       if (outcome === "401")
@@ -454,13 +456,13 @@ test("closing management preserves an unrelated pending library preference throu
   );
   await waitFor(() => expect(api.setPreferred).toHaveBeenCalledOnce());
   expect(preferenceSignal?.aborted).toBe(false);
-  expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Close management" }));
+  expect(screen.getByRole("button", { name: "New template" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(preferenceSignal?.aborted).toBe(false);
   expect(
     screen.queryByRole("heading", { name: "Manage Shared slides" }),
   ).toBeNull();
-  expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "New template" })).toBeDisabled();
   expect(
     within(preferredItem).getByRole("button", { name: "Make preferred" }),
   ).toBeDisabled();
@@ -474,7 +476,7 @@ test("closing management preserves an unrelated pending library preference throu
   expect(
     within(updatedItem).getByRole("button", { name: "Preferred" }),
   ).toBeEnabled();
-  expect(screen.getByRole("button", { name: "Create template" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "New template" })).toBeEnabled();
   expect(api.setPreferred).toHaveBeenCalledOnce();
   expect(api.allTemplates).toHaveBeenCalledTimes(2);
   expect(api.templateContext).toHaveBeenCalledTimes(2);

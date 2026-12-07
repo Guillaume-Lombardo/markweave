@@ -39,6 +39,8 @@ _EXPECTED_TEXT = (
     "Highlighted text",
     "Nested mark",
     "Open the guide",
+    "Quoted bold",
+    "quoted link",
     "After rule.",
 )
 
@@ -48,6 +50,9 @@ def _assert_text(text: str) -> None:
         assert phrase in text, phrase
     assert "Editorial note" not in text
     assert "markweave-html-" not in text
+    # A tag continued on a blockquote line keeps no attribute text.
+    assert "Quoted guide" not in text
+    assert "title=" not in text
 
 
 def html_source_package(root: Path) -> bytes:
@@ -68,7 +73,7 @@ def assert_html_docx(content: bytes) -> None:
     _assert_text("".join(node.text or "" for node in root.iter(w + "t")))
     runs = {run.findtext(w + "t"): run.find(w + "rPr") for run in root.iter(w + "r")}
     for phrases, style in (
-        (("Deployment details", "Bold A", "Bold B"), "b"),
+        (("Deployment details", "Bold A", "Bold B", "Quoted bold"), "b"),
         (("Italic A", "Italic B"), "i"),
         (("Underline A", "Underline B"), "u"),
         (("Strike A", "Strike B", "Strike C"), "strike"),
@@ -92,7 +97,7 @@ def assert_html_docx(content: bytes) -> None:
     assert {"new-anchor", "old-anchor"} <= {
         node.attrib[w + "name"] for node in root.iter(w + "bookmarkStart")
     }
-    assert "https://example.com/guide" in {
+    assert {"https://example.com/guide", "https://example.com/quoted"} <= {
         node.attrib.get("Target")
         for node in relationships.iter(f"{{{_RELATIONSHIPS}}}Relationship")
     }

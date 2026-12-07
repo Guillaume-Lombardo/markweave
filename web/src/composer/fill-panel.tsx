@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert } from "../../components/primitives";
+import { Button, Alert } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import { AuthorDirectoryApi, type AuthorEntry } from "./author-directory-api";
 import type { ComposerDraft, ComposerRevisionSummary } from "./workspace-api";
@@ -570,15 +570,16 @@ export function ComposerFillPanel({
   return (
     <section
       aria-label="Typed document filling"
-      className="space-y-4 rounded-control border border-muted p-4"
+      className="space-y-4 rounded-card border border-line bg-surface p-4"
     >
-      <h2 className="text-xl font-semibold">Fill a typed DOCX template</h2>
-      <p>
-        Choose an authorized template and author. Review named values and answer
-        missing or ambiguous facts before publishing an immutable revision.
-      </p>
+      <h2>Fill a typed DOCX template</h2>
+      <p>Pick a template and author, then review values before publishing.</p>
       {error && <Alert tone="danger">{error}</Alert>}
-      {notice && <p role="status">{notice}</p>}
+      {notice && (
+        <Alert role="status" tone="success">
+          {notice}
+        </Alert>
+      )}
       {plans.length > 0 && (
         <label className="grid gap-1">
           Saved fill plans
@@ -609,13 +610,14 @@ export function ComposerFillPanel({
         </label>
       )}
       {morePlans && (
-        <button
+        <Button
+          size="sm"
           disabled={busy}
           onClick={() => void loadMorePlans()}
           type="button"
         >
           Load more saved fill plans
-        </button>
+        </Button>
       )}
       <label className="grid gap-1">
         Typed filling template
@@ -635,13 +637,14 @@ export function ComposerFillPanel({
         </select>
       </label>
       {moreTemplates && (
-        <button
+        <Button
+          size="sm"
           disabled={busy}
           onClick={() => void loadMoreTemplates()}
           type="button"
         >
           Load more typed templates
-        </button>
+        </Button>
       )}
       {selectedTemplate && version && (
         <p>
@@ -674,9 +677,13 @@ export function ComposerFillPanel({
         </label>
       )}
       <fieldset className="space-y-2">
-        <legend>Authorized authors to include</legend>
+        <legend className="text-sm font-medium">
+          Authorized authors to include
+        </legend>
         {authors.length === 0 ? (
-          <p>No author selected. You can enter values manually.</p>
+          <p className="text-[13px]/[18px] text-muted">
+            No author selected. You can enter values manually.
+          </p>
         ) : (
           authors.map((author) => (
             <label className="block" key={author.id}>
@@ -698,13 +705,14 @@ export function ComposerFillPanel({
         )}
       </fieldset>
       {moreAuthors && (
-        <button
+        <Button
+          size="sm"
           disabled={busy}
           onClick={() => void loadMoreAuthors()}
           type="button"
         >
           Load more fill authors
-        </button>
+        </Button>
       )}
       {schema && (
         <div className="space-y-3">
@@ -725,7 +733,7 @@ export function ComposerFillPanel({
               : [];
             return (
               <fieldset
-                className="space-y-3 border border-muted p-3"
+                className="space-y-3 rounded-card border border-line bg-surface p-3"
                 key={repeat.name}
               >
                 <legend>
@@ -741,7 +749,7 @@ export function ComposerFillPanel({
                 )}
                 {rows.map((row, index) => (
                   <div
-                    className="space-y-2 border-l-2 border-muted pl-3"
+                    className="space-y-2 border-l-2 border-line pl-3"
                     key={index}
                   >
                     <h4>Row {index + 1}</h4>
@@ -766,7 +774,8 @@ export function ComposerFillPanel({
                         />
                       );
                     })}
-                    <button
+                    <Button
+                      size="sm"
                       disabled={
                         busy ||
                         (plan !== null && plan.state !== "pending") ||
@@ -777,10 +786,11 @@ export function ComposerFillPanel({
                       type="button"
                     >
                       Remove row {index + 1}
-                    </button>
+                    </Button>
                   </div>
                 ))}
-                <button
+                <Button
+                  size="sm"
                   disabled={
                     busy ||
                     (plan !== null && plan.state !== "pending") ||
@@ -790,22 +800,27 @@ export function ComposerFillPanel({
                   type="button"
                 >
                   Add {repeat.name} row
-                </button>
+                </Button>
               </fieldset>
             );
           })}
         </div>
       )}
       {!plan && (
-        <button
+        <Button
+          size="sm"
           disabled={busy || !sourceRevisionId || !version}
           onClick={() => void createPlan()}
           type="button"
         >
           Save fill plan
-        </button>
+        </Button>
       )}
-      {!sourceRevisionId && <p>Capture a source revision before filling.</p>}
+      {!sourceRevisionId && (
+        <p className="text-[13px]/[18px] text-muted">
+          Capture a source revision before filling.
+        </p>
+      )}
       {plan && (
         <div className="space-y-3">
           <p>
@@ -832,15 +847,17 @@ export function ComposerFillPanel({
             ))}
           </ul>
           {plan.state === "pending" && (
-            <div className="flex flex-wrap gap-3">
-              <button
+            <div className="mt-2 flex flex-wrap items-end gap-2">
+              <Button
+                size="sm"
                 disabled={busy}
                 onClick={() => void saveAnswers()}
                 type="button"
               >
                 Save answers and edits
-              </button>
-              <button
+              </Button>
+              <Button
+                size="sm"
                 disabled={
                   busy || dirty || !version || plan.questions.length > 0
                 }
@@ -848,23 +865,24 @@ export function ComposerFillPanel({
                 type="button"
               >
                 Approve reviewed values
-              </button>
+              </Button>
             </div>
           )}
           {plan.state === "approved" && (
-            <button
+            <Button
+              size="sm"
               disabled={busy || !version}
               onClick={() => void publish()}
               type="button"
             >
               Fill DOCX from approved values
-            </button>
+            </Button>
           )}
         </div>
       )}
-      <div className="space-y-2 border-t border-muted pt-3">
-        <h3>Deterministic regeneration</h3>
-        <p>
+      <div className="space-y-2 border-t border-line pt-3">
+        <h3 className="text-sm font-medium">Deterministic regeneration</h3>
+        <p className="text-[13px]/[18px] text-muted">
           Recreate a filled revision from its frozen template version and
           approved values without a model call.
         </p>
@@ -884,13 +902,14 @@ export function ComposerFillPanel({
               ))}
           </select>
         </label>
-        <button
+        <Button
+          size="sm"
           disabled={busy || !regenerateId}
           onClick={() => void regenerate()}
           type="button"
         >
           Regenerate DOCX
-        </button>
+        </Button>
       </div>
     </section>
   );

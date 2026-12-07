@@ -270,6 +270,38 @@ def test_worker_blocks_invalid_reference_before_reading_source(mocker) -> None:
     docx.convert.assert_not_called()
 
 
+@pytest.mark.parametrize("code", list(TemplateValidationErrorCode))
+def test_template_failure_job_message_contains_no_template_content(
+    mocker, code: TemplateValidationErrorCode
+) -> None:
+    job = _job(JobOutput.DOCX)
+    original = b"invalid template"
+    font = "Confidential Template Font"
+    mocker.patch(
+        "markweave.conversion.processor.validate_template",
+        side_effect=TemplateValidationError(
+            code, f"Template font {font!r} is unavailable."
+        ),
+    )
+    processor, *_ = _processor(
+        mocker, b"# Frozen\n", reference_limits=mocker.Mock(spec=TemplateLimits)
+    )
+    with pytest.raises(ConversionError) as error:
+        processor.process_with_template(
+            job,
+            _template(job, original),
+            original,
+            cancelled=_Cancellation(),
+            deadline_monotonic=None,
+            progress=mocker.Mock(),
+        )
+    message = str(error.value)
+    assert message.startswith(f"[{code.value}] Template ")
+    assert font not in message
+    assert error.value.code is ConversionErrorCode.TEMPLATE_INTEGRITY
+    assert error.value.detail is None
+
+
 def test_processor_uses_pandoc_default_and_nullable_traceability(mocker) -> None:
     job = replace(_job(JobOutput.PDF), template_id=None, template_version_id=None)
     processor, _objects, docx, pdf = _processor(mocker, b"# Frozen\n")

@@ -58,6 +58,7 @@ from tests.job_repository_contracts import (
     TEMPLATE_ID,
     TEMPLATE_VERSION_ID,
     exercise_job_repository_contract,
+    exercise_lease_recovery_cap,
     submission,
 )
 from tests.template_records import publish_template_pair
@@ -293,6 +294,37 @@ def test_postgresql_repository_persists_pandoc_default_job() -> None:
                 )
             )
             connection.execute(delete(UserRow).where(UserRow.id == str(owner.id)))
+
+
+@pytest.mark.integration
+@pytest.mark.requires_postgres
+@pytest.mark.requires_s3
+def test_postgresql_and_s3_lease_recovery_cap() -> None:
+    with managed_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"]) as engine:
+        upgrade_database(engine)
+        owner = User(
+            uuid4(), "Owner", f"lease-recovery-{uuid4().hex}", "hash:owner", Role.USER
+        )
+        SqlUserRepository(engine).create(owner)
+        client = boto3.client(
+            "s3",
+            endpoint_url=os.environ["MARKWEAVE_TEST_S3_ENDPOINT_URL"],
+            region_name=os.environ.get("MARKWEAVE_TEST_S3_REGION", "us-east-1"),
+            aws_access_key_id=os.environ["MARKWEAVE_TEST_S3_ACCESS_KEY_ID"],
+            aws_secret_access_key=os.environ["MARKWEAVE_TEST_S3_SECRET_ACCESS_KEY"],
+        )
+        objects = S3ObjectStore(client, os.environ["MARKWEAVE_TEST_S3_BUCKET"])
+        try:
+            exercise_lease_recovery_cap(engine, objects, owner.id)
+        finally:
+            objects.close()
+            with engine.begin() as connection:
+                connection.execute(
+                    delete(ConversionJobRow).where(
+                        ConversionJobRow.owner_id == str(owner.id)
+                    )
+                )
+                connection.execute(delete(UserRow).where(UserRow.id == str(owner.id)))
         engine.dispose()
 
 

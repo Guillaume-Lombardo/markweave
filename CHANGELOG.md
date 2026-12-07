@@ -30,6 +30,8 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 - Operators can enable signed job-completion webhooks. Owners register endpoints that receive
   content-free notifications when their forward conversions succeed, fail, or are cancelled.
 - A scoped stdio MCP server converts Markdown and discovers templates through the public API.
+- Failed conversion jobs and Composer generations can include the optional `error_detail` field.
+  The first value, `raw_html`, identifies raw HTML rejection independently of the error message.
 - Local mode converts a directory or quoted glob in one command, and a watch mode regenerates
   outputs as Markdown and related assets change.
 - A GitHub Action builds DOCX and PDF from Markdown, and the `markweave validate` command and
@@ -56,12 +58,29 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   errors report their source location.
 - Refresh the browser interface libraries, including the Markdown parser and native Composer
   PDF and PowerPoint renderers. The preview continues to ship the full upstream license notices.
+- The browser uses a shared navigation, layout, and status design across conversion, Composer,
+  and administration.
+- Forward jobs stop retrying after the configured worker lease recovery limit. Webhook delivery
+  recovery and expiration use bounded, indexed batches.
 
 ### Fixed
 
 - A worker metrics scrape releases its connection admission before sending the response, so an
   immediate reconnect at the connection limit no longer receives `503`.
+- Composer uses `error_detail` to show raw HTML guidance. Conversion job template failures use
+  safe summaries, including for previously stored errors.
 - Keep the conversion retry warning visible when a template search starts or fails.
+- Composer shows failed generation status and its available error message.
+- Local batch mode reports inaccessible assets with mount guidance and treats existing paths
+  containing glob characters as literal paths.
+- MCP advertises the installed service version and imports cleanly from the standalone CLI.
+- Reverse job error messages are bounded before storage and reporting.
+- OpenAPI generation preserves upload schemas even when FastAPI emits no components.
+- The browser image serves bundled images without using the Next.js image optimizer.
+- Keep math comparisons such as `$a<c+ onx$` and `$$a<b $$` intact after an HTML comment is
+  removed, instead of rejecting the document or escaping `<` inside the equation. Read HTML tags
+  continued on blockquote lines without the `>` markers, so their attributes are translated and
+  validated instead of leaking into the text.
 - Stop external workers promptly on SIGTERM while PostgreSQL is unreachable. Each PostgreSQL
   connection attempt now ends within `MARKWEAVE_DATABASE_CONNECT_TIMEOUT_SECONDS` (default 5 s)
   instead of the driver's 130-second default, which outlasted container stop grace periods.
@@ -77,6 +96,8 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 - Update DOMPurify to 3.5.1 in the isolated Mermaid toolchain.
 - Outbound webhook delivery uses the shared egress path, which rejects user-supplied destinations
   that resolve to internal services.
+- MCP verifies requested file roots against the resolved home directory before accepting them.
+- Patch cross-spawn, minimatch, and Vite in the frontend development toolchain.
 
 ### Release notes
 
@@ -84,7 +105,7 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   exhaustively validate the former output set must regenerate their bindings or accept these
   values before upgrading. See
   [API compatibility in 0.10.0](docs/html-odt-outputs.md#api-compatibility-in-0100).
-- Migrations `20261206_30` through `20261207_36` follow `20261127_29`. See the
+- Migrations `20261206_30` through `20261207_38` follow `20261127_29`. See the
   [upgrade guide](docs/upgrading.md#upgrading-to-0100) before upgrading.
 - Repository Compose and quickstart defaults use the verified `0.9.1` backend and frontend
   digests until the `0.10.0` images are published and their exact receipts are adopted.

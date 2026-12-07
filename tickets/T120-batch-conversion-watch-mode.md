@@ -2,7 +2,7 @@
 ticket: T120
 linear_id: G1L-650
 linear_url: https://linear.app/g1lom/issue/G1L-650/t120-add-batch-conversion-and-a-cli-watch-mode
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -45,6 +45,8 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 
 - Security review follow-up on PR #406 covers resilient discovery and watch scans, equivalent mount boundaries for HTTP batches, and explicit path resolution before descriptor-relative input walks.
 - 2026-12-07: Security follow-up verified with 405 focused Python tests and rootless final-image scenarios for batch and watch plus HTTP conversion in both storage profiles. The follow-up review approved the delta.
+- 2026-12-07: Merged in PR #406 (`90b3504`) and marked Done in Linear (G1L-650). Follow-ups:
+  shared assets under the batch root in T187, and minor batch error and glob fixes in T188.
 
 ## Synchronization
 

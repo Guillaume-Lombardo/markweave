@@ -124,15 +124,13 @@ def test_admin_browser_disambiguates_concurrent_account_fields() -> None:
 
     assert source.count('getByRole("textbox", { name: "Username", exact: true })') == 3
     assert (
-        source.count(
-            'getByRole("textbox", { name: "Search by username", exact: true })'
-        )
+        source.count('getByRole("searchbox", { name: "Search users", exact: true })')
         == 3
     )
     assert source.count('getByLabel("Temporary password", { exact: true })') == 2
     assert source.count('getByLabel("New temporary password", { exact: true })') == 1
     assert 'getByRole("textbox", { name: "Username" })' not in source
-    assert 'getByRole("textbox", { name: "Search by username" })' not in source
+    assert 'getByRole("searchbox", { name: "Search users" })' not in source
     assert 'getByLabel("Temporary password")' not in source
     assert 'getByLabel("New temporary password")' not in source
     assert ".first()" not in source

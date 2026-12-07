@@ -26,7 +26,11 @@ from markweave.conversion.archive import ApprovedDocument, ApprovedResource
 from markweave.conversion.citations import CitationInputs
 from markweave.conversion.document_options import DocumentOptions
 from markweave.conversion.errors import ConversionError, validation_error
-from markweave.conversion.html_policy import RAW_HTML, HtmlPolicy, sanitize_html
+from markweave.conversion.html_policy import (
+    HtmlPolicy,
+    raw_html_error,
+    sanitize_html,
+)
 from markweave.conversion.images import (
     SUPPORTED_IMAGE_SUFFIXES,
     ImageLimits,
@@ -337,7 +341,10 @@ def _validate_tokens(  # noqa: PLR0913 - source positions are optional for metad
                     positions=positions,
                 )
                 raise validation_error(
-                    error.reason, category=error.category, location=diagnostic_location
+                    error.reason,
+                    category=error.category,
+                    location=diagnostic_location,
+                    detail=error.detail,
                 ) from None
 
 
@@ -348,7 +355,7 @@ def _validate_token(
     location: tuple[int, int | None] | None,
 ) -> None:
     if token.type in {"html_block", "html_inline"}:
-        raise validation_error(RAW_HTML, category="markdown_html", location=location)
+        raise raw_html_error(category="markdown_html", location=location)
     if token.type in {"code_block", "code_inline", "fence"}:
         return
     image = token.type == "image"
@@ -482,12 +489,16 @@ def _prepare_source(  # noqa: PLR0913 - explicit policy and source location inpu
             raise
         if error.location is None:
             raise validation_error(
-                _original_html_location(str(error), source_lines)
+                _original_html_location(str(error), source_lines),
+                detail=error.detail,
             ) from None
         line, column = error.location
         original_line = source_lines[line - 1] if line <= len(source_lines) else line
         raise validation_error(
-            error.reason, category=error.category, location=(original_line, column)
+            error.reason,
+            category=error.category,
+            location=(original_line, column),
+            detail=error.detail,
         ) from None
     warnings = tuple(
         _original_html_location(warning, source_lines) for warning in warnings
@@ -683,7 +694,7 @@ def validate_pandoc_ast(
 ) -> None:
     """Validate bounded JSON events without materializing blocks or metadata."""
     if next(events, None) != ("start_map", None):
-        raise validation_error(RAW_HTML)
+        raise raw_html_error()
     validator = _PandocAstValidator(
         events,
         markdown.entrypoint,
@@ -697,11 +708,11 @@ def validate_pandoc_ast(
         member = next(events)
         if key in _AST_FIELDS:
             if key in fields or member[0] != _AST_FIELDS[key]:
-                raise validation_error(RAW_HTML)
+                raise raw_html_error()
             fields.add(key)
         validator.value(member)
     if fields != _AST_FIELDS.keys() or next(events, None) is not None:
-        raise validation_error(RAW_HTML)
+        raise raw_html_error()
 
 
 @dataclass(slots=True)
@@ -740,19 +751,19 @@ class _PandocAstValidator:
             member = next(self.events)
             if key in {"t", "c"}:
                 if key in seen:
-                    raise validation_error(RAW_HTML)
+                    raise raw_html_error()
                 seen.add(key)
             if key == "t" and member[0] == "string":
                 kind = member[1]
                 if kind in {"RawBlock", "RawInline"}:
-                    raise validation_error(RAW_HTML)
+                    raise raw_html_error()
             else:
                 value = self.value(member, (2, 0) if key == "c" else None)
                 if key == "c":
                     target = value
         if kind in {"Image", "Link"}:
             if target is None:
-                raise validation_error(RAW_HTML)
+                raise raw_html_error()
             if kind == "Image" or not self.defer_link_policy:
                 _validate_destination(
                     target,

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { chromium } from "playwright-core";
-import { login, sessionRequest } from "./browser-helpers.mjs";
+import { login, openAccountMenu, sessionRequest } from "./browser-helpers.mjs";
 
 const baseUrl = "http://localhost:3100";
 const cliUrl = "http://127.0.0.1:3100";
@@ -57,14 +57,16 @@ test("create in the browser, convert through the API, use the installed CLI, and
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const page = await context.newPage();
     await login(page, baseUrl, alice, password);
-    await page.getByRole("link", { name: "API tokens", exact: true }).click();
+    await openAccountMenu(page);
+    await page.getByRole("link", { name: "Account", exact: true }).click();
+    await page.getByRole("button", { name: "New token" }).click();
     const name = "Final image conversion token";
     await page.getByLabel("Token name").fill(name);
     await page.getByRole("button", { name: "Create token" }).click();
     const secretField = page.getByLabel("New token, shown once");
     const secret = await secretField.inputValue();
     assert.ok(scanner.test(secret), "token format");
-    await page.getByRole("button", { name: "Copy", exact: true }).click();
+    await page.getByRole("button", { name: "Copy token", exact: true }).click();
     await page.getByRole("button", { name: "Copied", exact: true }).waitFor();
     assert.ok(await page.evaluate(async (value) => await navigator.clipboard.readText() === value, secret), "clipboard token");
     await page.evaluate(() => navigator.clipboard.writeText(""));
@@ -127,9 +129,10 @@ test("create in the browser, convert through the API, use the installed CLI, and
       .equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])), "DOCX is a ZIP package");
 
     const row = page.getByRole("listitem").filter({ hasText: name });
-    page.once("dialog", (dialog) => void dialog.accept());
-    await row.getByRole("button", { name: "Revoke", exact: true }).click();
-    await row.getByText("Revoked").waitFor();
+    await row.getByRole("button", { name: `Revoke ${name}`, exact: true }).click();
+    const confirmation = page.getByRole("dialog", { name: "Revoke token?" });
+    await confirmation.getByRole("button", { name: "Revoke token", exact: true }).click();
+    await row.getByText(/^Revoked/).waitFor();
     assert.equal((await identify()).status, 401);
     assert.equal(run(["whoami"], undefined, 1).error.code, "invalid_api_token");
   } finally {

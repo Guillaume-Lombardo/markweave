@@ -8,6 +8,7 @@ from typing import Protocol
 from uuid import UUID
 
 from markweave.jobs.models import (
+    DEFAULT_MAX_LEASE_RECOVERIES,
     ConversionJob,
     ExpiredJobObjects,
     JobFailure,
@@ -17,6 +18,7 @@ from markweave.jobs.models import (
     JobStep,
     JobSubmission,
     LeaseHeartbeat,
+    LeaseRecoveryResult,
 )
 from markweave.jobs.policy import JobExecutionBudget
 
@@ -107,7 +109,9 @@ class JobLeaseRepository(Protocol):
         now: datetime,
         expires_at: datetime,
         incomplete_before: datetime,
-    ) -> int: ...
+        *,
+        max_lease_recoveries: int = DEFAULT_MAX_LEASE_RECOVERIES,
+    ) -> LeaseRecoveryResult: ...
 
 
 class JobCleanupRepository(Protocol):

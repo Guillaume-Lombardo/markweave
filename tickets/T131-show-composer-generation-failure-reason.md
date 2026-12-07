@@ -2,7 +2,7 @@
 ticket: T131
 linear_id: G1L-684
 linear_url: https://linear.app/g1lom/issue/G1L-684/t131-show-the-stable-failure-reason-of-composer-generations
-status: Backlog
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -49,6 +49,11 @@ how to fix it.
 - 2026-10-11: Created in Linear.
 - 2026-11-25: Mirrored here by T161; it was missing from the repository. Status unchanged
   (Backlog).
+- 2026-12-07: Started the Composer failure reporting fix under D16.
+- 2026-12-07: Exposed the existing job error in the generation API and Composer workspace.
+  Added raw HTML failure and owner isolation coverage for standalone and distributed deployments.
+- 2026-12-07: Merged in PR #413 (`903ba82`) and marked Done in Linear (G1L-684). Guidance keyed on
+  a stable error code is tracked in T192.
 
 ## Synchronization
 

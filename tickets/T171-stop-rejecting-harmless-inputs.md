@@ -2,7 +2,7 @@
 ticket: T171
 linear_id: G1L-933
 linear_url: https://linear.app/g1lom/issue/G1L-933
-status: In Progress
+status: Done
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -42,6 +42,8 @@ Implement D18 and D19 for forward conversion while preserving the existing secur
 - 2026-12-06: Cover Windows-share and UNC targets in Markdown links, HTML anchors, reference definitions, autolinks, and the PDF URI audit under D18.
 - 2026-12-06: Implemented forward input preparation, shared hyperlink validation, and README conversion coverage.
 - 2026-12-06: Preserved the sole Markdown file fallback for forward ZIP imports, including nested entrypoints.
+- 2026-12-06: Merged in PR #399 (`1de9b6e`) and marked Done in Linear (G1L-933). The job lease
+  recovery cap found by its security review is tracked in T184.
 
 ## Synchronization
 

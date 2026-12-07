@@ -1,8 +1,12 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ConversionController } from "../src/conversion/controller";
-import { PresentationControls } from "../src/conversion/presentation-controls";
+import {
+  PresentationControls,
+  PresentationOutline,
+  PresentationPreview,
+} from "../src/conversion/presentation-controls";
 
-test("presentation controls expose slide settings, warnings and optional reference download", () => {
+test("presentation controls expose slide settings, outline and warnings", () => {
   const controller = new ConversionController(
     undefined,
     undefined,
@@ -14,16 +18,18 @@ test("presentation controls expose slide settings, warnings and optional referen
   const setOptions = vi.spyOn(controller, "setPresentationOptions");
   const preview = vi.spyOn(controller, "preview").mockResolvedValue();
   const { rerender } = render(
-    <PresentationControls
-      controller={controller}
-      state={controller.snapshot()}
-    />,
+    <>
+      <PresentationControls
+        controller={controller}
+        state={controller.snapshot()}
+      />
+      <PresentationPreview
+        controller={controller}
+        outlineId="test-outline"
+        state={controller.snapshot()}
+      />
+    </>,
   );
-  const disclosure = screen.getByText("Slide structure").closest("details")!;
-  expect(disclosure).not.toHaveAttribute("open");
-  expect(screen.getByLabelText("Markdown format")).not.toBeVisible();
-  fireEvent.click(screen.getByText("Slide structure"));
-  expect(disclosure).toHaveAttribute("open");
   fireEvent.change(screen.getByLabelText("Markdown format"), {
     target: { value: "marp" },
   });
@@ -32,34 +38,47 @@ test("presentation controls expose slide settings, warnings and optional referen
     target: { value: "3" },
   });
   expect(setOptions).toHaveBeenLastCalledWith("auto", 3);
-  fireEvent.click(
-    screen.getByRole("button", { name: "Preview slide outline" }),
-  );
+  const trigger = screen.getByRole("button", { name: "Preview slide outline" });
+  expect(trigger).toHaveAttribute("aria-controls", "test-outline");
+  fireEvent.click(trigger);
   expect(preview).toHaveBeenCalledOnce();
-  expect(
-    screen.getByRole("link", {
-      name: "download the default PowerPoint template",
-    }),
-  ).toHaveAttribute("href", "/api/v1/presentation-reference");
   rerender(
-    <PresentationControls
+    <PresentationPreview
       controller={controller}
-      state={{
-        ...controller.snapshot(),
-        planning: true,
-        plan: {
-          dialect: "marp",
-          slide_level: 2,
-          explicit_breaks: true,
-          titles: ["First", "Second"],
-          warnings: ["Review layout"],
-        },
+      outlineId="test-outline"
+      state={{ ...controller.snapshot(), planning: true }}
+    />,
+  );
+  expect(
+    screen.getByRole("button", { name: "Preparing outline…" }),
+  ).toBeDisabled();
+  rerender(
+    <PresentationPreview
+      controller={controller}
+      outlineId="test-outline"
+      state={{ ...controller.snapshot(), planConfirmation: "Large source." }}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Confirm large upload for preview" }),
+  );
+  expect(preview).toHaveBeenLastCalledWith(true);
+  render(
+    <PresentationOutline
+      plan={{
+        dialect: "marp",
+        slide_level: 2,
+        explicit_breaks: true,
+        titles: ["First", "Second"],
+        warnings: [
+          "[slide_layout] Review layout",
+          "[slide_layout] Review again",
+        ],
       }}
     />,
   );
   expect(screen.getByText("First")).toBeVisible();
-  expect(screen.getByText("Review layout")).toBeVisible();
   expect(
-    screen.getByRole("button", { name: "Preparing outline…" }),
-  ).toBeDisabled();
+    screen.getByText("Check slide overflow before presenting."),
+  ).toHaveAttribute("title", "slide_layout");
 });

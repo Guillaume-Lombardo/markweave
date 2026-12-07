@@ -1,3 +1,4 @@
+import { openAccountMenu } from "./browser-helpers.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
@@ -62,6 +63,7 @@ test("server-clock absolute expiry moves the protected shell to one fixed login 
     const expiredResponse = page.waitForResponse((response) =>
       response.url().endsWith("/api/v1/logout"),
     );
+    await openAccountMenu(page);
     await Promise.all([
       page.waitForURL("**/login"),
       page.getByRole("button", { name: "Sign out" }).click(),

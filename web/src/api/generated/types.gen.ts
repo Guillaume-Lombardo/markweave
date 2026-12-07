@@ -1050,6 +1050,18 @@ export type ComposerGenerationResponse = {
      */
     draft_id: string;
     /**
+     * Error Code
+     */
+    error_code?: string | null;
+    /**
+     * Error Detail
+     */
+    error_detail?: string | null;
+    /**
+     * Error Message
+     */
+    error_message?: string | null;
+    /**
      * Id
      */
     id: string;
@@ -2260,6 +2272,12 @@ export type ConversionResponse = {
      * Error Code
      */
     error_code: string | null;
+    /**
+     * Error Detail
+     *
+     * Stable content-free sub-code that refines error_code, such as raw_html for a validation failure caused by raw HTML.
+     */
+    error_detail?: string | null;
     /**
      * Error Message
      */

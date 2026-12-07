@@ -2,7 +2,7 @@
 ticket: T145
 linear_id: G1L-698
 linear_url: https://linear.app/g1lom/issue/G1L-698/t145-audit-the-release-after-close-slot-pattern-in-the-metrics-server
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -52,6 +52,7 @@ seen at the same time was removed from main by T107; it is out of scope.
 - 2026-12-06: Closed queued sockets as soon as shutdown begins so they cannot delay shutdown with
   a new request read. The loopback test observed a second queue query before this follow-up and
   only the original query after it. All 76 targeted cases passed.
+- 2026-12-06: Merged in PR #390 (`0e502cf`) and marked Done in Linear (G1L-698).
 
 ## Synchronization
 

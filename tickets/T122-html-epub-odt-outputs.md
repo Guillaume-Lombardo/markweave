@@ -29,6 +29,9 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 
 - Decision D11 recorded in specification section 3.7: HTML and ODT approved, EPUB deferred.
 - Sequencing: start only after the in-progress Composer iterations T89, T90 and T91 are Done (work-in-progress limit accepted on 2026-10-09). This is an ordering rule, not a Linear blocking relation.
+- 2026-12-07 owner decision (OpenAPI compatibility): option A. The narrowly scoped OpenAPI exception
+  for the `html` and `odt` response enum values is approved for the exact `0.9.1` to `0.10.0` transition.
+  [PR #411](https://github.com/Guillaume-Lombardo/markweave/pull/411) carries the implementation.
 
 ## Progress
 
@@ -42,8 +45,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   `template_not_applied` warning. ODT is exported by LibreOffice from the template-styled DOCX,
   with populated indexes, and validated as an inert OpenDocument package. Golden helpers,
   real-engine integration tests, and final-image local and service E2E scenarios cover both
-  outputs. The response enum change needs the OpenAPI compatibility decision; the browser output
-  selector follows the web redesign (#400).
+  outputs. The browser output selector follows the web redesign (#400).
 
 ## Synchronization
 

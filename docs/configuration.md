@@ -304,6 +304,7 @@ Include the key file in the backup and restore procedure with the database.
 | `MARKWEAVE_WORKER_MEMORY_BUDGET_BYTES` | Required positive integer | Worker modes and container limit |
 | `MARKWEAVE_WORKER_EPHEMERAL_STORAGE_BUDGET_BYTES` | Required positive integer | Worker modes and container limit |
 | `MARKWEAVE_WORKER_LEASE_SECONDS` | Required positive finite number | Worker modes |
+| `MARKWEAVE_WORKER_MAX_LEASE_RECOVERIES` | Integer from 0 to 1,000, provisional default `3` | Forward worker modes |
 | `MARKWEAVE_WORKER_HEARTBEAT_SECONDS` | Required positive finite number | Worker modes; shorter than lease |
 | `MARKWEAVE_WORKER_INCOMPLETE_SUBMISSION_SECONDS` | Required positive finite number | Worker modes |
 | `MARKWEAVE_WORKER_IDLE_POLL_SECONDS` | Required positive finite number | Worker modes |
@@ -319,6 +320,9 @@ Include the key file in the backup and restore procedure with the database.
 
 The API-only distributed process still validates the assembled shared settings at startup. Match
 the memory and ephemeral-storage configuration exactly to the worker container limits.
+Worker shutdowns and restarts that leave leases to expire count toward the forward recovery cap.
+Synchronize the distributed workers' clocks so each worker can compare lease expiry against its
+own clock.
 
 ## Templates, scanning, and readiness
 

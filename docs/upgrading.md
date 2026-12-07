@@ -254,8 +254,8 @@ Restore the backup to recover those settings if you upgrade again.
 
 ## Upgrading to 0.10.0
 
-When upgrading from `0.9.1`, migrations `20261206_30` through `20261207_36` follow
-`20261127_29`. The last one, `20261207_36`, lets conversion jobs record the `html` and `odt`
+When upgrading from `0.9.1`, migrations `20261206_30` through `20261207_38` follow
+`20261127_29`. The last one, `20261207_38`, lets conversion jobs record the `html` and `odt`
 output formats. Close admission, drain jobs, and stop all application writers before creating the
 profile-consistent database and object backup with `0.9.1`. Prove the backup can be restored with
 `0.9.1` into isolated targets, deploy the matched images from the verified `0.10.0` receipts, then

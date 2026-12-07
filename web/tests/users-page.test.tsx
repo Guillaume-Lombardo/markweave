@@ -1,4 +1,11 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import type { ReactNode } from "react";
 import UsersPage from "../app/users/page";
 import SessionPolicyPage from "../app/session-policy/page";
 import { AuthProvider } from "../src/auth/context";
@@ -12,7 +19,18 @@ vi.mock("next/navigation", () => ({
   redirect: (path: string) => redirect(path),
 }));
 vi.mock("../src/admin/users", () => ({
-  UsersWorkspace: () => <h1>Accounts workspace</h1>,
+  UsersWorkspace: ({
+    settingsLinks,
+    user,
+  }: {
+    settingsLinks: ReactNode;
+    user: { role: string };
+  }) => (
+    <>
+      <h1>Accounts workspace</h1>
+      {user.role === "admin" && settingsLinks}
+    </>
+  ),
 }));
 vi.mock("../src/admin/session-policy", () => ({
   SessionPolicyWorkspace: ({
@@ -53,27 +71,31 @@ test.each(["admin", "user"])(
     );
     expect(await screen.findByText("Accounts workspace")).toBeVisible();
     expect(screen.queryByText(/minutes of inactivity/)).toBeNull();
-    expect(screen.queryByRole("link", { name: "Session policy" })).toBeNull();
     if (role === "admin") {
-      expect(screen.getByRole("link", { name: "Admin" })).toHaveAttribute(
+      expect(
+        screen.getByRole("link", { name: "Session policy" }),
+      ).toHaveAttribute("href", "#session-policy");
+      expect(
+        screen.getByRole("link", { name: "API token policy" }),
+      ).toHaveAttribute("href", "#api-token-policy");
+      const primary = within(
+        screen.getByRole("navigation", { name: "Primary" }),
+      );
+      const admin = primary.getByRole("link", { name: "Administration" });
+      expect(admin).not.toHaveAttribute("aria-current");
+      expect(admin).toHaveAttribute("href", "/admin");
+      const breadcrumb = within(
+        screen.getByRole("navigation", { name: "Breadcrumb" }),
+      );
+      expect(breadcrumb.getByText("Users and sessions")).toHaveAttribute(
         "aria-current",
         "page",
       );
-      expect(screen.getByRole("link", { name: "Admin" })).toHaveAttribute(
-        "href",
-        "/admin",
-      );
       expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
-      const summary = screen.getByText("Session policy");
-      expect(summary.tagName).toBe("SUMMARY");
-      const details = summary.closest("details")!;
-      expect(details).not.toHaveAttribute("open");
-      expect(screen.getByText("Policy workspace")).not.toBeVisible();
-      details.open = true;
       expect(screen.getByText("Policy workspace")).toBeVisible();
-      details.open = false;
-      expect(screen.getByText("Policy workspace")).not.toBeVisible();
-      details.open = true;
+      expect(
+        screen.getByRole("heading", { name: "API token policy" }),
+      ).toBeVisible();
       fireEvent.click(
         screen.getByRole("button", { name: "Expire policy session (admin)" }),
       );

@@ -17,7 +17,7 @@ function AuthenticatedFillTemplates() {
   if (state.phase !== "authenticated") return null;
   return (
     <AppShell
-      current="Composer"
+      current="Composer templates"
       onLogout={() => void controller.logout()}
       pending={state.pending}
       user={state.user}

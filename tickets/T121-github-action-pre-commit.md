@@ -52,6 +52,11 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   Added coverage for Git symlinks pointing to pointer files.
 - 2026-12-07: Applied the same fallback to metadata paths containing CRLF, which Podman's
   CSV parser normalizes. Tests cover masking an ancestor and preserving an overlapping selection.
+- 2026-12-07: Merged in PR #409 (`15b06ae`). The Action builds DOCX and PDF offline with the
+  digest-pinned published image; the pre-commit hook validates Markdown. The ticket stays In
+  Progress in Linear (G1L-652): PPTX needs a local (serverless) PPTX mode, a new capability
+  awaiting the owner decision tracked in T190. Batch selection in the Action activates once a
+  published image containing T120 is adopted.
 
 ## Synchronization
 

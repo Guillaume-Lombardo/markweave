@@ -24,7 +24,7 @@ test("direct dependencies and package manager use exact reviewed versions", asyn
   );
   assert.equal(manifest.engines.node, ">=24.19.0 <25");
   assert.equal(workspaceManifest.engines.node, manifest.engines.node);
-  assert.equal(manifest.dependencies.next, "16.4.6");
+  assert.equal(manifest.dependencies.next, "16.5.0");
   assert.equal(manifest.devDependencies.typescript, "6.0.3");
   assert.equal(manifest.devDependencies.tailwindcss, "4.3.5");
   for (const dependencies of [
@@ -52,15 +52,24 @@ test("tooling and runtime preserve the reviewed production configuration", async
   for (const ignored of ["build/**", "next-env.d.ts", "out/**"])
     assert.ok(eslint.includes(JSON.stringify(ignored)));
   const container = await readFile("Containerfile", "utf8");
-  assert.match(container, /COPY --from=build[^\n]+next\.config\.ts/);
   assert.match(
     container,
-    /COPY --chown=1001:0 web\/router\.mjs \.\/router\.mjs/,
+    /COPY --from=build --chown=0:0[^\n]+next\.config\.ts/,
   );
+  assert.match(
+    container,
+    /COPY --from=build --chown=0:0[^\n]+web\/\.next \.\/\.next/,
+  );
+  assert.match(container, /COPY --chown=0:0 web\/router\.mjs \.\/router\.mjs/);
   const generator = await readFile("scripts/generate-openapi.mjs", "utf8");
   assert.doesNotMatch(generator, /process\.exit\s*\(/);
   assert.match(generator, /result\.error/);
   assert.match(generator, /finally\s*\{[\s\S]*rmSync\(/);
+});
+
+test("the web configuration disables Next.js image optimization", async () => {
+  const { default: config } = await import("../next.config.ts");
+  assert.equal(config.images.unoptimized, true);
 });
 
 test("binding generation reports spawn failures and cleans its temporary tree", async () => {
@@ -93,17 +102,24 @@ test("no application route duplicates the FastAPI API", async () => {
 test("shell links target only delivered application routes", async () => {
   const shell = await readFile("components/primitives.tsx", "utf8");
   const destinations = [
-    ...shell.matchAll(/<(?:NavigationLink|a)\b[^>]*\bhref="(\/[^\"]+)"/g),
-  ].map((match) => match[1]);
-  assert.deepEqual(destinations, [
-    "/convert",
+    ...[
+      ...shell.matchAll(/<(?:NavigationLink|a|Link)\b[^>]*\bhref="(\/[^"]+)"/g),
+    ].map((match) => match[1]),
+    ...[...shell.matchAll(/\["[^"]+", "(\/[^"]+)", "[^"]+"\]/g)].map(
+      (match) => match[1],
+    ),
+  ];
+  assert.deepEqual([...new Set(destinations)].sort(), [
+    "/admin",
     "/composer",
-    "/convert",
+    "/composer/authors",
     "/composer/connections",
+    "/composer/fill-templates",
+    "/composer/library",
+    "/convert",
     "/presentations",
     "/revert",
     "/templates",
-    "/admin",
     "/tokens",
   ]);
   for (const destination of destinations)
@@ -151,4 +167,31 @@ test("authentication keeps authority and secrets outside browser persistence", a
       .sort(),
     ["composer-preview/route.ts", "foundation-response/route.ts"],
   );
+});
+
+test("application sources use the shared type scale, border tokens and buttons", async () => {
+  for (const root of ["app", "components", "src"]) {
+    const files = await readdir(root, { recursive: true, withFileTypes: true });
+    for (const file of files) {
+      if (!file.isFile() || !/\.(?:css|[jt]sx?|mjs)$/.test(file.name)) continue;
+      const path = join(file.parentPath, file.name);
+      const source = await readFile(path, "utf8");
+      assert.doesNotMatch(source, /\btext-(?:xl|3xl)\b/, path);
+      assert.doesNotMatch(source, /border-muted/, path);
+      if (path === join("app", "composer-preview", "route.ts")) {
+        // The isolated preview serves its own static HTML and CSS.
+        assert.doesNotMatch(
+          source,
+          /<button\b(?![^>]*\bdata-variant="secondary")/,
+          path,
+        );
+      } else {
+        assert.equal(
+          [...source.matchAll(/<button\b/g)].length,
+          path === join("components", "primitives.tsx") ? 1 : 0,
+          path,
+        );
+      }
+    }
+  }
 });

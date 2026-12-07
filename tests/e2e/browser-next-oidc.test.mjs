@@ -1,3 +1,4 @@
+import { openAccountMenu } from "./browser-helpers.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
@@ -12,7 +13,7 @@ const employeeGroup = "92000000-0000-4000-8000-000000000003";
 
 async function openKeycloak(page) {
   await page.goto(origin + "/login");
-  await page.getByRole("link", { name: "Sign in with SSO" }).click();
+  await page.getByRole("link", { name: "Continue with SSO" }).click();
 }
 
 async function submitKeycloak(page) {
@@ -63,7 +64,8 @@ test("Keycloak login, Link SSO, replay, group removal and local deactivation", a
 
     const first = await newPage();
     await login(first, origin, "sso-e2e-local", "oidc-e2e-local-password");
-    await first.getByRole("link", { name: "API tokens", exact: true }).click();
+    await openAccountMenu(first);
+    await first.getByRole("link", { name: "Account", exact: true }).click();
     await first.getByRole("button", { name: "Link SSO" }).click();
     await first.locator("#kc-login").waitFor();
     const browserBinding = (await first.context().cookies(origin))

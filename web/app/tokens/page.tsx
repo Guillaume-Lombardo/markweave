@@ -1,7 +1,13 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { Alert, AppShell } from "../../components/primitives";
+import {
+  Alert,
+  AppShell,
+  Button,
+  ItemList,
+  ListRow,
+} from "../../components/primitives";
 import { Protected, useAuth } from "../../src/auth/context";
 import { ApiTokensWorkspace } from "../../src/auth/api-tokens";
 import { linkSso, useOidcAvailability } from "../../src/auth/oidc";
@@ -38,19 +44,37 @@ function TokensPageContent() {
       pending={state.pending}
       user={state.user}
     >
+      <h1>Account</h1>
       {(oidc.failed || linkFailed) && (
         <Alert tone="danger">SSO linking failed.</Alert>
       )}
-      {oidc.can_link && (
-        <button
-          className="primary-button"
-          type="button"
-          disabled={linking}
-          onClick={() => void linkAccount()}
-        >
-          Link SSO
-        </button>
-      )}
+      <section className="space-y-2" aria-labelledby="sign-in-title">
+        <h2 id="sign-in-title">Sign-in</h2>
+        <ItemList label="Sign-in options">
+          <ListRow
+            title="Single sign-on"
+            meta={
+              oidc.can_link
+                ? "Not linked"
+                : oidc.enabled
+                  ? "Linking unavailable"
+                  : "Disabled"
+            }
+            actions={
+              oidc.can_link && (
+                <Button
+                  aria-label="Link SSO"
+                  disabled={linking}
+                  onClick={() => void linkAccount()}
+                  size="sm"
+                >
+                  Link
+                </Button>
+              )
+            }
+          />
+        </ItemList>
+      </section>
       <ApiTokensWorkspace admin={state.user.role === "admin"} expire={expire} />
     </AppShell>
   );
