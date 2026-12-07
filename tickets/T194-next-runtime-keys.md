@@ -38,9 +38,9 @@ None.
   the JSON manifest fallback. The build removes both copies and the cache, preserving the action
   references. It checks the remaining build for the generated values before copying it into the
   runtime image.
-- Both quickstart helpers generate and retain an independent seed per Compose project through the
-  existing private state and temporary Compose environment. The shared frontend deployment
-  manifests accept an operator-managed Secret for replica consistency. The published quickstart
+- Both quickstart helpers generate and retain an independent seed per Compose project in their
+  existing private state and pass it to Compose on startup. The shared Kubernetes frontend
+  manifest requires an operator-managed Secret for replica consistency. The public quickstart
   commands require no additional input.
 
 ## Progress
@@ -50,6 +50,9 @@ None.
 - 2026-12-07: Implemented the build and runtime changes. A production integration fixture submits
   a real Server Action with two deployment keys. The product has no Server Actions, so the fixture
   stays out of the shipped application.
+- 2026-12-07: Added the same Server Action fixture to the final-image harness for both profiles.
+  Restricted quickstart key loading to startup and required the Kubernetes Secret so that a
+  missing deployment key cannot silently produce distinct keys on each replica.
 
 ## Synchronization
 

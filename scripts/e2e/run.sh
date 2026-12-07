@@ -1613,6 +1613,15 @@ if [[ "$backend_runtime_version" != "$frontend_runtime_version" || \
   exit 1
 fi
 
+# Build and submit a test-only Server Action using the staged rootless image.
+podman run --rm --network none --read-only --cap-drop all \
+  --security-opt no-new-privileges --user "$runtime_uid:0" \
+  --pids-limit 64 --memory 512m --cpus 1 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m \
+  --env MARKWEAVE_NEXT_KEYS_TEST_DIR=/tmp \
+  --volume "$repository/web/tests/production-next-keys.test.mjs:/opt/markweave-web/tests/production-next-keys.test.mjs:ro" \
+  --volume "$repository/web/scripts/prepare-runtime-build.mjs:/opt/markweave-web/scripts/prepare-runtime-build.mjs:ro" \
+  "$frontend_image" node --test tests/production-next-keys.test.mjs
+
 podman network create "$network_name" >/dev/null
 created+=("network:$network_name")
 # Reserve static addresses before any peer starts. The scanner takes the first

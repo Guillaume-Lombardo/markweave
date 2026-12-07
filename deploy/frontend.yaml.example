@@ -28,7 +28,6 @@ spec:
                 secretKeyRef:
                   name: md-converter-frontend
                   key: key
-                  optional: true
           ports:
             - {name: page, containerPort: 3000}
             - {name: probe, containerPort: 3001}

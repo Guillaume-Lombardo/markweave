@@ -210,14 +210,14 @@ the distributed profile may scale frontend replicas independently. Both keep bro
 FastAPI behind one TLS origin.
 
 Set `MARKWEAVE_FRONTEND_KEY` to a deployment-specific secret containing 32 random bytes encoded
-in standard Base64. For Kubernetes, populate the `key` entry in the `md-converter-frontend`
-Secret in the deployment namespace. All frontend replicas in a deployment should share that
+in standard Base64. The Kubernetes deployment requires the `key` entry in the
+`md-converter-frontend` Secret in the deployment namespace. All frontend replicas share that
 value, and separate deployments should generate independent values. The frontend derives the
 Next.js Server Actions key and separate Draft Mode values at startup. The preview manifest is
 private to the frontend process UID and stored on its existing memory-backed `/tmp`. A
-standalone frontend without a configured key generates its own keys on every start. Restart all
-frontend replicas after changing the secret. Previous Server Action forms and Draft Mode
-cookies are invalidated by rotation.
+single frontend container launched directly without a configured key generates its own keys on
+every start. Restart all frontend replicas after changing the secret. Rotation invalidates
+previous Server Action forms and Draft Mode cookies.
 
 The public `/health/live` and `/health/ready` paths continue to reach FastAPI. Platform probes reach
 the frontend's non-public `/_frontend/health/live` and `/_frontend/health/ready` paths on the

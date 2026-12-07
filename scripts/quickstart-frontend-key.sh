@@ -1,9 +1,12 @@
+#!/usr/bin/env bash
 # Shared by the two Compose helpers after they have secured the state directory.
-append_frontend_key() {
+prepare_frontend_key() {
   if [[ -v MARKWEAVE_FRONTEND_KEY ]]; then
     return 0
   fi
 
+  local state_directory="$1"
+  local project="$2"
   local key_file="$state_directory/frontend-$project.env"
   local temporary key_definition
   if [[ ! -e "$key_file" && ! -L "$key_file" ]]; then
@@ -25,5 +28,5 @@ append_frontend_key() {
   key_definition="$(<"$key_file")"
   [[ "$key_definition" =~ ^MARKWEAVE_FRONTEND_KEY=[A-Za-z0-9+/]{43}=$ ]] ||
     fail "The stored quickstart frontend key file is invalid."
-  printf '%s\n' "$key_definition" >>"$runtime_env"
+  export MARKWEAVE_FRONTEND_KEY="${key_definition#MARKWEAVE_FRONTEND_KEY=}"
 }

@@ -15,11 +15,12 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { JSDOM } from "jsdom";
+import htmlParser from "next/dist/compiled/node-html-parser/index.js";
 
 const execute = promisify(execFile);
 const webRoot = resolve(import.meta.dirname, "..");
 const repository = resolve(webRoot, "..");
+const containerScratch = process.env.MARKWEAVE_NEXT_KEYS_TEST_DIR;
 const page = "http://127.0.0.1:31962";
 const probe = "http://127.0.0.1:31963/_frontend/health/ready";
 
@@ -27,9 +28,8 @@ async function buildFixture(project, env) {
   const app = join(project, "app");
   await mkdir(app);
   await symlink(join(webRoot, "node_modules"), join(project, "node_modules"));
-  await cp(join(webRoot, "src/runtime"), join(project, "src/runtime"), {
-    recursive: true,
-  });
+  await mkdir(join(project, "src"));
+  await symlink(join(webRoot, "src/runtime"), join(project, "src/runtime"));
   await cp(join(webRoot, "server.mjs"), join(project, "server.mjs"));
   await writeFile(
     join(project, "package.json"),
@@ -37,7 +37,7 @@ async function buildFixture(project, env) {
   );
   await writeFile(
     join(project, "next.config.mjs"),
-    `export default { turbopack: { root: ${JSON.stringify(repository)} } };`,
+    `export default { turbopack: { root: ${JSON.stringify(containerScratch ? "/" : repository)} } };`,
   );
   await writeFile(
     join(app, "layout.js"),
@@ -92,10 +92,13 @@ async function submitForm(project, env, previousFields) {
           `${page}/?value=deployment-specific-closure`,
         );
         assert.equal(rendered.status, 200);
-        const document = new JSDOM(await rendered.text()).window.document;
+        const document = htmlParser.parse(await rendered.text());
         const fields = new FormData();
         for (const input of document.querySelectorAll("form input[name]"))
-          fields.append(input.name, input.value);
+          fields.append(
+            input.getAttribute("name"),
+            input.getAttribute("value"),
+          );
         const response = await fetch(page, {
           method: "POST",
           headers: { Origin: page },
@@ -124,7 +127,7 @@ async function submitForm(project, env, previousFields) {
 }
 
 test("the secret-free production build runs a Server Action with each deployment's keys", async () => {
-  const scratch = join(repository, ".agent-tmp");
+  const scratch = containerScratch ?? join(repository, ".agent-tmp");
   await mkdir(scratch, { recursive: true });
   const project = await mkdtemp(join(scratch, "next-keys-"));
   try {

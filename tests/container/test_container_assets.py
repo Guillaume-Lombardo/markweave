@@ -815,7 +815,6 @@ def test_frontend_deployment_separates_pages_probes_router_and_credentials() -> 
                 "secretKeyRef": {
                     "name": "md-converter-frontend",
                     "key": "key",
-                    "optional": True,
                 }
             },
         }

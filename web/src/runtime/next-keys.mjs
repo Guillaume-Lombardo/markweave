@@ -29,6 +29,7 @@ export async function initializeNextKeys(root) {
     throw new Error(
       "MARKWEAVE_FRONTEND_KEY must be 32 bytes encoded as standard Base64",
     );
+  delete process.env.MARKWEAVE_FRONTEND_KEY;
 
   const derive = (label, length = 32) =>
     Buffer.from(
