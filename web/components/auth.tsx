@@ -57,7 +57,7 @@ export function LoginPage() {
     );
   return (
     <AuthCard>
-      <h1 className="text-3xl font-semibold">Sign in</h1>
+      <h1>Sign in</h1>
       {state.notice && <Alert tone="danger">{state.notice}</Alert>}
       {oidc.failed && <Alert tone="danger">Single sign-on failed.</Alert>}
       <form aria-busy={state.pending} className="space-y-5" onSubmit={submit}>
@@ -154,10 +154,10 @@ export function PasswordRenewalPage() {
         </Button>
       </form>
       <Button
-        className="justify-self-start"
+        className="w-full"
         disabled={state.pending}
         onClick={() => void controller.logout()}
-        variant="secondary"
+        variant="ghost"
       >
         Sign out
       </Button>

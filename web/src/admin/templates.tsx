@@ -629,16 +629,14 @@ export function TemplatesWorkspace({
                     </>
                   }
                   tag={
-                    <>
-                      <Badge>
-                        <span className="font-mono">
-                          {(template.kind ?? "docx").toUpperCase()}
-                        </span>
+                    <span className="flex flex-wrap gap-1">
+                      <Badge className="font-mono dark:border dark:border-line">
+                        {(template.kind ?? "docx").toUpperCase()}
                       </Badge>
                       {template.status !== "active" && (
                         <Badge>{template.status}</Badge>
                       )}
-                    </>
+                    </span>
                   }
                   actions={
                     template.status === "active" && (

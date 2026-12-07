@@ -178,16 +178,19 @@ test("Convert restores a saved job only while no human has selected another job"
         slideLevel: 2,
         query: "",
         activeJobId: firstId,
+        selectedRecentJobId: secondId,
       },
       version,
     ),
   ).toBe(true);
-  await controller.openJob(secondId);
+  expect(controller.snapshot().selectedRecentJobId).toBeUndefined();
+  await controller.openJob(secondId, true);
   oldResponse.resolve(forwardJob(firstId));
   await vi.waitFor(() =>
     expect(controller.snapshot().active?.id).toBe(secondId),
   );
   expect(controller.snapshot().active?.id).toBe(secondId);
+  expect(controller.snapshot().selectedRecentJobId).toBe(secondId);
   controller.dispose();
 });
 

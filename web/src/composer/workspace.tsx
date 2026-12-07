@@ -26,7 +26,6 @@ import {
   ComposerPreview,
   type ActivePreviewRevision,
 } from "./preview/composer-preview";
-import { formatBytes } from "../format";
 import { readBoundedResponse, verifySha256 } from "./preview/bytes";
 import {
   ComposerWorkspaceApi,
@@ -1579,7 +1578,7 @@ function ComposerWorkspaceInner({
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-semibold">Composer</h1>
+          <h1>Composer</h1>
           <p>
             Prepare a document with reviewed suggestions and exact revisions.
           </p>
@@ -1602,7 +1601,7 @@ function ComposerWorkspaceInner({
       )}
       <section
         aria-label="Choose a draft"
-        className="mt-2 flex flex-wrap items-end gap-2"
+        className="flex flex-wrap items-end gap-2"
       >
         <label className="grid gap-1">
           Saved drafts
@@ -1672,13 +1671,11 @@ function ComposerWorkspaceInner({
               onChange={chooseFile}
               choose="Choose source file"
             />
-            <span>
-              {dragging
-                ? "Drop the file now."
-                : file
-                  ? `${file.name} (${formatBytes(file.size)})`
-                  : "Choose or drop a source file."}
-            </span>
+            {dragging ? (
+              <span>Drop the file now.</span>
+            ) : file ? (
+              <span className="wrap-anywhere">{file.name}</span>
+            ) : null}
           </div>
         </div>
         <Button
@@ -1792,7 +1789,7 @@ function ComposerWorkspaceInner({
             <div className="grid gap-4 rounded-card border border-line bg-surface p-4">
               <h2>Conversation</h2>
               <ol
-                className="max-h-80 space-y-3 overflow-y-auto"
+                className="max-h-80 space-y-3 overflow-y-auto empty:hidden"
                 aria-label="Messages"
               >
                 {view.messages.map((item) => (

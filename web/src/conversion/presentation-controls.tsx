@@ -8,11 +8,9 @@ import type { ConversionController, ConversionState } from "./controller";
 
 export function PresentationControls({
   controller,
-  outlineId,
   state,
 }: {
   controller: ConversionController;
-  outlineId: string;
   state: ConversionState;
 }) {
   return (
@@ -51,17 +49,32 @@ export function PresentationControls({
           ))}
         </select>
       </label>
+    </div>
+  );
+}
+
+export function PresentationPreview({
+  controller,
+  outlineId,
+  state,
+}: {
+  controller: ConversionController;
+  outlineId: string;
+  state: ConversionState;
+}) {
+  return (
+    <>
       <Button
         aria-controls={outlineId}
         type="button"
-        className="justify-self-start"
+        className="absolute top-0 right-0"
         disabled={state.planning}
         onClick={() => void controller.preview()}
       >
         {state.planning ? "Preparing outline…" : "Preview slide outline"}
       </Button>
       {state.planConfirmation && (
-        <div role="status">
+        <div className="mt-2 grid justify-items-start gap-2" role="status">
           <p>{state.planConfirmation}</p>
           <Button
             aria-controls={outlineId}
@@ -72,7 +85,7 @@ export function PresentationControls({
           </Button>
         </div>
       )}
-    </div>
+    </>
   );
 }
 

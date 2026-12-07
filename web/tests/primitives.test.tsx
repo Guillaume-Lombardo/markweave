@@ -65,7 +65,7 @@ test.each([
   ["LLM settings", "Administration"],
   ["API tokens", "Account"],
   ["Composer", "Drafts"],
-  ["Composer connections", "My connections"],
+  ["Composer connections", "Connections"],
 ] as const)("%s identifies the current page and workspace", (current, name) => {
   render(
     <AppShell current={current} user={admin}>
@@ -82,7 +82,7 @@ test.each([
     ["Convert", "Composer"].includes(current) ? "page" : null,
   );
   expect(workspace.getAttribute("data-active")).toBe(
-    ["Convert", "Presentations", "Revert"].includes(current) ||
+    ["Convert", "Presentations", "Revert", "Templates"].includes(current) ||
       current.startsWith("Composer")
       ? "true"
       : null,
@@ -98,7 +98,7 @@ test.each([
       group.querySelectorAll('[aria-current="page"]').length,
     ).toBeLessThanOrEqual(1);
   }
-  expect(screen.queryByRole("link", { name: "My connections" }) !== null).toBe(
+  expect(screen.queryByRole("link", { name: "Connections" }) !== null).toBe(
     current.startsWith("Composer"),
   );
 });

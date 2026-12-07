@@ -211,7 +211,8 @@ Keep status, scope, acceptance criteria, dependencies, and progress aligned with
 | 4 | 8.7 | 9.1 | 9.2 |
 | 5 | 9.1 | 9.3 | 9.6 |
 | 6 | 9.3 | 9.4 | 9.8 |
-| 7 | Pending | Pending | Pending |
+| 7 | 9.5 | 9.5 | 9.9 |
+| 8 | Pending | Pending | Pending |
 
 - Stack management rows on mobile with wrapping text and a stable trailing action grid. Keep
   Download, Reset password, and Revoke visible. Put other actions in a keyboard-accessible menu.
@@ -294,3 +295,21 @@ Keep status, scope, acceptance criteria, dependencies, and progress aligned with
 - Give two-action dialogs equal mobile columns and prioritize copying a token during disclosure.
 - Capture the complete round 7 matrix with open and closed headers at 320, 375, and 390 px, ZIP
   output, a past result beside a different source, LLM settings, permissions, and a library document.
+
+## Design council round 7 follow-up
+
+- Highlight Convert on Templates without changing the current-page announcement. Fit the full
+  mobile trigger label at 375 and 390 px and close the shaded menu from outside the panel.
+- Restore a selected Recent result only when it matches the saved active job. A newly accepted job
+  clears the selection. Keep the current-source action and primary Download after reload in both
+  forward workspaces. Place Open in Composer in the source controls and show Preview slide outline
+  beside Advanced once Slides has a source.
+- Match Library, Authors, Typed templates, and Connections headings to their tabs. Remove Composer
+  breadcrumbs, shorten the introductions, close empty conversation spacing, and align document
+  actions. Keep the existing Composer and 2md workflows within D15/D16.
+- Use a full-width ghost action for password renewal sign-out, stack policy facts on narrow screens,
+  refine format badges, and reject unused heading utilities in the structure test.
+- Keep session-policy revision checks on the responses that load and save the administrative form.
+- Recapture the complete round 8 matrix with token values masked, including Templates, the backdrop,
+  the Connections trigger, a selected result after reload, the visible slide preview action, and
+  the updated Composer headers.

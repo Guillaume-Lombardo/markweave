@@ -91,7 +91,7 @@ const composerLinks = [
   ["Composer library", "/composer/library", "Library"],
   ["Composer authors", "/composer/authors", "Authors"],
   ["Composer templates", "/composer/fill-templates", "Typed templates"],
-  ["Composer connections", "/composer/connections", "My connections"],
+  ["Composer connections", "/composer/connections", "Connections"],
 ] as const;
 
 export function AppShell({
@@ -156,9 +156,20 @@ export function AppShell({
         Skip to content
       </a>
       <header className="relative z-30 border-b border-line bg-surface">
+        {mobileOpen && (
+          <div
+            aria-hidden="true"
+            className="fixed inset-x-0 top-14 bottom-0 z-20 bg-ink/25 lg:hidden dark:bg-black/50"
+            data-mobile-menu-backdrop
+            onClick={() => {
+              closePanels();
+              mobileTrigger.current?.focus();
+            }}
+          />
+        )}
         <nav
           aria-label="Primary"
-          className="relative mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-1.5 gap-y-1 px-4 py-1.5 text-sm/5 min-[360px]:max-[375px]:px-2 lg:gap-x-5 lg:px-8 lg:py-0"
+          className="relative z-30 mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-1.5 gap-y-1 bg-surface px-4 py-1.5 text-sm/5 min-[360px]:max-[375px]:px-2 lg:gap-x-5 lg:px-8 lg:py-0"
           onKeyDown={(event) => {
             if (event.key !== "Escape") return;
             if (mobileOpen) mobileTrigger.current?.focus();
@@ -176,8 +187,7 @@ export function AppShell({
               <NavigationLink
                 aria-current={current === "Convert" ? "page" : undefined}
                 data-active={
-                  ["Convert", "Presentations", "Revert"].includes(current) ||
-                  undefined
+                  conversionLinks.some(([key]) => key === current) || undefined
                 }
                 href="/convert"
               >
@@ -199,7 +209,7 @@ export function AppShell({
               aria-controls={mobileId}
               aria-expanded={mobileOpen}
               aria-label={mobileOpen ? "Close menu" : `Open menu, ${workflow}`}
-              className="ml-auto min-h-11 w-14 min-w-0 shrink-0 flex-col gap-0 px-0.5 lg:hidden"
+              className="ml-auto min-h-11 w-14 min-w-0 shrink-0 flex-col gap-0 px-0 lg:hidden"
               onClick={() => setMobileOpen((value) => !value)}
               ref={mobileTrigger}
               variant="ghost"
@@ -219,13 +229,13 @@ export function AppShell({
                   <path d="M3 5h14M3 10h14M3 15h14" />
                 </svg>
               )}
-              <span className="max-w-full truncate text-[10px]/[12px] font-medium">
+              <span className="max-w-full truncate text-[10px]/[12px] font-medium tracking-tight">
                 {mobileOpen ? "Close" : workflow}
               </span>
             </Button>
           </div>
           <div
-            className={`${mobileOpen ? "nav-panel absolute inset-x-0 top-full grid max-h-[calc(100dvh-3.5rem)] gap-2 overflow-y-auto border-b border-line bg-surface p-4" : "hidden"} lg:static lg:flex lg:min-w-0 lg:flex-1 lg:animate-none lg:items-center lg:gap-3 lg:self-stretch lg:overflow-visible lg:border-0 lg:p-0 lg:shadow-none`}
+            className={`${mobileOpen ? "nav-panel absolute inset-x-0 top-full grid max-h-[calc(100dvh-3.5rem)] gap-2 overflow-y-auto border-b border-line bg-surface p-4 shadow-(--shadow-overlay)" : "hidden"} lg:static lg:flex lg:min-w-0 lg:flex-1 lg:animate-none lg:items-center lg:gap-3 lg:self-stretch lg:overflow-visible lg:border-0 lg:p-0 lg:shadow-none`}
             id={mobileId}
           >
             <div

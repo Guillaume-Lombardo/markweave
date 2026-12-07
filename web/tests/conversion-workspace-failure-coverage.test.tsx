@@ -251,7 +251,7 @@ test("a failed final source save blocks Composer upload while retaining the sour
     ),
   );
   const open = screen.getByRole("button", {
-    name: "Open source in Composer",
+    name: "Open in Composer",
   });
   expect(open).toBeEnabled();
   vi.mocked(writeConversionInputs).mockRejectedValueOnce(

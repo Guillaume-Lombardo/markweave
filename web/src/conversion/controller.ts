@@ -65,6 +65,7 @@ export type ConversionState = {
   templateSearchError?: string;
   recent: ConversionResponse[];
   active?: ConversionResponse;
+  selectedRecentJobId?: string;
   submitting: boolean;
   inputsChanged: boolean;
   cancelling: boolean;
@@ -296,7 +297,11 @@ export class ConversionController {
       documentOptions: inputs.documentOptions,
       inputsChanged: inputs.inputsChanged ?? false,
     });
-    if (inputs.activeJobId) void this.openJob(inputs.activeJobId);
+    if (inputs.activeJobId)
+      void this.openJob(
+        inputs.activeJobId,
+        inputs.selectedRecentJobId === inputs.activeJobId,
+      );
     return true;
   }
 
@@ -653,11 +658,14 @@ export class ConversionController {
         ...this.state,
         submitting: false,
         active: job,
+        selectedRecentJobId: undefined,
         inputsChanged: false,
         recent: upsertRecent(this.state.recent, job),
         notice: undefined,
       });
-      this.activateJob(job.id, accepted.retryAfterSeconds * 1_000);
+      this.activateJob(job.id, {
+        initialPollDelay: accepted.retryAfterSeconds * 1_000,
+      });
       if (!isTerminal(job)) {
         this.schedulePoll(job.id, this.jobGeneration);
       }
@@ -691,9 +699,12 @@ export class ConversionController {
     }
   }
 
-  async openJob(jobId: string): Promise<ConversionResponse | undefined> {
+  async openJob(
+    jobId: string,
+    selectedFromRecent = false,
+  ): Promise<ConversionResponse | undefined> {
     this.inputGeneration += 1;
-    this.activateJob(jobId);
+    this.activateJob(jobId, { selectedFromRecent });
     return this.poll(jobId, this.jobGeneration);
   }
 
@@ -840,7 +851,10 @@ export class ConversionController {
     }
   }
 
-  private activateJob(jobId: string, initialPollDelay = POLL_START_MS): void {
+  private activateJob(
+    jobId: string,
+    { initialPollDelay = POLL_START_MS, selectedFromRecent = false } = {},
+  ): void {
     this.invalidateComposer();
     this.jobGeneration += 1;
     this.jobRequest?.abort();
@@ -851,6 +865,7 @@ export class ConversionController {
     this.publish({
       ...this.state,
       ...(known ? { active: known, error: undefined } : {}),
+      selectedRecentJobId: selectedFromRecent ? jobId : undefined,
       cancelling: false,
     });
   }

@@ -178,9 +178,7 @@ export function SessionPolicyWorkspace({
   if (user.role !== "admin")
     return (
       <section aria-labelledby="session-policy-title">
-        <Heading className="text-3xl font-semibold" id="session-policy-title">
-          Session policy
-        </Heading>
+        <Heading id="session-policy-title">Session policy</Heading>
         <Alert tone="danger">Administrator access is required.</Alert>
       </section>
     );

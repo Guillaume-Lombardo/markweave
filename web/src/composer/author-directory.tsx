@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import {
   type FormEvent,
   useCallback,
@@ -228,19 +227,9 @@ export function AuthorDirectory({
 
   return (
     <div className="space-y-6">
-      <nav aria-label="Composer breadcrumb">
-        <Link className="text-accent underline" href="/composer">
-          Composer
-        </Link>
-        {" / Authors"}
-      </nav>
       <div>
-        <h1>Author directory</h1>
-        <p>
-          Keep author facts structured and choose an authorized entry when
-          preparing a document. Entries are private until you share them with a
-          named account.
-        </p>
+        <h1>Authors</h1>
+        <p>Structured author facts, private until shared.</p>
       </div>
       {error && <Alert tone="danger">{error}</Alert>}
       {notice && (
@@ -269,9 +258,7 @@ export function AuthorDirectory({
           </Button>
         )}
         {authors.length === 0 ? (
-          <p className="text-[13px]/[18px] text-muted">
-            No authorized author entries are available.
-          </p>
+          <p className="text-[13px]/[18px] text-muted">No authors yet.</p>
         ) : (
           <ul className="space-y-2">
             {authors.map((author) => (

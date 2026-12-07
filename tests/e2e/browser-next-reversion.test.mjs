@@ -193,12 +193,24 @@ async function exerciseStructuredPptx(page) {
     ],
     { timeout: 10_000 },
   );
+  const handoff = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === `/api/v1/composer/drafts/from-reversion/${job.id}` &&
+      response.request().method() === "POST",
+  );
   await page
     .getByRole("button", { name: "Open Markdown result in Composer" })
     .click();
-  await page.waitForURL(/\/composer\?draft=[0-9a-f-]{36}$/);
+  const handoffResponse = await handoff;
+  assert.equal(handoffResponse.status(), 201);
+  const importedDraft = await handoffResponse.json();
+  assert.match(importedDraft.id, /^[0-9a-f-]{36}$/);
+  assert.equal(importedDraft.source_media_type, "application/zip");
+  await page.waitForURL(`**/composer?draft=${importedDraft.id}`);
   await page.getByRole("heading", { name: "Composer", exact: true }).waitFor();
-  await page.getByText("application/zip", { exact: false }).waitFor();
+  const sourceEditor = page.getByRole("textbox", { name: "Editable Markdown" });
+  await sourceEditor.waitFor();
+  assert.match(await sourceEditor.inputValue(), /T83 edited first slide/);
   await openReversionWorkspace(page);
   await page.getByText("Selected markweave-t83-edited.pptx").waitFor();
 }
@@ -269,7 +281,7 @@ test(
         .getByRole("heading", { name: "New conversion to Markdown" })
         .waitFor();
       await page.getByText(/Extensions are a selection hint/).waitFor();
-      await page.getByText(/without OCR or hosted fallback/).waitFor();
+      await page.getByText("Converts documents to Markdown locally. Scanned PDFs aren't supported.", { exact: true }).waitFor();
 
       const input = page.getByLabel(/Source document/);
       assert.equal(await input.evaluate((element) => element.files.length), 0);

@@ -102,6 +102,27 @@ const capabilities = {
   result_package_modes: ["markdown"],
 };
 
+async function waitForSavedSource(page, key, filename, selectedJobId) {
+  await page.waitForFunction(async ({ key, filename, selectedJobId }) => {
+    const database = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("markweave-conversion-inputs");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      const saved = await new Promise((resolve, reject) => {
+        const request = database.transaction("owner-workspaces").objectStore("owner-workspaces").get(key);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      return saved?.sourceName === filename && saved.inputsChanged &&
+        (!selectedJobId || (saved.activeJobId === selectedJobId && saved.selectedRecentJobId === selectedJobId));
+    } finally {
+      database.close();
+    }
+  }, { key, filename, selectedJobId });
+}
+
 test(
   "all workspaces show selected files, named history, primary downloads and collapsed slide options",
   { timeout: 90000 },
@@ -319,6 +340,7 @@ test(
               .filter({ hasText: /^Advanced/ });
             const details = summary.locator("..");
             assert.equal(await details.evaluate((node) => node.open), false);
+            await page.getByRole("button", { name: "Preview slide outline" }).waitFor();
             await summary.click();
             await page
               .getByLabel("Markdown format")
@@ -329,32 +351,9 @@ test(
           const initialSearch = new Promise((resolve) => {
             templatesServed = resolve;
           });
-          if (!reverseRoute) {
-            const workspace = route === "/presentations" ? "presentations" : "convert";
-            await page.waitForFunction(
-              async ({ key, filename }) => {
-                const database = await new Promise((resolve, reject) => {
-                  const request = indexedDB.open("markweave-conversion-inputs");
-                  request.onsuccess = () => resolve(request.result);
-                  request.onerror = () => reject(request.error);
-                });
-                try {
-                  const saved = await new Promise((resolve, reject) => {
-                    const request = database
-                      .transaction("owner-workspaces")
-                      .objectStore("owner-workspaces")
-                      .get(key);
-                    request.onsuccess = () => resolve(request.result);
-                    request.onerror = () => reject(request.error);
-                  });
-                  return saved?.sourceName === filename && saved.inputsChanged;
-                } finally {
-                  database.close();
-                }
-              },
-              { key: `${user.id}:${workspace}`, filename: `dropped-${filename}` },
-            );
-          }
+          const draftKey = `${user.id}:${route.slice(1)}`;
+          if (!reverseRoute)
+            await waitForSavedSource(page, draftKey, `dropped-${filename}`);
           await page.reload();
           if (!reverseRoute) {
             await page.getByText(`dropped-${filename}`, { exact: true }).waitFor();
@@ -416,6 +415,12 @@ test(
           assert.equal(await page.getByRole("progressbar").count(), 0);
           assert.equal(await start.getAttribute("data-variant"), reverseRoute ? "primary" : "secondary");
           if (route !== "/revert") {
+            await waitForSavedSource(page, draftKey, `dropped-${filename}`, job.id);
+            await page.reload();
+            await page.getByRole("heading", { name: "Selected conversion" }).waitFor();
+            await page.getByText(`dropped-${filename}`, { exact: true }).waitFor();
+            assert.equal(await download.getAttribute("data-variant"), "primary");
+            assert.equal(await start.getAttribute("data-variant"), "secondary");
             const searching = page.getByText("Searching templates…", {
               exact: true,
             });
@@ -488,17 +493,35 @@ test("every application shell holds one row at phone widths with the menu open o
       const open = nav.getByRole("button", { name: /^Open menu,/ });
       const close = nav.getByRole("button", { name: "Close menu", exact: true });
       const header = nav.locator("..");
+      const backdrop = page.locator("[data-mobile-menu-backdrop]");
       for (const width of [360, 375, 390]) {
         await page.setViewportSize({ width, height: 844 });
         await open.waitFor();
         await page.evaluate(() => document.fonts.ready);
         assert.ok(await header.evaluate((element) => element.offsetHeight <= 57), `${path} at ${width}px, closed`);
         assert.equal((await open.boundingBox()).width, 56);
+        if (width >= 375) {
+          const label = open.locator("span");
+          assert.ok(await label.evaluate((element) => element.scrollWidth <= element.clientWidth), `${path} menu label at ${width}px`);
+        }
+        if (path === "/templates") {
+          const workspace = nav.getByRole("group", { name: "Workspace" });
+          const convert = workspace.getByRole("link", { name: "Convert", exact: true });
+          assert.equal(await convert.getAttribute("data-active"), "true");
+          assert.equal(await convert.getAttribute("aria-current"), null);
+        }
         await open.click();
         await close.waitFor();
         assert.ok(await header.evaluate((element) => element.offsetHeight <= 57), `${path} at ${width}px, open`);
         assert.equal((await close.boundingBox()).width, 56);
-        await close.press("Escape");
+        if (width === 390) {
+          const point = { x: 8, y: 836 };
+          assert.ok(await backdrop.evaluate((element, { x, y }) => document.elementFromPoint(x, y) === element, point));
+          await page.mouse.click(point.x, point.y);
+        } else {
+          await close.press("Escape");
+        }
+        assert.equal(await backdrop.count(), 0);
         assert.ok(await open.evaluate((element) => document.activeElement === element));
       }
     }

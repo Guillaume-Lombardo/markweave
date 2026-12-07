@@ -258,9 +258,18 @@ test(
       const usersLink = adminPage.getByRole("link", {
         name: /^Users and sessions/,
       });
+      const loadedPolicy = adminPage.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/v1/admin/session-policy") &&
+          response.request().method() === "GET" &&
+          response.status() === 200,
+      );
       await usersLink.focus();
       await adminPage.keyboard.press("Enter");
       await adminPage.waitForURL("**/users");
+      const uiPolicyResponse = await loadedPolicy;
+      assert.equal((await uiPolicyResponse.json()).revision, checkpointRevision);
+      assert.equal(uiPolicyResponse.headers().etag, originalPolicy.etag);
       assert.equal(
         await adminPage.getByText(/minutes of inactivity/).count(),
         0,
@@ -322,9 +331,6 @@ test(
           .inputValue(),
         String(checkpointAdmin),
       );
-      await adminPage
-        .getByText(`${checkpointRevision}`, { exact: true })
-        .waitFor();
       const seconds = originalPolicy.body.absolute_lifetime_seconds;
       const lifetime =
         seconds % 3600 === 0
@@ -433,6 +439,8 @@ test(
         user_idle_minutes: desiredUser,
       });
       const refreshedPolicy = await (await authoritativeRefresh).json();
+      assert.equal(refreshedPolicy.revision, (await savedPolicyResponse.json()).revision);
+      assert.ok(refreshedPolicy.revision > externallyChanged.body.revision);
       assert.equal(refreshedPolicy.user_idle_minutes, desiredUser);
       assert.equal(refreshedPolicy.admin_idle_minutes, desiredAdmin);
       await adminPage.getByText("Session policy updated.").waitFor();

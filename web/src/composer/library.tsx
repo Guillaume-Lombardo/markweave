@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { formatBytes } from "../format";
 import { Button, Alert, FilePick } from "../../components/primitives";
@@ -133,18 +132,11 @@ export function LibraryWorkspace({
 
   return (
     <div className="space-y-6">
-      <nav aria-label="Composer breadcrumb">
-        <Link className="text-accent underline" href="/composer">
-          Composer
-        </Link>
-        {" / Library"}
-      </nav>
       <div>
-        <h1>Reference library</h1>
+        <h1>Library</h1>
         <p>
-          Keep private source documents that a model step may cite. Documents
-          are private until you share them with a named account, and a citation
-          never grants access by itself.
+          Private documents a model step may cite. Shared only with named
+          accounts.
         </p>
       </div>
       {error && <Alert tone="danger">{error}</Alert>}
@@ -358,14 +350,16 @@ export function LibraryWorkspace({
                 <FilePick
                   accept={LIBRARY_ACCEPT}
                   aria-label="Replacement source"
-                  choose="Choose replacement file"
+                  choose="Choose replacement"
+                  className="contents [&>span]:order-last [&>span]:ml-0 [&>span]:basis-full"
                   onChange={(event) =>
                     setReplacement(event.target.files?.[0] ?? null)
                   }
                   showFilename
+                  size="sm"
                 />
 
-                <Button disabled={busy || !replacement} type="submit">
+                <Button disabled={busy || !replacement} size="sm" type="submit">
                   Publish new version
                 </Button>
               </form>

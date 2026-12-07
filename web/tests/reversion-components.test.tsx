@@ -280,7 +280,9 @@ test("workspace uses authoritative capabilities for accessible controls and copy
   ).toBeVisible();
   expect(screen.getByText(/Extensions are a selection hint/)).toBeVisible();
   expect(
-    screen.getByText(/CPU-only.*without OCR or hosted fallback/),
+    screen.getByText(
+      "Converts documents to Markdown locally. Scanned PDFs aren't supported.",
+    ),
   ).toBeVisible();
   expect(screen.getByText(/Images are not preserved/)).toBeVisible();
   expect(screen.getByText("No recent document conversions.")).toBeVisible();

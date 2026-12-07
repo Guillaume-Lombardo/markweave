@@ -573,10 +573,7 @@ export function ComposerFillPanel({
       className="space-y-4 rounded-card border border-line bg-surface p-4"
     >
       <h2>Fill a typed DOCX template</h2>
-      <p>
-        Choose an authorized template and author. Review named values and answer
-        missing or ambiguous facts before publishing an immutable revision.
-      </p>
+      <p>Pick a template and author, then review values before publishing.</p>
       {error && <Alert tone="danger">{error}</Alert>}
       {notice && (
         <Alert role="status" tone="success">

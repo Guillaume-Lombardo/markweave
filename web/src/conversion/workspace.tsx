@@ -15,6 +15,7 @@ import { DocumentOptionFields } from "./document-options";
 import {
   PresentationControls,
   PresentationOutline,
+  PresentationPreview,
 } from "./presentation-controls";
 import {
   Alert,
@@ -111,6 +112,7 @@ export function ConversionWorkspace({
     documentOptions,
     inputsChanged,
     active,
+    selectedRecentJobId,
   } = state;
   const activeJobId = active?.id;
   const sourceId = useId();
@@ -138,14 +140,11 @@ export function ConversionWorkspace({
   const [reading, setReading] = useState(false);
   const [readAttempt, setReadAttempt] = useState(0);
   const [storageError, setStorageError] = useState(false);
-  const [recentSelection, setRecentSelection] = useState<{
-    jobId: string;
-    detailsLoaded: boolean;
-  }>();
+  const [recentReveal, setRecentReveal] = useState<{ jobId: string }>();
   const selectedConversion =
     !state.submitting &&
-    recentSelection !== undefined &&
-    recentSelection.jobId === activeJobId;
+    active !== undefined &&
+    selectedRecentJobId === activeJobId;
   const submitSecondary =
     active &&
     ((selectedConversion && active.state === "succeeded") ||
@@ -178,12 +177,9 @@ export function ConversionWorkspace({
   }, [state.plan]);
 
   useEffect(() => {
-    if (
-      recentSelection?.detailsLoaded &&
-      controller.snapshot().active?.id === recentSelection.jobId
-    )
+    if (recentReveal && controller.snapshot().active?.id === recentReveal.jobId)
       scrollMobile(jobPanel.current);
-  }, [controller, recentSelection]);
+  }, [controller, recentReveal]);
 
   useEffect(() => {
     folderInput.current?.setAttribute("webkitdirectory", "");
@@ -249,6 +245,7 @@ export function ConversionWorkspace({
             documentOptions,
             inputsChanged,
             activeJobId,
+            selectedRecentJobId,
           },
           query,
           storageEpoch,
@@ -271,6 +268,7 @@ export function ConversionWorkspace({
     documentOptions,
     inputsChanged,
     activeJobId,
+    selectedRecentJobId,
     query,
   ]);
 
@@ -292,6 +290,7 @@ export function ConversionWorkspace({
             documentOptions,
             inputsChanged,
             activeJobId,
+            selectedRecentJobId,
           },
           query,
           storageEpoch,
@@ -349,10 +348,8 @@ export function ConversionWorkspace({
 
   async function openRecent(jobId: string) {
     const request = ++recentRequest.current;
-    setRecentSelection({ jobId, detailsLoaded: false });
-    const job = await controller.openJob(jobId);
-    if (job && request === recentRequest.current)
-      setRecentSelection({ jobId, detailsLoaded: true });
+    const job = await controller.openJob(jobId, true);
+    if (job && request === recentRequest.current) setRecentReveal({ jobId });
   }
 
   const changed =
@@ -389,9 +386,7 @@ export function ConversionWorkspace({
         void auth.logout();
       }}
     >
-      <h1 className="text-3xl font-semibold">
-        {presentation ? "Create slides" : "Convert Markdown"}
-      </h1>
+      <h1>{presentation ? "Create slides" : "Convert Markdown"}</h1>
       {readError && (
         <Alert tone="danger">
           Saved browser inputs could not be loaded. Your current selection is
@@ -532,6 +527,7 @@ export function ConversionWorkspace({
                   />
                   {source && !hasComposerResult && (
                     <Button
+                      className="max-sm:-ml-2.5"
                       disabled={
                         state.composerPending || storageError || !restored
                       }
@@ -545,7 +541,7 @@ export function ConversionWorkspace({
                     >
                       {state.composerPending
                         ? "Creating Composer draft…"
-                        : "Open source in Composer"}
+                        : "Open in Composer"}
                     </Button>
                   )}
                 </div>
@@ -725,44 +721,58 @@ export function ConversionWorkspace({
                     : ""}
               </span>
             </section>
-            <details>
-              <summary>
-                <span>Advanced</span>
-                {changed > 0 && (
-                  <span className="text-muted">{changed} changed</span>
-                )}
-              </summary>
-              <div className="grid gap-5 border-t border-line py-3 [&_label]:text-sm [&_label]:font-medium">
-                {presentation ? (
-                  <PresentationControls
-                    controller={controller}
-                    outlineId={outlineId}
-                    state={state}
-                  />
-                ) : (
-                  <DocumentOptionFields
-                    disabled={state.submitting}
-                    inheritLabel="Use template default"
-                    onChange={(options) =>
-                      controller.setDocumentOptions(options)
-                    }
-                    options={documentOptions}
-                    showPdfProfile={output !== "docx"}
-                  />
-                )}
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    checked={state.strict ?? false}
-                    disabled={state.submitting}
-                    onChange={(event) =>
-                      controller.setStrict(event.target.checked)
-                    }
-                    type="checkbox"
-                  />
-                  Fail on input warnings
-                </label>
-              </div>
-            </details>
+            <div className="relative">
+              <details>
+                <summary
+                  className={
+                    presentation && source
+                      ? "min-h-11 w-fit max-w-[calc(100%_-_10rem)]"
+                      : undefined
+                  }
+                >
+                  <span>Advanced</span>
+                  {changed > 0 && (
+                    <span className="text-muted">{changed} changed</span>
+                  )}
+                </summary>
+                <div className="grid gap-5 border-t border-line py-3 [&_label]:text-sm [&_label]:font-medium">
+                  {presentation ? (
+                    <PresentationControls
+                      controller={controller}
+                      state={state}
+                    />
+                  ) : (
+                    <DocumentOptionFields
+                      disabled={state.submitting}
+                      inheritLabel="Use template default"
+                      onChange={(options) =>
+                        controller.setDocumentOptions(options)
+                      }
+                      options={documentOptions}
+                      showPdfProfile={output !== "docx"}
+                    />
+                  )}
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      checked={state.strict ?? false}
+                      disabled={state.submitting}
+                      onChange={(event) =>
+                        controller.setStrict(event.target.checked)
+                      }
+                      type="checkbox"
+                    />
+                    Fail on input warnings
+                  </label>
+                </div>
+              </details>
+              {presentation && source && (
+                <PresentationPreview
+                  controller={controller}
+                  outlineId={outlineId}
+                  state={state}
+                />
+              )}
+            </div>
             {state.archiveConfirmation && (
               <Alert tone="warning">{state.archiveConfirmation}</Alert>
             )}

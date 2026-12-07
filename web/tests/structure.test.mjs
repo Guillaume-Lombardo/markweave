@@ -167,7 +167,7 @@ test("application sources use the shared type scale, border tokens and buttons",
       if (!file.isFile() || !/\.(?:css|[jt]sx?|mjs)$/.test(file.name)) continue;
       const path = join(file.parentPath, file.name);
       const source = await readFile(path, "utf8");
-      assert.doesNotMatch(source, /\btext-xl\b/, path);
+      assert.doesNotMatch(source, /\btext-(?:xl|3xl)\b/, path);
       assert.doesNotMatch(source, /border-muted/, path);
       if (path === join("app", "composer-preview", "route.ts")) {
         // The isolated preview serves its own static HTML and CSS.

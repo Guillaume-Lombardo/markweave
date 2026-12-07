@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import {
   type FormEvent,
   useCallback,
@@ -520,18 +519,9 @@ export function FillTemplatesWorkspace({
 
   return (
     <div className="space-y-6">
-      <nav aria-label="Typed template breadcrumb">
-        <Link className="text-accent underline" href="/composer">
-          Composer
-        </Link>
-        {" / Typed templates"}
-      </nav>
       <div>
         <h1>Typed templates</h1>
-        <p>
-          These DOCX templates contain named fields for Composer filling. They
-          are separate from the Pandoc style-reference catalog.
-        </p>
+        <p>DOCX templates with named fields for Composer filling.</p>
       </div>
       {error && <Alert tone="danger">{error}</Alert>}
       {notice && (
@@ -561,7 +551,7 @@ export function FillTemplatesWorkspace({
         )}
         {templates.length === 0 ? (
           <p className="text-[13px]/[18px] text-muted">
-            No typed filling templates are available.
+            No typed templates yet.
           </p>
         ) : (
           <ul className="space-y-2">

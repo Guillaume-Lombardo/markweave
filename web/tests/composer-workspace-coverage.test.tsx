@@ -1194,7 +1194,8 @@ test("dragging a ZIP source replaces the chooser selection before upload", async
   fireEvent.dragEnter(dropZone);
   expect(screen.getByText("Drop the file now.")).toBeVisible();
   fireEvent.dragLeave(dropZone);
-  expect(screen.getByText("Choose or drop a source file.")).toBeVisible();
+  expect(screen.queryByText("Drop the file now.")).toBeNull();
+  expect(screen.getByText("Choose source file")).toBeVisible();
   fireEvent.drop(dropZone, {
     dataTransfer: { files: [zip] },
   });

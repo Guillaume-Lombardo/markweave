@@ -191,9 +191,7 @@ export function ComposerConnectionsWorkspace({
 
   return (
     <section className="space-y-6" aria-labelledby="connections-title">
-      <Heading id="connections-title">
-        {embedded ? "Connections" : "Composer connections"}
-      </Heading>
+      <Heading id="connections-title">Connections</Heading>
       {error && <Alert tone="danger">{error}</Alert>}
       {notice && <Alert tone="success">{notice}</Alert>}
       {capabilities && (
@@ -468,6 +466,9 @@ function SecretFields() {
   return (
     <fieldset className="grid gap-3 rounded-card border border-line bg-surface p-3">
       <legend>Write-only credentials</legend>
+      <p className="text-[13px]/[18px] text-muted">
+        Saved secrets can&apos;t be read back.
+      </p>
       <TextField
         autoComplete="off"
         id={apiKeyId}

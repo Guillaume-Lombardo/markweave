@@ -67,14 +67,16 @@ test(
       });
       const desktop = page.viewportSize();
       await page.setViewportSize({ width: 390, height: 844 });
-      await page
+      const advanced = page
         .locator("summary")
-        .filter({ hasText: /^Advanced/ })
-        .click();
+        .filter({ hasText: /^Advanced/ });
+      assert.equal(await advanced.evaluate((item) => item.parentElement.open), false);
       const preview = page.getByRole("button", {
         name: "Preview slide outline",
       });
       const outlineId = await preview.getAttribute("aria-controls");
+      const [summaryBox, previewBox] = await Promise.all([advanced.boundingBox(), preview.boundingBox()]);
+      assert.ok(Math.abs(summaryBox.y - previewBox.y) < 3, "Outline and Advanced start on the same row at 390px");
       await preview.click();
       const outline = page.locator(`[id="${outlineId}"]`);
       await outline.getByRole("heading", { name: "Slide outline" }).waitFor();

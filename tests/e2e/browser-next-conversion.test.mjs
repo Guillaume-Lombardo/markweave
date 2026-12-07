@@ -342,7 +342,7 @@ test(
       });
       assert.equal(fits, true, "The download button fits inside the card padding");
       await card.getByRole("button", { name: "Open result in Composer" }).waitFor();
-      assert.equal(await alicePage.getByRole("button", { name: "Open source in Composer" }).count(), 0);
+      assert.equal(await alicePage.getByRole("button", { name: "Open in Composer" }).count(), 0);
       const convert = alicePage.getByRole("button", { name: "Convert current source", exact: true });
       await convert.waitFor();
       await alicePage.mouse.move(-1, -1);
@@ -364,7 +364,7 @@ test(
       await alicePage.getByText("DOCX", { exact: true }).click();
       assert.equal(await convert.getAttribute("data-variant"), "secondary");
       await alicePage.locator("[data-source-dropzone]").getByRole("button", {
-        name: "Open source in Composer",
+        name: "Open in Composer",
       }).waitFor();
       assert.equal(await card.getByRole("button", { name: "Open result in Composer" }).count(), 0);
       await alicePage.locator(`button[title="${completed.id}"]`).click();

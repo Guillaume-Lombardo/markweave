@@ -168,9 +168,8 @@ export function ReversionWorkspace({
           <span className="experimental-stamp">Experimental</span>
         </div>
         <p className="max-w-prose text-muted">
-          This CPU-only workflow converts supported documents locally to
-          Markdown without OCR or hosted fallback, so scanned and image-only
-          PDFs are unsupported.
+          Converts documents to Markdown locally. Scanned PDFs aren&apos;t
+          supported.
         </p>
       </header>
       {readError && (

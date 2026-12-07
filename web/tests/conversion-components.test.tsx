@@ -75,7 +75,10 @@ const accepted = {
   status: 202,
 };
 
-function renderWorkspace(conversionApi: Partial<ApiTransport>) {
+function renderWorkspace(
+  conversionApi: Partial<ApiTransport>,
+  presentation = false,
+) {
   const auth = new AuthController({
     json: vi.fn().mockResolvedValue(user),
   } as unknown as ApiTransport);
@@ -83,13 +86,19 @@ function renderWorkspace(conversionApi: Partial<ApiTransport>) {
     conversionApi as ApiTransport,
     () => auth.expire(),
     () => "key",
+    undefined,
+    undefined,
+    presentation,
   );
   return {
     auth,
     conversion,
     ...render(
       <AuthProvider controller={auth}>
-        <ConversionWorkspace controller={conversion} />
+        <ConversionWorkspace
+          controller={conversion}
+          presentation={presentation}
+        />
       </AuthProvider>,
     ),
   };
@@ -689,7 +698,7 @@ test("selected Markdown opens an explicit scanned Composer draft without startin
   await vi.waitFor(() =>
     expect(
       screen.getByRole("button", {
-        name: "Open source in Composer",
+        name: "Open in Composer",
       }),
     ).toBeEnabled(),
   );
@@ -700,9 +709,7 @@ test("selected Markdown opens an explicit scanned Composer draft without startin
         releaseSave = resolve;
       }),
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Open source in Composer" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Open in Composer" }));
   await vi.waitFor(() => expect(releaseSave).toBeTypeOf("function"));
   expect(multipartWithMetadata).not.toHaveBeenCalled();
   expect(navigations).toEqual([]);
@@ -722,103 +729,150 @@ test("selected Markdown opens an explicit scanned Composer draft without startin
   ).toBeNull();
 });
 
-test("edited inputs remain unsent when reopening the same job or remounting", async () => {
-  let saved: SavedConversionInputs | undefined;
-  vi.mocked(readConversionInputs).mockImplementation(async () => saved);
-  vi.mocked(writeConversionInputs).mockImplementation(
-    async (_owner, _presentation, state, query) => {
-      saved = { ...state, query };
-    },
-  );
-  const json = () =>
-    vi
-      .fn()
-      .mockResolvedValueOnce({
-        conversion_upload_max_bytes: 1_000_000,
-        resolved_template: null,
-        selection_source: "pandoc_default",
-        template_version_id: null,
-      })
-      .mockResolvedValueOnce({
-        items: [conversionJob],
-        limit: 10,
-        offset: 0,
-        total: 1,
-      })
-      .mockImplementation(async (path: string) =>
-        path === `/api/v1/conversions/${conversionJob.id}`
-          ? conversionJob
-          : { items: [], limit: 20, offset: 0, total: 0 },
-      );
-  const first = renderWorkspace({ json: json() });
-  const input = await screen.findByLabelText(/Source file/);
-  const recent = await screen.findByRole("button", {
-    name: /^report.md · succeeded/,
-  });
-  const primary = screen.getByRole("button", { name: "Convert" });
-  fireEvent.click(recent);
-  expect(
-    await screen.findByRole("heading", { name: "Selected conversion" }),
-  ).toBeVisible();
-  expect(primary).toHaveAccessibleName("Convert current source");
-  expect(primary).toHaveAttribute("data-variant", "secondary");
-  expect(
-    screen.getByRole("button", { name: "Open result in Composer" }),
-  ).toBeVisible();
+test.each([false, true])(
+  "selected result and edited inputs survive a remount (slides %s)",
+  async (presentation) => {
+    const job = {
+      ...conversionJob,
+      output: presentation ? ("pptx" as const) : ("docx" as const),
+    };
+    const submitName = presentation ? "Create slides" : "Convert";
+    const currentSourceName = presentation
+      ? "Create slides from current source"
+      : "Convert current source";
+    const changedOutput = presentation ? "pptx-bundle" : "pdf";
+    const changedOutputName = presentation ? "PPTX + source ZIP" : "PDF";
+    let saved: SavedConversionInputs | undefined;
+    vi.mocked(readConversionInputs).mockImplementation(async () => saved);
+    vi.mocked(writeConversionInputs).mockImplementation(
+      async (_owner, _presentation, state, query) => {
+        saved = { ...state, query };
+      },
+    );
+    const json = () =>
+      vi
+        .fn()
+        .mockResolvedValueOnce({
+          conversion_upload_max_bytes: 1_000_000,
+          resolved_template: null,
+          selection_source: "pandoc_default",
+          template_version_id: null,
+        })
+        .mockResolvedValueOnce({
+          items: [job],
+          limit: 10,
+          offset: 0,
+          total: 1,
+        })
+        .mockImplementation(async (path: string) =>
+          path === `/api/v1/conversions/${job.id}`
+            ? job
+            : { items: [], limit: 20, offset: 0, total: 0 },
+        );
+    const first = renderWorkspace({ json: json() }, presentation);
+    const input = await screen.findByLabelText(/Source file/);
+    const recent = await screen.findByRole("button", {
+      name: /^report.md · succeeded/,
+    });
+    const primary = screen.getByRole("button", { name: submitName });
+    fireEvent.click(recent);
+    expect(
+      await screen.findByRole("heading", { name: "Selected conversion" }),
+    ).toBeVisible();
+    expect(primary).toHaveAccessibleName(currentSourceName);
+    expect(primary).toHaveAttribute("data-variant", "secondary");
+    expect(
+      screen.getByRole("button", { name: "Open result in Composer" }),
+    ).toBeVisible();
 
-  const source = new File(["PK assets"], "package.zip", {
-    type: "application/zip",
-  });
-  fireEvent.change(input, { target: { files: [source] } });
-  fireEvent.click(screen.getByRole("radio", { name: "DOCX + PDF" }));
-  expect(
-    screen.getByText("Downloads as one ZIP containing both files."),
-  ).toBeVisible();
-  fireEvent.click(screen.getByRole("radio", { name: "PDF" }));
-  expect(
-    screen.queryByText("Downloads as one ZIP containing both files."),
-  ).toBeNull();
-  fireEvent.click(recent);
-  expect(primary).toHaveAttribute("data-variant", "secondary");
-  expect(screen.getByRole("button", { name: /^Download \./ })).toHaveAttribute(
-    "data-variant",
-    "primary",
-  );
-  expect(
-    within(input.closest("[data-source-dropzone]")!).getByRole("button", {
-      name: "Open source in Composer",
-    }),
-  ).toBeVisible();
-  expect(
-    screen.queryByRole("button", { name: "Open result in Composer" }),
-  ).toBeNull();
-  await vi.waitFor(() =>
-    expect(saved).toMatchObject({
-      source,
-      output: "pdf",
-      activeJobId: conversionJob.id,
-      inputsChanged: true,
-    }),
-  );
-  first.unmount();
+    const source = new File(["PK assets"], "package.zip", {
+      type: "application/zip",
+    });
+    fireEvent.change(input, { target: { files: [source] } });
+    if (!presentation) {
+      fireEvent.click(screen.getByRole("radio", { name: "DOCX + PDF" }));
+      expect(
+        screen.getByText("Downloads as one ZIP containing both files."),
+      ).toBeVisible();
+    }
+    fireEvent.click(screen.getByRole("radio", { name: changedOutputName }));
+    expect(
+      screen.queryByText("Downloads as one ZIP containing both files."),
+    ).toBeNull();
+    fireEvent.click(recent);
+    expect(primary).toHaveAttribute("data-variant", "secondary");
+    expect(
+      screen.getByRole("button", { name: /^Download \./ }),
+    ).toHaveAttribute("data-variant", "primary");
+    expect(
+      within(input.closest("[data-source-dropzone]")!).getByRole("button", {
+        name: "Open in Composer",
+      }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Open result in Composer" }),
+    ).toBeNull();
+    await vi.waitFor(() =>
+      expect(saved).toMatchObject({
+        source,
+        output: changedOutput,
+        activeJobId: job.id,
+        selectedRecentJobId: job.id,
+        inputsChanged: true,
+      }),
+    );
+    first.unmount();
 
-  renderWorkspace({ json: json() });
-  expect(await screen.findByText("package.zip")).toBeVisible();
-  expect(screen.getByRole("radio", { name: "PDF" })).toBeChecked();
-  expect(
-    screen.getByRole("button", { name: /^report.md · succeeded/ }),
-  ).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByRole("button", { name: "Convert" })).toHaveAttribute(
-    "data-variant",
-    "primary",
-  );
-  expect(
-    screen.getByRole("button", { name: "Open source in Composer" }),
-  ).toBeVisible();
-  expect(
-    screen.queryByRole("button", { name: "Open result in Composer" }),
-  ).toBeNull();
-});
+    const newJob = {
+      ...job,
+      id: "00000000-0000-4000-8000-000000000202",
+      output: changedOutput,
+      source_filename: source.name,
+    };
+    renderWorkspace(
+      {
+        json: json(),
+        multipartWithMetadata: vi.fn().mockResolvedValue({
+          ...accepted,
+          location: `/api/v1/conversions/${newJob.id}`,
+          data: newJob,
+        }),
+      },
+      presentation,
+    );
+    expect(await screen.findByText("package.zip")).toBeVisible();
+    expect(
+      screen.getByRole("radio", { name: changedOutputName }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("button", { name: /^report.md · succeeded/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByRole("heading", { name: "Selected conversion" }),
+    ).toBeVisible();
+    const currentSource = screen.getByRole("button", {
+      name: currentSourceName,
+    });
+    expect(currentSource).toHaveAttribute("data-variant", "secondary");
+    expect(
+      screen.getByRole("button", { name: /^Download \./ }),
+    ).toHaveAttribute("data-variant", "primary");
+    expect(
+      screen.getByRole("button", { name: "Open in Composer" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Open result in Composer" }),
+    ).toBeNull();
+    fireEvent.click(currentSource);
+    expect(
+      await screen.findByRole("heading", { name: "Conversion status" }),
+    ).toBeVisible();
+    await vi.waitFor(() =>
+      expect(saved).toMatchObject({ activeJobId: newJob.id }),
+    );
+    expect(saved?.selectedRecentJobId).toBeUndefined();
+  },
+);
 
 test("browser quota failure keeps the selected source visible and blocks navigation", async () => {
   vi.mocked(writeConversionInputs).mockRejectedValue(
@@ -845,7 +899,7 @@ test("browser quota failure keeps the selected source visible and blocks navigat
     await screen.findByText(/could not be saved in this browser/),
   ).toBeVisible();
   expect(
-    screen.getByRole("button", { name: "Open source in Composer" }),
+    screen.getByRole("button", { name: "Open in Composer" }),
   ).toBeDisabled();
 });
 
@@ -887,7 +941,7 @@ test("failed saved-input read never autosaves defaults and retries without repla
   expect(writeConversionInputs).not.toHaveBeenCalled();
   expect(screen.getByText("current.md")).toBeVisible();
   expect(
-    screen.getByRole("button", { name: "Open source in Composer" }),
+    screen.getByRole("button", { name: "Open in Composer" }),
   ).toBeDisabled();
   fireEvent.click(
     screen.getByRole("button", { name: "Try loading saved inputs" }),

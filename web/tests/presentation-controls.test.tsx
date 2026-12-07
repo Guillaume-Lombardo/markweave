@@ -3,6 +3,7 @@ import { ConversionController } from "../src/conversion/controller";
 import {
   PresentationControls,
   PresentationOutline,
+  PresentationPreview,
 } from "../src/conversion/presentation-controls";
 
 test("presentation controls expose slide settings, outline and warnings", () => {
@@ -17,11 +18,17 @@ test("presentation controls expose slide settings, outline and warnings", () => 
   const setOptions = vi.spyOn(controller, "setPresentationOptions");
   const preview = vi.spyOn(controller, "preview").mockResolvedValue();
   const { rerender } = render(
-    <PresentationControls
-      controller={controller}
-      outlineId="test-outline"
-      state={controller.snapshot()}
-    />,
+    <>
+      <PresentationControls
+        controller={controller}
+        state={controller.snapshot()}
+      />
+      <PresentationPreview
+        controller={controller}
+        outlineId="test-outline"
+        state={controller.snapshot()}
+      />
+    </>,
   );
   fireEvent.change(screen.getByLabelText("Markdown format"), {
     target: { value: "marp" },
@@ -36,7 +43,7 @@ test("presentation controls expose slide settings, outline and warnings", () => 
   fireEvent.click(trigger);
   expect(preview).toHaveBeenCalledOnce();
   rerender(
-    <PresentationControls
+    <PresentationPreview
       controller={controller}
       outlineId="test-outline"
       state={{ ...controller.snapshot(), planning: true }}
@@ -45,6 +52,17 @@ test("presentation controls expose slide settings, outline and warnings", () => 
   expect(
     screen.getByRole("button", { name: "Preparing outline…" }),
   ).toBeDisabled();
+  rerender(
+    <PresentationPreview
+      controller={controller}
+      outlineId="test-outline"
+      state={{ ...controller.snapshot(), planConfirmation: "Large source." }}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Confirm large upload for preview" }),
+  );
+  expect(preview).toHaveBeenLastCalledWith(true);
   render(
     <PresentationOutline
       plan={{
