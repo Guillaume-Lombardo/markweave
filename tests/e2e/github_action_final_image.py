@@ -34,6 +34,48 @@ def convert_to_artifact_directory(runner_temp: Path, output: Path, source: str) 
     assert (artifact / "report.pdf").read_bytes().startswith(b"%PDF-")
 
 
+def check_pptx(docs: Path, runner_temp: Path, output: Path) -> None:
+    """Build editable presentations, then fail closed on rejected input (D22)."""
+    os.environ["MARKWEAVE_ACTION_FORMATS"] = "pptx"
+    (docs / "slides").mkdir()
+    (docs / "slides/deck.md").write_text(
+        "## First slide\n\nVisible text\n\n::: notes\nSpeaker note\n:::\n"
+    )
+    (docs / "slides/second.md").write_text("# Second deck\n\n- Bullet\n")
+    os.environ["MARKWEAVE_ACTION_SOURCE"] = "slides"
+    subprocess.run(["/usr/bin/python3", str(Path(github_action.__file__))], check=True)
+    artifact = Path(output.read_text().removeprefix("directory=").strip())
+    assert artifact.parent == runner_temp
+    assert {
+        path.name for path in artifact.iterdir() if not path.name.startswith(".")
+    } == {
+        f"{stem}.{suffix}"
+        for stem in ("deck", "second")
+        for suffix in ("pptx", "traceability.json")
+    }
+    with ZipFile(artifact / "deck.pptx") as archive:
+        assert b"Visible text" in archive.read("ppt/slides/slide1.xml")
+        assert b"Speaker note" in archive.read("ppt/notesSlides/notesSlide1.xml")
+    manifest = json.loads((artifact / "deck.traceability.json").read_bytes())
+    assert [item["format"] for item in manifest["outputs"]] == ["pptx"]
+    assert manifest["engines_pinned"] is True
+    output.unlink()
+
+    (docs / "slides/rejected.md").write_text("# Deck\n\n<script>x</script>\n")
+    with TemporaryDirectory(dir=runner_temp.parent) as failure_dir:
+        os.environ["RUNNER_TEMP"] = failure_dir
+        try:
+            github_action.run()
+        except subprocess.CalledProcessError as error:
+            assert error.returncode == 1
+        else:
+            raise AssertionError("A rejected presentation unexpectedly succeeded.")
+        assert not output.exists()
+        assert not list(Path(failure_dir).iterdir())
+    os.environ["RUNNER_TEMP"] = str(runner_temp)
+    os.environ["MARKWEAVE_ACTION_FORMATS"] = "docx,pdf"
+
+
 def check_batch_failure(docs: Path, runner_temp: Path, output: Path) -> None:
     (docs / "nested/bad.md").write_text("![Missing](missing.png)\n")
     os.environ["MARKWEAVE_ACTION_SOURCE"] = "nested/*.md"
@@ -180,6 +222,7 @@ def verify(image: str) -> None:
         output.unlink()
         convert_to_artifact_directory(runner_temp, output, "nested")
         output.unlink()
+        check_pptx(docs, runner_temp, output)
         with TemporaryDirectory(dir=workspace) as failure_dir:
             os.environ["RUNNER_TEMP"] = failure_dir
             check_batch_failure(docs, Path(failure_dir), output)

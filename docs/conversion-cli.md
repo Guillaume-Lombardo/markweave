@@ -259,11 +259,12 @@ local and remote conversions.
 
 `markweave convert SOURCE --local` converts your own local file on this host without the HTTP API,
 an account, persistence, or ClamAV (product decision D1). It runs the same input validation,
-archive, image, Mermaid, Pandoc, and LibreOffice adapters as the service, with the same
-`MARKWEAVE_*` limits, inside the same per-engine network isolation. Without `--local`, `convert`
-keeps its HTTP-only submission behavior; remote options such as `--output`, `--profile`,
-`--template-id`, and `--idempotency-key` are refused in local mode, and local options are refused
-without `--local`. Abbreviations accepted before local mode keep their remote meaning: a prefix
+archive, image, Mermaid, Pandoc, LibreOffice, and editable PowerPoint presentation adapters as the
+service (decision D22 for PPTX), with the same `MARKWEAVE_*` limits, inside the same per-engine
+network isolation. Without `--local`, `convert` keeps its HTTP-only submission behavior; remote
+options such as `--output`, `--profile`, `--template-id`, and `--idempotency-key` are refused in
+local mode, and local options are refused without `--local`. `--presentation-dialect` and
+`--slide-level` work in both modes. Abbreviations accepted before local mode keep their remote meaning: a prefix
 shared with a remote option, such as `--out` or `--r`, still selects `--output` or `--retries`, so
 spell local options in full.
 
@@ -282,6 +283,7 @@ host command.
 markweave convert doc.md --local --to docx,pdf --template template.docx -o out/
 markweave --timeout 300 convert bundle.zip --local --to pdf --require-pinned -o out/
 markweave --json convert doc.md --local --overwrite -o out/
+markweave convert deck.md --local --to pptx --template brand.pptx --slide-level 2 -o out/
 ```
 
 ### Run it with the bundled engines
@@ -337,14 +339,18 @@ file is read without following a final symbolic link, must be a non-empty regula
 bounded by `MARKWEAVE_CONVERSION_UPLOAD_MAX_BYTES` by default. Local mode also honors
 `--allow-large-archive` and the configured hard ceilings. For a single local conversion without
 `--batch` or `--watch`, package Markdown and its local images together as a ZIP archive.
-`--template` accepts a `.docx` reference
-document bounded by `MARKWEAVE_TEMPLATE_MAX_ARCHIVE_BYTES`; it passes the same static package,
-active-content, relationship, style, and approved-font checks as template activation. Without
-`--template`, Pandoc's default reference document is used.
+`--template` accepts a reference document bounded by `MARKWEAVE_TEMPLATE_MAX_ARCHIVE_BYTES`; it
+passes the same static package, active-content, relationship, style or layout, and approved-font
+checks as template activation. A Word `.docx` template styles the `docx`, `pdf`, `html`, and `odt`
+outputs. A PowerPoint `.pptx` template styles `--to pptx` and is accepted only when PPTX is the
+only requested output. A Word template with PPTX output, or a PowerPoint template with a document
+output, fails with `template_type_invalid` before any engine runs; convert presentations and
+documents in separate runs when each needs its own template. Without `--template`, Pandoc's
+default reference document is used.
 
-`--to` takes a comma-separated list of `docx`, `pdf`, `html`, and `odt` and defaults to `docx`.
-Outputs are named after the source stem, for example `doc.docx`, `doc.pdf`, `doc.html`, `doc.odt`,
-and `doc.traceability.json`, in the
+`--to` takes a comma-separated list of `docx`, `pdf`, `html`, `odt`, and `pptx` and defaults to
+`docx`. Outputs are named after the source stem, for example `doc.docx`, `doc.pdf`, `doc.html`,
+`doc.odt`, `doc.pptx`, and `doc.traceability.json`, in the
 existing real directory given by `-o`/`--output-dir` (default: the current directory). Outputs are
 published as one set with owner-only `0600` permissions: every file is first written to a private
 temporary file in that directory and synchronized, and only then are the names published. Existing
@@ -363,6 +369,30 @@ the same copy. The output directory's file system must support `flock` on direct
 unlocked fallback: where it is unavailable, for example on some network mounts, publication fails
 with `output_write_failed` before any file is written or published.
 
+### Editable presentations (PPTX)
+
+`--to pptx` builds an editable PowerPoint deck through the service's presentation pipeline
+([PowerPoint presentations](powerpoint.md)): the same validation, documented Marp subset, slide
+planning, speaker notes, D17 limits, Mermaid rules (D20), raw HTML policy (D3), and link and image
+rules (D18) as a `--output pptx` job. It works alone, with document outputs such as
+`--to docx,pdf,pptx`, and in `--batch` and `--watch` mode.
+
+- `--slide-level N` (1 to 6, default 2) starts a slide at each heading of that level when the
+  source has no explicit `---` slide breaks. Explicit breaks, including Marp separators and
+  `.page-break` divs, take precedence.
+- `--presentation-dialect auto|markdown|marp` (default `auto`) selects how Marp front matter,
+  directives, and HTML comments are read. With Marp, comments become speaker notes; `::: notes`
+  divs work in every dialect.
+- Word options (`--toc`, `--toc-depth`, `--number-sections`, `--pdf-profile`) are refused with
+  `--to pptx` alone, and presentation options are refused without PPTX output. Both fail with
+  status `2`.
+
+Warnings and validation errors carry the content-free category and, when known, the
+`line:column` location, for example `[presentation_div at 3:1] Unsupported fenced div was
+unwrapped. Its content was kept.` They appear on standard error, or in the JSON `warnings` list
+and `error.message`. Every PPTX run also reports the `slide_layout` reminder, because layout
+overflow is not measured automatically.
+
 ### Engines, approved pins, and traceability
 
 Pandoc is always required, LibreOffice only for PDF or ODT, and Mermaid CLI with Chromium only when the
@@ -380,10 +410,11 @@ supported document there, including documents with Mermaid diagrams.
 
 `doc.traceability.json` is canonical JSON without paths, timestamps, or document content. It
 records the application and conversion-contract versions, the Pandoc reader, the source kind, size,
-and SHA-256 digest, the template mode and digest, each required engine's approved and actual
-version and status, whether every engine matched its pin, the requested outputs with sizes and
-digests, and, for PDF, the service's PDF traceability manifest including page sizes and the font
-manifest digest.
+and SHA-256 digest, the template mode, kind (`docx` or `pptx`), and digest, each required
+engine's approved and actual version and status, whether every engine matched its pin, the
+requested outputs with sizes and digests, and, for PDF, the service's PDF traceability manifest
+including page sizes and the font manifest digest. For PPTX, a `presentation` object records the
+resolved dialect, the slide heading level, and whether explicit slide breaks were used.
 For PDF/A-2b and tagged requests, the PDF manifest records the requested
 `document_options.pdf_profile` and the export check outcome in `pdf_profile_applied`.
 

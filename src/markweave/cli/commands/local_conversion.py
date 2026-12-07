@@ -56,7 +56,12 @@ _LOCAL_DESTS = (
     "local_overwrite",
     "local_watch",
 )
-_FORMATS = ("docx", "pdf", "html", "odt")
+_FORMATS = ("docx", "pdf", "html", "odt", "pptx")
+_PRESENTATION_OPTIONS = (
+    ("presentation_dialect", "--presentation-dialect"),
+    ("slide_level", "--slide-level"),
+)
+_TEMPLATE_SUFFIXES = frozenset({".docx", ".pptx"})
 _READ_FLAGS = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
 
 
@@ -98,6 +103,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
                 "concurrency",
                 "strict",
                 *DOCUMENT_OPTION_NAMES,
+                *(dest for dest, _ in _PRESENTATION_OPTIONS),
             ):
                 remote_options.append((action.dest, action.option_strings[-1]))
     convert.set_defaults(local_remote_options=tuple(remote_options))
@@ -120,14 +126,19 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         dest="local_to",
         metavar="FORMATS",
         action=_LocalOption,
-        help="Comma-separated local outputs: docx, pdf, html, odt (default: docx).",
+        help=(
+            "Comma-separated local outputs: docx, pdf, html, odt, pptx (default: docx)."
+        ),
     )
     group.add_argument(
         "--template",
         dest="local_template",
-        metavar="DOCX",
+        metavar="FILE",
         action=_LocalOption,
-        help="Local Word reference template (default: Pandoc's).",
+        help=(
+            "Local reference template (default: Pandoc's): a Word .docx for "
+            "docx, pdf, html, and odt, or a PowerPoint .pptx for --to pptx alone."
+        ),
     )
     group.add_argument(
         "-o",
@@ -235,7 +246,7 @@ def _convert_locally(
             f"{remote[0]} is not supported with --local.",
             exit_code=ExitCode.USAGE,
         )
-    _formats(getattr(namespace, "local_to", None))
+    _check_output_options(namespace, _formats(getattr(namespace, "local_to", None)))
     source = _required_string(namespace, "source")
     watching = getattr(namespace, "local_watch", False)
     batching = getattr(namespace, "batch_mode", False)
@@ -429,8 +440,8 @@ def _convert_document(  # noqa: PLR0915 - shared local pipeline and publication
     stem, source_kind = _source_identity(source_path)
     template_value = getattr(namespace, "local_template", None)
     template_path = Path(template_value) if template_value is not None else None
-    if template_path is not None and template_path.suffix.casefold() != ".docx":
-        raise CliError("template_type_invalid", "The local template must be a DOCX.")
+    if template_path is not None:
+        _check_template_type(template_path, formats)
     output_directory = Path(getattr(namespace, "local_output_dir", None) or ".")
     explicit_overwrite = getattr(namespace, "local_overwrite", False)
     watched_outputs = batch_input.watched_outputs if batch_input is not None else None
@@ -443,6 +454,10 @@ def _convert_document(  # noqa: PLR0915 - shared local pipeline and publication
         LocalConversionRequest,
         LocalConverter,
         LocalOutput,
+    )
+    from markweave.presentations.models import (  # noqa: PLC0415
+        PresentationDialect,
+        PresentationOptions,
     )
 
     settings = _load_local_settings()
@@ -471,6 +486,14 @@ def _convert_document(  # noqa: PLR0915 - shared local pipeline and publication
     )
     document_options = selected_options(vars(namespace))
     outputs = frozenset(LocalOutput(value) for value in formats)
+    presentation_options = (
+        PresentationOptions(
+            PresentationDialect(getattr(namespace, "presentation_dialect", "auto")),
+            getattr(namespace, "slide_level", 2),
+        )
+        if LocalOutput.PPTX in outputs
+        else None
+    )
     names = [f"{stem}.{value}" for value in formats]
     manifest_name = f"{stem}.traceability.json"
     directory = (
@@ -506,6 +529,7 @@ def _convert_document(  # noqa: PLR0915 - shared local pipeline and publication
                         template=template,
                         require_pinned=require_pinned,
                         document_options=document_options,
+                        presentation_options=presentation_options,
                         strict=getattr(namespace, "strict", False),
                         **({"allow_large_archive": True} if confirmed else {}),
                     ),
@@ -686,6 +710,41 @@ def _payload(
     }
 
 
+def _check_output_options(
+    namespace: argparse.Namespace, formats: tuple[str, ...]
+) -> None:
+    """Refuse options that no requested output would apply."""
+    if "pptx" not in formats:
+        for dest, option in _PRESENTATION_OPTIONS:
+            if dest in namespace:
+                raise _usage(f"{option} requires --to pptx.")
+    if formats == ("pptx",):
+        for dest in DOCUMENT_OPTION_NAMES:
+            if dest in namespace:
+                option = "--" + dest.replace("_", "-")
+                raise _usage(
+                    f"{option} applies to docx, pdf, html, and odt outputs, not pptx."
+                )
+
+
+def _check_template_type(path: Path, formats: tuple[str, ...]) -> None:
+    from markweave.conversion.local import (  # noqa: PLC0415
+        POWERPOINT_TEMPLATE_FOR_DOCUMENTS,
+        WORD_TEMPLATE_FOR_PPTX,
+    )
+
+    suffix = path.suffix.casefold()
+    if suffix not in _TEMPLATE_SUFFIXES:
+        raise CliError(
+            "template_type_invalid",
+            "The local template must be a Word .docx or a PowerPoint .pptx file.",
+        )
+    if suffix == ".docx" and "pptx" in formats:
+        raise CliError("template_type_invalid", WORD_TEMPLATE_FOR_PPTX)
+    if suffix == ".pptx" and formats != ("pptx",):
+        raise CliError("template_type_invalid", POWERPOINT_TEMPLATE_FOR_DOCUMENTS)
+
+
 def _formats(value: Any) -> tuple[str, ...]:
     if value is None:
         return ("docx",)
@@ -695,7 +754,7 @@ def _formats(value: Any) -> tuple[str, ...]:
     for item in (part.strip().casefold() for part in value.split(",")):
         if item not in _FORMATS:
             raise _usage(
-                "--to accepts a comma-separated list of docx, pdf, html, and odt."
+                "--to accepts a comma-separated list of docx, pdf, html, odt, and pptx."
             )
         if item not in selected:
             selected.append(item)

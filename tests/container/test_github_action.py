@@ -1,5 +1,6 @@
 """Check action wiring and input confinement before the final-image smoke test."""
 
+import argparse
 import ast
 import csv
 import json
@@ -345,3 +346,103 @@ def test_output_filename_must_be_uploadable(tmp_path, name):
     (tmp_path / "nested" / name).touch()
     with pytest.raises(ValueError, match="unsupported by GitHub artifacts"):
         github_action.check_artifact_filenames(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "formats", ["docx", "pdf", "pptx", "docx,pdf", "pdf,docx", "pptx,docx,pdf"]
+)
+def test_formats_accept_each_supported_output_once(formats):
+    assert github_action.output_formats(formats) == formats
+
+
+@pytest.mark.parametrize(
+    "formats", ["", "html", "docx,docx", "docx, pdf", "pptx-bundle", "docx,"]
+)
+def test_formats_reject_unsupported_or_repeated_outputs(formats):
+    with pytest.raises(ValueError, match="docx, pdf, and pptx"):
+        github_action.output_formats(formats)
+
+
+def _convert_help() -> str:
+    from markweave.cli.main import build_parser  # noqa: PLC0415
+
+    parser = build_parser()
+    commands = next(
+        action
+        for action in parser._actions
+        if isinstance(action, argparse._SubParsersAction)
+    )
+    return commands.choices["convert"].format_help()
+
+
+def test_current_cli_help_advertises_local_pptx_and_batch():
+    help_text = _convert_help()
+    assert "pptx" in github_action.local_formats(help_text)
+    github_action.check_image_capabilities(help_text, batch=True, pptx=True)
+
+
+def test_published_image_without_local_pptx_is_detected():
+    # The remote --output choices list pptx; only the local --to help counts.
+    help_text = (
+        "--output {docx,pdf,both,pptx,pptx-bundle,html,odt}\n --batch\n"
+        "  --to FORMATS  Comma-separated local outputs: docx, pdf, html,\n"
+        "                odt (default: docx).\n"
+    )
+    github_action.check_image_capabilities(help_text, batch=True, pptx=False)
+    with pytest.raises(ValueError, match="PPTX requires a newer published image"):
+        github_action.check_image_capabilities(help_text, batch=False, pptx=True)
+    assert github_action.local_formats("no local mode") == ""
+
+
+@pytest.mark.parametrize("supported", [True, False])
+def test_pptx_single_file_checks_the_pinned_image_before_conversion(
+    tmp_path, monkeypatch, mocker, supported
+):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/deck.md").write_text("# Deck\n")
+    output = tmp_path / "github-output"
+    for key, value in {
+        "GITHUB_WORKSPACE": str(tmp_path),
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_OUTPUT": str(output),
+        "MARKWEAVE_ACTION_SOURCE_DIRECTORY": "docs",
+        "MARKWEAVE_ACTION_SOURCE": "deck.md",
+        "MARKWEAVE_ACTION_FORMATS": "pptx,docx",
+        "MARKWEAVE_ACTION_IMAGE": "test-image",
+    }.items():
+        monkeypatch.setenv(key, value)
+    mocker.patch.object(github_action.os, "getuid", return_value=1000)
+    conversions = []
+
+    def run_image_command(command, **options):
+        if "exists" in command:
+            return subprocess.CompletedProcess(command, 0)
+        conversions.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout="{}")
+
+    mocker.patch.object(github_action.subprocess, "run", side_effect=run_image_command)
+    help_text = _convert_help() if supported else "--local --to FORMATS"
+    mocker.patch.object(
+        github_action.subprocess, "check_output", return_value=help_text
+    )
+
+    if not supported:
+        with pytest.raises(ValueError, match="PPTX requires a newer published image"):
+            github_action.run()
+        assert conversions == []
+        assert not output.exists()
+        assert not list(tmp_path.glob("markweave-*"))
+        return
+    github_action.run()
+    (command,) = conversions
+    assert command[-7:] == [
+        "/work/input/deck.md",
+        "--local",
+        "--to",
+        "pptx,docx",
+        "--require-pinned",
+        "-o",
+        "/work/output",
+    ]
+    assert "--batch" not in command
+    assert output.read_text().startswith("directory=")

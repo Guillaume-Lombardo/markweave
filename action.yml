@@ -1,5 +1,5 @@
 name: Convert Markdown with Markweave
-description: Convert Markdown to DOCX or PDF offline and upload the results.
+description: Convert Markdown to DOCX, PDF, or PPTX offline and upload the results.
 inputs:
   source-directory:
     description: Real directory to mount, relative to the checkout root. Use . for the root.
@@ -8,7 +8,9 @@ inputs:
     description: File, directory, or glob relative to source-directory.
     required: true
   formats:
-    description: Comma-separated output formats (docx, pdf, or docx,pdf).
+    description: >-
+      Comma-separated output formats, each at most once: docx, pdf, and pptx
+      (editable PowerPoint). PPTX requires a pinned image with local PPTX support.
     default: docx
   artifact-name:
     description: Name of the uploaded GitHub Actions artifact.

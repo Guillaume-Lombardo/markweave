@@ -29,7 +29,11 @@ from markweave.jobs.models import (
 from markweave.jobs.ports import CancellationProbe
 from markweave.presentations.models import PresentationOptions
 from markweave.presentations.pandoc import PandocPptxConverter
-from markweave.presentations.preparation import plan_presentation, prepare_source
+from markweave.presentations.preparation import (
+    PresentationPlan,
+    plan_presentation,
+    prepare_source,
+)
 
 
 class PresentationProcessor:
@@ -64,24 +68,67 @@ class PresentationProcessor:
         deadline_monotonic: float | None,
         progress: Callable[[JobStep, int], None],
     ) -> JobProcessResult:
-        options = job.presentation_options or PresentationOptions()
+        plan = self.plan(
+            source,
+            job.presentation_options or PresentationOptions(),
+            archive=job.source_kind is SourceKind.ARCHIVE,
+            large_archive_confirmed=job.large_archive_confirmed,
+            strict=job.strict,
+            forward=not job.composer_archive,
+        )
+        warnings = list(plan.warnings)
+        content = self.render(
+            plan,
+            reference,
+            cancelled=cancelled,
+            deadline_monotonic=deadline_monotonic,
+            warnings=warnings,
+        )
+        progress(JobStep.PPTX, 90)
+        if job.output is JobOutput.PPTX_BUNDLE:
+            content = portable_package(job, source, content, asdict(plan.options))
+        progress(JobStep.PUBLISHING, 95)
+        return JobProcessResult(content, warnings=tuple(warnings))
+
+    def plan(  # noqa: PLR0913 - explicit presentation and input policy
+        self,
+        source: bytes,
+        options: PresentationOptions,
+        *,
+        archive: bool,
+        large_archive_confirmed: bool = False,
+        strict: bool = False,
+        forward: bool = True,
+    ) -> PresentationPlan:
+        """Validate one source under the presentation input and slide policy."""
         document = prepare_source(
             source,
-            archive=job.source_kind is SourceKind.ARCHIVE,
+            archive=archive,
             archive_limits=self._archive_limits.for_confirmed_archive(
-                job.large_archive_confirmed
+                large_archive_confirmed
             ),
             raster_policy=self._raster_policy,
             image_limits=self._image_limits,
             dialect=options.dialect,
-            forward=not job.composer_archive,
+            forward=forward,
         )
-        plan = plan_presentation(
+        return plan_presentation(
             document,
             options,
             html_policy=self._html_policy,
-            strict=job.strict,
+            strict=strict,
         )
+
+    def render(
+        self,
+        plan: PresentationPlan,
+        reference: bytes | None,
+        *,
+        cancelled: Callable[[], bool],
+        deadline_monotonic: float | None,
+        warnings: list[str],
+    ) -> bytes:
+        """Write one planned presentation through the bounded document pipeline."""
         converter = MermaidPreprocessingConverter(
             PandocPptxConverter(
                 self._config,
@@ -93,21 +140,13 @@ class PresentationProcessor:
             self._image_limits,
             raster_policy=self._raster_policy or "resize",
         )
-        warnings = list(plan.warnings)
-        content = DocxConversionService(
-            converter, html_policy="reject"
-        ).convert_document(
+        return DocxConversionService(converter, html_policy="reject").convert_document(
             plan.document,
             reference,
             cancellation_requested=cancelled,
             deadline_monotonic=deadline_monotonic,
             warnings=warnings,
         )
-        progress(JobStep.PPTX, 90)
-        if job.output is JobOutput.PPTX_BUNDLE:
-            content = portable_package(job, source, content, asdict(plan.options))
-        progress(JobStep.PUBLISHING, 95)
-        return JobProcessResult(content, warnings=tuple(warnings))
 
 
 def portable_package(

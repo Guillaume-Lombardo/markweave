@@ -12,6 +12,18 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ## [Unreleased]
 
+### Added
+
+- `markweave convert --local --to pptx` builds an editable PowerPoint deck without a server,
+  alone or with document outputs, in single, batch, and watch mode. It uses the service's
+  presentation pipeline and rules, accepts `--slide-level`, `--presentation-dialect`, and a
+  local PowerPoint `--template`, refuses a Word template for PPTX output, and records the
+  presentation settings and actual engine versions in the traceability manifest.
+- The GitHub Action's `formats` input accepts `pptx`. It takes effect once the Action pins a
+  published image with local PPTX conversion; until then a `pptx` request fails before
+  conversion with an actionable message.
+- The local traceability manifest records the template `kind` (`docx` or `pptx`).
+
 <a id="release-0-10-0"></a>
 
 ## [0.10.0] - 2026-12-07

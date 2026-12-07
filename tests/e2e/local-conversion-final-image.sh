@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Final rootless image E2E for `markweave convert --local`.
 # Covers the documented container invocation, approved-pin enforcement, Mermaid,
-# missing engines, invalid input, global timeout, and SIGTERM cancellation.
+# editable PPTX (D22), missing engines, invalid input, global timeout, and SIGTERM cancellation.
 set -euo pipefail
 
 readonly image="${1:-localhost/md-converter:t20-ci}"
@@ -291,6 +291,132 @@ manifest = json.loads((output / "diagram.traceability.json").read_bytes())
 assert [item["format"] for item in manifest["outputs"]] == ["html", "odt"]
 assert "/work" not in json.dumps(manifest)
 PY
+
+# Editable PPTX path (D22): Marp notes, Mermaid, and a validated PowerPoint template.
+mkdir -- "$work/input/pptx"
+cat >"$work/input/pptx/deck.md" <<'MARKDOWN'
+---
+marp: true
+paginate: true
+---
+# First slide
+
+Visible text
+
+<!-- Speaker note -->
+
+---
+
+# Diagram slide
+
+```mermaid
+flowchart LR
+  A --> B
+```
+MARKDOWN
+podman run --rm --network=none --entrypoint pandoc "$image" \
+  --print-default-data-file=reference.pptx >"$work/input/pptx/reference.pptx"
+uv run python - "$work/input/pptx" <<'PY'
+import io
+import sys
+import zipfile
+from pathlib import Path
+
+directory = Path(sys.argv[1])
+reference = (directory / "reference.pptx").read_bytes()
+
+
+def rewrite(prefix: str, old: bytes, new: bytes) -> bytes:
+    output = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(reference)) as source,
+        zipfile.ZipFile(output, "w") as target,
+    ):
+        for info in source.infolist():
+            payload = source.read(info)
+            if info.filename.startswith(prefix):
+                payload = payload.replace(old, new)
+            target.writestr(info, payload)
+    return output.getvalue()
+
+
+(directory / "brand.pptx").write_bytes(
+    rewrite("ppt/theme/theme1.xml", b'val="4F81BD"', b'val="13579B"')
+)
+(directory / "incomplete.pptx").write_bytes(
+    rewrite("ppt/slideLayouts/", b'name="Title Slide"', b'name="Unrecognized"')
+)
+(directory / "rejected.md").write_text("# Deck\n\n<script>sample</script>\n")
+PY
+chmod 0755 "$work/input/pptx"
+chmod 0644 "$work/input/pptx/"*
+pptx_output="$(new_output pptx)"
+local_run "$pptx_output" "$image" --json convert /work/input/pptx/deck.md \
+  --local --to pptx --presentation-dialect marp --slide-level 2 \
+  --template /work/input/pptx/brand.pptx --require-pinned \
+  -o /work/output >"$work/pptx.json"
+reclaim "$pptx_output"
+uv run python - "$work/pptx.json" "$pptx_output" <<'PY'
+import json
+import sys
+import zipfile
+from pathlib import Path
+from xml.etree import ElementTree
+
+drawing = "{http://schemas.openxmlformats.org/drawingml/2006/main}t"
+result = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+output = Path(sys.argv[2])
+assert result["status"] == "succeeded", result
+assert result["engines_pinned"] is True, result
+assert {engine["name"] for engine in result["engines"]} == {
+    "pandoc",
+    "mermaid-cli",
+    "chromium",
+}
+assert "[presentation_metadata at 3:1]" in " ".join(result["warnings"]), result
+assert sorted(path.name for path in output.iterdir()) == [
+    "deck.pptx",
+    "deck.traceability.json",
+]
+
+
+def texts(archive: zipfile.ZipFile, part: str) -> list[str | None]:
+    root = ElementTree.fromstring(archive.read(part))  # noqa: S314 - generated output
+    return [node.text for node in root.iter(drawing)]
+
+
+with zipfile.ZipFile(output / "deck.pptx") as deck:
+    assert "Visible text" in texts(deck, "ppt/slides/slide1.xml")
+    assert "Speaker note" in texts(deck, "ppt/notesSlides/notesSlide1.xml")
+    assert "Speaker note" not in texts(deck, "ppt/slides/slide1.xml")
+    assert any(name.startswith("ppt/media/") for name in deck.namelist())
+    assert b'val="13579B"' in deck.read("ppt/theme/theme1.xml")
+    assert not any(name.endswith(".bin") for name in deck.namelist())
+manifest = json.loads((output / "deck.traceability.json").read_bytes())
+assert [item["format"] for item in manifest["outputs"]] == ["pptx"]
+assert manifest["template"]["kind"] == "pptx"
+assert manifest["presentation"] == {
+    "dialect": "marp",
+    "explicit_breaks": True,
+    "slide_level": 2,
+}
+assert manifest["engines_pinned"] is True
+assert "/work" not in json.dumps(manifest)
+PY
+expect_failure pptx-word-template template_type_invalid "$image" --json convert \
+  /work/input/pptx/deck.md --local --to pptx --template /work/input/template.docx \
+  -o /work/output
+expect_failure pptx-incomplete-template template_required_styles "$image" --json \
+  convert /work/input/pptx/deck.md --local --to pptx \
+  --template /work/input/pptx/incomplete.pptx -o /work/output
+expect_failure pptx-raw-html validation "$image" --json convert \
+  /work/input/pptx/rejected.md --local --to pptx -o /work/output
+grep -q 'html_active_markup at 3:1' "$work/pptx-raw-html.err" ||
+  fail "PPTX raw HTML error lacks its category and location"
+expect_failure pptx-older-pandoc engine_version_unpinned \
+  --env MARKWEAVE_TEMPLATE_PANDOC_EXECUTABLE=/work/input/older-pandoc \
+  "$image" --json convert /work/input/pptx/deck.md --local --to pptx \
+  --require-pinned -o /work/output
 
 # A failed profile export can still return a validated PDF with a warning.
 install -m 0755 "$repository/scripts/container/profile-export-unavailable.py" \

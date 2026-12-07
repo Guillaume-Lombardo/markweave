@@ -12,14 +12,21 @@ allow the [document-engine sandbox](conversion-cli.md#run-it-with-the-bundled-en
 | --- | --- |
 | `source-directory` | A real directory relative to the checkout, such as `docs`, or `.` for the repository root. The Action mounts the selected tree read-only. |
 | `source` | A relative Markdown or ZIP file, directory, or glob inside that tree. Use `.` for the whole tree or `'reports/**/*.md'` to select Markdown under `reports`. Quote globs in YAML. |
-| `formats` | `docx` (default), `pdf`, or `docx,pdf`. |
+| `formats` | A comma-separated list of `docx` (default), `pdf`, and `pptx`, each at most once, such as `docx,pdf` or `pptx`. |
 | `artifact-name` | The upload name. Defaults to `markweave-documents`. |
 
 For a single document with local images, give the Action a ZIP in the [approved archive
 layout](archive-images.md). Directory and glob selections use `convert --local --batch`, which
-can package referenced assets alongside the Markdown automatically. Local conversion supports
-DOCX and PDF. For PPTX, use the
-[authenticated conversion workflow](powerpoint.md).
+can package referenced assets alongside the Markdown automatically.
+
+`pptx` builds an editable PowerPoint deck per document with local PPTX conversion (decision D22):
+the same validation, Marp subset, limits, and default Pandoc reference as the service's
+[PowerPoint output](powerpoint.md), with heading level 2 starting each slide unless the source has
+explicit slide breaks. The artifact then contains `NAME.pptx` and its traceability manifest.
+Local PPTX conversion requires a pinned image that includes it. Until the Action's pin is updated
+to such a release, a `pptx` request fails before any conversion with "PPTX requires a newer
+published image", and the job publishes no artifact. Use the
+[authenticated conversion workflow](powerpoint.md) for presentation templates and options.
 
 Pin the pre-commit hook and the Action to the same Markweave revision. The hook validates with
 the Markdown dialect of its revision, and the Action converts with the dialect of its pinned image.
