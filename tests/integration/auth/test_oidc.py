@@ -65,8 +65,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from fastapi import FastAPI
     from httpx2 import Response as TestResponse
     from pytest_mock import MockerFixture
+    from sqlalchemy import Engine
 
 pytestmark = [pytest.mark.integration, pytest.mark.light_coverage]
 
@@ -177,8 +179,8 @@ class FixtureIdp:
         return params["state"][0]
 
 
-@pytest.fixture
-def idp(mocker: MockerFixture) -> FixtureIdp:
+def install_fixture_idp(mocker: MockerFixture) -> FixtureIdp:
+    """Route every provider request of the application to an in-process identity provider."""
     fixture = FixtureIdp()
     mocker.patch.object(
         OidcProvider,
@@ -188,6 +190,11 @@ def idp(mocker: MockerFixture) -> FixtureIdp:
         ),
     )
     return fixture
+
+
+@pytest.fixture
+def idp(mocker: MockerFixture) -> FixtureIdp:
+    return install_fixture_idp(mocker)
 
 
 def start(client: TestClient, idp: FixtureIdp) -> str:
@@ -661,11 +668,25 @@ def test_stale_admin_callbacks_cannot_restore_privileges(
 def test_rejected_new_claims_revoke_sessions_and_tokens(
     tmp_path: Path, idp: FixtureIdp, admin: bool
 ) -> None:
-    config = settings(tmp_path, oidc_allowed_groups=["employees"])
+    app = create_app(settings(tmp_path, oidc_allowed_groups=["employees"]))
+    engine = create_database_engine(standalone_database_url(tmp_path))
+    try:
+        exercise_admission_loss_revocation(app, engine, idp, admin=admin)
+    finally:
+        engine.dispose()
+
+
+def exercise_admission_loss_revocation(
+    app: FastAPI, engine: Engine, idp: FixtureIdp, *, admin: bool
+) -> None:
+    """Revoke every credential of an account whose newer claims lose admission (M1).
+
+    The application must require the ``employees`` group and use ``APP`` as its
+    public origin; ``engine`` reads the same database as the application.
+    """
     now = int(datetime.now(UTC).timestamp())
     groups = ["employees", "admins"] if admin else ["employees"]
     idp.claims.update(groups=groups, iat=now - 2)
-    app = create_app(config)
     with (
         TestClient(app, base_url=APP) as first,
         TestClient(app, base_url=APP) as second,
@@ -690,25 +711,21 @@ def test_rejected_new_claims_revoke_sessions_and_tokens(
         idp.claims.update(groups=groups, iat=now)
         assert callback(first, start(first, idp)).headers["location"] == "/convert"
         assert second.get("/api/v1/whoami", headers=token).status_code == 401
-        engine = create_database_engine(standalone_database_url(tmp_path))
-        try:
-            with Session(engine) as db:
-                event = db.scalar(
-                    select(AuthenticationAuditRow).where(
-                        AuthenticationAuditRow.operation == "oidc_admission_revoked"
-                    )
+        with Session(engine) as db:
+            event = db.scalar(
+                select(AuthenticationAuditRow).where(
+                    AuthenticationAuditRow.operation == "oidc_admission_revoked"
                 )
-                assert event is not None
-                assert event.actor_id == str(SYSTEM_ACTOR_ID)
-                audit = db.scalar(
-                    select(ApiTokenAuditRow).where(
-                        ApiTokenAuditRow.operation == "api_token_revoke_all"
-                    )
+            )
+            assert event is not None
+            assert event.actor_id == str(SYSTEM_ACTOR_ID)
+            audit = db.scalar(
+                select(ApiTokenAuditRow).where(
+                    ApiTokenAuditRow.operation == "api_token_revoke_all"
                 )
-                assert audit is not None
-                assert audit.actor_id == str(SYSTEM_ACTOR_ID)
-        finally:
-            engine.dispose()
+            )
+            assert audit is not None
+            assert audit.actor_id == str(SYSTEM_ACTOR_ID)
 
 
 def issue_conversions_token(client: TestClient) -> dict[str, str]:
