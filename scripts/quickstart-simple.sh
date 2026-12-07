@@ -4,6 +4,7 @@ umask 0077
 
 repository="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly repository
+source "$repository/scripts/quickstart-frontend-key.sh"
 readonly state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
 readonly state_directory="$state_home/markweave-quickstart-simple"
 readonly password_file="$state_directory/password.env"
@@ -245,6 +246,7 @@ write_runtime_env() {
     "$password" "$port" "$public_origin" "$(router_public_host)" \
     "$insecure_evaluation_mode" >"$runtime_env"
   chmod 0600 -- "$runtime_env"
+  append_frontend_key
 }
 
 compose() {

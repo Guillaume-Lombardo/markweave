@@ -370,7 +370,8 @@ def test_base_compose_includes_the_two_image_rootless_browser_tier() -> None:
         assert service["networks"] == ["frontend"]
         assert "volumes" not in service
     assert frontend["environment"] == {
-        "HOSTNAME": "0.0.0.0"  # noqa: S104 - rendered container binding
+        "HOSTNAME": "0.0.0.0",  # noqa: S104 - rendered container binding
+        "MARKWEAVE_FRONTEND_KEY": None,
     }
     assert "ports" not in frontend
     assert "/_frontend/health/ready" in frontend["healthcheck"]["test"][-1]
@@ -383,6 +384,8 @@ def test_base_compose_includes_the_two_image_rootless_browser_tier() -> None:
     )
     assert router["environment"]["ROUTER_UPSTREAM_TIMEOUT_MS"] == "30000"
     assert "MARKWEAVE_INITIAL_ADMIN_PASSWORD" not in router["environment"]
+    assert "MARKWEAVE_FRONTEND_KEY" not in router["environment"]
+    assert "MARKWEAVE_FRONTEND_KEY" not in services["markweave"]["environment"]
     assert "MARKWEAVE_STANDALONE_DATA_DIRECTORY" not in router["environment"]
 
 
@@ -883,6 +886,50 @@ def test_quickstart_password_is_create_once_and_rejects_symlinks(
     )
     assert rejected.returncode != 0
     assert target.read_text(encoding="utf-8") == "unchanged"
+
+
+@pytest.mark.requires_linux
+def test_generated_frontend_keys_persist_per_project(tmp_path: Path) -> None:
+    environment = os.environ.copy()
+    environment.pop("MARKWEAVE_FRONTEND_KEY", None)
+    script = """
+        state_directory=$1
+        runtime_env=$2
+        project=$3
+        fail() { printf '%s\n' "$1" >&2; exit 1; }
+        validate_private_file() { [[ -f "$1" && ! -L "$1" && -O "$1" ]]; }
+        source scripts/quickstart-frontend-key.sh
+        append_frontend_key
+    """
+
+    def generate(project: str, output: Path, env: dict[str, str]) -> bytes:
+        subprocess.run(
+            ["bash", "-eu", "-c", script, "--", str(tmp_path), str(output), project],
+            check=True,
+            capture_output=True,
+            env=env,
+        )
+        return output.read_bytes() if output.exists() else b""
+
+    first = generate("first", tmp_path / "first-compose", environment)
+    restarted = generate("first", tmp_path / "restarted-compose", environment)
+    other = generate("second", tmp_path / "second-compose", environment)
+    assert first.startswith(b"MARKWEAVE_FRONTEND_KEY=")
+    assert (
+        len(base64.b64decode(first.removeprefix(b"MARKWEAVE_FRONTEND_KEY=").strip()))
+        == 32
+    )
+    assert first == restarted
+    assert first != other
+    assert stat.S_IMODE((tmp_path / "frontend-first.env").stat().st_mode) == 0o600
+
+    override = generate(
+        "override",
+        tmp_path / "override-compose",
+        environment | {"MARKWEAVE_FRONTEND_KEY": "fixture"},
+    )
+    assert not override
+    assert not (tmp_path / "frontend-override.env").exists()
 
 
 @pytest.mark.requires_linux

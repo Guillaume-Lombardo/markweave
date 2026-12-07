@@ -1,4 +1,5 @@
 import next from "next";
+import { initializeNextKeys } from "./src/runtime/next-keys.mjs";
 import {
   closeWithin,
   createBuildIntegrity,
@@ -10,6 +11,7 @@ const host = process.env.HOSTNAME || "0.0.0.0";
 const pagePort = Number.parseInt(process.env.PORT || "3000", 10);
 const probePort = Number.parseInt(process.env.PROBE_PORT || "3001", 10);
 const state = { draining: false, ready: async () => false };
+await initializeNextKeys(import.meta.dirname);
 const app = next({
   dev: false,
   dir: import.meta.dirname,

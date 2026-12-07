@@ -718,6 +718,11 @@ start_frontend() {
     if e2e_podman exec "$frontend_name" node -e \
       'fetch("http://127.0.0.1:3001/_frontend/health/ready",{signal:AbortSignal.timeout(1000)}).then(r => process.exit(r.status === 200 ? 0 : 1)).catch(() => process.exit(1))' \
       >/dev/null 2>&1; then
+      e2e_podman exec "$frontend_name" sh -ec '
+        test ! -e .next/cache
+        test -L .next/server/preview-props.json
+        test "$(stat -Lc %a .next/server/preview-props.json)" = 600
+      '
       return 0
     fi
     if [[ "$(podman inspect "$frontend_name" --format '{{.State.Running}}' 2>/dev/null)" != true ]]; then

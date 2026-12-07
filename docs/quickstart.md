@@ -238,6 +238,12 @@ helpers rather than combining these files by hand.
 `compose.test.yaml` is unrelated to the quickstarts. It provisions disposable PostgreSQL and S3
 services for local tests, as described in [local development](local-development.md).
 
+Both helpers generate a frontend key on first use and keep it in a private file under their state
+directory, scoped to the Compose project. The key survives restarts and `down`. An operator can
+inject `MARKWEAVE_FRONTEND_KEY` from a secret manager to use a specific value. The helper passes
+it to the frontend only. See the
+[frontend deployment guide](container-deployment.md#approved-nextjs-cutover-topology).
+
 The Compose profile is not a production deployment. Its upload, queue, memory, retention, and
 timeout values are local evaluation limits reused from the tested final-image workflow. Do not
 publish port 8080 or place this HTTP setup on an untrusted network. A production deployment needs
