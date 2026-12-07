@@ -53,6 +53,9 @@ None.
 - 2026-12-07: Added the same Server Action fixture to the final-image harness for both profiles.
   Restricted quickstart key loading to startup and required the Kubernetes Secret so that a
   missing deployment key cannot silently produce distinct keys on each replica.
+- 2026-12-07: Documented key provisioning, upgrades, rotation, and recovery. Added quickstart
+  override validation and an actionable startup error for a mismatched temporary directory.
+  The existing Kubernetes Secret requirement stays in place pending the owner decision.
 
 ## Synchronization
 

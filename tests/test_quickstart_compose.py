@@ -902,13 +902,18 @@ def test_generated_frontend_keys_persist_per_project(tmp_path: Path) -> None:
         printenv MARKWEAVE_FRONTEND_KEY >"$3"
     """
 
-    def generate(project: str, output: Path, env: dict[str, str]) -> bytes:
-        subprocess.run(
+    def run_helper(
+        project: str, output: Path, env: dict[str, str]
+    ) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(
             ["bash", "-eu", "-c", script, "--", str(tmp_path), project, str(output)],
-            check=True,
+            check=False,
             capture_output=True,
             env=env,
         )
+
+    def generate(project: str, output: Path, env: dict[str, str]) -> bytes:
+        run_helper(project, output, env).check_returncode()
         return output.read_bytes().strip()
 
     first = generate("first", tmp_path / "first-compose", environment)
@@ -919,13 +924,33 @@ def test_generated_frontend_keys_persist_per_project(tmp_path: Path) -> None:
     assert first != other
     assert stat.S_IMODE((tmp_path / "frontend-first.env").stat().st_mode) == 0o600
 
+    supplied_key = base64.b64encode(bytes(range(32))).decode("ascii")
     override = generate(
         "override",
         tmp_path / "override-compose",
-        environment | {"MARKWEAVE_FRONTEND_KEY": "fixture"},
+        environment | {"MARKWEAVE_FRONTEND_KEY": supplied_key},
     )
-    assert override == b"fixture"
+    assert override == supplied_key.encode("ascii")
     assert not (tmp_path / "frontend-override.env").exists()
+
+    for invalid_key in ("", "fixture", supplied_key[:-2] + "B=", supplied_key + "\n"):
+        output = tmp_path / "rejected-override-compose"
+        rejected = run_helper(
+            "override", output, environment | {"MARKWEAVE_FRONTEND_KEY": invalid_key}
+        )
+        assert rejected.returncode == 1
+        assert b"MARKWEAVE_FRONTEND_KEY must be 32 bytes" in rejected.stderr
+        assert not output.exists()
+        assert not (tmp_path / "frontend-override.env").exists()
+
+    key_file = tmp_path / "frontend-first.env"
+    key_file.write_text("invalid\n", encoding="utf-8")
+    rejected = run_helper("first", tmp_path / "rejected-compose", environment)
+    assert rejected.returncode == 1
+    assert b"remove frontend-first.env" in rejected.stderr
+    key_file.unlink()
+    rotated = generate("first", tmp_path / "rotated-compose", environment)
+    assert rotated != first
 
 
 @pytest.mark.requires_linux

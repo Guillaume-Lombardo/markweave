@@ -17,7 +17,9 @@ export async function initializeNextKeys(root) {
   });
   if (target === undefined) return;
   if (target !== runtimePreviewManifest)
-    throw new Error("Unexpected Next.js preview manifest target");
+    throw new Error(
+      "The Next.js preview manifest does not match TMPDIR. Set TMPDIR=/tmp and use the preview manifest symlink shipped in the frontend image.",
+    );
 
   const supplied = process.env.MARKWEAVE_FRONTEND_KEY;
   const seed =

@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Shared by the two Compose helpers after they have secured the state directory.
 prepare_frontend_key() {
+  # With 32 bytes, the last Base64 character before "=" has two zero padding bits.
+  local key_pattern='^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$'
   if [[ -v MARKWEAVE_FRONTEND_KEY ]]; then
+    [[ "$MARKWEAVE_FRONTEND_KEY" =~ $key_pattern ]] ||
+      fail "MARKWEAVE_FRONTEND_KEY must be 32 bytes encoded as standard Base64 with no trailing newline."
     return 0
   fi
 
@@ -26,7 +30,8 @@ prepare_frontend_key() {
   validate_private_file "$key_file"
   chmod 0600 -- "$key_file"
   key_definition="$(<"$key_file")"
-  [[ "$key_definition" =~ ^MARKWEAVE_FRONTEND_KEY=[A-Za-z0-9+/]{43}=$ ]] ||
-    fail "The stored quickstart frontend key file is invalid."
-  export MARKWEAVE_FRONTEND_KEY="${key_definition#MARKWEAVE_FRONTEND_KEY=}"
+  local stored_key="${key_definition#MARKWEAVE_FRONTEND_KEY=}"
+  [[ "$key_definition" == MARKWEAVE_FRONTEND_KEY=* && "$stored_key" =~ $key_pattern ]] ||
+    fail "The stored frontend key is invalid. Run down, remove frontend-$project_name.env from the quickstart state directory, then run up again."
+  export MARKWEAVE_FRONTEND_KEY="$stored_key"
 }

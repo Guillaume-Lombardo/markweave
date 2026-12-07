@@ -145,6 +145,14 @@ test("the secret-free production build runs a Server Action with each deployment
     await assert.rejects(
       execute(process.execPath, ["server.mjs"], {
         cwd: project,
+        env: { ...env, TMPDIR: join(project, "unexpected-tmpdir") },
+        timeout: 5000,
+      }),
+      /Set TMPDIR=\/tmp and use the preview manifest symlink shipped in the frontend image/,
+    );
+    await assert.rejects(
+      execute(process.execPath, ["server.mjs"], {
+        cwd: project,
         env: { ...env, MARKWEAVE_FRONTEND_KEY: "invalid" },
         timeout: 5000,
       }),
