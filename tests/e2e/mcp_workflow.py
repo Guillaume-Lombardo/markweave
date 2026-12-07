@@ -17,6 +17,7 @@ from mcp import ClientSession, StdioServerParameters, stdio_client
 from markweave.version import VERSION
 from tests.e2e.service_workflow import ServiceClient, decode_object, expect
 from tests.e2e.test_flexible_conversion_limits import _ARCHIVE_WARNINGS, _archive
+from tests.golden.html_odt import assert_self_contained_html, odt_parts
 
 _CLI = "/opt/md-converter/venv/bin/markweave"
 
@@ -90,6 +91,21 @@ async def _exercise(container: str, root: PurePosixPath, credential: str) -> Non
         assert job is not None and job["state"] == "succeeded", job
         assert job["warnings"] == _ARCHIVE_WARNINGS, job["warnings"]
         await _check_download(client, job["id"], container, documents)
+        for output, validate in (
+            ("html", assert_self_contained_html),
+            ("odt", odt_parts),
+        ):
+            reply = await client.call_tool(
+                "convert_markdown", {"markdown": "# Final image", "output": output}
+            )
+            assert not reply.is_error, reply.content
+            job = reply.structured_content
+            assert job is not None and job["output"] == output, job
+            assert job["state"] == "succeeded", job
+            content = await _download(
+                client, job["id"], container, documents, f"result.{output}"
+            )
+            validate(content)
 
 
 async def _check_download(
@@ -110,21 +126,33 @@ async def _check_download(
         )
         assert blocked.is_error and error in str(blocked.content)
     args = {"job_id": job_id, "output_path": "result.docx"}
-    written = await client.call_tool("download_job_result", args)
-    assert not written.is_error, written.content
-    path = str(documents / "result.docx")
-    data = _exec(container, "cat", path)
-    assert written.structured_content == {
-        "path": path,
-        "size": len(data),
-        "sha256": sha256(data).hexdigest(),
-    }
+    data = await _download(client, job_id, container, documents, "result.docx")
     with ZipFile(io.BytesIO(data)) as docx:
         assert "word/document.xml" in docx.namelist()
     assert (await client.call_tool("download_job_result", args)).is_error
     assert not (
         await client.call_tool("download_job_result", {**args, "overwrite": True})
     ).is_error
+
+
+async def _download(
+    client: ClientSession,
+    job_id: str,
+    container: str,
+    documents: PurePosixPath,
+    filename: str,
+) -> bytes:
+    args = {"job_id": job_id, "output_path": filename}
+    written = await client.call_tool("download_job_result", args)
+    assert not written.is_error, written.content
+    path = str(documents / filename)
+    data = _exec(container, "cat", path)
+    assert written.structured_content == {
+        "path": path,
+        "size": len(data),
+        "sha256": sha256(data).hexdigest(),
+    }
+    return data
 
 
 def main() -> None:

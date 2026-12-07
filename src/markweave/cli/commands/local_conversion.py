@@ -56,7 +56,7 @@ _LOCAL_DESTS = (
     "local_overwrite",
     "local_watch",
 )
-_FORMATS = ("docx", "pdf")
+_FORMATS = ("docx", "pdf", "html", "odt")
 _READ_FLAGS = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
 
 
@@ -120,7 +120,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         dest="local_to",
         metavar="FORMATS",
         action=_LocalOption,
-        help="Comma-separated local outputs: docx, pdf (default: docx).",
+        help="Comma-separated local outputs: docx, pdf, html, odt (default: docx).",
     )
     group.add_argument(
         "--template",
@@ -694,7 +694,9 @@ def _formats(value: Any) -> tuple[str, ...]:
     selected: list[str] = []
     for item in (part.strip().casefold() for part in value.split(",")):
         if item not in _FORMATS:
-            raise _usage("--to accepts a comma-separated list of docx and pdf.")
+            raise _usage(
+                "--to accepts a comma-separated list of docx, pdf, html, and odt."
+            )
         if item not in selected:
             selected.append(item)
     return tuple(value for value in _FORMATS if value in selected)

@@ -8,6 +8,7 @@ import json
 import math
 import os
 import pwd
+import re
 import shutil
 import signal
 import stat
@@ -45,6 +46,48 @@ from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.conversion.link_policy import is_safe_external_link
 
 _PDF_EXPORT_FILTER = "pdf:writer_pdf_Export"
+_ODT_EXPORT_FILTER = "odt:writer8"
+_ODT_MIMETYPE = b"application/vnd.oasis.opendocument.text"
+_ODT_MANIFEST = "META-INF/manifest.xml"
+_REQUIRED_ODT_PARTS = frozenset(
+    {"mimetype", "content.xml", "styles.xml", _ODT_MANIFEST}
+)
+_XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
+_XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
+_ODF_TEXT = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+_ODF_DRAW = "{urn:oasis:names:tc:opendocument:xmlns:drawing:1.0}"
+_ODF_OFFICE = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
+_ODF_TABLE = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+_ODF_META_TEMPLATE = "{urn:oasis:names:tc:opendocument:xmlns:meta:1.0}template"
+_ODF_MANIFEST = "{urn:oasis:names:tc:opendocument:xmlns:manifest:1.0}"
+_ODF_LINK_ELEMENTS = frozenset({f"{_ODF_TEXT}a", f"{_ODF_DRAW}a"})
+_ODF_ACTIVE_ELEMENTS = frozenset(
+    {
+        f"{_ODF_OFFICE}script",
+        f"{_ODF_OFFICE}event-listeners",
+        f"{_ODF_OFFICE}dde-source",
+        f"{_ODF_TEXT}execute-macro",
+        f"{_ODF_TEXT}dde-connection-decl",
+        f"{_ODF_TABLE}dde-link",
+        f"{_ODF_DRAW}applet",
+        f"{_ODF_DRAW}floating-frame",
+        f"{_ODF_DRAW}object-ole",
+        f"{_ODF_DRAW}plugin",
+    }
+)
+_ODF_SCRIPT_DIRECTORIES = ("Basic/", "Scripts/")
+# Word stores an SVG beside a required PNG fallback in this blip extension.
+# Removing it makes LibreOffice import the fallback, so no SVG reaches the ODT.
+_SVG_BLIP_EXTENSION = re.compile(
+    rb"<(?P<prefix>(?:[A-Za-z_][\w.-]*:)?)ext\b[^>]*\buri\s*=\s*(?P<quote>[\"'])"
+    rb"\{96DAC541-7B7A-43D3-8B79-37D633B846F1\}(?P=quote)[^>]*(?<!/)>"
+    rb".*?</(?P=prefix)ext\s*>",
+    re.DOTALL | re.IGNORECASE,
+)
+ODT_SVG_FALLBACK_WARNING = (
+    "[odt_svg_fallback] SVG pictures were exported with their PNG fallback."
+)
+_SVG_SUFFIXES = (".svg", ".svgz")
 _PROFILE_FILTER_OPTIONS = {
     PdfProfile.PDF_A_2B: {"SelectPdfVersion": {"type": "long", "value": "2"}},
     PdfProfile.TAGGED: {"UseTaggedPDF": {"type": "boolean", "value": "true"}},
@@ -112,6 +155,36 @@ def _safe_metadata(value: str) -> bool:
 
 def _is_sha256(value: str) -> bool:
     return len(value) == _SHA256_CHARACTERS and set(value) <= _HEX_DIGITS
+
+
+@dataclass(frozen=True, slots=True)
+class _ExportKind:
+    """Stable error identity for one LibreOffice export format."""
+
+    label: str
+    timeout: ConversionErrorCode
+    cancelled: ConversionErrorCode
+    failure: ConversionErrorCode
+    limit: ConversionErrorCode
+    invalid: ConversionErrorCode
+
+
+_PDF = _ExportKind(
+    "PDF",
+    ConversionErrorCode.PDF_TIMEOUT,
+    ConversionErrorCode.PDF_CANCELLED,
+    ConversionErrorCode.PDF_FAILURE,
+    ConversionErrorCode.PDF_LIMIT_EXCEEDED,
+    ConversionErrorCode.INVALID_PDF,
+)
+_ODT = _ExportKind(
+    "ODT",
+    ConversionErrorCode.ODT_TIMEOUT,
+    ConversionErrorCode.ODT_CANCELLED,
+    ConversionErrorCode.ODT_FAILURE,
+    ConversionErrorCode.ODT_LIMIT_EXCEEDED,
+    ConversionErrorCode.INVALID_ODT,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -402,6 +475,132 @@ def _safe_docx(data: bytes, limits: PdfLimits) -> bool:
         return names >= _REQUIRED_DOCX_PARTS
 
 
+def _odf_reference_exists(reference: str, names: set[str]) -> bool:
+    path = reference.removeprefix("./").rstrip("/")
+    parts = PurePosixPath(path).parts
+    if (
+        not path
+        or ":" in path
+        or "\\" in path
+        or path.startswith("/")
+        or any(part in {"", ".", ".."} for part in parts)
+    ):
+        return False
+    return path in names or any(name.startswith(f"{path}/") for name in names)
+
+
+def _check_odf_part(
+    archive: zipfile.ZipFile,
+    part: str,
+    names: set[str],
+    *,
+    declared_xml: set[str] | None = None,
+) -> None:
+    with archive.open(part) as content:
+        for _, node in iterparse(content, forbid_dtd=True):
+            if node.tag in _ODF_ACTIVE_ELEMENTS or _XML_BASE in node.attrib:
+                raise ValueError
+            reference = node.get(_XLINK_HREF)
+            if reference is not None and not (
+                (
+                    node.tag in _ODF_LINK_ELEMENTS
+                    and (reference.startswith("#") or is_safe_external_link(reference))
+                )
+                # Writer records the absence of a linked template as an empty href.
+                or (node.tag == _ODF_META_TEMPLATE and reference == "")
+                or _odf_reference_exists(reference, names)
+            ):
+                raise ValueError
+            if declared_xml is not None and node.tag == f"{_ODF_MANIFEST}file-entry":
+                path = node.get(f"{_ODF_MANIFEST}full-path")
+                media = node.get(f"{_ODF_MANIFEST}media-type", "")
+                media_type = media.partition(";")[0].strip().casefold()
+                if path in names and (
+                    media_type in {"application/xml", "text/xml"}
+                    or media_type.endswith("+xml")
+                ):
+                    declared_xml.add(path)
+            node.clear()
+
+
+def _without_svg_blips(docx: bytes) -> bytes:
+    """Return the bounded DOCX with SVG blip extensions removed from Word parts."""
+
+    output = io.BytesIO()
+    changed = False
+    with (
+        zipfile.ZipFile(io.BytesIO(docx)) as source,
+        zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as target,
+    ):
+        for member in source.infolist():
+            content = source.read(member)
+            if member.filename.startswith("word/") and member.filename.endswith(".xml"):
+                content, count = _SVG_BLIP_EXTENSION.subn(b"", content)
+                changed = changed or count > 0
+            target.writestr(member, content)
+    return output.getvalue() if changed else docx
+
+
+def _is_svg_member(archive: zipfile.ZipFile, member: zipfile.ZipInfo) -> bool:
+    name = member.filename.casefold()
+    if name.endswith(_SVG_SUFFIXES):
+        return True
+    if name.endswith((".xml", "/")) or name == "mimetype":
+        return False
+    with archive.open(member) as content:
+        head = content.read(1024).lstrip(b"\xef\xbb\xbf \t\r\n")
+    # Binary pictures may carry markup in metadata; only a markup member is SVG.
+    return head.startswith(b"<") and b"<svg" in head.lower()
+
+
+def _validate_odt(data: bytes, limits: PdfLimits) -> None:
+    """Require one bounded, script-free text document with local references."""
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            members = archive.infolist()
+            if (
+                not members
+                or len(members) > limits.max_docx_entries
+                or members[0].filename != "mimetype"
+                or members[0].compress_type != zipfile.ZIP_STORED
+            ):
+                raise ValueError
+            names: set[str] = set()
+            total_uncompressed = 0
+            for member in members:
+                if (
+                    not _safe_docx_member(member, names, limits)
+                    or member.filename.startswith(_ODF_SCRIPT_DIRECTORIES)
+                    or _is_svg_member(archive, member)
+                ):
+                    raise ValueError
+                total_uncompressed += member.file_size
+                if total_uncompressed > limits.max_docx_total_uncompressed_bytes:
+                    raise ValueError
+                names.add(member.filename)
+            if not names >= _REQUIRED_ODT_PARTS or (
+                archive.read("mimetype") != _ODT_MIMETYPE
+            ):
+                raise ValueError
+            declared_xml: set[str] = set()
+            _check_odf_part(archive, _ODT_MANIFEST, names, declared_xml=declared_xml)
+            for member in members:
+                name = member.filename
+                if name != _ODT_MANIFEST and (
+                    name in declared_xml or name.casefold().endswith((".xml", ".rdf"))
+                ):
+                    _check_odf_part(archive, name, names)
+    except (
+        DefusedXmlException,
+        OSError,
+        ParseError,
+        ValueError,
+        zipfile.BadZipFile,
+    ):
+        _error(ConversionErrorCode.INVALID_ODT, "LibreOffice produced an invalid ODT.")
+
+
 def _has_toc_field(docx: bytes) -> bool:
     """Recognize the field in the generated, already-bounded Word document."""
     has_toc = False
@@ -476,7 +675,7 @@ def _terminate_group(process: subprocess.Popen[bytes], grace_seconds: float) -> 
         process.wait(timeout=grace_seconds)
 
 
-def _read_pdf(path: Path, limit: int) -> bytes:
+def _read_pdf(path: Path, limit: int, kind: _ExportKind = _PDF) -> bytes:
     descriptor = -1
     chunks: list[bytes] = []
     size = 0
@@ -489,10 +688,7 @@ def _read_pdf(path: Path, limit: int) -> bytes:
         if not stat.S_ISREG(metadata.st_mode) or metadata.st_size <= 0:
             raise OSError
         if metadata.st_size > limit:
-            _error(
-                ConversionErrorCode.PDF_LIMIT_EXCEEDED,
-                "PDF output exceeds configured limits.",
-            )
+            _error(kind.limit, f"{kind.label} output exceeds configured limits.")
         while size <= limit:
             chunk = os.read(descriptor, min(_READ_CHUNK_BYTES, limit + 1 - size))
             if not chunk:
@@ -502,17 +698,14 @@ def _read_pdf(path: Path, limit: int) -> bytes:
     except ConversionError:
         raise
     except OSError:
-        _error(ConversionErrorCode.INVALID_PDF, "LibreOffice produced an invalid PDF.")
+        _error(kind.invalid, f"LibreOffice produced an invalid {kind.label}.")
     finally:
         if descriptor >= 0:
             os.close(descriptor)
     if size > limit:
-        _error(
-            ConversionErrorCode.PDF_LIMIT_EXCEEDED,
-            "PDF output exceeds configured limits.",
-        )
+        _error(kind.limit, f"{kind.label} output exceeds configured limits.")
     if size != metadata.st_size:
-        _error(ConversionErrorCode.INVALID_PDF, "LibreOffice produced an invalid PDF.")
+        _error(kind.invalid, f"LibreOffice produced an invalid {kind.label}.")
     return b"".join(chunks)
 
 
@@ -891,25 +1084,116 @@ class LibreOfficePdfConverter:
             self._workspace_error()
         return result
 
+    @property
+    def version(self) -> str:
+        """Return the LibreOffice version recorded in traceability metadata."""
+
+        return self._config.version
+
+    def convert_odt(  # noqa: PLR0913 - explicit export bounds
+        self,
+        docx: bytes,
+        cancellation_requested: Callable[[], bool] | None = None,
+        *,
+        deadline_monotonic: float | None = None,
+        large_archive_confirmed: bool = False,
+        populate_indexes: bool = False,
+        warnings: list[str] | None = None,
+    ) -> bytes:
+        """Export the pipeline DOCX, with its template styles, as validated ODT."""
+
+        cancelled = cancellation_requested or (lambda: False)
+        if type(docx) is not bytes or not docx:
+            _error(ConversionErrorCode.INVALID_DOCX, "DOCX input is invalid.")
+        limits = self._limits.for_confirmed_archive(large_archive_confirmed)
+        if len(docx) > limits.max_docx_bytes:
+            _error(
+                ConversionErrorCode.ODT_LIMIT_EXCEEDED,
+                "DOCX input exceeds configured limits.",
+            )
+        if not _safe_docx(docx, limits):
+            _error(ConversionErrorCode.INVALID_DOCX, "DOCX input is invalid.")
+        if self._cancelled(cancelled, _ODT):
+            self._cancelled_error(_ODT)
+        try:
+            temporary = tempfile.TemporaryDirectory(
+                prefix="md-converter-odt-", dir=self._config.workspace_root
+            )
+        except OSError:
+            self._workspace_error()
+        try:
+            source = _without_svg_blips(docx)
+            odt = self._convert_odt_in_workspace(
+                Path(temporary.name),
+                source,
+                cancelled,
+                limits,
+                deadline_monotonic=deadline_monotonic,
+                populate_indexes=populate_indexes,
+            )
+        except Exception:
+            try:
+                temporary.cleanup()
+            except OSError:
+                self._workspace_error()
+            raise
+        try:
+            temporary.cleanup()
+        except OSError:
+            self._workspace_error()
+        if source is not docx and warnings is not None:
+            warnings.append(ODT_SVG_FALLBACK_WARNING)
+        return odt
+
+    def _convert_odt_in_workspace(  # noqa: PLR0913 - explicit export bounds
+        self,
+        workspace: Path,
+        docx: bytes,
+        cancelled: Callable[[], bool],
+        limits: PdfLimits,
+        *,
+        deadline_monotonic: float | None,
+        populate_indexes: bool,
+    ) -> bytes:
+        output = workspace / "output"
+        try:
+            for directory in ("home", "tmp", "cache", "config", "data", "profile"):
+                (workspace / directory).mkdir(mode=0o700)
+            output.mkdir(mode=0o700)
+            (workspace / "source.docx").write_bytes(docx)
+        except OSError:
+            self._workspace_error()
+        with ExitStack() as cleanup:
+            if populate_indexes:
+                # Save the populated Writer indexes, like the PDF export does.
+                arguments = [*self._index_arguments(docx, cleanup), "--prepare-odt"]
+                result = workspace / "source.odt"
+            else:
+                arguments = self._cli_arguments(
+                    workspace,
+                    workspace / "source.docx",
+                    output,
+                    export_filter=_ODT_EXPORT_FILTER,
+                )
+                result = output / "source.odt"
+            self._run_export(arguments, workspace, cancelled, deadline_monotonic, _ODT)
+        odt = _read_pdf(result, limits.max_docx_bytes, _ODT)
+        _validate_odt(odt, limits)
+        return odt
+
     @staticmethod
-    def _cancelled(probe: Callable[[], bool]) -> bool:
+    def _cancelled(probe: Callable[[], bool], kind: _ExportKind = _PDF) -> bool:
         try:
             result = probe()
         except Exception:
-            _error(
-                ConversionErrorCode.PDF_FAILURE,
-                "PDF cancellation probe failed.",
-            )
+            _error(kind.failure, f"{kind.label} cancellation probe failed.")
         if type(result) is not bool:
-            _error(
-                ConversionErrorCode.PDF_FAILURE,
-                "PDF cancellation probe failed.",
-            )
+            _error(kind.failure, f"{kind.label} cancellation probe failed.")
         return result
 
     @staticmethod
-    def _cancelled_error() -> None:
-        _error(ConversionErrorCode.PDF_CANCELLED, "PDF conversion was cancelled.")
+    def _cancelled_error(kind: _ExportKind = _PDF) -> None:
+        _error(kind.cancelled, f"{kind.label} conversion was cancelled.")
 
     @staticmethod
     def _workspace_error() -> None:
@@ -1067,11 +1351,12 @@ class LibreOfficePdfConverter:
         workspace: Path,
         cancelled: Callable[[], bool],
         deadline_monotonic: float | None,
+        kind: _ExportKind = _PDF,
     ) -> None:
         process = self._start(arguments, workspace)
-        self._wait(process, cancelled, deadline_monotonic=deadline_monotonic)
-        if self._cancelled(cancelled):
-            self._cancelled_error()
+        self._wait(process, cancelled, deadline_monotonic=deadline_monotonic, kind=kind)
+        if self._cancelled(cancelled, kind):
+            self._cancelled_error(kind)
 
     def _index_arguments(self, docx: bytes, cleanup: ExitStack) -> list[str]:
         if not _has_toc_field(docx):
@@ -1105,8 +1390,9 @@ class LibreOfficePdfConverter:
         source: Path,
         output: Path,
         profile: PdfProfile | None = None,
+        *,
+        export_filter: str = _PDF_EXPORT_FILTER,
     ) -> list[str]:
-        export_filter = _PDF_EXPORT_FILTER
         installation = workspace / "profile"
         if profile is not None:
             installation = workspace / "profile-export"
@@ -1154,26 +1440,24 @@ class LibreOfficePdfConverter:
         cancelled: Callable[[], bool],
         *,
         deadline_monotonic: float | None,
+        kind: _ExportKind = _PDF,
     ) -> None:
         deadline = time.monotonic() + self._config.timeout_seconds
         if deadline_monotonic is not None:
             deadline = min(deadline, deadline_monotonic)
         while True:
             try:
-                cancellation_requested = self._cancelled(cancelled)
+                cancellation_requested = self._cancelled(cancelled, kind)
             except ConversionError:
                 _terminate_group(process, self._config.termination_grace_seconds)
                 raise
             if cancellation_requested:
                 _terminate_group(process, self._config.termination_grace_seconds)
-                self._cancelled_error()
+                self._cancelled_error(kind)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 _terminate_group(process, self._config.termination_grace_seconds)
-                _error(
-                    ConversionErrorCode.PDF_TIMEOUT,
-                    "PDF conversion timed out.",
-                )
+                _error(kind.timeout, f"{kind.label} conversion timed out.")
             try:
                 return_code = process.wait(
                     timeout=min(self._config.cancellation_poll_seconds, remaining)
@@ -1188,7 +1472,6 @@ class LibreOfficePdfConverter:
                 )
             if return_code != 0:
                 raise _EngineExportError(
-                    ConversionErrorCode.PDF_FAILURE,
-                    "LibreOffice PDF conversion failed.",
+                    kind.failure, f"LibreOffice {kind.label} conversion failed."
                 )
             return

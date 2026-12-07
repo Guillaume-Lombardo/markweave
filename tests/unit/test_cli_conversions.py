@@ -1300,6 +1300,21 @@ def test_cancellation_during_multipart_build_prevents_transport(mocker) -> None:
     opener.open.assert_not_called()
 
 
+@pytest.mark.parametrize("output", ["html", "odt"])
+def test_cli_submits_document_outputs_html_and_odt(
+    tmp_path: Path, mocker, output: str
+) -> None:
+    source = tmp_path / "report.md"
+    source.write_text("# Report\n", encoding="utf-8")
+    client = mocker.Mock()
+    client.submit.return_value = _response(
+        202, _job(), headers={"retry-after": "2", "x-correlation-id": CORRELATION_ID}
+    )
+    mocker.patch.object(conversions, "_client", return_value=client)
+    assert main(("convert", str(source), "--output", output)) == 0
+    assert client.submit.call_args.kwargs["output"] == output
+
+
 def test_http_batch_uploads_shared_assets_and_rejects_root_escapes(
     tmp_path: Path, mocker, capsys
 ) -> None:

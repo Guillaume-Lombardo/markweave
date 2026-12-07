@@ -252,6 +252,23 @@ stop admission and drain running and queued jobs, then take a coordinated databa
 backup. Downgrading removes the template defaults and the effective settings from job records.
 Restore the backup to recover those settings if you upgrade again.
 
+## Upgrading to 0.10.0
+
+When upgrading from `0.9.1`, migrations `20261206_30` through `20261207_38` follow
+`20261127_29`. The last one, `20261207_38`, lets conversion jobs record the `html` and `odt`
+output formats. Close admission, drain jobs, and stop all application writers before creating the
+profile-consistent database and object backup with `0.9.1`. Prove the backup can be restored with
+`0.9.1` into isolated targets, deploy the matched images from the verified `0.10.0` receipts, then
+let one controlled component migrate the database and report readiness before starting the rest.
+
+Conversion responses and history can now return `html` and `odt` in `output`. Update API clients
+that exhaustively validate that field before reopening admission; see
+[API compatibility in 0.10.0](html-odt-outputs.md#api-compatibility-in-0100). HTML output is
+bounded by `MARKWEAVE_CONVERSION_HTML_MAX_BYTES`, which defaults to
+`MARKWEAVE_CONVERSION_PDF_MAX_BYTES`; no configuration change is required.
+To roll back to `0.9.1` after the migration starts, stop admission and all writers, then restore
+the pre-upgrade backup with the `0.9.1` version of `markweave restore` into isolated targets.
+
 ## Stable links
 
 - [Upgrade guide top](#upgrading)
@@ -262,6 +279,7 @@ Restore the backup to recover those settings if you upgrade again.
 - [Upgrading to 0.8.0](#upgrading-to-080)
 - [Upgrading to 0.9.0](#upgrading-to-090)
 - [Upgrading to 0.9.1](#upgrading-to-091)
+- [Upgrading to 0.10.0](#upgrading-to-0100)
 - [Configuration migration for 0.8.0](#configuration-compatibility)
 
 ## Related guidance

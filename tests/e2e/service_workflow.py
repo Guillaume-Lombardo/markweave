@@ -64,6 +64,11 @@ from tests.golden.document_structure import (  # noqa: E402 - executable path bo
     assert_populated_pdf_toc,
     assert_structure_docx,
 )
+from tests.golden.html_odt import (  # noqa: E402 - executable path bootstrap
+    assert_self_contained_html,
+    odt_parts,
+    odt_table_of_contents_entries,
+)
 from tests.golden.html_policy import (  # noqa: E402 - executable path bootstrap
     assert_html_docx,
     assert_html_pdf,
@@ -1039,6 +1044,71 @@ def exercise_citations(
             assert_citations_pdf(archive.read("document.pdf"))
 
 
+def exercise_html_odt_outputs(
+    owner: ServiceClient, intruder: ServiceClient, template: dict[str, Any]
+) -> None:
+    """Deliver inert HTML and ODT, deny other owners, and cancel ODT export."""
+
+    package = html_source_package(REPOSITORY_ROOT)
+    for output, source, filename in (
+        ("html", package, "readme.zip"),
+        ("odt", (REPOSITORY_ROOT / DOCUMENT_STRUCTURE).read_bytes(), "report.md"),
+    ):
+        _job, location = submit_conversion(
+            owner,
+            template,
+            output,
+            source,
+            filename=filename,
+            document_options=(("toc", "true"), ("toc_depth", "2")),
+        )
+        job = wait_for_job(owner, location)
+        if job.get("state") != "succeeded":
+            raise WorkflowFailure(
+                f"{output} conversion: did not succeed ({job.get('error_code')})"
+            )
+        warnings = {warning.split()[0] for warning in job.get("warnings", [])}
+        if output == "html" and "[template_not_applied]" not in warnings:
+            raise WorkflowFailure("HTML conversion: template warning missing")
+        result = owner.request("GET", f"{location}/result")
+        expect(result, 200, f"download {output}")
+        stem = filename.rsplit(".", 1)[0]
+        if (
+            result.headers.get("content-type") != "application/octet-stream"
+            or result.headers.get("x-content-type-options") != "nosniff"
+            or result.headers.get("content-disposition")
+            != f'attachment; filename="{stem}.{output}"'
+        ):
+            raise WorkflowFailure(f"download {output}: inert download contract")
+        if output == "html":
+            inventory = assert_self_contained_html(result.body)
+            if not inventory.image_sources:
+                raise WorkflowFailure("HTML conversion: package images missing")
+        else:
+            parts = odt_parts(result.body)
+            if not odt_table_of_contents_entries(parts):
+                raise WorkflowFailure("ODT conversion: table of contents is empty")
+        manifest_result = owner.request("GET", f"{location}/result/manifest")
+        expect(manifest_result, 200, f"download {output} manifest")
+        manifest = decode_object(manifest_result, f"{output} manifest")
+        if (
+            manifest.get("schema_version") != 3
+            or manifest.get("output_format") != output
+            or manifest.get(f"output_{output}_sha256")
+            != hashlib.sha256(result.body).hexdigest()
+            or manifest.get("document_options") != job.get("document_options")
+        ):
+            raise WorkflowFailure(f"download {output}: manifest invariants mismatch")
+        assert_denied(intruder, f"{location}/result", f"cross-owner {output} result")
+    _submitted, location = submit_conversion(
+        owner, template, "odt", long_mermaid_source()
+    )
+    running = wait_for_running_job(owner, location)
+    expect(owner.request("DELETE", location, mutate=True), 200, "cancel ODT")
+    require_cancelled_terminal(wait_for_job(owner, location), running)
+    expect(owner.request("GET", f"{location}/result"), 409, "cancelled ODT result")
+
+
 def exercise_html_policy(client: ServiceClient, template: dict[str, Any]) -> None:
     plain = (
         b'# README\n\n<p align="center">Welcome</p>\n\n/opt/stacks/<stack>/settings.'
@@ -1715,6 +1785,7 @@ def exercise(arguments: argparse.Namespace) -> None:  # noqa: PLR0912, PLR0915
     exercise_cross_references(alice)
     exercise_citations(admin, alice, bob, run_id)
     exercise_html_policy(alice, template)
+    exercise_html_odt_outputs(alice, bob, template)
 
     replay_key = f"t21-{run_id}-replay"
     replay_first, replay_location = submit_conversion(

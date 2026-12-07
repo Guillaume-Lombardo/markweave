@@ -60,7 +60,7 @@ If the wait expires, use the returned job ID with `get_job_status`.
 If status polling fails after submission, the error includes the existing job ID.
 
 Call `download_job_result` with `job_id` and `output_path` to receive the saved path, size
-in bytes, and SHA-256. Use the result's extension (`.docx`, `.pdf`, `.pptx`, or `.zip`).
+in bytes, and SHA-256. Use the result's extension (`.docx`, `.html`, `.odt`, `.pdf`, `.pptx`, or `.zip`).
 Set `overwrite: true` to replace an existing file. Downloads are limited to 256 MiB by
 default. Set `--max-download-bytes BYTES` to change this limit.
 

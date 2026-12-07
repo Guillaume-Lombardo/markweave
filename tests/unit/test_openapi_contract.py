@@ -460,6 +460,13 @@ def test_approved_pptx_transition_is_exact_and_preserves_other_failures(
     baseline = deepcopy(current)
     baseline["info"]["version"] = versions[0]
     baseline["components"]["schemas"]["JobOutput"]["enum"] = ["docx", "pdf", "both"]
+    current["components"]["schemas"]["JobOutput"]["enum"] = [
+        "docx",
+        "pptx",
+        "pdf",
+        "both",
+        "pptx-bundle",
+    ]
     current["info"]["version"] = versions[1]
     if extra:
         current["components"]["schemas"]["JobOutput"]["enum"].append(extra)
@@ -473,3 +480,55 @@ def test_approved_pptx_transition_is_exact_and_preserves_other_failures(
         main(["compare", "--baseline", str(old_path), "--artifact", str(new_path)])
         == expected
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("versions", "extra", "remove_route", "expected"),
+    [
+        (("0.9.1", "0.10.0"), None, False, 0),
+        (("0.9.0", "0.10.0"), None, False, 1),
+        (("0.9.1", "0.10.1"), None, False, 1),
+        (("0.9.1", "0.10.0"), "epub", False, 1),
+        (("0.9.1", "0.10.0"), None, True, 1),
+    ],
+)
+def test_approved_html_odt_transition_is_exact_and_preserves_other_failures(  # noqa: PLR0913, PLR0917 - matrix
+    tmp_path, capsys, versions, extra, remove_route, expected
+):
+    current = _artifact()
+    baseline = deepcopy(current)
+    baseline["info"]["version"] = versions[0]
+    baseline["components"]["schemas"]["JobOutput"]["enum"] = [
+        "docx",
+        "pptx",
+        "pdf",
+        "both",
+        "pptx-bundle",
+    ]
+    current["components"]["schemas"]["JobOutput"]["enum"] = [
+        "docx",
+        "pptx",
+        "pdf",
+        "both",
+        "pptx-bundle",
+        "html",
+        "odt",
+    ]
+    current["info"]["version"] = versions[1]
+    if extra:
+        current["components"]["schemas"]["JobOutput"]["enum"].append(extra)
+    if remove_route:
+        current["paths"].pop("/api/v1/conversions")
+    old_path = tmp_path / "old.json"
+    new_path = tmp_path / "new.json"
+    old_path.write_bytes(canonical_bytes(baseline))
+    new_path.write_bytes(canonical_bytes(current))
+    assert (
+        main(["compare", "--baseline", str(old_path), "--artifact", str(new_path)])
+        == expected
+    )
+    approved = (
+        "approved exception: 0.9.1 -> 0.10.0 HTML and ODT" in capsys.readouterr().out
+    )
+    assert approved is (versions == ("0.9.1", "0.10.0") and not extra)

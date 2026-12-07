@@ -13,6 +13,8 @@ from markweave.conversion.archive import (
 )
 from markweave.conversion.citations import StyleResolver, select_citation_inputs
 from markweave.conversion.document_options import DocumentOptions
+from markweave.conversion.errors import validation_error
+from markweave.conversion.html_output import HTML_ATTRIBUTES_WARNING
 from markweave.conversion.html_policy import HtmlPolicy
 from markweave.conversion.images import ImageLimits
 from markweave.conversion.validation import (
@@ -68,17 +70,10 @@ class DocxConversionService:
             validate_markdown(markdown, html_policy=self._html_policy, strict=strict),
             document_options=document_options,
         )
-        if warnings is not None:
-            warnings.extend(approved.warnings)
-        if (
-            deadline_monotonic is None
-            and cancellation_requested is None
-            and warnings is None
-        ):
-            return self._converter.convert(approved, reference_docx)
-        return self._converter.convert(
+        return self._delegate(
             approved,
             reference_docx,
+            strict=strict,
             deadline_monotonic=deadline_monotonic,
             cancellation_requested=cancellation_requested,
             warnings=warnings,
@@ -102,21 +97,48 @@ class DocxConversionService:
             document_options=document_options,
             citations=select_citation_inputs(document, self._resolve_csl_style),
         )
-        if warnings is not None:
-            warnings.extend(approved.warnings)
-        if (
-            deadline_monotonic is None
-            and cancellation_requested is None
-            and warnings is None
-        ):
-            return self._converter.convert(approved, reference_docx)
-        return self._converter.convert(
+        return self._delegate(
             approved,
             reference_docx,
+            strict=strict,
             deadline_monotonic=deadline_monotonic,
             cancellation_requested=cancellation_requested,
             warnings=warnings,
         )
+
+    def _delegate(  # noqa: PLR0913 - explicit conversion options
+        self,
+        approved: ApprovedMarkdown,
+        reference_docx: bytes | None,
+        *,
+        strict: bool,
+        deadline_monotonic: float | None,
+        cancellation_requested: Callable[[], bool] | None,
+        warnings: list[str] | None,
+    ) -> bytes:
+        if warnings is not None:
+            warnings.extend(approved.warnings)
+        # Strict jobs fail instead of publishing HTML with neutralized attributes.
+        collected = [] if strict and warnings is None else warnings
+        if (
+            deadline_monotonic is None
+            and cancellation_requested is None
+            and collected is None
+        ):
+            return self._converter.convert(approved, reference_docx)
+        content = self._converter.convert(
+            approved,
+            reference_docx,
+            deadline_monotonic=deadline_monotonic,
+            cancellation_requested=cancellation_requested,
+            warnings=collected,
+        )
+        if strict and collected is not None and HTML_ATTRIBUTES_WARNING in collected:
+            raise validation_error(
+                "Markdown attributes are not supported in HTML output.",
+                category="html_attributes_removed",
+            )
+        return content
 
     def convert_archive(  # noqa: PLR0913 - explicit archive and runtime policy
         self,

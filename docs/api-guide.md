@@ -80,7 +80,8 @@ identifiers and request correlation.
 
 - `source`: a `.md`, `.markdown`, or `.mkd` file in UTF-8 or BOM-marked UTF-16, or a ZIP
   with an unambiguous Markdown entrypoint. See the [archive and image guide](archive-images.md).
-- `output`: `docx`, `pdf`, or `both`;
+- `output`: `docx`, `pdf`, `both`, `html`, or `odt` for documents (see
+  [HTML and ODT outputs](html-odt-outputs.md)), or `pptx` or `pptx-bundle` for presentations;
 - `template_id` and `template_version_id`: optional as a pair. Omit both to use Pandoc's native
   reference document, or provide both for the exact visible, active template resolved by the client.
 - `toc` and `number_sections` are optional multipart booleans. Send `true` to enable the option or
@@ -105,7 +106,7 @@ The response `template_mode` is `pandoc-default` or `versioned`; template identi
 default mode.
 
 Use `GET /api/v1/conversions` for the current user's paginated list. The optional
-`output_family=document|presentation` filter groups DOCX/PDF/both results separately from
+`output_family=document|presentation` filter groups DOCX/PDF/both/HTML/ODT results separately from
 PPTX/PPTX-bundle results. The optional `expired=true|false` filter selects expired jobs or excludes
 them. Filters apply before `offset` and `limit`, and `total` counts only matching jobs. Omitting both
 filters preserves the complete owner-scoped history. Use `GET /api/v1/conversions/{job_id}` for one

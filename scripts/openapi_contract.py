@@ -790,6 +790,27 @@ def _approved_pptx_transition(
     )
 
 
+def _approved_html_odt_transition(
+    change: Change, baseline: Mapping[str, Any], current: Mapping[str, Any]
+) -> bool:
+    """Apply the exact 0.9.1 to 0.10.0 response enum expansion approved on 2026-12-07."""
+    return (
+        baseline.get("info", {}).get("version") == "0.9.1"
+        and current.get("info", {}).get("version") == "0.10.0"
+        and change
+        == Change(
+            "incompatible",
+            "schema",
+            "components/schemas/JobOutput",
+            "response enum values added: ['html', 'odt']",
+        )
+        and baseline["components"]["schemas"]["JobOutput"]["enum"]
+        == ["docx", "pptx", "pdf", "both", "pptx-bundle"]
+        and sorted(current["components"]["schemas"]["JobOutput"]["enum"])
+        == ["both", "docx", "html", "odt", "pdf", "pptx", "pptx-bundle"]
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Generate, verify, or compare the canonical OpenAPI artifact."""
     args = _parse_args(argv)
@@ -832,6 +853,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if _approved_pptx_transition(change, baseline, current):
             print(
                 "approved exception: 0.6.4 -> 0.7.0 PPTX response values; see docs/powerpoint.md"
+            )
+        elif _approved_html_odt_transition(change, baseline, current):
+            print(
+                "approved exception: 0.9.1 -> 0.10.0 HTML and ODT response values; see docs/html-odt-outputs.md"
             )
         else:
             blocked = True

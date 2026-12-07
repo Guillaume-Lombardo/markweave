@@ -1371,6 +1371,20 @@ def test_batch_resolves_symlinked_parent_and_output(local: Path, capsys) -> None
     assert (local / "out" / "doc.docx").is_file()
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("html", ("html",)),
+        ("ODT, html", ("html", "odt")),
+        ("odt,pdf,html,docx", ("docx", "pdf", "html", "odt")),
+    ],
+)
+def test_local_formats_include_html_and_odt_in_stable_order(
+    value: str, expected: tuple[str, ...]
+) -> None:
+    assert local_conversion._formats(value) == expected
+
+
 def _archive_members(content: bytes) -> dict[str, bytes]:
     with zipfile.ZipFile(io.BytesIO(content)) as archive:
         return {info.filename: archive.read(info) for info in archive.infolist()}

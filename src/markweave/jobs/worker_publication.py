@@ -61,6 +61,13 @@ _DOCX_TRACEABILITY_KEYS = _TRACEABILITY_V3_KEYS - {
     "pages",
     "source_docx_sha256",
 } | {"output_docx_sha256"}
+_SINGLE_OUTPUT_TRACEABILITY_KEYS = {
+    JobOutput.DOCX: _DOCX_TRACEABILITY_KEYS,
+    JobOutput.HTML: _DOCX_TRACEABILITY_KEYS - {"output_docx_sha256"}
+    | {"output_html_sha256"},
+    JobOutput.ODT: _DOCX_TRACEABILITY_KEYS - {"output_docx_sha256"}
+    | {"libreoffice_version", "output_odt_sha256", "source_docx_sha256"},
+}
 
 
 def _reject_json_constant(_value: str) -> None:
@@ -133,10 +140,8 @@ def _is_canonical_traceability_manifest(  # noqa: PLR0911
     expected_keys = {
         _TRACEABILITY_SCHEMA_V1: _TRACEABILITY_V1_KEYS,
         _TRACEABILITY_SCHEMA_V2: _TRACEABILITY_V2_KEYS,
-        _TRACEABILITY_SCHEMA_V3: (
-            _DOCX_TRACEABILITY_KEYS
-            if job.output is JobOutput.DOCX
-            else _TRACEABILITY_V3_KEYS
+        _TRACEABILITY_SCHEMA_V3: _SINGLE_OUTPUT_TRACEABILITY_KEYS.get(
+            job.output, _TRACEABILITY_V3_KEYS
         ),
         _TRACEABILITY_SCHEMA_V4: _TRACEABILITY_V4_KEYS,
     }.get(schema_version)
@@ -170,13 +175,22 @@ def _is_canonical_traceability_manifest(  # noqa: PLR0911
     ).encode("utf-8")
     if canonical != content:
         return False
-    if job.output is JobOutput.DOCX:
+    if job.output in _SINGLE_OUTPUT_TRACEABILITY_KEYS:
+        output_format = job.output.value
         return (
             schema_version == _TRACEABILITY_SCHEMA_V3
-            and decoded.get("output_format") == "docx"
-            and decoded.get("output_docx_sha256")
+            and decoded.get("output_format") == output_format
+            and decoded.get(f"output_{output_format}_sha256")
             == hashlib.sha256(result.content).hexdigest()
             and _is_sha256(decoded.get("font_manifest_sha256"))
+            and (
+                job.output is not JobOutput.ODT
+                or (
+                    _is_sha256(decoded.get("source_docx_sha256"))
+                    and isinstance(decoded.get("libreoffice_version"), str)
+                    and bool(decoded["libreoffice_version"])
+                )
+            )
         )
     return _has_valid_pdf_metadata(decoded)
 
@@ -222,11 +236,13 @@ def _validated_manifest(job: ConversionJob, result: JobProcessResult) -> bytes |
                 "PDF conversion processor returned no canonical traceability manifest"
             )
     elif manifest is not None and (
-        job.output is not JobOutput.DOCX
+        job.output not in _SINGLE_OUTPUT_TRACEABILITY_KEYS
         or job.document_options is None
         or not _is_canonical_traceability_manifest(manifest, job, result)
     ):
-        raise RuntimeError("DOCX conversion processor returned a traceability manifest")
+        raise RuntimeError(
+            "Document conversion processor returned an invalid traceability manifest"
+        )
     return manifest
 
 

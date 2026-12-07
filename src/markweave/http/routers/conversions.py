@@ -83,6 +83,8 @@ _RESULT_EXTENSIONS = {
     JobOutput.BOTH: "zip",
     JobOutput.PPTX: "pptx",
     JobOutput.PPTX_BUNDLE: "zip",
+    JobOutput.HTML: "html",
+    JobOutput.ODT: "odt",
 }
 
 

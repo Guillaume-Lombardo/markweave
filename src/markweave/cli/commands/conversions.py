@@ -130,7 +130,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     convert.add_argument(
         "--output",
-        choices=("docx", "pdf", "both", "pptx", "pptx-bundle"),
+        choices=("docx", "pdf", "both", "pptx", "pptx-bundle", "html", "odt"),
         default="docx",
         action=_RequestOption,
         help="Requested result format (default: docx).",

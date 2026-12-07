@@ -725,3 +725,23 @@ def test_base_install_reports_missing_extra(mocker, capsys):
 def test_mcp_requires_a_positive_download_limit(capsys):
     assert main(("mcp", "--max-download-bytes", "0")) == 1
     assert "--max-download-bytes must be positive" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("suffix", ["html", "odt"])
+def test_download_accepts_html_and_odt_results(client, workspace, mocker, suffix):
+    mocker.patch.object(
+        client,
+        "_open",
+        side_effect=lambda *a, **k: _Result(
+            b"data", 4, f'attachment; filename="result.{suffix}"'
+        ),
+    )
+
+    async def exercise():
+        with ToolFiles(()) as files:
+            tools = ConversionTools(client, files)
+            saved = await tools.download_job_result(uuid4(), f"out.{suffix}")
+            assert saved["size"] == 4
+            assert (workspace / f"out.{suffix}").read_bytes() == b"data"
+
+    anyio.run(exercise)

@@ -277,6 +277,18 @@ exception accepts only these exact old/new versions and enum sets; unrelated
 changes and later transitions remain blocking. The exception is visible in CI
 output and is not a general permission to widen response enums.
 
+## HTML and ODT 0.10.0 API exception
+
+Guillaume approved option A on 2026-12-07 for T122 ([PR #411](https://github.com/Guillaume-Lombardo/markweave/pull/411)).
+On the `0.9.1` to `0.10.0` transition, the response field `output` may expand from
+`{both, docx, pdf, pptx, pptx-bundle}` to `{both, docx, html, odt, pdf, pptx, pptx-bundle}`.
+Clients that exhaustively validate conversion responses or history must regenerate their bindings
+or accept the two new values before upgrading.
+
+The OpenAPI gate still classifies this as incompatible. The exception accepts only these exact
+versions and enum sets. Other incompatible changes still fail the gate. CI reports when it
+applies this exception.
+
 ## T67 package-manager migration
 
 A T67 rollback reversed the complete, reviewed T67 candidate series from its exact npm parent. It

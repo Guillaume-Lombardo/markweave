@@ -56,6 +56,8 @@ class _JobQueryRepository(_SqlJobStore):
                             JobOutput.DOCX.value,
                             JobOutput.PDF.value,
                             JobOutput.BOTH.value,
+                            JobOutput.HTML.value,
+                            JobOutput.ODT.value,
                         )
                     )
                     conditions.append(ConversionJobRow.output.in_(outputs))

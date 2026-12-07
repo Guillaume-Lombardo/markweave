@@ -874,7 +874,9 @@ export const vJobOutput = v.picklist([
     'pptx',
     'pdf',
     'both',
-    'pptx-bundle'
+    'pptx-bundle',
+    'html',
+    'odt'
 ]);
 
 /**
