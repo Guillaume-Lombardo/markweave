@@ -98,7 +98,7 @@ def _generation_response(
     if jobs is None:
         raise ComposerUnavailableError
     status = "submitting"
-    error_code = error_message = None
+    error_code = error_message = error_detail = None
     if generation.job_id is not None:
         try:
             job = jobs.get_visible(
@@ -108,6 +108,7 @@ def _generation_response(
             if job.state is JobState.FAILED and generation.result_revision_id is None:
                 error_code = job.error_code
                 error_message = job.error_message
+                error_detail = job.error_detail
         except JobNotFoundError:
             status = "expired"
     draft = store.get_draft(owner_id, generation.draft_id)
@@ -132,6 +133,7 @@ def _generation_response(
         status=status,
         error_code=error_code,
         error_message=error_message,
+        error_detail=error_detail,
         output=(
             "docx"
             if generation.output == "docx"

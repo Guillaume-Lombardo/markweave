@@ -19,6 +19,10 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Fixed
 
+- Show the Composer raw HTML guidance from a stable `error_detail` (`raw_html`) that failed
+  conversion jobs and Composer generations now report, instead of matching the error message
+  text. Template failures reported by conversion jobs no longer include template content such as
+  font names.
 - Keep the conversion retry warning visible when a template search starts or fails.
 - Keep math comparisons such as `$a<c+ onx$` and `$$a<b $$` intact after an HTML comment is
   removed, instead of rejecting the document or escaping `<` inside the equation. Read HTML tags

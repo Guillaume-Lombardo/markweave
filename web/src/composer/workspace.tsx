@@ -2782,9 +2782,7 @@ function ComposerWorkspaceInner({
                       <p>{generation.error_message ?? "Generation failed."}</p>
                       {generation.error_code === "validation" && (
                         <p>
-                          {generation.error_message?.startsWith(
-                            "Markdown input contains raw HTML.",
-                          )
+                          {generation.error_detail === "raw_html"
                             ? "Remove the HTML or put literal angle-bracket text in a code span."
                             : "Review the Markdown and generate again."}
                         </p>

@@ -341,6 +341,7 @@ class ComposerGenerationResponse(BaseModel):
     status: str
     error_code: str | None = None
     error_message: str | None = None
+    error_detail: str | None = None
     output: Literal["docx", "pdf", "pptx"]
     template_id: UUID | None
     template_version_id: UUID | None

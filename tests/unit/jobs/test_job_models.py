@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from markweave.http.responses import conversion_response
 from markweave.jobs.models import (
     ConversionJob,
     JobOutput,
@@ -75,6 +76,13 @@ def test_job_accepts_pandoc_default_and_rejects_partial_template_pair() -> None:
         error_message="Conversion failed.",
         expires_at=NOW + timedelta(days=1),
     ).terminal
+    assert job(
+        state=JobState.FAILED,
+        error_code="validation",
+        error_message="Markdown input contains raw HTML.",
+        error_detail="raw_html",
+        expires_at=NOW + timedelta(days=1),
+    ).terminal
 
 
 @pytest.mark.parametrize(
@@ -89,6 +97,7 @@ def test_job_accepts_pandoc_default_and_rejects_partial_template_pair() -> None:
         {"result_object_id": uuid4()},
         {"state": JobState.FAILED},
         {"error_code": "PRIVATE", "error_message": "private"},
+        {"error_detail": "raw_html"},
         {"created_at": NOW.replace(tzinfo=None)},
     ),
 )
@@ -124,3 +133,17 @@ def test_process_result_requires_complete_valid_template_evidence() -> None:
         JobProcessResult(b"result", template_version="", template_sha256="a" * 64)
     with pytest.raises(ValueError, match="lowercase SHA-256"):
         JobProcessResult(b"result", template_version="7", template_sha256="A" * 64)
+
+
+def test_conversion_response_exposes_error_detail_only_when_present() -> None:
+    failed = job(
+        state=JobState.FAILED,
+        error_code="validation",
+        error_message="Markdown input contains raw HTML.",
+        expires_at=NOW + timedelta(days=1),
+    )
+    body = conversion_response(failed).model_dump(mode="json")
+    assert body["error_code"] == "validation"
+    assert "error_detail" not in body
+    detailed = conversion_response(replace(failed, error_detail="raw_html"))
+    assert detailed.model_dump(mode="json")["error_detail"] == "raw_html"
