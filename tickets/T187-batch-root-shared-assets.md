@@ -51,6 +51,12 @@ selection.
   diagnostics; single-document packaging is unchanged. Watch mode tracks root-relative asset
   paths. Added the literal-pattern notice from the PR #427 review. Added unit, integration
   (real HTTP service, Linux mount, real Pandoc), and final-image E2E coverage.
+- 2026-12-07: Review fixes after three review rounds and three security passes. The package
+  names the Markdown file's directories with placeholders that no reference uses, so local
+  folder names never reach the service or invalidate the archive, and invalid references name
+  the reference. Declined: two members for one image referenced through two spellings, and an
+  internal one-source assertion. Local final-image E2E passed; the HTTP final-image E2E runs in
+  CI.
 
 ## Synchronization
 
