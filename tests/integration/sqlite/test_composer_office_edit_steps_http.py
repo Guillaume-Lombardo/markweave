@@ -49,6 +49,7 @@ from markweave.persistence.schema import (
 )
 from markweave.persistence.sql import create_database_engine
 from markweave.storage import FilesystemObjectStore, ObjectStore
+from tests.http_client import fastapi_app
 from tests.settings import template_settings
 
 pytestmark = [pytest.mark.integration, pytest.mark.light_coverage]
@@ -773,7 +774,7 @@ def exercise_request_edges(harness: OfficeStepHarness) -> None:
         ).status_code
         == 422
     )
-    visible = harness.client.app.state.components.composer_connections
+    visible = fastapi_app(harness.client).state.components.composer_connections
     enabled = visible.get_visible.return_value
     visible.get_visible.return_value = SimpleNamespace(
         **{**vars(enabled), "enabled": False}

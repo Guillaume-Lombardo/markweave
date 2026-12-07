@@ -20,6 +20,7 @@ from markweave.persistence.composer import (
     SqlComposerModelStepRepository,
 )
 from markweave.persistence.composer.questions import ComposerQuestion
+from tests.http_client import fastapi_app
 from tests.settings import template_settings
 
 
@@ -222,7 +223,7 @@ def test_global_model_step_capacity_returns_configured_retry_without_content(
                 "X-CSRF-Token": "csrf",
             },
         )
-        documented = client.app.openapi()["paths"][
+        documented = fastapi_app(client).openapi()["paths"][
             "/api/v1/composer/drafts/{draft_id}/model-steps"
         ]["post"]["responses"]["503"]["headers"]
 
