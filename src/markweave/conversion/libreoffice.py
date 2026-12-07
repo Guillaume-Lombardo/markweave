@@ -521,6 +521,7 @@ class _PdfWalkState:
     limits: PdfLimits
     check_embedded_fonts: bool = False
     missing_embedded_font: bool = False
+    structure_elements: set[int] = field(default_factory=set)
     seen_indirect: set[tuple[int, int, bool]] = field(default_factory=set)
     seen_direct: set[tuple[int, bool]] = field(default_factory=set)
     claimed_indirect: set[tuple[int, int]] = field(default_factory=set)
@@ -534,6 +535,41 @@ class _PdfWalkState:
                 ConversionErrorCode.PDF_LIMIT_EXCEEDED,
                 "PDF exceeds configured limits.",
             )
+
+
+def _pdf_structure_elements(root: DictionaryObject, limits: PdfLimits) -> set[int]:
+    """Identify structure elements through the catalog's structure tree child links."""
+    root_reference = root.get("/StructTreeRoot")
+    tree = root_reference.get_object() if root_reference is not None else None
+    if not isinstance(tree, DictionaryObject) or "/K" not in tree:
+        return set()
+    elements: set[int] = set()
+    seen: set[int] = set()
+
+    def visit(node: object, depth: int) -> None:
+        if isinstance(node, IndirectObject):
+            node = node.get_object()
+        if not isinstance(node, (ArrayObject, DictionaryObject)) or id(node) in seen:
+            return
+        if depth > limits.max_pdf_object_depth or len(seen) >= limits.max_pdf_objects:
+            _error(
+                ConversionErrorCode.PDF_LIMIT_EXCEEDED, "PDF exceeds configured limits."
+            )
+        seen.add(id(node))
+        if isinstance(node, ArrayObject):
+            for child in node:
+                visit(child, depth + 1)
+        elif (
+            "/Type" in node
+            and isinstance(kind := node["/Type"], NameObject)
+            and kind == "/StructElem"
+        ):
+            elements.add(id(node))
+            if "/K" in node:
+                visit(node["/K"], depth + 1)
+
+    visit(tree["/K"], 0)
+    return elements
 
 
 def _font_is_embedded(font: DictionaryObject) -> bool:
@@ -571,8 +607,9 @@ def _walk_pdf_dictionary(
     ):
         state.missing_embedded_font = True
     is_action = action_context or dictionary_type == "/Action"
+    is_structure_element = id(value) in state.structure_elements and not is_action
     # A structure element uses /S for a tag role, which can be a custom style name.
-    if (dictionary_type != "/StructElem" and action_name in _PROHIBITED_ACTIONS) or (
+    if (not is_structure_element and action_name in _PROHIBITED_ACTIONS) or (
         is_action and action_name not in _SAFE_PDF_ACTIONS
     ):
         _error(
@@ -598,9 +635,12 @@ def _walk_pdf_dictionary(
                 ConversionErrorCode.INVALID_PDF,
                 "LibreOffice produced an unsafe PDF.",
             )
-        child_action_context = (name == "/A" and dictionary_type != "/StructElem") or (
-            name == "/Next" and is_action
-        )
+        child_action_context = name == "/A" or (name == "/Next" and is_action)
+        if name == "/A" and is_structure_element:
+            attributes = child.get_object()
+            child_action_context = (
+                isinstance(attributes, DictionaryObject) and "/S" in attributes
+            )
         _walk_pdf_object(
             child,
             state,
@@ -655,7 +695,9 @@ def _has_pdfa_output_intent(root: DictionaryObject) -> bool:
         return False
     return any(
         isinstance(intent := reference.get_object(), DictionaryObject)
-        and intent.get("/S") == "/GTS_PDFA1"
+        and "/S" in intent
+        and isinstance(purpose := intent["/S"], NameObject)
+        and purpose == "/GTS_PDFA1"
         and "/DestOutputProfile" in intent
         and isinstance(intent["/DestOutputProfile"], StreamObject)
         for reference in intents
@@ -730,7 +772,11 @@ def _validate_pdf(
                     ConversionErrorCode.INVALID_PDF,
                     "LibreOffice produced an encrypted PDF.",
                 )
-            state = _PdfWalkState(limits, check_embedded_fonts=profile is not None)
+            state = _PdfWalkState(
+                limits,
+                check_embedded_fonts=profile is not None,
+                structure_elements=_pdf_structure_elements(reader.root_object, limits),
+            )
             _walk_pdf_object(reader.trailer, state, 0)
             if not reader.pages or len(reader.pages) > limits.max_pages:
                 _error(

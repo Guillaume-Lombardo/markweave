@@ -23,6 +23,7 @@ from pypdf.generic import (
     DecodedStreamObject,
     DictionaryObject,
     NameObject,
+    PdfObject,
     TextStringObject,
 )
 from pytest_mock import MockerFixture
@@ -87,12 +88,15 @@ def _pdf(*, pages: int = 1, active: bool = False, encrypted: bool = False) -> by
     return output.getvalue()
 
 
+_PDFA_PURPOSE = NameObject("/GTS_PDFA1")
+
+
 def _profile_pdf(
     *,
     tagged: bool = False,
     empty_tags: bool = False,
     xmp: bytes | None = None,
-    output_intent: bool = True,
+    output_intent: PdfObject | None = _PDFA_PURPOSE,
     font: str = "embedded",
 ) -> bytes:
     writer = PdfWriter()
@@ -105,7 +109,12 @@ def _profile_pdf(
         if not empty_tags:
             elements.append(
                 writer._add_object(
-                    DictionaryObject({NameObject("/S"): NameObject("/Document")})
+                    DictionaryObject(
+                        {
+                            NameObject("/Type"): NameObject("/StructElem"),
+                            NameObject("/S"): NameObject("/Document"),
+                        }
+                    )
                 )
             )
         writer.root_object[NameObject("/StructTreeRoot")] = writer._add_object(
@@ -115,12 +124,12 @@ def _profile_pdf(
         metadata = DecodedStreamObject()
         metadata.set_data(xmp)
         writer.root_object[NameObject("/Metadata")] = writer._add_object(metadata)
-        if output_intent:
+        if output_intent is not None:
             color_profile = DecodedStreamObject()
             color_profile.set_data(b"fixture color profile")
             intent = DictionaryObject(
                 {
-                    NameObject("/S"): NameObject("/GTS_PDFA1"),
+                    NameObject("/S"): writer._add_object(output_intent),
                     NameObject("/DestOutputProfile"): writer._add_object(color_profile),
                 }
             )
@@ -157,7 +166,12 @@ _PDF_A_XMP = b"""<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#
     ("profile", "pdf", "applied"),
     [
         (PdfProfile.PDF_A_2B, _profile_pdf(xmp=_PDF_A_XMP), True),
-        (PdfProfile.PDF_A_2B, _profile_pdf(xmp=_PDF_A_XMP, output_intent=False), False),
+        (PdfProfile.PDF_A_2B, _profile_pdf(xmp=_PDF_A_XMP, output_intent=None), False),
+        (
+            PdfProfile.PDF_A_2B,
+            _profile_pdf(xmp=_PDF_A_XMP, output_intent=TextStringObject("/GTS_PDFA1")),
+            False,
+        ),
         (PdfProfile.PDF_A_2B, _profile_pdf(xmp=b"not an XMP packet"), False),
         (PdfProfile.PDF_A_2B, _profile_pdf(), False),
         (PdfProfile.TAGGED, _profile_pdf(tagged=True), True),
@@ -985,13 +999,21 @@ def test_pdf_structure_revalidates_shared_indirect_objects_as_actions(
     assert captured.value.code is ConversionErrorCode.INVALID_PDF
 
 
-def test_pdf_structure_allows_style_roles_and_attributes_named_a() -> None:
+@pytest.mark.parametrize(
+    ("registered", "attribute_action"),
+    [(True, False), (False, False), (True, True)],
+)
+def test_pdf_structure_distinguishes_style_roles_from_actions(
+    registered: bool, attribute_action: bool
+) -> None:
     attributes = DictionaryObject(
         {
             NameObject("/O"): NameObject("/Layout"),
             NameObject("/Placement"): NameObject("/Inline"),
         }
     )
+    if attribute_action:
+        attributes[NameObject("/S")] = NameObject("/UnknownAction")
     structure_element = DictionaryObject(
         {
             NameObject("/Type"): NameObject("/StructElem"),
@@ -999,18 +1021,38 @@ def test_pdf_structure_allows_style_roles_and_attributes_named_a() -> None:
             NameObject("/A"): attributes,
         }
     )
-    libreoffice._walk_pdf_dictionary(
-        structure_element,
-        libreoffice._PdfWalkState(LIMITS),
-        0,
+    writer = PdfWriter()
+    if registered:
+        writer.root_object[NameObject("/StructTreeRoot")] = DictionaryObject(
+            {NameObject("/K"): writer._add_object(structure_element)}
+        )
+    state = libreoffice._PdfWalkState(
+        LIMITS,
+        structure_elements=libreoffice._pdf_structure_elements(
+            writer.root_object, LIMITS
+        ),
     )
+    if not registered or attribute_action:
+        with pytest.raises(ConversionError) as captured:
+            libreoffice._walk_pdf_dictionary(structure_element, state, 0)
+        assert captured.value.code is ConversionErrorCode.INVALID_PDF
+        return
+    libreoffice._walk_pdf_dictionary(structure_element, state, 0)
     with pytest.raises(ConversionError) as captured:
         libreoffice._walk_pdf_dictionary(
             DictionaryObject({NameObject("/A"): structure_element}),
-            libreoffice._PdfWalkState(LIMITS),
+            state,
             0,
         )
     assert captured.value.code is ConversionErrorCode.INVALID_PDF
+
+
+def test_pdf_structure_tree_is_bounded() -> None:
+    with pytest.raises(ConversionError) as captured:
+        libreoffice._validate_pdf(
+            _profile_pdf(tagged=True), replace(LIMITS, max_pdf_objects=1)
+        )
+    assert captured.value.code is ConversionErrorCode.PDF_LIMIT_EXCEEDED
 
 
 def test_malformed_page_tree_is_normalized_to_invalid_pdf() -> None:
