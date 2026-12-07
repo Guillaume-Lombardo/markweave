@@ -251,6 +251,7 @@ class LocalConverter:
                 deadline_monotonic=deadline_monotonic,
                 large_archive_confirmed=large_archive_confirmed,
                 populate_indexes=resolved is not None and bool(resolved.toc),
+                warnings=conversion_warnings,
             )
             self._checkpoint(deadline_monotonic, cancelled)
         pdf_manifest: dict[str, Any] | None = None

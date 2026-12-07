@@ -272,7 +272,10 @@ def test_odt_validator_accepts_internal_and_safe_navigation(body: str) -> None:
         (_odt('<draw:image xlink:href=""/>'), LIMITS),
         (_odt(extra={"Pictures/vector.svg": b"<x/>"}), LIMITS),
         (_odt(extra={"Pictures/vector.SVGZ": b"x"}), LIMITS),
-        (_odt(extra={"Pictures/sniffed.png": b"<?xml?><SVG onload=''/>"}), LIMITS),
+        (
+            _odt(extra={"Pictures/sniffed": b"\xef\xbb\xbf <?xml?><SVG onload=''/>"}),
+            LIMITS,
+        ),
     ],
 )
 def test_odt_validator_rejects_unsafe_or_unbounded_packages(
@@ -331,3 +334,50 @@ def test_odt_export_receives_the_docx_without_svg_blips(
 
     with zipfile.ZipFile(io.BytesIO(exported[0])) as archive:
         assert archive.read("word/document.xml") == b"<a:extLst></a:extLst>"
+
+
+def test_odt_validation_accepts_png_metadata_that_mentions_svg() -> None:
+    picture = b"\x89PNG\r\n\x1a\n" + b"tEXtDescription\x00<svg> sample"
+    libreoffice._validate_odt(
+        _odt(
+            '<draw:image xlink:href="Pictures/a.png"/>',
+            extra={"Pictures/a.png": picture},
+        ),
+        LIMITS,
+    )
+
+
+@pytest.mark.parametrize(
+    "extension",
+    [
+        "<a:ext uri='{96DAC541-7B7A-43D3-8B79-37D633B846F1}'><asvg:svgBlip/></a:ext>",
+        '<ext uri = "{96dac541-7b7a-43d3-8b79-37d633b846f1}" ><svgBlip/></ext >',
+    ],
+)
+def test_svg_blip_extensions_match_any_quote_case_and_spacing(extension: str) -> None:
+    source = _docx(f"<a:blip>{extension}</a:blip>")
+    with zipfile.ZipFile(io.BytesIO(libreoffice._without_svg_blips(source))) as archive:
+        assert archive.read("word/document.xml") == b"<a:blip></a:blip>"
+
+
+def test_svg_blip_pattern_ignores_self_closing_extensions() -> None:
+    document = (
+        '<a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"/><w:t>kept</w:t></a:ext>'
+    )
+    source = _docx(document)
+    assert libreoffice._without_svg_blips(source) is source
+
+
+@pytest.mark.parametrize(
+    ("document", "expected"),
+    [("safe", []), (_SVG_EXTENSION.decode(), [libreoffice.ODT_SVG_FALLBACK_WARNING])],
+)
+def test_odt_export_warns_only_when_an_svg_fallback_is_used(
+    mocker: MockerFixture, tmp_path: Path, document: str, expected: list[str]
+) -> None:
+    _odt_process(mocker)
+    warnings: list[str] = []
+
+    _converter(tmp_path).convert_odt(_docx(document), warnings=warnings)
+
+    assert warnings == expected

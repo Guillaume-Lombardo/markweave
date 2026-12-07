@@ -15,6 +15,7 @@ from markweave.conversion.document_options import DocumentOptions
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.conversion.html_output import HTML_TEMPLATE_WARNING
 from markweave.conversion.images import ImageLimits
+from markweave.conversion.libreoffice import ODT_SVG_FALLBACK_WARNING
 from markweave.conversion.processor import (
     ProcessorTraceability,
     ProductionTemplateAwareProcessor,
@@ -184,6 +185,12 @@ def test_odt_job_exports_the_template_styled_docx(  # noqa: PLR0913, PLR0917 - m
         mocker.patch.object(
             processor, "_convert_docx", return_value=(b"docx", ("[w] x",))
         )
+
+    def export(*_args, warnings, **_kwargs):
+        warnings.append(ODT_SVG_FALLBACK_WARNING)
+        return b"odt"
+
+    pdf.convert_odt.side_effect = export
     deadline = 123.0
     result = processor.process_with_template(
         job,
@@ -202,7 +209,9 @@ def test_odt_job_exports_the_template_styled_docx(  # noqa: PLR0913, PLR0917 - m
         "deadline_monotonic": deadline,
         "large_archive_confirmed": confirmed_export,
         "populate_indexes": populate,
+        "warnings": [ODT_SVG_FALLBACK_WARNING],
     }
+    assert result.warnings[-1] == ODT_SVG_FALLBACK_WARNING
     if kind is SourceKind.MARKDOWN:
         assert docx.convert.call_args.args[1] == b"template"
     if options is None:

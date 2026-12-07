@@ -12,6 +12,7 @@ import pytest
 from markweave.conversion import local as local_module
 from markweave.conversion.document_options import DocumentOptions
 from markweave.conversion.html_output import HTML_TEMPLATE_WARNING
+from markweave.conversion.libreoffice import ODT_SVG_FALLBACK_WARNING
 from markweave.conversion.local import LocalConverter, LocalOutput
 from markweave.conversion.processor import build_document_engines
 from markweave.jobs.models import SourceKind
@@ -45,6 +46,7 @@ class OdtPdf(FakePdf):
     def convert_odt(self, docx: bytes, cancelled, **options: Any) -> bytes:
         assert callable(cancelled)
         self.odt_calls.append((docx, options))
+        options["warnings"].append(ODT_SVG_FALLBACK_WARNING)
         return b"odt-bytes"
 
 
@@ -111,6 +113,7 @@ def test_all_document_outputs_share_one_word_conversion(engines) -> None:
                 "deadline_monotonic": None,
                 "large_archive_confirmed": False,
                 "populate_indexes": True,
+                "warnings": [_SHARED_WARNING, ODT_SVG_FALLBACK_WARNING],
             },
         )
     ]
@@ -119,7 +122,7 @@ def test_all_document_outputs_share_one_word_conversion(engines) -> None:
         LocalOutput.HTML: b"<html>",
         LocalOutput.ODT: b"odt-bytes",
     }
-    assert result.warnings == (_SHARED_WARNING,)
+    assert result.warnings == (_SHARED_WARNING, ODT_SVG_FALLBACK_WARNING)
     manifest = json.loads(result.manifest)
     assert [output["format"] for output in manifest["outputs"]] == [
         "docx",

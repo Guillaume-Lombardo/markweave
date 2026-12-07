@@ -42,12 +42,16 @@ the Word template's styles, fonts, and page layout carry over. With a table of c
 uses the same private Writer session as the PDF export to populate the index before saving. The
 export runs with the same isolation, timeout, cancellation, and DOCX input limits as PDF.
 
+Word stores an SVG picture together with a PNG fallback. The ODT export keeps only the PNG
+fallback, so no SVG markup reaches the ODT file, and the conversion reports one
+`[odt_svg_fallback]` warning.
+
 Before publication the ODT package is validated: the `mimetype` member must come first, be stored
 uncompressed, and declare an OpenDocument text document; the archive must respect the DOCX entry,
-size, and compression limits derived from `MARKWEAVE_CONVERSION_MAX_DECOMPRESSED_BYTES`; it must
-not contain Basic or script libraries, scripts, event listeners, or OLE objects; and every image
-must point to a member inside the package. A violation fails with `invalid_odt`. Engine failures
-use `odt_failure`, `odt_timeout`, `odt_cancelled`, and `odt_limit_exceeded`.
+size, and compression limits derived from `MARKWEAVE_CONVERSION_MAX_DECOMPRESSED_BYTES`; it must not
+contain Basic or script libraries, scripts, event listeners, OLE objects, or SVG pictures; and every
+image must point to a member inside the package. A violation fails with `invalid_odt`. Engine
+failures use `odt_failure`, `odt_timeout`, `odt_cancelled`, and `odt_limit_exceeded`.
 
 ## Downloads and traceability
 

@@ -306,10 +306,25 @@ def _docx_with_svg_blip(tmp_path: Path) -> bytes:
 
 @pytest.mark.requires_pandoc
 @pytest.mark.requires_libreoffice
-def test_real_libreoffice_odt_drops_word_svg_blips(tmp_path: Path) -> None:
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_real_libreoffice_odt_drops_word_svg_blips(
+    mocker: MockerFixture, tmp_path: Path, quote: str
+) -> None:
     workspace = _workspace(tmp_path)
+    mocker.patch(
+        f"{__name__}._SVG_BLIP",
+        _SVG_BLIP.replace(
+            'uri="{{96DAC541-7B7A-43D3-8B79-37D633B846F1}}"',
+            f"uri={quote}{{{{96DAC541-7B7A-43D3-8B79-37D633B846F1}}}}{quote}",
+        ),
+    )
+    warnings: list[str] = []
 
-    content = _converter(workspace).convert_odt(_docx_with_svg_blip(tmp_path))
+    content = _converter(workspace).convert_odt(
+        _docx_with_svg_blip(tmp_path), warnings=warnings
+    )
+
+    assert warnings == [libreoffice.ODT_SVG_FALLBACK_WARNING]
 
     parts = odt_parts(content)
     # ODF uses svg:-prefixed attributes and elements; only an SVG document is active.

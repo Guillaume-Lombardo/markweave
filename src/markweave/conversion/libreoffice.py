@@ -71,9 +71,13 @@ _ODF_SCRIPT_DIRECTORIES = ("Basic/", "Scripts/")
 # Word stores an SVG beside a required PNG fallback in this blip extension.
 # Removing it makes LibreOffice import the fallback, so no SVG reaches the ODT.
 _SVG_BLIP_EXTENSION = re.compile(
-    rb"<(?P<prefix>(?:[A-Za-z_][\w.-]*:)?)ext\b[^>]*"
-    rb'uri="\{96DAC541-7B7A-43D3-8B79-37D633B846F1\}"[^>]*>.*?</(?P=prefix)ext>',
-    re.DOTALL,
+    rb"<(?P<prefix>(?:[A-Za-z_][\w.-]*:)?)ext\b[^>]*\buri\s*=\s*(?P<quote>[\"'])"
+    rb"\{96DAC541-7B7A-43D3-8B79-37D633B846F1\}(?P=quote)[^>]*(?<!/)>"
+    rb".*?</(?P=prefix)ext\s*>",
+    re.DOTALL | re.IGNORECASE,
+)
+ODT_SVG_FALLBACK_WARNING = (
+    "[odt_svg_fallback] SVG pictures were exported with their PNG fallback."
 )
 _SVG_SUFFIXES = (".svg", ".svgz")
 _PROFILE_FILTER_OPTIONS = {
@@ -519,7 +523,9 @@ def _is_svg_member(archive: zipfile.ZipFile, member: zipfile.ZipInfo) -> bool:
     if name.endswith((".xml", "/")) or name == "mimetype":
         return False
     with archive.open(member) as content:
-        return b"<svg" in content.read(1024).lower()
+        head = content.read(1024).lstrip(b"\xef\xbb\xbf \t\r\n")
+    # Binary pictures may carry markup in metadata; only a markup member is SVG.
+    return head.startswith(b"<") and b"<svg" in head.lower()
 
 
 def _validate_odt(data: bytes, limits: PdfLimits) -> None:
@@ -1053,7 +1059,7 @@ class LibreOfficePdfConverter:
 
         return self._config.version
 
-    def convert_odt(
+    def convert_odt(  # noqa: PLR0913 - explicit export bounds
         self,
         docx: bytes,
         cancellation_requested: Callable[[], bool] | None = None,
@@ -1061,6 +1067,7 @@ class LibreOfficePdfConverter:
         deadline_monotonic: float | None = None,
         large_archive_confirmed: bool = False,
         populate_indexes: bool = False,
+        warnings: list[str] | None = None,
     ) -> bytes:
         """Export the pipeline DOCX, with its template styles, as validated ODT."""
 
@@ -1084,9 +1091,10 @@ class LibreOfficePdfConverter:
         except OSError:
             self._workspace_error()
         try:
+            source = _without_svg_blips(docx)
             odt = self._convert_odt_in_workspace(
                 Path(temporary.name),
-                docx,
+                source,
                 cancelled,
                 limits,
                 deadline_monotonic=deadline_monotonic,
@@ -1102,6 +1110,8 @@ class LibreOfficePdfConverter:
             temporary.cleanup()
         except OSError:
             self._workspace_error()
+        if source is not docx and warnings is not None:
+            warnings.append(ODT_SVG_FALLBACK_WARNING)
         return odt
 
     def _convert_odt_in_workspace(  # noqa: PLR0913 - explicit export bounds
@@ -1119,7 +1129,7 @@ class LibreOfficePdfConverter:
             for directory in ("home", "tmp", "cache", "config", "data", "profile"):
                 (workspace / directory).mkdir(mode=0o700)
             output.mkdir(mode=0o700)
-            (workspace / "source.docx").write_bytes(_without_svg_blips(docx))
+            (workspace / "source.docx").write_bytes(docx)
         except OSError:
             self._workspace_error()
         with ExitStack() as cleanup:

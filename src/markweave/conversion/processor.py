@@ -229,6 +229,7 @@ class ProductionTemplateAwareProcessor:
             )
         if job.output is JobOutput.ODT:
             options = job.document_options
+            odt_warnings: list[str] = []
             odt = self._pdf.convert_odt(
                 docx,
                 cancelled,
@@ -238,6 +239,7 @@ class ProductionTemplateAwareProcessor:
                     and job.large_archive_confirmed
                 ),
                 populate_indexes=options is not None and bool(options.toc),
+                warnings=odt_warnings,
             )
             self._require_active(cancelled)
             progress(JobStep.PUBLISHING, 95)
@@ -251,7 +253,7 @@ class ProductionTemplateAwareProcessor:
                     source_docx_sha256=hashlib.sha256(docx).hexdigest(),
                     libreoffice_version=self._pdf.version,
                 ),
-                warnings=warnings,
+                warnings=(*warnings, *odt_warnings),
             )
 
         artifact = self._pdf.convert(
