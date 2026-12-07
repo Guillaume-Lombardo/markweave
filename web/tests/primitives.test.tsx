@@ -110,7 +110,8 @@ test("mobile and account menus expose actions and close with Escape", () => {
       Work
     </AppShell>,
   );
-  const menu = screen.getByRole("button", { name: "Menu" });
+  const menu = screen.getByRole("button", { name: "Open menu, 2md" });
+  expect(menu).toHaveTextContent("2md");
   fireEvent.click(menu);
   expect(menu).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByRole("button", { name: "Close menu" })).toBe(menu);
@@ -301,7 +302,12 @@ test("shared controls retain variants, names and file selection", () => {
       <Button size="sm" variant="danger-outline">
         Remove
       </Button>
-      <FilePick aria-label="Reference" choose="Choose file" onChange={choose} />
+      <FilePick
+        aria-label="Reference"
+        choose="Choose file"
+        onChange={choose}
+        size="sm"
+      />
       <ItemList label="References">
         <ListRow
           title="Reference"
@@ -323,7 +329,9 @@ test("shared controls retain variants, names and file selection", () => {
     target: { files: [new File(["x"], "source.md")] },
   });
   expect(choose).toHaveBeenCalledOnce();
-  expect(screen.getByText("Choose file")).toHaveAttribute("for", input.id);
+  const fileLabel = screen.getByText("Choose file");
+  expect(fileLabel).toHaveAttribute("for", input.id);
+  expect(fileLabel).toHaveAttribute("data-size", "sm");
   expect(screen.getByText("Archived")).toHaveAttribute("data-tone", "warning");
 });
 
@@ -357,6 +365,9 @@ test("dialog footer submits its form outside the scrollport", () => {
     name: "Save changes",
   });
   expect(dialog).toHaveAttribute("data-size", "form");
+  const close = within(dialog).getByRole("button", { name: "Close" });
+  expect(close).toHaveClass("size-11", "px-0");
+  expect(close.querySelector("svg")).toHaveClass("size-4", "shrink-0");
   expect(button.closest("footer")?.parentElement).toBe(dialog);
   expect(button.form?.parentElement).toHaveClass("dialog-body");
   fireEvent.click(button);
@@ -378,6 +389,9 @@ test("only list rows that need a menu keep space after the trailing action", () 
     screen.getByRole("button", { name: "Revoke" }).parentElement
       ?.nextElementSibling,
   ).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Revoke" }).closest("li"),
+  ).toHaveClass("grid-cols-[minmax(0,1fr)_auto]");
   expect(
     screen.getByRole("button", { name: "Download" }).parentElement
       ?.nextElementSibling,

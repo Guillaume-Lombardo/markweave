@@ -19,6 +19,7 @@ test("presentation controls expose slide settings, outline and warnings", () => 
   const { rerender } = render(
     <PresentationControls
       controller={controller}
+      outlineId="test-outline"
       state={controller.snapshot()}
     />,
   );
@@ -30,13 +31,14 @@ test("presentation controls expose slide settings, outline and warnings", () => 
     target: { value: "3" },
   });
   expect(setOptions).toHaveBeenLastCalledWith("auto", 3);
-  fireEvent.click(
-    screen.getByRole("button", { name: "Preview slide outline" }),
-  );
+  const trigger = screen.getByRole("button", { name: "Preview slide outline" });
+  expect(trigger).toHaveAttribute("aria-controls", "test-outline");
+  fireEvent.click(trigger);
   expect(preview).toHaveBeenCalledOnce();
   rerender(
     <PresentationControls
       controller={controller}
+      outlineId="test-outline"
       state={{ ...controller.snapshot(), planning: true }}
     />,
   );

@@ -576,6 +576,7 @@ function preloadSlides(): void {
     try {
       const button = document.createElement("button");
       button.type = "button";
+      button.dataset.variant = "secondary";
       button.className = "slide-thumbnail";
       button.setAttribute("aria-label", `Show slide ${index + 1}`);
       const container = document.createElement("div");

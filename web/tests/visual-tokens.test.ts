@@ -27,6 +27,14 @@ test.each(
       match[2],
     ]),
   );
+  const placeholder = css.match(
+    /input::placeholder,\s*textarea::placeholder\s*\{\s*color:\s*var\(--([\w-]+)\);\s*opacity:\s*1;\s*\}/,
+  );
+  expect(
+    placeholder,
+    "opaque placeholder text on the control surface",
+  ).not.toBeNull();
+  tokens.placeholder = tokens[placeholder![1]!]!;
   const pairs = [
     ...["canvas", "surface", "subtle", "accent-wash"].flatMap((background) =>
       ["ink", "muted", "accent"].map((foreground) => [foreground, background]),
@@ -37,6 +45,7 @@ test.each(
     ["success", "success-wash"],
     ["warning", "warning-wash"],
     ["danger", "danger-wash"],
+    ["placeholder", "surface"],
   ];
   for (const [foreground, background] of pairs) {
     const values = [

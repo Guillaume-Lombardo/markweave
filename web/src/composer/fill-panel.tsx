@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert } from "../../components/primitives";
+import { Button, Alert } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import { AuthorDirectoryApi, type AuthorEntry } from "./author-directory-api";
 import type { ComposerDraft, ComposerRevisionSummary } from "./workspace-api";
@@ -609,13 +609,14 @@ export function ComposerFillPanel({
         </label>
       )}
       {morePlans && (
-        <button
+        <Button
+          size="sm"
           disabled={busy}
           onClick={() => void loadMorePlans()}
           type="button"
         >
           Load more saved fill plans
-        </button>
+        </Button>
       )}
       <label className="grid gap-1">
         Typed filling template
@@ -635,13 +636,14 @@ export function ComposerFillPanel({
         </select>
       </label>
       {moreTemplates && (
-        <button
+        <Button
+          size="sm"
           disabled={busy}
           onClick={() => void loadMoreTemplates()}
           type="button"
         >
           Load more typed templates
-        </button>
+        </Button>
       )}
       {selectedTemplate && version && (
         <p>
@@ -698,13 +700,14 @@ export function ComposerFillPanel({
         )}
       </fieldset>
       {moreAuthors && (
-        <button
+        <Button
+          size="sm"
           disabled={busy}
           onClick={() => void loadMoreAuthors()}
           type="button"
         >
           Load more fill authors
-        </button>
+        </Button>
       )}
       {schema && (
         <div className="space-y-3">
@@ -766,7 +769,8 @@ export function ComposerFillPanel({
                         />
                       );
                     })}
-                    <button
+                    <Button
+                      size="sm"
                       disabled={
                         busy ||
                         (plan !== null && plan.state !== "pending") ||
@@ -777,10 +781,11 @@ export function ComposerFillPanel({
                       type="button"
                     >
                       Remove row {index + 1}
-                    </button>
+                    </Button>
                   </div>
                 ))}
-                <button
+                <Button
+                  size="sm"
                   disabled={
                     busy ||
                     (plan !== null && plan.state !== "pending") ||
@@ -790,20 +795,21 @@ export function ComposerFillPanel({
                   type="button"
                 >
                   Add {repeat.name} row
-                </button>
+                </Button>
               </fieldset>
             );
           })}
         </div>
       )}
       {!plan && (
-        <button
+        <Button
+          size="sm"
           disabled={busy || !sourceRevisionId || !version}
           onClick={() => void createPlan()}
           type="button"
         >
           Save fill plan
-        </button>
+        </Button>
       )}
       {!sourceRevisionId && <p>Capture a source revision before filling.</p>}
       {plan && (
@@ -832,15 +838,17 @@ export function ComposerFillPanel({
             ))}
           </ul>
           {plan.state === "pending" && (
-            <div className="flex flex-wrap items-end gap-2">
-              <button
+            <div className="mt-2 flex flex-wrap items-end gap-2">
+              <Button
+                size="sm"
                 disabled={busy}
                 onClick={() => void saveAnswers()}
                 type="button"
               >
                 Save answers and edits
-              </button>
-              <button
+              </Button>
+              <Button
+                size="sm"
                 disabled={
                   busy || dirty || !version || plan.questions.length > 0
                 }
@@ -848,17 +856,18 @@ export function ComposerFillPanel({
                 type="button"
               >
                 Approve reviewed values
-              </button>
+              </Button>
             </div>
           )}
           {plan.state === "approved" && (
-            <button
+            <Button
+              size="sm"
               disabled={busy || !version}
               onClick={() => void publish()}
               type="button"
             >
               Fill DOCX from approved values
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -884,13 +893,14 @@ export function ComposerFillPanel({
               ))}
           </select>
         </label>
-        <button
+        <Button
+          size="sm"
           disabled={busy || !regenerateId}
           onClick={() => void regenerate()}
           type="button"
         >
           Regenerate DOCX
-        </button>
+        </Button>
       </div>
     </section>
   );

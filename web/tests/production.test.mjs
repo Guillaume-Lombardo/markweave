@@ -211,4 +211,15 @@ test("hashed assets are immutable and receive no nonce CSP", async () => {
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("content-security-policy"), null);
   assert.match(response.headers.get("cache-control"), /immutable/);
+  for (const name of [
+    "ibm-plex-sans-latin-400-normal",
+    "source-serif-4-latin-600-normal",
+  ]) {
+    const font = await fetch(
+      `http://127.0.0.1:${pagePort}/fonts/${name}.woff2`,
+    );
+    assert.equal(font.status, 200);
+    assert.match(font.headers.get("content-type"), /^font\/woff2/);
+    assert.equal(font.headers.get("content-security-policy"), null);
+  }
 });

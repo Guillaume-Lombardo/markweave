@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import {
+  Children,
   forwardRef,
   type ComponentPropsWithoutRef,
+  type ComponentPropsWithRef,
   type ReactNode,
   useEffect,
   useId,
@@ -22,7 +24,7 @@ export function Button({
   className = "",
   type = "button",
   ...props
-}: ComponentPropsWithoutRef<"button"> & {
+}: ComponentPropsWithRef<"button"> & {
   variant?: ButtonVariant;
   size?: "md" | "sm";
 }) {
@@ -129,6 +131,10 @@ export function AppShell({
     "Users",
     "API tokens",
   ].includes(current);
+  const workflow =
+    (composer ? composerLinks : conversionLinks).find(
+      ([key]) => key === current,
+    )?.[2] ?? (accountActive ? "Account" : "2docx");
   const closePanels = () => {
     setMobileOpen(false);
     setAccountOpen(false);
@@ -142,7 +148,7 @@ export function AppShell({
       <header className="relative z-30 border-b border-line bg-surface">
         <nav
           aria-label="Primary"
-          className="relative mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-2.5 px-4 text-sm/5 min-[375px]:flex-nowrap lg:flex-wrap lg:gap-x-5 lg:px-8"
+          className="relative mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-2.5 px-4 text-sm/5 lg:gap-x-5 lg:px-8"
           onKeyDown={(event) => {
             if (event.key !== "Escape") return;
             if (mobileOpen) mobileTrigger.current?.focus();
@@ -153,7 +159,7 @@ export function AppShell({
           <Wordmark version />
           <div
             aria-label="Workspace"
-            className="segmented min-w-0 [&>*]:min-w-0 [&>*]:truncate [&>*]:px-1 sm:[&>*]:px-1.5 lg:[&>*]:overflow-visible lg:[&>*]:px-2"
+            className="segmented shrink-0 [&>*]:px-1 sm:[&>*]:px-1.5 lg:[&>*]:px-2"
             role="group"
           >
             <NavigationLink
@@ -178,39 +184,43 @@ export function AppShell({
               <span aria-disabled="true">Composer</span>
             )}
           </div>
-          <button
+          <Button
             aria-controls={mobileId}
             aria-expanded={mobileOpen}
-            aria-label={mobileOpen ? "Close menu" : "Menu"}
-            className="ui-button ml-auto size-11 shrink-0 px-0 lg:hidden"
-            data-variant="ghost"
+            aria-label={mobileOpen ? "Close menu" : `Open menu, ${workflow}`}
+            className="ml-auto h-11 w-11 shrink-0 flex-col gap-0 px-0 lg:hidden"
             onClick={() => setMobileOpen((value) => !value)}
             ref={mobileTrigger}
-            type="button"
+            variant="ghost"
           >
             {mobileOpen ? (
               <CloseIcon />
             ) : (
-              <svg
-                aria-hidden="true"
-                width="20"
-                height="20"
-                viewBox="0 0 20 20"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-              >
-                <path d="M3 5h14M3 10h14M3 15h14" />
-              </svg>
+              <>
+                <svg
+                  aria-hidden="true"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                >
+                  <path d="M3 5h14M3 10h14M3 15h14" />
+                </svg>
+                <span className="text-[10px]/[12px] font-medium">
+                  {workflow}
+                </span>
+              </>
             )}
-          </button>
+          </Button>
           <div
-            className={`${mobileOpen ? "nav-panel absolute inset-x-0 top-full grid max-h-[calc(100dvh-3.5rem)] gap-2 overflow-y-auto border-b border-line bg-surface p-4" : "hidden"} lg:static lg:flex lg:min-w-0 lg:flex-1 lg:animate-none lg:items-center lg:gap-3 lg:overflow-visible lg:border-0 lg:p-0 lg:shadow-none`}
+            className={`${mobileOpen ? "nav-panel absolute inset-x-0 top-full grid max-h-[calc(100dvh-3.5rem)] gap-2 overflow-y-auto border-b border-line bg-surface p-4" : "hidden"} lg:static lg:flex lg:min-w-0 lg:flex-1 lg:animate-none lg:items-center lg:gap-3 lg:self-stretch lg:overflow-visible lg:border-0 lg:p-0 lg:shadow-none`}
             id={mobileId}
           >
             <div
               aria-label={composer ? "Composer pages" : "Conversion pages"}
-              className="flex flex-col lg:flex-row"
+              className="flex flex-col lg:flex-row lg:self-stretch"
               role="group"
             >
               {(composer ? composerLinks : conversionLinks).map(
@@ -252,19 +262,18 @@ export function AppShell({
             </div>
             {user && (
               <div className="relative border-t border-line pt-2 lg:ml-auto lg:border-0 lg:pt-0">
-                <button
+                <Button
                   aria-controls={accountId}
                   aria-expanded={accountOpen}
-                  className={`ui-button hidden max-w-36 lg:inline-flex ${accountActive ? "bg-subtle text-ink" : ""}`}
-                  data-size="sm"
-                  data-variant="ghost"
+                  className={`hidden max-w-36 lg:inline-flex ${accountActive ? "bg-subtle text-ink" : ""}`}
                   onClick={() => setAccountOpen((value) => !value)}
                   ref={accountTrigger}
-                  type="button"
+                  size="sm"
+                  variant="ghost"
                 >
                   <span className="truncate">{user.username}</span>
                   <Chevron />
-                </button>
+                </Button>
                 <div
                   aria-label="Account options"
                   className={`grid gap-1 lg:absolute lg:top-full lg:right-0 lg:min-w-44 lg:rounded-card lg:border lg:border-line lg:bg-surface lg:p-2 ${accountOpen ? "lg:grid lg:shadow-(--shadow-overlay)" : "lg:hidden"}`}
@@ -294,14 +303,14 @@ export function AppShell({
                     </NavigationLink>
                   )}
                   <div className="mt-1 border-t border-line pt-1">
-                    <button
+                    <Button
                       className="menu-item"
                       disabled={pending}
                       onClick={onLogout}
-                      type="button"
+                      variant="ghost"
                     >
                       Sign out
-                    </button>
+                    </Button>
                   </div>
                 </div>
               </div>
@@ -310,7 +319,7 @@ export function AppShell({
         </nav>
       </header>
       <main
-        className="mx-auto max-w-5xl space-y-6 px-4 py-6 lg:px-8 lg:py-8"
+        className={`mx-auto max-w-5xl space-y-6 px-4 py-6 lg:px-8 lg:py-8 ${composer || current === "Revert" ? "frozen-workspace" : ""}`}
         id="main"
       >
         {children}
@@ -361,6 +370,7 @@ function CloseIcon() {
   return (
     <svg
       aria-hidden="true"
+      className="size-4 shrink-0"
       width="16"
       height="16"
       viewBox="0 0 16 16"
@@ -395,7 +405,7 @@ export function RowMenu({
     >
       <summary
         aria-label={label}
-        className="ui-button w-8 list-none"
+        className="ui-button w-8 list-none px-0"
         data-variant="ghost"
         data-size="sm"
       >
@@ -429,6 +439,7 @@ export function ListRow({
   actions,
   menu,
   reserveMenuSlot = false,
+  compact = false,
 }: {
   title: ReactNode;
   meta?: ReactNode;
@@ -436,9 +447,14 @@ export function ListRow({
   actions?: ReactNode;
   menu?: ReactNode;
   reserveMenuSlot?: boolean;
+  compact?: boolean;
 }) {
+  const singleAction =
+    !menu && !reserveMenuSlot && Children.toArray(actions).length === 1;
   return (
-    <li className="grid min-h-16 grid-cols-1 items-start gap-3 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+    <li
+      className={`grid px-4 py-3 ${compact ? "gap-2" : "min-h-16 gap-3"} ${compact || singleAction ? "grid-cols-[minmax(0,1fr)_auto] items-center" : "grid-cols-1 items-start sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"}`}
+    >
       <div className="min-w-0">
         <div className="font-medium wrap-anywhere">{title}</div>
         {meta && (
@@ -463,7 +479,11 @@ export function ListRow({
 
 export const FilePick = forwardRef<
   HTMLInputElement,
-  ComponentPropsWithoutRef<"input"> & { choose: string; showFilename?: boolean }
+  Omit<ComponentPropsWithoutRef<"input">, "size"> & {
+    choose: string;
+    showFilename?: boolean;
+    size?: "md" | "sm";
+  }
 >(function FilePick(
   {
     choose,
@@ -471,6 +491,7 @@ export const FilePick = forwardRef<
     id: providedId,
     onChange,
     showFilename = false,
+    size = "md",
     ...props
   },
   ref,
@@ -502,6 +523,7 @@ export const FilePick = forwardRef<
       />
       <label
         className="ui-button cursor-pointer peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent"
+        data-size={size}
         data-variant="secondary"
         htmlFor={id}
       >
@@ -652,7 +674,7 @@ export function Dialog({
         </h2>
         <Button
           aria-label="Close"
-          className="size-11 shrink-0 sm:size-8"
+          className="size-11 shrink-0 px-0 sm:size-8"
           disabled={closeDisabled}
           onClick={onClose}
           size="sm"

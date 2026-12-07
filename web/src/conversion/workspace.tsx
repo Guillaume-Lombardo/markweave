@@ -54,6 +54,11 @@ const SOURCE_ACCEPT = [
   ".svg",
 ].join(",");
 
+function scrollMobile(target: HTMLElement | null) {
+  if (target && window.matchMedia("(max-width: 1023px)").matches)
+    target.scrollIntoView({ block: "nearest" });
+}
+
 export function saveDownload(
   download: { blob: Blob; filename: string },
   defer: (callback: () => void) => void = (callback) => setTimeout(callback, 0),
@@ -108,7 +113,10 @@ export function ConversionWorkspace({
     active,
   } = state;
   const activeJobId = active?.id;
+  const sourceId = useId();
   const sourceErrorId = useId();
+  const jobPanelId = useId();
+  const outlineId = useId();
   const sourceRequired = state.error === SOURCE_REQUIRED;
   const hasComposerResult =
     !state.submitting &&
@@ -131,9 +139,19 @@ export function ConversionWorkspace({
   const queryVersion = useRef(0);
   const initialInputVersion = useRef(0);
   const initialQueryVersion = useRef(0);
-  const jobPanel = useRef<HTMLElement>(null);
+  const sourcePanel = useRef<HTMLElement>(null);
+  const jobPanel = useRef<HTMLDivElement>(null);
+  const outlinePanel = useRef<HTMLDivElement>(null);
   const templatePicker = useRef<HTMLDetailsElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (sourceRequired) scrollMobile(sourcePanel.current);
+  }, [sourceRequired]);
+
+  useEffect(() => {
+    if (state.plan) scrollMobile(outlinePanel.current);
+  }, [state.plan]);
 
   useEffect(() => {
     folderInput.current?.setAttribute("webkitdirectory", "");
@@ -287,13 +305,9 @@ export function ConversionWorkspace({
     const before = controller.snapshot().active?.id;
     await controller.submit(confirm);
     const accepted = controller.snapshot().active;
-    if (
-      accepted &&
-      accepted.id !== before &&
-      window.matchMedia("(max-width: 1023px)").matches
-    ) {
-      jobPanel.current?.scrollIntoView({ block: "nearest" });
-    }
+    if (accepted && accepted.id !== before) scrollMobile(jobPanel.current);
+    if (sourceRequired && controller.snapshot().error === SOURCE_REQUIRED)
+      scrollMobile(sourcePanel.current);
   }
 
   async function download(id?: string) {
@@ -334,7 +348,7 @@ export function ConversionWorkspace({
       }}
     >
       <h1 className="text-3xl font-semibold">
-        {presentation ? "Create a PowerPoint presentation" : "Convert Markdown"}
+        {presentation ? "Create slides" : "Convert Markdown"}
       </h1>
       {readError && (
         <Alert tone="danger">
@@ -373,10 +387,10 @@ export function ConversionWorkspace({
         </section>
       )}
       {state.phase === "ready" && (
-        <div className="grid items-start gap-8 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:grid-cols-[minmax(0,1fr)_320px] lg:pb-0">
+        <div className="grid items-start gap-8 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:grid-cols-[minmax(0,1fr)_22rem] lg:pb-0">
           <form
             aria-busy={state.submitting}
-            className="min-w-0 space-y-4"
+            className="grid min-w-0 gap-4"
             onSubmit={(event: FormEvent) => {
               event.preventDefault();
               void submit();
@@ -388,7 +402,12 @@ export function ConversionWorkspace({
             {actionError && !errorInJobCard && !errorInRecent && (
               <Alert tone="danger">{actionError.message}</Alert>
             )}
-            <section className="grid gap-2" aria-labelledby="source-heading">
+            <section
+              aria-labelledby="source-heading"
+              className="grid scroll-mb-[calc(4.5rem+env(safe-area-inset-bottom))] gap-2"
+              id={sourceId}
+              ref={sourcePanel}
+            >
               <h2 id="source-heading">Source</h2>
               <div
                 className={`grid gap-2 rounded-card border-[1.5px] border-dashed p-4 ${sourceRequired ? "border-danger bg-surface" : dragging ? "border-accent bg-accent-wash" : "border-control-line bg-surface"} ${source ? "" : "min-h-36 content-center"}`}
@@ -640,7 +659,11 @@ export function ConversionWorkspace({
               </summary>
               <div className="grid gap-5 border-t border-line py-3 [&_label]:text-sm [&_label]:font-medium">
                 {presentation ? (
-                  <PresentationControls controller={controller} state={state} />
+                  <PresentationControls
+                    controller={controller}
+                    outlineId={outlineId}
+                    state={state}
+                  />
                 ) : (
                   <DocumentOptionFields
                     disabled={state.submitting}
@@ -667,10 +690,11 @@ export function ConversionWorkspace({
             {state.archiveConfirmation && (
               <Alert tone="warning">{state.archiveConfirmation}</Alert>
             )}
-            <div className="flex items-center gap-3 lg:sticky lg:bottom-4">
+            <div className="flex items-center gap-3 max-lg:contents lg:sticky lg:bottom-4">
               <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-canvas px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:static lg:w-fit lg:rounded-control lg:border-0 lg:bg-transparent lg:p-0">
                 {state.archiveConfirmation ? (
                   <Button
+                    aria-controls={`${sourceId} ${jobPanelId}`}
                     className="h-11 w-full lg:h-10 lg:w-auto"
                     onClick={() => void submit(true)}
                     variant="primary"
@@ -679,6 +703,7 @@ export function ConversionWorkspace({
                   </Button>
                 ) : (
                   <Button
+                    aria-controls={`${sourceId} ${jobPanelId}`}
                     className="conversion-submit h-11 w-full lg:h-10 lg:w-auto"
                     disabled={state.submitting || state.packaging}
                     type="submit"
@@ -690,7 +715,7 @@ export function ConversionWorkspace({
               </div>
               {source && !hasComposerResult && (
                 <Button
-                  className="-ml-2.5 lg:ml-0"
+                  className="-ml-2.5 justify-self-start lg:ml-0"
                   disabled={state.composerPending || storageError || !restored}
                   onClick={() =>
                     void openComposer(() => controller.createComposerDraft())
@@ -709,70 +734,91 @@ export function ConversionWorkspace({
           <aside
             aria-label="Conversion status and history"
             className="min-w-0 space-y-4"
-            ref={jobPanel}
           >
-            <JobCard
-              cancelling={state.cancelling}
-              submittingFilename={state.submitting ? source?.name : undefined}
-              actionError={errorInJobCard ? actionError : undefined}
-              hideSlideLayout={Boolean(state.plan)}
-              composerAction={
-                hasComposerResult && (
-                  <Button
-                    disabled={
-                      state.composerPending ||
-                      ((storageError || !restored) && Boolean(source))
-                    }
-                    onClick={() =>
-                      void openComposer(() => controller.handoffActiveResult())
-                    }
-                    variant="ghost"
-                  >
-                    {state.composerPending
-                      ? "Creating Composer draft…"
-                      : "Open result in Composer"}
-                  </Button>
-                )
-              }
-              job={active}
-              onCancel={() => void controller.cancel()}
-              onDownload={() => void download()}
-            />
-            {state.plan && <PresentationOutline plan={state.plan} />}
+            <div
+              className="scroll-mb-[calc(4.5rem+env(safe-area-inset-bottom))]"
+              id={jobPanelId}
+              ref={jobPanel}
+            >
+              <JobCard
+                cancelling={state.cancelling}
+                submittingFilename={state.submitting ? source?.name : undefined}
+                actionError={errorInJobCard ? actionError : undefined}
+                hideSlideLayout={Boolean(state.plan)}
+                composerAction={
+                  hasComposerResult && (
+                    <Button
+                      disabled={
+                        state.composerPending ||
+                        ((storageError || !restored) && Boolean(source))
+                      }
+                      onClick={() =>
+                        void openComposer(() =>
+                          controller.handoffActiveResult(),
+                        )
+                      }
+                      variant="ghost"
+                    >
+                      {state.composerPending
+                        ? "Creating Composer draft…"
+                        : "Open result in Composer"}
+                    </Button>
+                  )
+                }
+                job={active}
+                onCancel={() => void controller.cancel()}
+                onDownload={() => void download()}
+              />
+            </div>
+            <div
+              className="scroll-mb-[calc(4.5rem+env(safe-area-inset-bottom))]"
+              hidden={!state.plan}
+              id={outlineId}
+              ref={outlinePanel}
+            >
+              {state.plan && <PresentationOutline plan={state.plan} />}
+            </div>
             <section aria-labelledby="recent-heading" className="space-y-2">
               <h2 id="recent-heading">Recent</h2>
               {recent.length ? (
                 <ItemList
-                  className="grid grid-cols-[minmax(0,1fr)_4.75rem_3.5rem_2rem] gap-x-2"
+                  className="grid grid-cols-[minmax(0,1fr)_5rem_2.75rem] gap-x-2"
                   label="Recent conversions"
                 >
                   {recent.map((job) => (
                     <li
-                      className={`col-span-full grid min-h-10 grid-cols-subgrid items-center px-2 focus-within:bg-subtle hover:bg-subtle ${job.id === activeJobId ? "bg-accent-wash" : ""}`}
+                      className="col-span-full grid min-h-12 grid-cols-subgrid items-center px-2 not-data-selected:focus-within:bg-subtle not-data-selected:hover:bg-subtle data-selected:bg-accent-wash data-selected:first:rounded-t-card data-selected:last:rounded-b-card"
+                      data-selected={job.id === activeJobId ? "" : undefined}
                       key={job.id}
                     >
                       <Button
+                        aria-controls={jobPanelId}
                         aria-label={`${jobFilename(job)} · ${job.state} · ${formatRecent(job.created_at)}`}
                         aria-pressed={job.id === activeJobId}
-                        className="col-span-3 grid min-w-0 grid-cols-subgrid items-center px-0 text-left hover:bg-transparent"
-                        onClick={() => void controller.openJob(job.id)}
+                        className="col-span-2 grid min-w-0 grid-cols-subgrid items-center px-0 text-left hover:bg-transparent"
+                        onClick={() => {
+                          void controller.openJob(job.id);
+                          scrollMobile(jobPanel.current);
+                        }}
                         size="sm"
                         title={job.id}
                         variant="ghost"
                       >
                         <span
-                          className="line-clamp-2 min-w-0 text-sm wrap-anywhere"
+                          className="line-clamp-2 min-w-0 font-mono text-[13px]/[18px] font-normal wrap-anywhere"
                           title={jobFilename(job)}
                         >
                           {jobFilename(job)}
                         </span>
-                        <StatusPill compact state={job.state} />
-                        <time
-                          className="text-right text-xs whitespace-nowrap text-muted tabular-nums"
-                          dateTime={job.created_at}
-                        >
-                          {formatRecent(job.created_at)}
-                        </time>
+                        <span className="grid justify-items-end gap-0.5">
+                          <StatusPill compact state={job.state} />
+                          <time
+                            className="text-right text-xs whitespace-nowrap text-muted tabular-nums"
+                            dateTime={job.created_at}
+                          >
+                            {formatRecent(job.created_at)}
+                          </time>
+                        </span>
                       </Button>
                       {job.state === "succeeded" ? (
                         <Button
@@ -782,7 +828,16 @@ export function ConversionWorkspace({
                           size="sm"
                           variant="ghost"
                         >
-                          <span aria-hidden="true">↓</span>
+                          <svg
+                            aria-hidden="true"
+                            className="size-4 shrink-0"
+                            fill="none"
+                            viewBox="0 0 16 16"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                          >
+                            <path d="M8 2v8m-3-3 3 3 3-3M3 11v3h10v-3" />
+                          </svg>
                         </Button>
                       ) : (
                         <span aria-hidden="true" />

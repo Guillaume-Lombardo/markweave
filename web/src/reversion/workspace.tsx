@@ -11,7 +11,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { formatBytes } from "../format";
-import { Alert, AppShell } from "../../components/primitives";
+import { Button, Alert, AppShell } from "../../components/primitives";
 import { useAuth } from "../auth/context";
 import {
   ownerStorageEpoch,
@@ -180,7 +180,7 @@ export function ReversionWorkspace({
         <Alert tone="danger">
           Saved browser inputs could not be loaded. Your current selection is
           still available. Try loading them again before opening Composer.
-          <button
+          <Button
             disabled={reading}
             onClick={() => {
               setReading(true);
@@ -189,7 +189,7 @@ export function ReversionWorkspace({
             type="button"
           >
             {reading ? "Loading saved inputs…" : "Try loading saved inputs"}
-          </button>
+          </Button>
         </Alert>
       )}
       {storageError && state.source && (
@@ -209,9 +209,9 @@ export function ReversionWorkspace({
           <Alert tone="danger">
             2md is unavailable. Try again or contact your administrator.
           </Alert>
-          <button type="button" onClick={() => void controller.load()}>
+          <Button type="button" onClick={() => void controller.load()}>
             Try again
-          </button>
+          </Button>
         </section>
       )}
       {state.phase === "ready" && (
@@ -354,16 +354,16 @@ export function ReversionWorkspace({
                   )}
                 </fieldset>
               )}
-              <button
-                className="primary-button"
+              <Button
+                variant="primary"
                 disabled={state.submitting}
                 type="submit"
               >
                 {state.submitting ? "Submitting document…" : "Start conversion"}
-              </button>
+              </Button>
               {state.source && (
                 <div className="space-y-2">
-                  <button
+                  <Button
                     disabled={
                       state.composerPending || storageError || !restored
                     }
@@ -375,7 +375,7 @@ export function ReversionWorkspace({
                     {state.composerPending
                       ? "Creating Composer draft…"
                       : "Open selected source in Composer"}
-                  </button>
+                  </Button>
                   <p className="text-sm text-muted">
                     Composer accepts DOCX, PPTX, and PDF sources. Opening one
                     saves an unchanged copy as a draft. Office editing is not
@@ -397,7 +397,7 @@ export function ReversionWorkspace({
                   : "Submit a document or choose a recent conversion."}
               </p>
               {state.active && isCancellable(state.active) && (
-                <button
+                <Button
                   disabled={state.cancelling}
                   onClick={() => void controller.cancel()}
                   type="button"
@@ -405,12 +405,13 @@ export function ReversionWorkspace({
                   {state.cancelling
                     ? "Requesting cancellation…"
                     : "Cancel conversion"}
-                </button>
+                </Button>
               )}
               {state.active?.state === "succeeded" && (
                 <>
-                  <button
-                    className="primary-button w-full"
+                  <Button
+                    className="w-full"
+                    variant="primary"
                     type="button"
                     onClick={() =>
                       void controller.download().then((download) => {
@@ -419,8 +420,8 @@ export function ReversionWorkspace({
                     }
                   >
                     Download result
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     disabled={
                       state.composerPending ||
                       ((storageError || !restored) && Boolean(state.source))
@@ -433,7 +434,7 @@ export function ReversionWorkspace({
                     {state.composerPending
                       ? "Creating Composer draft…"
                       : "Open Markdown result in Composer"}
-                  </button>
+                  </Button>
                 </>
               )}
             </section>
@@ -450,14 +451,14 @@ export function ReversionWorkspace({
                 >
                   {state.recent.map((job) => (
                     <li key={job.id}>
-                      <button
+                      <Button
                         type="button"
                         title={job.id}
                         onClick={() => void controller.openJob(job.id)}
                       >
                         {job.source_stem}
                         {job.source_extension} · {job.state}
-                      </button>
+                      </Button>
                     </li>
                   ))}
                 </ul>

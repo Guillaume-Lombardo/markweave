@@ -10,6 +10,7 @@ import {
 } from "react";
 import { formatBytes } from "../format";
 import {
+  Button,
   Alert,
   Badge,
   LoadingStatus,
@@ -55,10 +56,12 @@ function safeError(reason: unknown, expire: () => void): string {
 
 export function ComposerConnectionsWorkspace({
   api = defaultApi,
+  embedded = false,
   expire,
   user,
 }: {
   api?: ComposerConnectionsApi;
+  embedded?: boolean;
   expire: () => void;
   user: EffectiveUser;
 }) {
@@ -183,11 +186,12 @@ export function ComposerConnectionsWorkspace({
   const canCreateInstance =
     user.role === "admin" &&
     capabilities?.instance_connections_manageable === true;
+  const Heading = embedded ? "h2" : "h1";
 
   return (
     <section className="space-y-6" aria-labelledby="connections-title">
       <div>
-        <h1 id="connections-title">Composer connections</h1>
+        <Heading id="connections-title">Composer connections</Heading>
         <p>
           Configure an approved OpenAI-compatible endpoint. Credentials and
           private keys are write-only and disappear from this page after
@@ -303,7 +307,8 @@ function PersonalPermissions({
                   {permission.allowed ? "Allowed" : "Denied"}
                 </Badge>
               </div>
-              <button
+              <Button
+                size="sm"
                 disabled={pending}
                 onClick={() =>
                   void mutate(
@@ -323,7 +328,7 @@ function PersonalPermissions({
                 type="button"
               >
                 {permission.allowed ? "Revoke" : "Grant"}
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
@@ -351,21 +356,23 @@ function Pagination({
 }) {
   return (
     <nav aria-label={label} className="flex items-center gap-3">
-      <button
+      <Button
+        size="sm"
         disabled={offset === 0}
         onClick={() => onOffset(Math.max(0, offset - pageSize))}
         type="button"
       >
         Previous
-      </button>
+      </Button>
       <span>Page {Math.floor(offset / pageSize) + 1}</span>
-      <button
+      <Button
+        size="sm"
         disabled={pageLength < pageSize}
         onClick={() => onOffset(offset + pageSize)}
         type="button"
       >
         Next
-      </button>
+      </Button>
     </nav>
   );
 }
@@ -431,9 +438,9 @@ function ConnectionForm({
         />
       )}
       <SecretFields />
-      <button disabled={pending} type="submit">
+      <Button size="sm" disabled={pending} type="submit">
         {pending ? "Saving…" : "Create connection"}
-      </button>
+      </Button>
     </form>
   );
 }
@@ -544,8 +551,9 @@ function ConnectionCard({
         <dt>Selected model</dt>
         <dd>{connection.selected_model ?? "None"}</dd>
       </dl>
-      <div className="flex flex-wrap items-end gap-2">
-        <button
+      <div className="mt-2 flex flex-wrap items-end gap-2">
+        <Button
+          size="sm"
           disabled={pending || !connection.enabled}
           onClick={() =>
             void mutate(async (signal) => {
@@ -555,8 +563,9 @@ function ConnectionCard({
           type="button"
         >
           Test connection
-        </button>
-        <button
+        </Button>
+        <Button
+          size="sm"
           disabled={pending || !connection.enabled}
           onClick={() =>
             void mutate(async (signal) => {
@@ -570,8 +579,9 @@ function ConnectionCard({
           type="button"
         >
           Discover models
-        </button>
-        <button
+        </Button>
+        <Button
+          size="sm"
           disabled={pending}
           onClick={() =>
             void mutate(
@@ -591,11 +601,11 @@ function ConnectionCard({
           type="button"
         >
           {connection.enabled ? "Disable" : "Enable"}
-        </button>
+        </Button>
       </div>
       {catalog && (
         <form
-          className="flex flex-wrap items-end gap-2"
+          className="mt-2 flex flex-wrap items-end gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             const selected = String(
@@ -622,9 +632,9 @@ function ConnectionCard({
               ))}
             </select>
           </label>
-          <button disabled={pending} type="submit">
+          <Button disabled={pending} type="submit">
             Save model
-          </button>
+          </Button>
         </form>
       )}
       <details>
@@ -652,34 +662,38 @@ function ConnectionCard({
           }}
         >
           <SecretFields />
-          <button disabled={pending} type="submit">
-            Rotate credentials
-          </button>
-          <button
-            disabled={pending}
-            onClick={(event) => {
-              const form = event.currentTarget.form;
-              void (async () => {
-                try {
-                  await mutate(async (signal) => {
-                    await api.revokeCredentials(
-                      connection.id,
-                      connection.etag,
-                      signal,
-                    );
-                  }, "Credentials revoked.");
-                } finally {
-                  if (form) clearSecretFields(form);
-                }
-              })();
-            }}
-            type="button"
-          >
-            Revoke credentials
-          </button>
+          <div className="mt-2 flex flex-wrap items-end gap-2">
+            <Button size="sm" disabled={pending} type="submit">
+              Rotate credentials
+            </Button>
+            <Button
+              size="sm"
+              disabled={pending}
+              onClick={(event) => {
+                const form = event.currentTarget.form;
+                void (async () => {
+                  try {
+                    await mutate(async (signal) => {
+                      await api.revokeCredentials(
+                        connection.id,
+                        connection.etag,
+                        signal,
+                      );
+                    }, "Credentials revoked.");
+                  } finally {
+                    if (form) clearSecretFields(form);
+                  }
+                })();
+              }}
+              type="button"
+            >
+              Revoke credentials
+            </Button>
+          </div>
         </form>
       </details>
-      <button
+      <Button
+        size="sm"
         disabled={pending}
         onClick={() =>
           void mutate(async (signal) => {
@@ -689,7 +703,7 @@ function ConnectionCard({
         type="button"
       >
         Revoke connection
-      </button>
+      </Button>
     </article>
   );
 }

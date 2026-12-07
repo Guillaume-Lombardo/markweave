@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Alert, Button, Card } from "../../components/primitives";
+import { useEffect, useId, useState } from "react";
+import { Alert, Button, Card, Dialog } from "../../components/primitives";
 import {
   vApiTokenListResponse,
   vApiTokenPolicyResponse,
@@ -17,9 +17,11 @@ export function TokenPolicy({
   expire: () => void;
   transport?: ApiTransport;
 }) {
+  const headingId = useId();
   const [enabled, setEnabled] = useState<boolean>();
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string>();
+  const [confirmDisable, setConfirmDisable] = useState(false);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -38,7 +40,7 @@ export function TokenPolicy({
     return () => abort.abort();
   }, [expire, transport]);
 
-  async function toggle() {
+  async function setPolicy(nextEnabled: boolean) {
     setPending(true);
     setProblem(undefined);
     try {
@@ -48,10 +50,11 @@ export function TokenPolicy({
         {
           method: "PUT",
           csrf: true,
-          body: JSON.stringify({ enabled: !enabled }),
+          body: JSON.stringify({ enabled: nextEnabled }),
         },
       );
       setEnabled(result.enabled);
+      setConfirmDisable(false);
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) expire();
       else
@@ -65,20 +68,70 @@ export function TokenPolicy({
     }
   }
 
+  function closeConfirmation() {
+    setConfirmDisable(false);
+    setProblem(undefined);
+  }
+
   return (
-    <Card className="space-y-3 p-4" id="api-token-policy">
-      <h2>API token policy</h2>
-      <p className="text-muted">Allow accounts to create and use API tokens.</p>
-      {problem && <Alert tone="danger">{problem}</Alert>}
-      {enabled !== undefined && (
-        <Button
-          disabled={pending}
-          onClick={() => void toggle()}
-          variant={enabled ? "danger-outline" : "secondary"}
-        >
-          {enabled ? "Disable API tokens" : "Enable API tokens"}
-        </Button>
-      )}
-    </Card>
+    <section
+      aria-labelledby={headingId}
+      className="space-y-4"
+      id="api-token-policy"
+    >
+      <h2 id={headingId}>API token policy</h2>
+      <Card className="grid gap-4 p-4">
+        <p className="text-muted">
+          Allow accounts to create and use API tokens.
+        </p>
+        {problem && !confirmDisable && <Alert tone="danger">{problem}</Alert>}
+        {enabled !== undefined && (
+          <Button
+            aria-haspopup={enabled ? "dialog" : undefined}
+            className="justify-self-start"
+            disabled={pending}
+            onClick={() => {
+              if (enabled) {
+                setProblem(undefined);
+                setConfirmDisable(true);
+              } else {
+                void setPolicy(true);
+              }
+            }}
+          >
+            {enabled ? "Disable API tokens" : "Enable API tokens"}
+          </Button>
+        )}
+      </Card>
+      <Dialog
+        closeDisabled={pending}
+        footer={
+          <>
+            <Button
+              data-initial-focus
+              disabled={pending}
+              onClick={closeConfirmation}
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={pending}
+              onClick={() => void setPolicy(false)}
+              variant="danger"
+            >
+              Disable API tokens
+            </Button>
+          </>
+        }
+        onClose={closeConfirmation}
+        open={confirmDisable}
+        title="Disable API tokens?"
+      >
+        {problem && confirmDisable && <Alert tone="danger">{problem}</Alert>}
+        <p>
+          Accounts cannot create or use API tokens while the policy is disabled.
+        </p>
+      </Dialog>
+    </section>
   );
 }

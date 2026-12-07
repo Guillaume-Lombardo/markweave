@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Alert } from "../../components/primitives";
+import { Button, Alert } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import {
   OfficeEditApi,
@@ -290,18 +290,26 @@ export function ComposerOfficeEditPanel({
           ))}
         </ol>
       )}
-      {targets.length < total && (
-        <button type="button" disabled={busy} onClick={() => void loadMore()}>
-          Load more text
-        </button>
-      )}
-      <button
-        type="button"
-        disabled={busy || changed.length === 0}
-        onClick={() => void publish()}
-      >
-        Publish text edits ({changed.length})
-      </button>
+      <div className="mt-2 flex flex-wrap items-end gap-2">
+        {targets.length < total && (
+          <Button
+            size="sm"
+            type="button"
+            disabled={busy}
+            onClick={() => void loadMore()}
+          >
+            Load more text
+          </Button>
+        )}
+        <Button
+          size="sm"
+          type="button"
+          disabled={busy || changed.length === 0}
+          onClick={() => void publish()}
+        >
+          Publish text edits ({changed.length})
+        </Button>
+      </div>
       {model ? (
         <div className="grid gap-2">
           <label className="grid gap-1">
@@ -313,21 +321,23 @@ export function ComposerOfficeEditPanel({
               onChange={(event) => setInstruction(event.target.value)}
             />
           </label>
-          <div className="flex flex-wrap items-end gap-2">
-            <button
+          <div className="mt-2 flex flex-wrap items-end gap-2">
+            <Button
+              size="sm"
               type="button"
               disabled={busy || !request}
               onClick={() => void previewRequest()}
             >
               Preview model request
-            </button>
-            <button
+            </Button>
+            <Button
+              size="sm"
               type="button"
               disabled={busy || !currentPreview}
               onClick={() => void send()}
             >
               Send shared text to the model
-            </button>
+            </Button>
           </div>
           {currentPreview && (
             <>

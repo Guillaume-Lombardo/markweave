@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "../../components/primitives";
+
 import { useRouter } from "next/navigation";
 import {
   createContext,
@@ -62,9 +64,9 @@ export function Protected({ children }: { children: ReactNode }) {
       <section aria-labelledby="unavailable-title">
         <h1 id="unavailable-title">Markweave is unavailable</h1>
         <p role="alert">{controller.unavailableMessage()}</p>
-        <button type="button" onClick={() => void controller.load()}>
+        <Button type="button" onClick={() => void controller.load()}>
           Try again
-        </button>
+        </Button>
       </section>
     );
   if (state.phase !== "authenticated")

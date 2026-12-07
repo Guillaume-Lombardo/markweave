@@ -104,7 +104,7 @@ const capabilities = {
 
 test(
   "all workspaces show selected files, named history, primary downloads and collapsed slide options",
-  { timeout: 60000 },
+  { timeout: 90000 },
   async () => {
     const browser = await chromium.launch({
       executablePath:
@@ -190,25 +190,63 @@ test(
             /image\/svg\+xml/,
           );
           const navigation = page.getByRole("navigation", { name: "Primary" });
+          await page.evaluate(() => document.fonts.ready);
           assert.equal(
             (await navigation.boundingBox()).height,
             56,
             `The primary navigation is one row on ${route} at ${width}px`,
           );
           if (width === 390) {
-            await page.evaluate(() => document.fonts.ready);
             const selector = navigation.getByRole("group", { name: "Workspace" });
-            assert.ok(
-              await selector.evaluate((group) =>
-                Array.from(group.children).every(
-                  (item) => item.scrollWidth <= item.clientWidth,
+            for (const mobileWidth of [320, 375, 390]) {
+              await page.setViewportSize({ width: mobileWidth, height: 844 });
+              assert.ok(
+                await selector.evaluate(
+                  (group) =>
+                    document.documentElement.scrollWidth <= innerWidth &&
+                    Array.from(group.children).every(
+                      (item) =>
+                        item.scrollWidth <= item.clientWidth &&
+                        item.getBoundingClientRect().right <= innerWidth,
+                    ),
                 ),
-              ),
-              `Both workspace labels fit on ${route} at ${width}px`,
+                `Both workspace labels fit on ${route} at ${mobileWidth}px`,
+              );
+            }
+            const workflow = {
+              "/convert": "2docx",
+              "/presentations": "2pptx",
+              "/revert": "2md",
+            }[route];
+            const menu = navigation.getByRole("button", {
+              name: `Open menu, ${workflow}`,
+            });
+            assert.equal(await menu.innerText(), workflow);
+            await menu.click();
+            const close = navigation.getByRole("button", { name: "Close menu" });
+            await close.press("Escape");
+            assert.equal(
+              await menu.evaluate((button) => button === document.activeElement),
+              true,
             );
           }
           const input = page.locator('input[name="source"]');
           await input.waitFor({ state: "attached" });
+          if (width === 390 && route === "/convert") {
+            const submit = page.getByRole("button", {
+              name: "Convert",
+              exact: true,
+            });
+            const [sourceId] = (await submit.getAttribute("aria-controls")).split(" ");
+            const source = page.locator(`[id="${sourceId}"]`);
+            await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+            await submit.click();
+            await source.getByRole("alert").waitFor();
+            await page.waitForFunction((id) => {
+              const { top, bottom } = document.getElementById(id).getBoundingClientRect();
+              return top >= 0 && bottom <= innerHeight - 60;
+            }, sourceId);
+          }
           await input.setInputFiles({
             name: filename,
             mimeType: "application/octet-stream",
@@ -332,6 +370,16 @@ test(
             );
           }
           await history.click();
+          if (!reverseRoute && width === 390) {
+            const controlled = await history.getAttribute("aria-controls");
+            const jobCard = page.locator(`[id="${controlled}"]`);
+            await jobCard.getByRole("heading", { name: "Conversion status" }).waitFor();
+            await page.waitForFunction((id) => {
+              const { top, bottom } = document.getElementById(id).getBoundingClientRect();
+              return top >= 0 && bottom <= innerHeight - 60;
+            }, controlled);
+            await history.locator("..").and(page.locator("[data-selected]")).waitFor();
+          }
           if (!ready) {
             const progress = page.getByRole("progressbar");
             await progress.waitFor();

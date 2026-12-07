@@ -52,7 +52,7 @@ test("presentation workspace keeps its PowerPoint output and slide choices separ
   );
   expect(
     await screen.findByRole("heading", {
-      name: "Create a PowerPoint presentation",
+      name: "Create slides",
     }),
   ).toBeVisible();
   expect(screen.getByRole("radio", { name: "PPTX" })).toBeChecked();

@@ -56,7 +56,7 @@ rollback contract; later frontend-only development must not alter production rou
 
 ## Interface fonts
 
-The Latin WOFF2 assets in `app/fonts/` come from the Fontsource packages
+The Latin WOFF2 assets in `public/fonts/` come from the Fontsource packages
 `@fontsource/ibm-plex-sans@5.2.6`, `@fontsource/ibm-plex-mono@5.2.7`, and
 `@fontsource/source-serif-4@5.2.9`. Their SIL Open Font Licenses are included beside them.
 The production build serves the fonts locally through `next/font/local`.

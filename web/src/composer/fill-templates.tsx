@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { Alert, FilePick } from "../../components/primitives";
+import { Button, Alert, FilePick } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import type { EffectiveUser } from "../auth/controller";
 import {
@@ -162,9 +162,9 @@ function FieldEditor({
           }}
         />
       </label>
-      <button onClick={onRemove} type="button">
+      <Button size="sm" onClick={onRemove} type="button">
         Remove {label.toLowerCase()}
-      </button>
+      </Button>
     </fieldset>
   );
 }
@@ -212,14 +212,15 @@ function SchemaEditor({
           }
         />
       ))}
-      <button
+      <Button
+        size="sm"
         onClick={() =>
           onChange({ ...schema, fields: [...schema.fields, emptyField()] })
         }
         type="button"
       >
         Add field
-      </button>
+      </Button>
       <div>
         <h3>Repeatable sections</h3>
         <p>Each section has a bounded number of rows and named child fields.</p>
@@ -243,7 +244,7 @@ function SchemaEditor({
               }
             />
           </label>
-          <div className="flex flex-wrap items-end gap-2">
+          <div className="mt-2 flex flex-wrap items-end gap-2">
             {(["min_items", "max_items"] as const).map((key) => (
               <label className="grid gap-1" key={key}>
                 {key === "min_items" ? "Minimum rows" : "Maximum rows"}
@@ -285,8 +286,9 @@ function SchemaEditor({
               }
             />
           ))}
-          <div className="flex flex-wrap items-end gap-2">
-            <button
+          <div className="mt-2 flex flex-wrap items-end gap-2">
+            <Button
+              size="sm"
               onClick={() =>
                 updateRepeat(repeatIndex, {
                   ...repeat,
@@ -296,8 +298,9 @@ function SchemaEditor({
               type="button"
             >
               Add repeat field
-            </button>
-            <button
+            </Button>
+            <Button
+              size="sm"
               onClick={() =>
                 onChange({
                   ...schema,
@@ -307,11 +310,12 @@ function SchemaEditor({
               type="button"
             >
               Remove repeat
-            </button>
+            </Button>
           </div>
         </fieldset>
       ))}
-      <button
+      <Button
+        size="sm"
         onClick={() =>
           onChange({
             ...schema,
@@ -324,7 +328,7 @@ function SchemaEditor({
         type="button"
       >
         Add repeatable section
-      </button>
+      </Button>
     </div>
   );
 }
@@ -517,18 +521,22 @@ export function FillTemplatesWorkspace({
       </div>
       {error && <Alert tone="danger">{error}</Alert>}
       {notice && <p role="status">{notice}</p>}
-      <section aria-label="Authorized typed templates" className="space-y-3">
+      <section
+        aria-label="Authorized typed templates"
+        className="grid gap-4 rounded-card border border-line bg-surface p-4"
+      >
         <h2>Authorized typed templates</h2>
-        <button disabled={busy} onClick={newTemplate} type="button">
+        <Button size="sm" disabled={busy} onClick={newTemplate} type="button">
           New typed template
-        </button>
+        </Button>
         {templates.length === 0 ? (
           <p>No typed filling templates are available.</p>
         ) : (
           <ul className="space-y-2">
             {templates.map((template) => (
               <li key={template.id}>
-                <button
+                <Button
+                  size="sm"
                   aria-current={
                     selected?.id === template.id ? "true" : undefined
                   }
@@ -538,13 +546,14 @@ export function FillTemplatesWorkspace({
                 >
                   {template.name}{" "}
                   {template.owner_id === user.id ? "(mine)" : "(shared)"}
-                </button>
+                </Button>
               </li>
             ))}
           </ul>
         )}
         {hasMore && (
-          <button
+          <Button
+            size="sm"
             disabled={busy}
             onClick={() =>
               void load(offset + 100).catch((reason: unknown) =>
@@ -554,14 +563,21 @@ export function FillTemplatesWorkspace({
             type="button"
           >
             Load more templates
-          </button>
+          </Button>
         )}
       </section>
-      <section aria-label="Typed template details" className="space-y-4">
+      <section
+        aria-label="Typed template details"
+        className="grid gap-4 rounded-card border border-line bg-surface p-4"
+      >
         <h2>{selected ? selected.name : "Create typed template"}</h2>
         {selected && (
           <p>
-            Owner: {selected.owner_id} · Catalog version: {selected.version}
+            Owner:{" "}
+            <span className="font-mono text-xs wrap-anywhere text-muted">
+              {selected.owner_id}
+            </span>{" "}
+            · Catalog version: {selected.version}
           </p>
         )}
         {activeVersion && (
@@ -587,7 +603,8 @@ export function FillTemplatesWorkspace({
               </select>
             </label>
             {moreVersions && selected && (
-              <button
+              <Button
+                size="sm"
                 disabled={busy}
                 onClick={() => {
                   void api
@@ -604,20 +621,21 @@ export function FillTemplatesWorkspace({
                 type="button"
               >
                 Load older versions
-              </button>
+              </Button>
             )}
             <p>
               DOCX SHA-256:{" "}
               {versions.find((item) => item.id === inspectedVersionId)
                 ?.docx_sha256 ?? activeVersion.docx_sha256}
             </p>
-            <button
+            <Button
+              size="sm"
               disabled={busy}
               onClick={() => void download()}
               type="button"
             >
               Download selected DOCX
-            </button>
+            </Button>
           </div>
         )}
         {editable && (
@@ -638,24 +656,29 @@ export function FillTemplatesWorkspace({
               schema={schema}
               onChange={setSchema}
             />
-            <FilePick
-              accept=".docx"
-              aria-label="DOCX file"
-              choose="Choose DOCX file"
-              disabled={busy}
-              onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-              required
-              showFilename
-            />
+            <div className="mt-2 flex flex-wrap items-end gap-2">
+              <FilePick
+                accept=".docx"
+                aria-label="DOCX file"
+                choose="Choose DOCX file"
+                disabled={busy}
+                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+                required
+                showFilename
+              />
 
-            <button disabled={busy} type="submit">
-              {selected ? "Create new version" : "Create typed template"}
-            </button>
+              <Button disabled={busy} type="submit">
+                {selected ? "Create new version" : "Create typed template"}
+              </Button>
+            </div>
           </form>
         )}
       </section>
       {selected && editable && (
-        <section aria-label="Typed template sharing" className="space-y-3">
+        <section
+          aria-label="Typed template sharing"
+          className="grid gap-4 rounded-card border border-line bg-surface p-4"
+        >
           <h2>Share with named accounts</h2>
           <label className="grid gap-1">
             Account ID
@@ -664,13 +687,14 @@ export function FillTemplatesWorkspace({
               onChange={(event) => setGrantUser(event.target.value)}
             />
           </label>
-          <button
+          <Button
+            size="sm"
             disabled={busy || !grantUser.trim()}
             onClick={() => void changeGrant(grantUser.trim(), true)}
             type="button"
           >
             Grant access
-          </button>
+          </Button>
           {selected.shared_with.length === 0 ? (
             <p>This template is private.</p>
           ) : (
@@ -680,13 +704,14 @@ export function FillTemplatesWorkspace({
                   <span className="font-mono text-xs wrap-anywhere text-muted">
                     {userId}
                   </span>
-                  <button
+                  <Button
+                    size="sm"
                     disabled={busy}
                     onClick={() => void changeGrant(userId, false)}
                     type="button"
                   >
                     Revoke {userId}
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>

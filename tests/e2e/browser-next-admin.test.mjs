@@ -279,10 +279,26 @@ test(
         "Users and policy controls fit a 390px viewport",
       );
       if (usersViewport) await adminPage.setViewportSize(usersViewport);
+      const disableTokens = adminPage.getByRole("button", {
+        name: "Disable API tokens",
+        exact: true,
+      });
+      await disableTokens.click();
+      const confirmTokens = adminPage.getByRole("dialog", {
+        name: "Disable API tokens?",
+      });
+      await confirmTokens
+        .getByRole("button", { name: "Cancel", exact: true })
+        .press("Escape");
+      await confirmTokens.waitFor({ state: "hidden" });
+      assert.equal(
+        await disableTokens.evaluate((element) => element === document.activeElement),
+        true,
+      );
       assert.equal(
         await adminPage
           .getByRole("spinbutton", {
-            name: "User inactivity duration (minutes)",
+            name: "User inactivity",
             exact: true,
           })
           .inputValue(),
@@ -291,7 +307,7 @@ test(
       assert.equal(
         await adminPage
           .getByRole("spinbutton", {
-            name: "Administrator inactivity duration (minutes)",
+            name: "Administrator inactivity",
             exact: true,
           })
           .inputValue(),
@@ -345,13 +361,13 @@ test(
       ]);
       await adminPage
         .getByRole("spinbutton", {
-          name: "User inactivity duration (minutes)",
+          name: "User inactivity",
           exact: true,
         })
         .fill(String(desiredUser));
       await adminPage
         .getByRole("spinbutton", {
-          name: "Administrator inactivity duration (minutes)",
+          name: "Administrator inactivity",
           exact: true,
         })
         .fill(String(desiredAdmin));
@@ -369,7 +385,7 @@ test(
       assert.equal(
         await adminPage
           .getByRole("spinbutton", {
-            name: "User inactivity duration (minutes)",
+            name: "User inactivity",
             exact: true,
           })
           .inputValue(),
@@ -377,13 +393,13 @@ test(
       );
       await adminPage
         .getByRole("spinbutton", {
-          name: "User inactivity duration (minutes)",
+          name: "User inactivity",
           exact: true,
         })
         .fill(String(desiredUser));
       await adminPage
         .getByRole("spinbutton", {
-          name: "Administrator inactivity duration (minutes)",
+          name: "Administrator inactivity",
           exact: true,
         })
         .fill(String(desiredAdmin));
@@ -414,7 +430,7 @@ test(
       assert.equal(
         await adminPage
           .getByRole("spinbutton", {
-            name: "User inactivity duration (minutes)",
+            name: "User inactivity",
             exact: true,
           })
           .inputValue(),
@@ -574,6 +590,12 @@ test(
         .getByRole("link", { name: "Templates", exact: true })
         .click();
       await alicePage.waitForURL("**/templates");
+      assert.equal(
+        await alicePage
+          .getByRole("link", { name: "Default .pptx", exact: true })
+          .getAttribute("href"),
+        "/api/v1/presentation-reference",
+      );
       await alicePage.getByRole("button", { name: "New template" }).click();
       await alicePage
         .getByRole("textbox", { name: "Name", exact: true })

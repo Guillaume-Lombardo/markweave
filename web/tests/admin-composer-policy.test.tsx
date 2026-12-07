@@ -179,9 +179,9 @@ test("admin must preview and explicitly approve exact destination and addresses"
       expire={vi.fn()}
     />,
   );
-  expect(await screen.findByText(/Policy mode:/)).toHaveTextContent(
-    "delegated",
-  );
+  expect(
+    (await screen.findByText("Policy mode")).nextElementSibling,
+  ).toHaveTextContent("delegated");
   expect(api.update).not.toHaveBeenCalled();
   fireEvent.change(
     screen.getByRole("textbox", { name: "OpenAI-compatible endpoint URL" }),
@@ -508,9 +508,9 @@ test("retry reloads the policy after an initial service failure", async () => {
   fireEvent.click(
     await screen.findByRole("button", { name: "Retry loading policy" }),
   );
-  expect(await screen.findByText(/Policy mode:/)).toHaveTextContent(
-    "delegated",
-  );
+  expect(
+    (await screen.findByText("Policy mode")).nextElementSibling,
+  ).toHaveTextContent("delegated");
   expect(api.get).toHaveBeenCalledTimes(2);
   expect(
     screen.queryByRole("button", { name: "Retry loading policy" }),

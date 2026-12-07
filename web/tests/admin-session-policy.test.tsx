@@ -70,8 +70,8 @@ test("administrator sees authoritative effective values and all metadata", async
   expect(screen.getByText("7")).toBeVisible();
   expect(screen.getByText("100 min")).toBeVisible();
   expect(screen.getByText("2 min")).toBeVisible();
-  expect(screen.getByText(/5–100 min \(default 29\)/)).toBeVisible();
-  expect(screen.getByText(/5–25 min \(default 11\)/)).toBeVisible();
+  expect(screen.getByText("5–100 min · default 29")).toBeVisible();
+  expect(screen.getByText("5–25 min · default 11")).toBeVisible();
   expect(screen.getByText(/including you/)).toBeVisible();
 });
 
@@ -100,7 +100,7 @@ test("dynamic validation rejects malformed, out-of-range, and off-step values wi
     />,
   );
   const userInput = await screen.findByRole("spinbutton", {
-    name: "User inactivity duration (minutes)",
+    name: "User inactivity",
   });
   const form = screen
     .getByRole("button", { name: "Save session policy" })
@@ -117,7 +117,7 @@ test("dynamic validation rejects malformed, out-of-range, and off-step values wi
   fireEvent.change(userInput, { target: { value: "27" } });
   fireEvent.change(
     screen.getByRole("spinbutton", {
-      name: "Administrator inactivity duration (minutes)",
+      name: "Administrator inactivity",
     }),
     { target: { value: "14" } },
   );

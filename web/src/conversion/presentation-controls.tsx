@@ -8,9 +8,11 @@ import type { ConversionController, ConversionState } from "./controller";
 
 export function PresentationControls({
   controller,
+  outlineId,
   state,
 }: {
   controller: ConversionController;
+  outlineId: string;
   state: ConversionState;
 }) {
   return (
@@ -50,6 +52,7 @@ export function PresentationControls({
         </select>
       </label>
       <Button
+        aria-controls={outlineId}
         type="button"
         className="justify-self-start"
         disabled={state.planning}
@@ -60,7 +63,11 @@ export function PresentationControls({
       {state.planConfirmation && (
         <div role="status">
           <p>{state.planConfirmation}</p>
-          <Button type="button" onClick={() => void controller.preview(true)}>
+          <Button
+            aria-controls={outlineId}
+            type="button"
+            onClick={() => void controller.preview(true)}
+          >
             Confirm large upload for preview
           </Button>
         </div>

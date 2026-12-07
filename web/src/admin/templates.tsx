@@ -409,18 +409,28 @@ export function TemplatesWorkspace({
 
   return (
     <section className="space-y-6" aria-labelledby="templates-title">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 id="templates-title">Templates</h1>
-        <Button
-          disabled={pending || managing}
-          onClick={() => {
-            setError(undefined);
-            setCreating(true);
-          }}
-          variant="primary"
-        >
-          New template
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            className="ui-button"
+            data-size="sm"
+            data-variant="ghost"
+            href="/api/v1/presentation-reference"
+          >
+            Default .pptx
+          </a>
+          <Button
+            disabled={pending || managing}
+            onClick={() => {
+              setError(undefined);
+              setCreating(true);
+            }}
+            variant="primary"
+          >
+            New template
+          </Button>
+        </div>
       </div>
       {error && !creating && !managed && <Alert tone="danger">{error}</Alert>}
       {notice && <Alert tone="success">{notice}</Alert>}
@@ -488,15 +498,23 @@ export function TemplatesWorkspace({
               name="expected-fonts"
             />
           )}
-          <FilePick
-            accept={`.${createKind}`}
-            aria-label={`${createKind.toUpperCase()} file`}
-            choose={`Choose ${createKind.toUpperCase()} file`}
-            disabled={pending}
-            name="content"
-            required
-            showFilename
-          />
+          <div className="grid gap-1">
+            <FilePick
+              accept={`.${createKind}`}
+              aria-label={`${createKind.toUpperCase()} file`}
+              choose={`Choose ${createKind.toUpperCase()} file`}
+              disabled={pending}
+              name="content"
+              required
+              showFilename
+            />
+            {context && (
+              <p className="text-[13px] text-muted">
+                {createKind.toUpperCase()} · up to{" "}
+                {formatBytes(context.template_max_archive_bytes)}
+              </p>
+            )}
+          </div>
           {createKind === "docx" && (
             <details>
               <summary className="text-sm font-medium">
@@ -508,11 +526,6 @@ export function TemplatesWorkspace({
                 legendClassName="sr-only"
               />
             </details>
-          )}
-          {context && (
-            <p className="text-sm text-muted">
-              Maximum upload: {formatBytes(context.template_max_archive_bytes)}.
-            </p>
           )}
         </form>
       </Dialog>
@@ -723,12 +736,6 @@ export function TemplatesWorkspace({
           </Button>
         )}
       </section>
-      <a
-        className="text-sm font-medium text-accent underline"
-        href="/api/v1/presentation-reference"
-      >
-        Download default PowerPoint template
-      </a>
       <Dialog
         closeDisabled={savingManagement}
         footer={
@@ -822,6 +829,7 @@ export function TemplatesWorkspace({
             <ItemList label="Template versions">
               {managed.versions.map((version) => (
                 <ListRow
+                  compact
                   key={version.id}
                   title={
                     <>
@@ -836,7 +844,7 @@ export function TemplatesWorkspace({
                     )
                   }
                   actions={
-                    <div className="flex flex-wrap justify-end gap-2">
+                    <div className="flex flex-wrap justify-end gap-2 max-sm:flex-col max-sm:items-end">
                       <Button
                         disabled={pending}
                         onClick={() =>

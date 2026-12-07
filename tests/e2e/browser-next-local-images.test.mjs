@@ -168,7 +168,7 @@ test(
       await page.getByRole("link", { name: "2pptx", exact: true }).click();
       await page.waitForURL("**/presentations");
       await page
-        .getByRole("heading", { name: "Create a PowerPoint presentation" })
+        .getByRole("heading", { name: "Create slides" })
         .waitFor();
       await page
         .getByLabel(/Source file/)

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { formatBytes } from "../format";
-import { Alert, FilePick } from "../../components/primitives";
+import { Button, Alert, FilePick } from "../../components/primitives";
 import { saveTemplateDownload } from "../admin/operations";
 import { ApiError } from "../api/transport";
 import type { EffectiveUser } from "../auth/controller";
@@ -149,9 +149,12 @@ export function LibraryWorkspace({
       </div>
       {error && <Alert tone="danger">{error}</Alert>}
       {notice && <p role="status">{notice}</p>}
-      <section aria-label="Upload a library document" className="space-y-3">
+      <section
+        aria-label="Upload a library document"
+        className="grid gap-4 rounded-card border border-line bg-surface p-4"
+      >
         <h2>Upload a document</h2>
-        <form className="space-y-3" onSubmit={upload}>
+        <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={upload}>
           <FilePick
             accept={LIBRARY_ACCEPT}
             aria-label="Source (.md, .txt, .docx, .pptx)"
@@ -168,14 +171,17 @@ export function LibraryWorkspace({
               value={title}
             />
           </label>
-          <button disabled={busy || !file} type="submit">
+          <Button disabled={busy || !file} type="submit">
             Upload document
-          </button>
+          </Button>
         </form>
       </section>
-      <section aria-label="Search the library" className="space-y-3">
+      <section
+        aria-label="Search the library"
+        className="grid gap-4 rounded-card border border-line bg-surface p-4"
+      >
         <h2>Search</h2>
-        <form className="flex flex-wrap items-end gap-2" onSubmit={search}>
+        <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={search}>
           <label className="grid gap-1">
             Search terms
             <input
@@ -184,9 +190,9 @@ export function LibraryWorkspace({
               value={query}
             />
           </label>
-          <button disabled={busy || !query.trim()} type="submit">
+          <Button disabled={busy || !query.trim()} type="submit">
             Search library
-          </button>
+          </Button>
         </form>
         {hits !== null &&
           (hits.length === 0 ? (
@@ -198,7 +204,8 @@ export function LibraryWorkspace({
                   <strong>{hit.title}</strong> · version {hit.version_number} ·
                   excerpt {hit.chunk + 1}
                   <p className="text-sm">{hit.snippet}</p>
-                  <button
+                  <Button
+                    size="sm"
                     disabled={busy}
                     onClick={() =>
                       void run(async () => {
@@ -211,7 +218,7 @@ export function LibraryWorkspace({
                     type="button"
                   >
                     Show excerpt
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>
@@ -228,10 +235,13 @@ export function LibraryWorkspace({
           </figure>
         )}
       </section>
-      <section aria-label="Library documents" className="space-y-3">
+      <section
+        aria-label="Library documents"
+        className="grid gap-4 rounded-card border border-line bg-surface p-4"
+      >
         <h2>Documents</h2>
         <form
-          className="flex flex-wrap items-end gap-2"
+          className="mt-2 flex flex-wrap items-end gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             void run(async () => {
@@ -246,9 +256,9 @@ export function LibraryWorkspace({
               value={filter}
             />
           </label>
-          <button disabled={busy} type="submit">
+          <Button disabled={busy} type="submit">
             Filter
-          </button>
+          </Button>
         </form>
         {documents.length === 0 ? (
           <p>No library documents are available.</p>
@@ -256,14 +266,15 @@ export function LibraryWorkspace({
           <ul className="space-y-2">
             {documents.map((document) => (
               <li key={document.id}>
-                <button
+                <Button
+                  size="sm"
                   aria-pressed={selected?.id === document.id}
                   disabled={busy}
                   onClick={() => void run(() => open(document))}
                   type="button"
                 >
                   {document.title}
-                </button>{" "}
+                </Button>{" "}
                 · version {document.version}
                 {document.owner_id === user.id ? "" : " · shared with you"}
               </li>
@@ -272,14 +283,18 @@ export function LibraryWorkspace({
         )}
       </section>
       {selected && (
-        <section aria-label="Library document details" className="space-y-4">
+        <section
+          aria-label="Library document details"
+          className="grid gap-4 rounded-card border border-line bg-surface p-4"
+        >
           <h2>{selected.title}</h2>
           <ul aria-label="Versions" className="space-y-1">
             {versions.map((version) => (
               <li key={version.id}>
                 Version {version.number} · {version.chunk_count} excerpts ·{" "}
                 {formatBytes(version.size)}{" "}
-                <button
+                <Button
+                  size="sm"
                   disabled={busy}
                   onClick={() =>
                     void run(async () => {
@@ -293,14 +308,14 @@ export function LibraryWorkspace({
                   type="button"
                 >
                   Download version {version.number}
-                </button>
+                </Button>
               </li>
             ))}
           </ul>
           {owned && (
             <>
               <form
-                className="space-y-2"
+                className="mt-2 flex flex-wrap items-end gap-2"
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (!replacement) return;
@@ -321,9 +336,9 @@ export function LibraryWorkspace({
                   showFilename
                 />
 
-                <button disabled={busy || !replacement} type="submit">
+                <Button disabled={busy || !replacement} type="submit">
                   Publish new version
-                </button>
+                </Button>
               </form>
               <div className="space-y-2">
                 <h3>Share with named accounts</h3>
@@ -334,7 +349,8 @@ export function LibraryWorkspace({
                     value={grantUser}
                   />
                 </label>
-                <button
+                <Button
+                  size="sm"
                   disabled={busy || !grantUser.trim()}
                   onClick={() =>
                     void run(async () => {
@@ -349,14 +365,15 @@ export function LibraryWorkspace({
                   type="button"
                 >
                   Share document
-                </button>
+                </Button>
                 <ul className="space-y-1">
                   {selected.shared_with.map((userId) => (
                     <li className="flex items-center gap-3" key={userId}>
                       <span className="font-mono text-xs wrap-anywhere text-muted">
                         {userId}
                       </span>
-                      <button
+                      <Button
+                        size="sm"
                         disabled={busy}
                         onClick={() =>
                           void run(async () => {
@@ -366,12 +383,13 @@ export function LibraryWorkspace({
                         type="button"
                       >
                         Revoke {userId}
-                      </button>
+                      </Button>
                     </li>
                   ))}
                 </ul>
               </div>
-              <button
+              <Button
+                size="sm"
                 disabled={busy}
                 onClick={() =>
                   void run(async () => {
@@ -384,7 +402,7 @@ export function LibraryWorkspace({
                 type="button"
               >
                 Delete document
-              </button>
+              </Button>
             </>
           )}
         </section>

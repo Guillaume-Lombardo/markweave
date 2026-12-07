@@ -208,7 +208,8 @@ Keep status, scope, acceptance criteria, dependencies, and progress aligned with
 | 1 | 3.5 | 6.8 | 3.2 |
 | 2 | 7.0 | 8.3 | 7.7 |
 | 3 | 8.0 | 8.8 | 8.6 |
-| 4 | Pending | Pending | Pending |
+| 4 | 8.7 | 9.1 | 9.2 |
+| 5 | Pending | Pending | Pending |
 
 - Stack management rows on mobile with wrapping text and a stable trailing action grid. Keep
   Download, Reset password, and Revoke visible. Put other actions in a keyboard-accessible menu.
@@ -246,3 +247,15 @@ Keep status, scope, acceptance criteria, dependencies, and progress aligned with
 - Keep T113's CSL catalogue in the shared Templates UI with a citation-style filter, administrator
   upload and management controls, and visible immutable style and version selectors. Include the
   filtered CSL catalogue in the round 4 captures.
+
+## Design council round 4 follow-up
+
+- Complete the shared buttons, aligned form rows, and cards across Composer, Library, Typed
+  templates, LLM settings, and 2md. Keep the existing behavior under D15 and D16.
+- Verify placeholder contrast in both palettes, icon sizes, scrollable dialog headings, compact
+  version rows, and the upload limit beside the file picker.
+- Improve Recent, keep the full workspace selector visible down to 320 px, and scroll explicit
+  mobile actions to their feedback without moving focus on polls.
+- Align Users and Account sections, move the default .pptx download into the Templates header,
+  and use a confirmation when disabling API tokens.
+- Capture the complete round 5 matrix, including a 320 px mobile header and settled ReDoc.

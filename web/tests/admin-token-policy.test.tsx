@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { TokenPolicy } from "../src/admin/token-policy";
 import { ApiError, type ApiTransport } from "../src/api/transport";
 
@@ -16,9 +22,24 @@ test("the administrator token policy displays the server's value after mutation"
       transport={{ json } as unknown as ApiTransport}
     />,
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Disable API tokens" }),
+  const disable = await screen.findByRole("button", {
+    name: "Disable API tokens",
+  });
+  expect(disable).toHaveAttribute("data-variant", "secondary");
+  fireEvent.click(disable);
+  const confirmation = within(
+    screen.getByRole("dialog", { name: "Disable API tokens?" }),
   );
+  expect(json).toHaveBeenCalledTimes(1);
+  fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(json).toHaveBeenCalledTimes(1);
+  fireEvent.click(disable);
+  const confirm = confirmation.getByRole("button", {
+    name: "Disable API tokens",
+  });
+  expect(confirm).toHaveAttribute("data-variant", "danger");
+  fireEvent.click(confirm);
   expect(json).toHaveBeenLastCalledWith(
     "/api/v1/admin/api-token-policy",
     expect.anything(),

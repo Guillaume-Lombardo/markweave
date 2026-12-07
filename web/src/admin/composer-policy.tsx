@@ -7,7 +7,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { Alert, LoadingStatus, TextField } from "../../components/primitives";
+import {
+  Button,
+  Alert,
+  LoadingStatus,
+  TextField,
+} from "../../components/primitives";
 import { administrationError, RequestFence } from "./operations";
 import { useStableVoidCallback } from "./hooks";
 import {
@@ -186,33 +191,31 @@ export function AdminComposerPolicyWorkspace({
       {notice && <Alert>{notice}</Alert>}
       {loading && <LoadingStatus loading>Loading LLM policy…</LoadingStatus>}
       {!loading && !policy && (
-        <button onClick={() => void loadPolicy()} type="button">
+        <Button onClick={() => void loadPolicy()} type="button">
           Retry loading policy
-        </button>
+        </Button>
       )}
       {policy && (
         <div className="space-y-4 rounded-card border border-line bg-surface p-4">
           <h2>1. Destination policy</h2>
-          <p>
-            Policy mode: <strong>{policy.mode}</strong>. Composer egress:{" "}
-            <strong>{policy.enabled ? "enabled" : "disabled"}</strong>.
-          </p>
-          <p>
-            Approved destinations:{" "}
-            {policy.allowed_destinations.length
-              ? policy.allowed_destinations.join(", ")
-              : "None"}
-          </p>
-          <p>
-            Approved address ranges:{" "}
-            {policy.allowed_networks.length
-              ? policy.allowed_networks.join(", ")
-              : "None"}
-          </p>
+          <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm sm:grid-cols-[12rem_minmax(0,1fr)]">
+            <dt className="text-muted">Policy mode</dt>
+            <dd>{policy.mode}</dd>
+            <dt className="text-muted">Composer egress</dt>
+            <dd>{policy.enabled ? "enabled" : "disabled"}</dd>
+            <dt className="text-muted">Approved destinations</dt>
+            <dd className="wrap-anywhere">
+              {policy.allowed_destinations.join(", ") || "None"}
+            </dd>
+            <dt className="text-muted">Approved address ranges</dt>
+            <dd className="wrap-anywhere">
+              {policy.allowed_networks.join(", ") || "None"}
+            </dd>
+          </dl>
           {policy.editable_destinations ? (
             <>
               <form
-                className="flex flex-wrap items-end gap-2"
+                className="mt-2 flex flex-wrap items-end gap-2"
                 onSubmit={(event) => void resolve(event)}
               >
                 <TextField
@@ -229,9 +232,9 @@ export function AdminComposerPolicyWorkspace({
                     setPreview(undefined);
                   }}
                 />
-                <button disabled={pending} type="submit">
+                <Button disabled={pending} type="submit">
                   Preview destination and DNS addresses
-                </button>
+                </Button>
               </form>
               {preview && (
                 <div className="space-y-2 rounded-card border border-line bg-surface p-4">
@@ -247,13 +250,14 @@ export function AdminComposerPolicyWorkspace({
                     Approval adds this destination and these addresses to the
                     current policy and enables Composer egress.
                   </p>
-                  <button
+                  <Button
                     disabled={pending || preview.addresses.length === 0}
                     onClick={() => void save(true, preview)}
+                    size="sm"
                     type="button"
                   >
                     Approve destination and addresses
-                  </button>
+                  </Button>
                 </div>
               )}
             </>
@@ -265,29 +269,31 @@ export function AdminComposerPolicyWorkspace({
             </p>
           )}
           {policy.enabled ? (
-            <button
+            <Button
               disabled={pending}
               onClick={() => void save(false)}
+              size="sm"
               type="button"
             >
               Disable Composer egress
-            </button>
+            </Button>
           ) : policy.allowed_destinations.length > 0 ? (
-            <button
+            <Button
               disabled={pending}
               onClick={() => void save(true)}
+              size="sm"
               type="button"
             >
               Enable approved destinations
-            </button>
+            </Button>
           ) : null}
+          {policy.enabled && (
+            <p className="text-sm text-muted">
+              2. Configure a connection below. Its endpoint must match an
+              approved destination. Credentials are write-only.
+            </p>
+          )}
         </div>
-      )}
-      {policy?.enabled && (
-        <p>
-          2. Configure a connection below. Its endpoint must match an approved
-          destination. Credentials are write-only.
-        </p>
       )}
     </section>
   );

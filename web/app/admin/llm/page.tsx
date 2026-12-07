@@ -40,6 +40,7 @@ function AuthenticatedLlm() {
           />
           {policyEnabled ? (
             <ComposerConnectionsWorkspace
+              embedded
               expire={() => controller.expire()}
               user={state.user}
             />

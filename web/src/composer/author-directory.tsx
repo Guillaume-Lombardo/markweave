@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { Alert } from "../../components/primitives";
+import { Button, Alert } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import type { EffectiveUser } from "../auth/controller";
 import {
@@ -236,16 +236,17 @@ export function AuthorDirectory({
       {notice && <p role="status">{notice}</p>}
       <section aria-label="Authorized authors" className="space-y-3">
         <h2>Authorized authors</h2>
-        <button disabled={busy} onClick={newEntry} type="button">
+        <Button size="sm" disabled={busy} onClick={newEntry} type="button">
           New author
-        </button>
+        </Button>
         {authors.length === 0 ? (
           <p>No authorized author entries are available.</p>
         ) : (
           <ul className="space-y-2">
             {authors.map((author) => (
               <li key={author.id}>
-                <button
+                <Button
+                  size="sm"
                   aria-current={selected?.id === author.id ? "true" : undefined}
                   disabled={busy}
                   onClick={() => void select(author.id)}
@@ -253,13 +254,14 @@ export function AuthorDirectory({
                 >
                   {author.name}{" "}
                   {author.owner_id === user.id ? "(mine)" : "(shared)"}
-                </button>
+                </Button>
               </li>
             ))}
           </ul>
         )}
         {hasMore && (
-          <button
+          <Button
+            size="sm"
             disabled={busy}
             onClick={() =>
               void load(offset + 100).catch((reason: unknown) =>
@@ -269,14 +271,18 @@ export function AuthorDirectory({
             type="button"
           >
             Load more authors
-          </button>
+          </Button>
         )}
       </section>
       <section aria-label="Author details" className="space-y-4">
         <h2>{selected ? `Author: ${selected.name}` : "Create author"}</h2>
         {selected && (
           <p>
-            Owner: {selected.owner_id} · Version: {selected.version}
+            Owner:{" "}
+            <span className="font-mono text-xs wrap-anywhere text-muted">
+              {selected.owner_id}
+            </span>{" "}
+            · Version: {selected.version}
           </p>
         )}
         <form className="space-y-4" onSubmit={(event) => void save(event)}>
@@ -388,7 +394,8 @@ export function AuthorDirectory({
                 />
               </label>
               {editable && fields.length > 1 && (
-                <button
+                <Button
+                  size="sm"
                   onClick={() =>
                     setFields((previous) =>
                       previous.filter((_, at) => at !== index),
@@ -397,13 +404,14 @@ export function AuthorDirectory({
                   type="button"
                 >
                   Remove field {index + 1}
-                </button>
+                </Button>
               )}
             </fieldset>
           ))}
           {editable && (
-            <div className="flex flex-wrap items-end gap-2">
-              <button
+            <div className="mt-2 flex flex-wrap items-end gap-2">
+              <Button
+                size="sm"
                 disabled={busy}
                 onClick={() =>
                   setFields((previous) => [...previous, blankField()])
@@ -411,10 +419,10 @@ export function AuthorDirectory({
                 type="button"
               >
                 Add field
-              </button>
-              <button disabled={busy} type="submit">
+              </Button>
+              <Button size="sm" disabled={busy} type="submit">
                 {selected ? "Save author" : "Create author"}
-              </button>
+              </Button>
             </div>
           )}
         </form>
@@ -429,13 +437,14 @@ export function AuthorDirectory({
               onChange={(event) => setGrantUser(event.target.value)}
             />
           </label>
-          <button
+          <Button
+            size="sm"
             disabled={busy || !grantUser.trim() || !etag}
             onClick={() => void changeGrant(grantUser.trim(), true)}
             type="button"
           >
             Grant access
-          </button>
+          </Button>
           {selected.shared_with.length === 0 ? (
             <p>This entry is private.</p>
           ) : (
@@ -445,13 +454,14 @@ export function AuthorDirectory({
                   <span className="font-mono text-xs wrap-anywhere text-muted">
                     {userId}
                   </span>
-                  <button
+                  <Button
+                    size="sm"
                     disabled={busy || !etag}
                     onClick={() => void changeGrant(userId, false)}
                     type="button"
                   >
                     Revoke {userId}
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>

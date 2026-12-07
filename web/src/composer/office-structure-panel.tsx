@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Alert, FilePick } from "../../components/primitives";
+import { Button, Alert, FilePick } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import type { OfficeFormat } from "./office-edit-api";
 import {
@@ -226,12 +226,13 @@ export function ComposerOfficeStructurePanel({
             ))}
           </ol>
           {shown < structure.paragraphs.length && (
-            <button
+            <Button
+              size="sm"
               type="button"
               onClick={() => setShown((value) => value + paragraphPage)}
             >
               Show more paragraphs
-            </button>
+            </Button>
           )}
         </fieldset>
       )}
@@ -242,26 +243,31 @@ export function ComposerOfficeStructurePanel({
             {order.map((slideId, index) => {
               const title = titles.get(slideId) || `Slide ${slideId}`;
               return (
-                <li key={slideId} className="flex flex-wrap items-end gap-2">
+                <li
+                  key={slideId}
+                  className="mt-2 flex flex-wrap items-end gap-2"
+                >
                   <span>
                     {index + 1}. {title}
                   </span>
-                  <button
+                  <Button
+                    size="sm"
                     aria-label={`Move “${title}” up`}
                     disabled={busy || index === 0}
                     onClick={() => move(index, -1)}
                     type="button"
                   >
                     Up
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    size="sm"
                     aria-label={`Move “${title}” down`}
                     disabled={busy || index === order.length - 1}
                     onClick={() => move(index, 1)}
                     type="button"
                   >
                     Down
-                  </button>
+                  </Button>
                 </li>
               );
             })}
@@ -307,13 +313,14 @@ export function ComposerOfficeStructurePanel({
         structure.images.length === 0 && (
           <p>This revision has no editable structure.</p>
         )}
-      <button
+      <Button
+        size="sm"
         type="button"
         disabled={busy || changes === 0}
         onClick={() => void publish()}
       >
         Publish structure edits ({changes})
-      </button>
+      </Button>
     </section>
   );
 }

@@ -186,83 +186,88 @@ export function ApiTokensWorkspace({
       {catalog && (
         <>
           {catalog.tokens.length ? (
-            <ItemList label="Your API tokens">
-              {catalog.tokens.map((token) => (
-                <ListRow
-                  key={token.id}
-                  title={token.name}
-                  meta={
-                    <>
-                      {token.revoked_at ? "Revoked" : "Expires"}{" "}
-                      <time dateTime={token.revoked_at ?? token.expires_at}>
-                        {formatDate(token.revoked_at ?? token.expires_at)}
-                      </time>
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {token.scopes.map((scope) => (
-                          <Badge key={scope}>
-                            <span className="font-mono">{scope}</span>
-                          </Badge>
-                        ))}
-                      </div>
-                    </>
-                  }
-                  actions={
-                    !token.revoked_at && (
-                      <Button
-                        disabled={pending}
-                        aria-label={`Revoke ${token.name}`}
-                        onClick={() => {
-                          setProblem(undefined);
-                          setRevocation({ id: token.id, name: token.name });
-                        }}
-                        size="sm"
-                        variant="ghost"
-                        className="text-muted"
-                      >
-                        Revoke
-                      </Button>
-                    )
-                  }
-                />
-              ))}
-            </ItemList>
+            <Card>
+              <ItemList
+                className="border-0 shadow-none"
+                label="Your API tokens"
+              >
+                {catalog.tokens.map((token) => (
+                  <ListRow
+                    key={token.id}
+                    title={token.name}
+                    meta={
+                      <>
+                        {token.revoked_at ? "Revoked" : "Expires"}{" "}
+                        <time dateTime={token.revoked_at ?? token.expires_at}>
+                          {formatDate(token.revoked_at ?? token.expires_at)}
+                        </time>
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {token.scopes.map((scope) => (
+                            <Badge key={scope}>
+                              <span className="font-mono">{scope}</span>
+                            </Badge>
+                          ))}
+                        </div>
+                      </>
+                    }
+                    actions={
+                      !token.revoked_at && (
+                        <Button
+                          disabled={pending}
+                          aria-label={`Revoke ${token.name}`}
+                          onClick={() => {
+                            setProblem(undefined);
+                            setRevocation({ id: token.id, name: token.name });
+                          }}
+                          size="sm"
+                          variant="ghost"
+                          className="text-muted"
+                        >
+                          Revoke
+                        </Button>
+                      )
+                    }
+                  />
+                ))}
+              </ItemList>
+              {catalog.tokens.some((token) => !token.revoked_at) && (
+                <div className="flex justify-end border-t border-line px-4 py-2">
+                  <Button
+                    disabled={pending}
+                    onClick={() => {
+                      setProblem(undefined);
+                      setRevocation({});
+                    }}
+                    className="text-muted"
+                    size="sm"
+                    variant="ghost"
+                  >
+                    Revoke all
+                  </Button>
+                </div>
+              )}
+            </Card>
           ) : (
             <p className="text-muted">No API tokens.</p>
           )}
-          <div className="flex flex-wrap items-center gap-2">
-            {catalog.tokens.some((token) => !token.revoked_at) && (
+          {(offset > 0 || catalog.tokens.length === pageSize) && (
+            <div className="flex flex-wrap items-center gap-2">
               <Button
-                disabled={pending}
-                onClick={() => {
-                  setProblem(undefined);
-                  setRevocation({});
-                }}
-                className="order-last ml-auto text-muted"
+                disabled={offset === 0}
+                onClick={() => setOffset(offset - pageSize)}
                 size="sm"
-                variant="ghost"
               >
-                Revoke all
+                Previous
               </Button>
-            )}
-            {(offset > 0 || catalog.tokens.length === pageSize) && (
-              <>
-                <Button
-                  disabled={offset === 0}
-                  onClick={() => setOffset(offset - pageSize)}
-                  size="sm"
-                >
-                  Previous
-                </Button>
-                <Button
-                  disabled={catalog.tokens.length < pageSize}
-                  onClick={() => setOffset(offset + pageSize)}
-                  size="sm"
-                >
-                  Next
-                </Button>
-              </>
-            )}
-          </div>
+              <Button
+                disabled={catalog.tokens.length < pageSize}
+                onClick={() => setOffset(offset + pageSize)}
+                size="sm"
+              >
+                Next
+              </Button>
+            </div>
+          )}
         </>
       )}
       <Dialog

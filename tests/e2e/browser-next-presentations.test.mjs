@@ -55,7 +55,7 @@ test(
       );
 
       await page
-        .getByRole("heading", { name: "Create a PowerPoint presentation" })
+        .getByRole("heading", { name: "Create slides" })
         .waitFor();
       assert.equal(await page.locator('input[name="source"]').inputValue(), "");
       await page.getByLabel("Source file").setInputFiles({
@@ -65,12 +65,24 @@ test(
           "---\nmarp: true\n---\n# First\n\n::: {.unsupported}\nEditable content\n:::\n\n<!-- Presenter note -->\n\n::: {.page-break}\n:::\n\n# Second\n\n- Editable bullet\n",
         ),
       });
+      const desktop = page.viewportSize();
+      await page.setViewportSize({ width: 390, height: 844 });
       await page
         .locator("summary")
         .filter({ hasText: /^Advanced/ })
         .click();
-      await page.getByRole("button", { name: "Preview slide outline" }).click();
-      await page.getByRole("heading", { name: "Slide outline" }).waitFor();
+      const preview = page.getByRole("button", {
+        name: "Preview slide outline",
+      });
+      const outlineId = await preview.getAttribute("aria-controls");
+      await preview.click();
+      const outline = page.locator(`[id="${outlineId}"]`);
+      await outline.getByRole("heading", { name: "Slide outline" }).waitFor();
+      await page.waitForFunction((id) => {
+        const { top, bottom } = document.getElementById(id).getBoundingClientRect();
+        return top >= 0 && bottom <= innerHeight - 60;
+      }, outlineId);
+      if (desktop) await page.setViewportSize(desktop);
       assert.equal(await page.getByText("First", { exact: true }).count(), 1);
       const planWarning = page
         .getByRole("group", { name: "Presentation warnings" })

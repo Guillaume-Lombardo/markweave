@@ -344,9 +344,9 @@ test("drop, submission, status, and download form one browser workflow", async (
   expect(
     (multipartWithMetadata.mock.calls[0]![1] as FormData).get("source"),
   ).toBe(source);
-  expect(screen.getByRole("button", { name: "Download result" })).toHaveClass(
-    "primary-button",
-  );
+  expect(
+    screen.getByRole("button", { name: "Download result" }),
+  ).toHaveAttribute("data-variant", "primary");
   expect(
     screen.getByRole("button", { name: /report.docx · succeeded/ }),
   ).toHaveAttribute("title", reversionJob.id);

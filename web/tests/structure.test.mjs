@@ -160,7 +160,7 @@ test("authentication keeps authority and secrets outside browser persistence", a
   );
 });
 
-test("application sources use the shared border tokens", async () => {
+test("application sources use shared border tokens and buttons", async () => {
   for (const root of ["app", "components", "src"]) {
     const files = await readdir(root, { recursive: true, withFileTypes: true });
     for (const file of files) {
@@ -168,6 +168,20 @@ test("application sources use the shared border tokens", async () => {
       const path = join(file.parentPath, file.name);
       const source = await readFile(path, "utf8");
       assert.doesNotMatch(source, /border-muted/, path);
+      if (path === join("app", "composer-preview", "route.ts")) {
+        // The isolated preview serves its own static HTML and CSS.
+        assert.doesNotMatch(
+          source,
+          /<button\b(?![^>]*\bdata-variant="secondary")/,
+          path,
+        );
+      } else {
+        assert.equal(
+          [...source.matchAll(/<button\b/g)].length,
+          path === join("components", "primitives.tsx") ? 1 : 0,
+          path,
+        );
+      }
     }
   }
 });
