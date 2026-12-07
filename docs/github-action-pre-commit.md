@@ -17,15 +17,12 @@ allow the [document-engine sandbox](conversion-cli.md#run-it-with-the-bundled-en
 
 For a single document with local images, give the Action a ZIP in the [approved archive
 layout](archive-images.md). Directory and glob selections use `convert --local --batch`, which
-can package referenced assets alongside the Markdown automatically. With the published 0.9.1
-image, use a single file. An adoption change will enable batch selection when it updates the
-Action to a verified published image containing T120. Update the Action commit SHA in your
-workflow to pick up that change. Local conversion supports DOCX and PDF. For PPTX, use the
+can package referenced assets alongside the Markdown automatically. Local conversion supports
+DOCX and PDF. For PPTX, use the
 [authenticated conversion workflow](powerpoint.md).
 
-Keep raw HTML out of sources converted with 0.9.1. The pre-commit hook uses the Markdown
-validator from the hook's revision, which may accept HTML such as `<b>` that the 0.9.1 image
-rejects. The Action follows the dialect supported by its pinned image.
+Pin the pre-commit hook and the Action to the same Markweave revision. The hook validates with
+the Markdown dialect of its revision, and the Action converts with the dialect of its pinned image.
 
 Open the workflow run's **Artifacts** section to download the documents and their traceability
 manifests. Batch discovery visits real directories only. An explicit source path through a
