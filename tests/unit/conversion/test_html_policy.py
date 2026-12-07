@@ -577,6 +577,11 @@ def test_math_comparisons_are_not_escaped_or_rejected(
         ("> $$a<<!---->b- c\n> \t  > d$$", "> $$a&lt;b- c\n> \t  > d$$"),
         ("> $$a<<!-- x -->b\n>     > $$", "> $$a&lt;b\n>     > $$"),
         ("$$a<<!-- x -->script\n    > $$", "$$a&lt;script\n    > $$"),
+        # Any space markdown-it accepts may precede the value.
+        (
+            '$$a<<!---->b- title=\u00a0"x< y"> $$',
+            '$$a&lt;b- title=\u00a0"x< y"> $$',
+        ),
         # A comment-only line leaves a quote marker between ``=`` and a value.
         (
             '> $$a<<!---->b- x=\n> <!---->\n> "<" onclick=1>c$$',
@@ -779,34 +784,34 @@ def test_a_quoted_tag_without_a_mapped_end_is_escaped() -> None:
 @pytest.mark.parametrize(
     "source",
     [
+        # As outside a blockquote, an unfinished tag's later lines are read.
         '> <b-\n> "a href=javascript:sample',
         '> <b\n> "a onclick=sample',
         "> <b\n> onclick=sample",
-        "> > <c-<img\n> > img onclick=1img",
         "> <img\n> onerror=sample",
         '> <b title=\n> "file:sample"',
-    ],
-)
-def test_unfinished_quoted_tags_are_escaped_at_the_line_end(source: str) -> None:
-    approved = validate_markdown(source)
-
-    assert approved.text == source.replace("<", "&lt;")
-    assert approved.warnings[0].startswith("html_literal at 1:")
-    assert validate_markdown(approved.text, html_policy="reject").text == approved.text
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
         "> <b- onclick=sample\n> y",
-        # Complete for markdown-it, which reads the value across the NBSP.
         "> <b\ntitle=x\u00a0/y formaction=sample>",
         "> <b\n> title=x\u00a0/y formaction=sample>",
     ],
 )
-def test_unfinished_tags_on_their_own_line_are_still_rejected(source: str) -> None:
-    with pytest.raises(ConversionError, match="html_active_attribute at 1:3"):
+def test_unfinished_quoted_tags_with_active_attributes_are_rejected(
+    source: str,
+) -> None:
+    with pytest.raises(ConversionError, match="html_active_attribute at 1:3") as caught:
         validate_markdown(source)
+    assert "sample" not in str(caught.value)
+
+
+def test_an_unfinished_quoted_tag_with_a_quoted_value_is_escaped() -> None:
+    source = '> <b title="only\n> text"'
+
+    approved = validate_markdown(source)
+
+    assert approved.text == source.replace("<", "&lt;")
+    assert approved.warnings == (
+        "html_literal at 1:3: Tag-like text rendered literally.",
+    )
 
 
 def test_edit_shifts_do_not_map_offsets_inside_an_edit() -> None:

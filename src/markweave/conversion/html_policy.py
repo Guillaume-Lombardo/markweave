@@ -135,7 +135,7 @@ _INDENT_MARGIN = re.compile(r"[ \t]+")
 _MATH_END_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*")
 _MATH_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*(?=[$+*^_=,.)}\]\\-])")
 # A quote marker left at a line start may separate a value from its ``=``.
-_VALUE_QUOTE = re.compile(r"=[ \t\r\f\v]*(?:\n[ \t>]*)*[\"']")
+_VALUE_QUOTE = re.compile(r"=[^\S\n]*(?:\n[^\S\n]*(?:>[^\S\n]*)*)*[\"']")
 _INLINE_MATH = math_inline_dollar(allow_space=False, allow_double=True)
 _ESCAPED_PIPE = re.compile(r"\\(?=\|)")
 _ENTITY_PUNCTUATION = re.compile(r"[!-/:-@\[-`{-~]")
@@ -448,9 +448,7 @@ def _read_markup(  # noqa: PLR0913 - the tag view mirrors the inline parser
     if _ACTIVE_DECLARATION.match(text, start):
         raise validation_error(f"{RAW_HTML} [html_active_markup{location}]")
     if view is not None and view.positions is not None:
-        # The quote marker of the next line ended this inspection before
-        # quoted tags were read without their markers: keep escaping there.
-        tag = _parse_tag(view.text, view.start, location, quoted=True)
+        tag = _parse_tag(view.text, view.start, location)
         end = None if tag is None else view.source_end(tag.end)
         if tag is not None and end is not None:
             return _Markup(start, end, scope, location, replace(tag, end=end))
@@ -679,19 +677,16 @@ def _validate_attribute(key: str, value: str, location: str) -> None:
         raise validation_error(f"{RAW_HTML} [html_active_attribute{location}]")
 
 
-def _validate_malformed_tail(
-    text: str, offset: int, location: str, stop: int | None = None
-) -> None:
+def _validate_malformed_tail(text: str, offset: int, location: str) -> None:
     """Inspect attributes after malformed syntax without treating quoted text as markup."""
-    stop = len(text) if stop is None else stop
-    while offset < stop and text[offset] not in "<>":
-        if attribute := _ATTRIBUTE_AT_POSITION.match(text, offset, stop):
+    while offset < len(text) and text[offset] not in "<>":
+        if attribute := _ATTRIBUTE_AT_POSITION.match(text, offset):
             raw = next(
                 (value for value in attribute.groups()[1:] if value is not None), ""
             )
             _validate_attribute(attribute[1].casefold(), raw, location)
             offset = attribute.end()
-        elif quoted := _QUOTE.match(text, offset, stop):
+        elif quoted := _QUOTE.match(text, offset):
             offset = quoted.end()
         else:
             offset += 1
@@ -703,15 +698,11 @@ def _parse_tag(
     location: str,
     *,
     operand: bool = False,
-    quoted: bool = False,
 ) -> _Tag | None:
     """Read a tag with the service grammar, rejecting active names and attributes.
 
     With ``operand``, the text starts a math comparison such as ``<c+ x``. Its
     tail is not a list of attributes: only a complete tag is validated.
-    With ``quoted``, the text is a blockquote's inline text. The next line's
-    quote marker used to end an unfinished tag there, so only its first line
-    is inspected; a complete tag is validated in full.
     """
     match = _TAG_START.match(text, start)
     if match is None:
@@ -727,7 +718,7 @@ def _parse_tag(
     while attribute := _TAG_ATTRIBUTE.match(text, offset):
         key = attribute[1].casefold()
         raw = next((value for value in attribute.groups()[1:] if value is not None), "")
-        if operand or quoted:
+        if operand:
             pending.append((key, raw))
         else:
             _validate_attribute(key, raw, location)
@@ -735,39 +726,18 @@ def _parse_tag(
         attributes[key] = unescape(raw)
         offset = attribute.end()
     end = _TAG_END.match(text, offset)
-    if operand and end is None:
-        return None
-    if end is not None:
-        if operand and name in _ACTIVE:
+    if operand:
+        if end is None:
+            return None
+        if name in _ACTIVE:
             raise validation_error(f"{RAW_HTML} [html_active_markup{location}]")
         for key, raw in pending:
             _validate_attribute(key, raw, location)
     if end is None or duplicate or (closing and (attributes or end[1])):
-        if end is None and quoted:
-            _validate_unfinished_quoted(text, start, match.end(), pending, location)
-        elif not operand:
+        if not operand:
             _validate_malformed_tail(text, offset, location)
         return None
     return _Tag(name, end.end(), closing, bool(end[1]), attributes)
-
-
-def _validate_unfinished_quoted(
-    text: str,
-    start: int,
-    name_end: int,
-    attributes: list[tuple[str, str]],
-    location: str,
-) -> None:
-    if is_open_tag(text, start):
-        # markdown-it reads a complete tag: validate it in full.
-        for key, raw in attributes:
-            _validate_attribute(key, raw, location)
-        _validate_malformed_tail(text, name_end, location)
-        return
-    line_end = text.find("\n", name_end)
-    _validate_malformed_tail(
-        text, name_end, location, len(text) if line_end < 0 else line_end
-    )
 
 
 def _literal(text: str) -> str:

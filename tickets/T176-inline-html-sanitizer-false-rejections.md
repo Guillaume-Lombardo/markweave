@@ -75,10 +75,11 @@ automaton and rules) and the HTML policy sanitizer used by forward conversion.
 - 2026-12-07: Independent security review fixes. A comment-only line inside quoted math could leave
   a quote marker between `=` and an attribute value, so the sanitizer kept a comparison that
   markdown-it read as a tag with `onclick` (only the second layer refused it, as on `main`); the
-  value-quote check now skips quote markers. An unfinished quoted tag is again escaped when its
-  later lines hold active attributes, as on `main` where the next quote marker ended it; its first
-  line and every complete tag are still validated. A quoted tag whose end cannot be mapped to the
-  document is escaped instead of re-read from the document text.
+  value-quote check now skips quote markers at line starts and any space markdown-it accepts. A
+  quoted tag whose end cannot be mapped to the document is escaped instead of re-read from the
+  document text. An unfinished quoted tag with active attributes on a later line stays rejected,
+  as outside a blockquote: limiting that check to the first line reopened validation gaps (tags
+  markdown-it completes across lines) and a quadratic line search in review, so it was reverted.
 
 ## Synchronization
 
