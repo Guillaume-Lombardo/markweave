@@ -84,7 +84,9 @@ def _home_directories() -> list[Path]:
 
 def _is_broad_root(cwd: Path) -> bool:
     for home in _home_directories():
-        resolved = home.resolve()
+        # Missing components are allowed, but a component that is not a
+        # directory makes the home unknown rather than silently skipped.
+        resolved = Path(os.path.realpath(home, strict=os.path.ALLOW_MISSING))
         if resolved.is_relative_to(cwd):
             return True
         # A differently spelled directory on a case-insensitive volume can
@@ -118,7 +120,7 @@ class ToolFiles:
                         _absolute_path(self.cwd, path.resolve()),
                     )
                 )
-        except OSError, RuntimeError:
+        except OSError:
             raise _root_check_failed() from None
         self._protected_ids: set[tuple[int, int]] = set()
         self._stack = ExitStack()
@@ -131,7 +133,7 @@ class ToolFiles:
             )
         try:
             broad = not self.allow_dirs and _is_broad_root(self.cwd)
-        except OSError, RuntimeError:
+        except OSError:
             # Fail closed without exposing the home path or a traceback.
             raise _root_check_failed() from None
         if broad:

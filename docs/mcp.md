@@ -70,9 +70,9 @@ Grant a project or documents directory with `--allow-dir`. Repeat it to grant mu
 directories. With no flags, the working directory is the grant. If it is your home directory
 or an ancestor of your home directory, including `/`, pass an explicit directory to start
 the server. Markweave checks both `HOME` and the account home from the system user database,
-including symlink targets, and treats an empty `HOME` as unset. If no absolute home is known
-or the check cannot complete, the server also asks for `--allow-dir`. Relative paths start at
-the working directory.
+including symlink targets, and treats an empty `HOME` as unset. If neither home is known,
+either one is relative, or the check cannot complete, the server also asks for `--allow-dir`.
+Relative paths start at the working directory.
 
 Inputs must be regular `.md`, `.markdown`, `.mkd`, or `.zip` files. Paths below a granted
 directory cannot contain hidden components, symlinks, or parent traversal. The CLI profile

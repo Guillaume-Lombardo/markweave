@@ -284,6 +284,19 @@ def test_unknown_or_relative_home_fails_closed(
         assert set(files.roots) == {workspace}
 
 
+@pytest.mark.parametrize("parent", ["/dev/null", "file"])
+def test_home_below_a_non_directory_fails_closed(
+    workspace, tmp_path, monkeypatch, mocker, parent
+):
+    blocker = tmp_path / "file"
+    blocker.write_bytes(b"")
+    base = "/dev/null" if parent == "/dev/null" else str(blocker)
+    monkeypatch.setenv("HOME", f"{base}/../home")
+    _account_home(mocker, tmp_path / "account")
+    with pytest.raises(CliError, match="could not be checked"), ToolFiles(()):
+        pytest.fail("A home that cannot be resolved must not be skipped")
+
+
 def test_symlinked_home_is_checked_by_target(tmp_path, monkeypatch, mocker):
     real = tmp_path / "data" / "user"
     real.mkdir(parents=True)
@@ -320,9 +333,8 @@ def test_explicit_relative_grant_is_allowed_from_a_broad_directory(
 @pytest.mark.parametrize(
     ("target", "error"),
     [
-        ("samefile", PermissionError(13, "denied", "/secret/home")),
-        ("resolve", OSError(40, "loop", "/secret/home")),
-        ("resolve", RuntimeError("Symlink loop from '/secret/home'")),
+        ("pathlib.Path.samefile", PermissionError(13, "denied", "/secret/home")),
+        ("os.path.realpath", OSError(40, "loop", "/secret/home")),
     ],
 )
 def test_root_check_failures_return_a_stable_content_free_error(
@@ -333,7 +345,7 @@ def test_root_check_failures_return_a_stable_content_free_error(
     monkeypatch.chdir(workspace)
     monkeypatch.setenv("HOME", "/secret/home")
     _account_home(mocker, "/secret/home")
-    mocker.patch.object(Path, target, autospec=True, side_effect=error)
+    mocker.patch(target, side_effect=error)
     with pytest.raises(CliError) as caught, ToolFiles(()):
         pytest.fail("A failed root check must refuse the implicit grant")
     assert caught.value.code == "allow_dir_required"
