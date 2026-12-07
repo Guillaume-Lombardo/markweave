@@ -22,7 +22,9 @@ from pypdf.generic import (
     ContentStream,
     DecodedStreamObject,
     DictionaryObject,
+    IndirectObject,
     NameObject,
+    NumberObject,
     PdfObject,
     TextStringObject,
 )
@@ -1047,12 +1049,28 @@ def test_pdf_structure_distinguishes_style_roles_from_actions(
     assert captured.value.code is ConversionErrorCode.INVALID_PDF
 
 
-def test_pdf_structure_tree_is_bounded() -> None:
+@pytest.mark.parametrize(
+    ("limits", "resolutions"),
+    [
+        (replace(LIMITS, max_pdf_objects=3), 1),
+        (replace(LIMITS, max_pdf_object_depth=1), 0),
+    ],
+)
+def test_pdf_structure_tree_limits_indirect_scalars_before_resolution(
+    mocker: MockerFixture, limits: PdfLimits, resolutions: int
+) -> None:
+    writer = PdfWriter()
+    children = ArrayObject(
+        [writer._add_object(NumberObject(index)) for index in range(3)]
+    )
+    writer.root_object[NameObject("/StructTreeRoot")] = DictionaryObject(
+        {NameObject("/K"): children}
+    )
+    resolve = mocker.spy(IndirectObject, "get_object")
     with pytest.raises(ConversionError) as captured:
-        libreoffice._validate_pdf(
-            _profile_pdf(tagged=True), replace(LIMITS, max_pdf_objects=1)
-        )
+        libreoffice._pdf_structure_elements(writer.root_object, limits)
     assert captured.value.code is ConversionErrorCode.PDF_LIMIT_EXCEEDED
+    assert resolve.call_count == resolutions
 
 
 def test_malformed_page_tree_is_normalized_to_invalid_pdf() -> None:

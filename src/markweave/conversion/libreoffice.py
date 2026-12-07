@@ -539,37 +539,41 @@ class _PdfWalkState:
 
 def _pdf_structure_elements(root: DictionaryObject, limits: PdfLimits) -> set[int]:
     """Identify structure elements through the catalog's structure tree child links."""
-    root_reference = root.get("/StructTreeRoot")
-    tree = root_reference.get_object() if root_reference is not None else None
-    if not isinstance(tree, DictionaryObject) or "/K" not in tree:
-        return set()
-    elements: set[int] = set()
-    seen: set[int] = set()
+    state = _PdfWalkState(limits)
 
-    def visit(node: object, depth: int) -> None:
-        if isinstance(node, IndirectObject):
-            node = node.get_object()
-        if not isinstance(node, (ArrayObject, DictionaryObject)) or id(node) in seen:
-            return
-        if depth > limits.max_pdf_object_depth or len(seen) >= limits.max_pdf_objects:
+    def visit(node: object, depth: int, *, tree_root: bool = False) -> None:
+        if depth > limits.max_pdf_object_depth:
             _error(
                 ConversionErrorCode.PDF_LIMIT_EXCEEDED, "PDF exceeds configured limits."
             )
-        seen.add(id(node))
-        if isinstance(node, ArrayObject):
-            for child in node:
-                visit(child, depth + 1)
-        elif (
-            "/Type" in node
-            and isinstance(kind := node["/Type"], NameObject)
-            and kind == "/StructElem"
+        if isinstance(node, IndirectObject):
+            identity = (node.idnum, node.generation)
+            if identity not in state.claimed_indirect:
+                state.claim()
+                state.claimed_indirect.add(identity)
+                visit(node.get_object(), depth + 1, tree_root=tree_root)
+            return
+        if (
+            not isinstance(node, (ArrayObject, DictionaryObject))
+            or id(node) in state.claimed_direct
         ):
-            elements.add(id(node))
-            if "/K" in node:
-                visit(node["/K"], depth + 1)
+            return
+        state.claim()
+        state.claimed_direct.add(id(node))
+        if isinstance(node, ArrayObject):
+            if not tree_root:
+                for child in node:
+                    visit(child, depth + 1)
+        elif tree_root:
+            visit(node.get("/K"), depth + 1)
+        elif (
+            isinstance(kind := node.get("/Type"), NameObject) and kind == "/StructElem"
+        ):
+            state.structure_elements.add(id(node))
+            visit(node.get("/K"), depth + 1)
 
-    visit(tree["/K"], 0)
-    return elements
+    visit(root.get("/StructTreeRoot"), 0, tree_root=True)
+    return state.structure_elements
 
 
 def _font_is_embedded(font: DictionaryObject) -> bool:
