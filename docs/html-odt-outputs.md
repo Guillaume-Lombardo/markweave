@@ -72,7 +72,7 @@ Starting with `0.10.0`, conversion responses and job history can return `html` a
 `docx|pptx|pdf|both|pptx-bundle` set must regenerate their bindings or accept these two values
 before upgrading. Existing requests and output formats are unchanged.
 
-The OpenAPI gate classifies this response enum expansion as incompatible. A narrowly scoped,
-owner-approved exception accepts only the exact `0.9.1` to `0.10.0` versions and enum sets; any
-other change remains blocking. See the
+The OpenAPI gate classifies this response enum expansion as incompatible. A narrowly scoped
+exception, pending owner decision, accepts only the exact `0.9.1` to `0.10.0` versions and enum
+sets; any other change remains blocking. See the
 [release migration history](archive/evidence/release-migration-history.md#html-and-odt-0100-api-exception).

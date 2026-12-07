@@ -279,10 +279,11 @@ output and is not a general permission to widen response enums.
 
 ## HTML and ODT 0.10.0 API exception
 
-The owner approved the 0.9.1 to 0.10.0 response enum expansion on 2026-12-07. Conversion
-responses and history can now return `html` and `odt` in `output`. Clients that exhaustively
-validate the former `docx|pptx|pdf|both|pptx-bundle` set must regenerate their bindings or accept
-these two values before upgrading. Existing requests and output formats remain supported.
+Status: pending owner decision. This record proposes the 0.9.1 to 0.10.0 response enum
+expansion; the decision and its date are recorded here once made. Conversion responses and history
+can now return `html` and `odt` in `output`. Clients that exhaustively validate the former
+`docx|pptx|pdf|both|pptx-bundle` set must regenerate their bindings or accept these two values
+before upgrading. Existing requests and output formats remain supported.
 
 The OpenAPI gate still classifies this as incompatible. A narrowly scoped exception accepts only
 these exact old/new versions and enum sets; unrelated changes and later transitions remain
