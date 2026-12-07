@@ -1615,6 +1615,11 @@ def exercise(arguments: argparse.Namespace) -> None:  # noqa: PLR0912, PLR0915
         validate_result(alice, terminal, output, arguments.artifact_dir)
         completed[output], locations[output] = terminal, location
 
+    # Later service scenarios may outlive the initial result's retention window.
+    checkpoint_digest = (
+        result_digest(alice, completed["both"]) if arguments.state_file else None
+    )
+
     exercise_cancellation(alice, template)
     exercise_pdf_limit_failure(alice, template)
     exercise_document_structure(alice, arguments.template, run_id=run_id)
@@ -1751,7 +1756,7 @@ def exercise(arguments: argparse.Namespace) -> None:  # noqa: PLR0912, PLR0915
                 role="worker",
                 forbidden=(source_marker, alice_name, bob_name, alice_job_id, admin_id),
             )
-    if arguments.state_file:
+    if arguments.state_file and checkpoint_digest is not None:
         write_state(
             arguments.state_file,
             state_payload(
@@ -1761,7 +1766,7 @@ def exercise(arguments: argparse.Namespace) -> None:  # noqa: PLR0912, PLR0915
                 output="both",
                 job=completed["both"],
                 template=template,
-                result_sha256=result_digest(alice, completed["both"]),
+                result_sha256=checkpoint_digest,
             ),
         )
 
