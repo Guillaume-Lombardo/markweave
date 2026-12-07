@@ -1614,7 +1614,9 @@ if [[ "$backend_runtime_version" != "$frontend_runtime_version" || \
 fi
 
 # Build and submit a test-only Server Action using the staged rootless image.
-podman run --rm --network none --read-only --cap-drop all \
+e2e_run_in_harness_directory \
+  "$temporary_directory" "$temporary_directory_identity" \
+  podman run --rm --network none --read-only --cap-drop all \
   --security-opt no-new-privileges --user "$runtime_uid:0" \
   --pids-limit 64 --memory 512m --cpus 1 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m \
   --env MARKWEAVE_NEXT_KEYS_TEST_DIR=/tmp \
