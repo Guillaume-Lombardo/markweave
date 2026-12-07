@@ -62,6 +62,11 @@ The default `MARKWEAVE_CONVERSION_HTML_POLICY=sanitize` accepts a limited HTML s
   literal content, including a summary indented as code after a blank line. Unknown tags,
   malformed tag-like text, and unclosed comments are displayed literally with a warning.
   Markdown code spans and autolinks are preserved.
+- Inside `$...$` and `$$...$$` math, `<` followed by a name and a math operator, such as
+  `$x<c+1$` or `$a<input+1$`, or by the last operand, such as `$$a<b $$`, stays a comparison
+  without a warning. A complete tag inside math is still validated and translated or escaped.
+- Tags continued on blockquote lines, such as a link whose attributes continue after a `>`
+  marker, are read like markdown-it reads them, without the quote markers.
 
 Active elements such as `script`, event handlers, prohibited URI schemes, and raw Pandoc
 attributes fail validation. Set the policy to `reject` to reject raw HTML. Select **Fail on HTML
