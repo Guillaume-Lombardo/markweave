@@ -303,6 +303,7 @@ Include the key file in the backup and restore procedure with the database.
 | `MARKWEAVE_WORKER_MEMORY_BUDGET_BYTES` | Required positive integer | Worker modes and container limit |
 | `MARKWEAVE_WORKER_EPHEMERAL_STORAGE_BUDGET_BYTES` | Required positive integer | Worker modes and container limit |
 | `MARKWEAVE_WORKER_LEASE_SECONDS` | Required positive finite number | Worker modes |
+| `MARKWEAVE_WORKER_MAX_LEASE_RECOVERIES` | Nonnegative integer, provisional default `3` | Forward worker modes |
 | `MARKWEAVE_WORKER_HEARTBEAT_SECONDS` | Required positive finite number | Worker modes; shorter than lease |
 | `MARKWEAVE_WORKER_INCOMPLETE_SUBMISSION_SECONDS` | Required positive finite number | Worker modes |
 | `MARKWEAVE_WORKER_IDLE_POLL_SECONDS` | Required positive finite number | Worker modes |

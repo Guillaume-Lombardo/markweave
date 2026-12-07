@@ -1,5 +1,10 @@
 """Stable job-domain failures without document or infrastructure details."""
 
+LEASE_RECOVERY_EXHAUSTED = "lease_recovery_exhausted"
+LEASE_RECOVERY_EXHAUSTED_MESSAGE = (
+    "Conversion could not resume after repeated interruptions."
+)
+
 
 class JobError(RuntimeError):
     """Base class for expected job workflow failures."""

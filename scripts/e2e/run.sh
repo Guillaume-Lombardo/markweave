@@ -2486,8 +2486,19 @@ e2e_phase_browser_runtime() {
     --env MARKWEAVE_E2E_PROFILE="$profile" \
     --env MARKWEAVE_E2E_REVERSE_PHASE=admission
 
-  # Restore the ordinary profile runtime before restart and expiry recovery.
+  # Seed one final expired lease while execution is held, then exercise the
+  # terminal transition through the ordinary final-image worker.
+  local lease_cap_state="$temporary_directory/lease-cap-state.json"
+  uv run python -m tests.e2e.service_workflow prepare-lease-recovery-cap \
+    --base-url "$(application_base_url)" --profile "$profile" \
+    --application-container "$application_name" --state-file "$lease_cap_state" \
+    --artifact-dir "$temporary_directory/browser-artifacts"
   use_browser_runtime
+  uv run python -m tests.e2e.service_workflow verify-lease-recovery-cap \
+    --base-url "$(application_base_url)" --profile "$profile" \
+    --state-file "$lease_cap_state" --timeout-seconds 30 \
+    --artifact-dir "$temporary_directory/browser-artifacts"
+
   run_browser_test "$application_name" /e2e/browser-next-conversion-restart-prepare.test.mjs \
     --env MARKWEAVE_E2E_PROFILE="$profile" \
     --env MARKWEAVE_E2E_CONVERSION_STATE=/browser-session/next-conversion.json

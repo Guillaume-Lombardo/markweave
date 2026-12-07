@@ -8,7 +8,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from time import monotonic
 
-from markweave.jobs.models import JobProcessResult
+from markweave.jobs.models import (
+    DEFAULT_MAX_LEASE_RECOVERIES,
+    MAX_LEASE_RECOVERIES,
+    JobProcessResult,
+)
 from markweave.jobs.ports import JobProcessor, JobRepository
 from markweave.jobs.worker_execution import (
     JobClaimService,
@@ -41,6 +45,7 @@ class WorkerPolicy:
     result_retention_seconds: float
     incomplete_submission_seconds: float
     max_job_duration_seconds: float | None = None
+    max_lease_recoveries: int = DEFAULT_MAX_LEASE_RECOVERIES
 
     def __post_init__(self) -> None:
         values = (
@@ -62,6 +67,11 @@ class WorkerPolicy:
             raise ValueError("Worker job duration budget must be positive")
         if self.heartbeat_seconds >= self.lease_seconds:
             raise ValueError("Worker heartbeat must be shorter than its lease")
+        if (
+            type(self.max_lease_recoveries) is not int
+            or not 0 <= self.max_lease_recoveries <= MAX_LEASE_RECOVERIES
+        ):
+            raise ValueError("Worker lease recovery limit is invalid")
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +139,7 @@ class ConversionWorker:
             policy.incomplete_submission_seconds,
             runtime.maintenance,
             runtime.metrics,
+            max_lease_recoveries=policy.max_lease_recoveries,
         )
 
     def run_once(self, *, shutdown_requested: Callable[[], bool] | None = None) -> bool:

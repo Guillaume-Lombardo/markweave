@@ -70,6 +70,7 @@ def build_job_policies(settings: Settings) -> JobPolicies:
         worker=WorkerPolicy(
             lease_seconds=settings.worker_lease_seconds,
             heartbeat_seconds=settings.worker_heartbeat_seconds,
+            max_lease_recoveries=settings.worker_max_lease_recoveries,
             result_retention_seconds=retention.job_artifact_seconds,
             incomplete_submission_seconds=retention.incomplete_submission_seconds,
             max_job_duration_seconds=resources.job_duration_seconds,

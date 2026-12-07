@@ -7,19 +7,23 @@ from dataclasses import replace
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import case, or_, select, update
+from sqlalchemy import and_, case, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session as DatabaseSession
 
 from markweave.jobs.errors import (
+    LEASE_RECOVERY_EXHAUSTED,
+    LEASE_RECOVERY_EXHAUSTED_MESSAGE,
     JobRepositoryError,
 )
 from markweave.jobs.models import (
     COMPOSER_GENERATION_JOB_KEY_PREFIX,
+    DEFAULT_MAX_LEASE_RECOVERIES,
     ConversionJob,
     JobState,
     JobStep,
     LeaseHeartbeat,
+    LeaseRecoveryResult,
     SourceKind,
 )
 from markweave.persistence.jobs.common import _job, _SqlJobStore
@@ -189,45 +193,54 @@ class _JobClaimRepository(_SqlJobStore):
         now: datetime,
         expires_at: datetime,
         incomplete_before: datetime,
-    ) -> int:
+        *,
+        max_lease_recoveries: int = DEFAULT_MAX_LEASE_RECOVERIES,
+    ) -> LeaseRecoveryResult:
+        expired_lease = (
+            ConversionJobRow.state == JobState.RUNNING.value,
+            ConversionJobRow.lease_expires_at < now,
+        )
+        cancelled = ConversionJobRow.cancel_requested.is_(True)
+        # The first claim has attempt=1. Each later claim followed a recovery.
+        exhausted = and_(
+            ConversionJobRow.cancel_requested.is_(False),
+            ConversionJobRow.attempt > max_lease_recoveries,
+        )
+        terminal = or_(cancelled, exhausted)
+        recovered_state = case(
+            (cancelled, JobState.CANCELLED.value),
+            (exhausted, JobState.FAILED.value),
+            else_=JobState.QUEUED.value,
+        )
+        exhausted_code = case((exhausted, LEASE_RECOVERY_EXHAUSTED))
         try:
             with DatabaseSession(self._engine) as database, database.begin():
                 serialize_sqlite_write(database, self._engine)
                 recover_statement = (
                     update(ConversionJobRow)
-                    .where(
-                        ConversionJobRow.state == JobState.RUNNING.value,
-                        ConversionJobRow.lease_expires_at < now,
-                    )
+                    .where(*expired_lease)
                     .values(
-                        state=case(
-                            (
-                                ConversionJobRow.cancel_requested.is_(True),
-                                JobState.CANCELLED.value,
-                            ),
-                            else_=JobState.QUEUED.value,
-                        ),
+                        state=recovered_state,
                         step=case(
-                            (
-                                ConversionJobRow.cancel_requested.is_(True),
-                                ConversionJobRow.step,
-                            ),
+                            (terminal, ConversionJobRow.step),
                             else_=JobStep.QUEUED.value,
                         ),
                         progress=case(
-                            (
-                                ConversionJobRow.cancel_requested.is_(True),
-                                ConversionJobRow.progress,
-                            ),
+                            (terminal, ConversionJobRow.progress),
                             else_=0,
                         ),
                         updated_at=now,
                         expires_at=case(
-                            (
-                                ConversionJobRow.cancel_requested.is_(True),
-                                expires_at,
-                            ),
+                            (terminal, expires_at),
                             else_=ConversionJobRow.expires_at,
+                        ),
+                        error_code=case(
+                            (exhausted, LEASE_RECOVERY_EXHAUSTED),
+                            else_=ConversionJobRow.error_code,
+                        ),
+                        error_message=case(
+                            (exhausted, LEASE_RECOVERY_EXHAUSTED_MESSAGE),
+                            else_=ConversionJobRow.error_message,
                         ),
                         **self._cleared_lease(),
                     )
@@ -251,13 +264,17 @@ class _JobClaimRepository(_SqlJobStore):
                 if self._engine.dialect.name == "sqlite":
                     # SQLite serializes writers, so the selected rows are exactly
                     # the rows the following updates change.
-                    cancelled_rows = database.execute(
-                        select(ConversionJobRow.id, ConversionJobRow.owner_id).where(
-                            ConversionJobRow.state == JobState.RUNNING.value,
-                            ConversionJobRow.lease_expires_at < now,
-                            ConversionJobRow.cancel_requested.is_(True),
+                    transitions = [
+                        (job_id, owner_id, state, code)
+                        for job_id, owner_id, state, code in database.execute(
+                            select(
+                                ConversionJobRow.id,
+                                ConversionJobRow.owner_id,
+                                recovered_state,
+                                exhausted_code,
+                            ).where(*expired_lease, terminal)
                         )
-                    ).all()
+                    ]
                     incomplete_rows = database.execute(
                         select(ConversionJobRow.id, ConversionJobRow.owner_id).where(
                             ConversionJobRow.state == JobState.QUEUED.value,
@@ -271,37 +288,37 @@ class _JobClaimRepository(_SqlJobStore):
                     incomplete_count = int(
                         getattr(database.execute(incomplete_statement), "rowcount", 0)
                     )
+                else:
+                    recovered = database.execute(
+                        recover_statement.returning(
+                            ConversionJobRow.id,
+                            ConversionJobRow.owner_id,
+                            ConversionJobRow.state,
+                            ConversionJobRow.error_code,
+                        )
+                    ).all()
+                    incomplete_rows = database.execute(
+                        incomplete_statement.returning(
+                            ConversionJobRow.id, ConversionJobRow.owner_id
+                        )
+                    ).all()
                     transitions = [
-                        (job_id, owner_id, JobState.CANCELLED.value, None)
-                        for job_id, owner_id in cancelled_rows
+                        (job_id, owner_id, state, code)
+                        for job_id, owner_id, state, code in recovered
                     ]
-                    transitions.extend(
-                        (job_id, owner_id, JobState.FAILED.value, _INCOMPLETE_CODE)
-                        for job_id, owner_id in incomplete_rows
-                    )
-                    self._enqueue_webhook_events(database, transitions, now)
-                    return recovered_count + incomplete_count
-                recovered = database.execute(
-                    recover_statement.returning(
-                        ConversionJobRow.id,
-                        ConversionJobRow.owner_id,
-                        ConversionJobRow.state,
-                    )
-                ).all()
-                incomplete = database.execute(
-                    incomplete_statement.returning(
-                        ConversionJobRow.id, ConversionJobRow.owner_id
-                    )
-                ).all()
-                transitions = [
-                    (job_id, owner_id, state, None)
-                    for job_id, owner_id, state in recovered
-                ]
+                    recovered_count = len(recovered)
+                    incomplete_count = len(incomplete_rows)
+                exhausted_count = sum(
+                    state == JobState.FAILED.value and code == LEASE_RECOVERY_EXHAUSTED
+                    for _, _, state, code in transitions
+                )
                 transitions.extend(
                     (job_id, owner_id, JobState.FAILED.value, _INCOMPLETE_CODE)
-                    for job_id, owner_id in incomplete
+                    for job_id, owner_id in incomplete_rows
                 )
                 self._enqueue_webhook_events(database, transitions, now)
-                return len(recovered) + len(incomplete)
+                return LeaseRecoveryResult(
+                    recovered_count + incomplete_count, exhausted_count
+                )
         except SQLAlchemyError:
             raise JobRepositoryError from None
