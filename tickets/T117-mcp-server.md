@@ -2,7 +2,7 @@
 ticket: T117
 linear_id: G1L-646
 linear_url: https://linear.app/g1lom/issue/G1L-646/t117-add-an-mcp-server-for-ai-agents
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -50,6 +50,9 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   and a final-image workflow, and documented client configuration.
 - 2026-12-06: Restricted local access to visible document paths, required explicit broad grants,
   matched download extensions to the service result, and bounded downloaded bytes.
+- 2026-12-06: Merged in PR #394 (`0a70b68`) and marked Done in Linear (G1L-646). Added the D17 and
+  D3 warning clause to the Linear acceptance criteria to match this mirror. Minor review findings
+  are tracked in T180.
 
 ## Synchronization
 

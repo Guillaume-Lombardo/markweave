@@ -2,7 +2,7 @@
 ticket: T149
 linear_id: G1L-707
 linear_url: https://linear.app/g1lom/issue/G1L-707/t149-investigate-e2e-worker-containers-that-need-sigkill-to-stop
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -71,6 +71,10 @@ OpenShift and Compose use a termination grace period.
 - 2026-12-06: Hosted run 1 of 3 without SIGKILL: PR #393 run 47662504229 (head `5d5411f`), all
   four E2E shards green, no `resorting to SIGKILL` and no stalled-worker message in the logs.
   Pending: runs 2 and 3, the following full main runs, to be recorded here.
+- 2026-12-06: Merged in PR #393 (`3fb7020`). Hosted runs 2 and 3 without a worker SIGKILL:
+  47664223003 and main CI run 47671163589 (`84f91ab`). Acceptance met; marked Done in Linear
+  (G1L-707). The only SIGKILL in run 47671163589 was the T115 E2E mock OIDC claims helper, tracked
+  in T181.
 
 ## Synchronization
 

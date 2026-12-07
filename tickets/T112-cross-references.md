@@ -2,7 +2,7 @@
 ticket: T112
 linear_id: G1L-643
 linear_url: https://linear.app/g1lom/issue/G1L-643/t112-add-cross-references-for-figures-tables-and-equations
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -38,6 +38,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-12-06: Added a bundled Pandoc filter for numbered figures, tables, and display equations.
   DOCX, PDF, and editable PowerPoint share the syntax and a content-free unresolved-reference warning.
   Added a reference corpus and final-image API coverage for the successful conversion with a warning.
+- 2026-12-06: Merged in PR #386 (`0624761`) and marked Done in Linear (G1L-643).
 
 ## Synchronization
 

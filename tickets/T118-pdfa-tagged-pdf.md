@@ -2,7 +2,7 @@
 ticket: T118
 linear_id: G1L-648
 linear_url: https://linear.app/g1lom/issue/G1L-648/t118-add-pdfa-and-tagged-accessible-pdf-output
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -43,6 +43,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   results.
 - 2026-12-07: Applied the pre-merge review findings to accept custom style roles, check the
   PDF/A-2b output intent, and document the scope of strict mode on profile fallback.
+- 2026-12-07: Merged in PR #402 (`24eea45`) and marked Done in Linear (G1L-648).
 
 ## Synchronization
 

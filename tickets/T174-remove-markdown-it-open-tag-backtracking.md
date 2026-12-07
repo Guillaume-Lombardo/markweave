@@ -2,7 +2,7 @@
 ticket: T174
 linear_id: G1L-939
 linear_url: https://linear.app/g1lom/issue/G1L-939
-status: In Progress
+status: Done
 priority: Urgent
 project: Markdown to DOCX and PDF Converter
 ---
@@ -59,6 +59,9 @@ the issue.
 - 2026-12-06: Independent review approved after two rounds. The timing regressions run in one
   child process with a deadline, so a regression fails instead of hanging the test session.
   Pending: merge, then mark G1L-939 `Done`, and file the prepared upstream issue.
+- 2026-12-06: Merged in PR #398 (`b013f0d`) and marked Done in Linear (G1L-939). The upstream
+  report was not filed: it posts on the owner's behalf in an external project, so T182 carries it
+  as an owner decision. Upstream drift guards are tracked in T183.
 
 ## Synchronization
 

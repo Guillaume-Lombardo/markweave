@@ -2,7 +2,7 @@
 ticket: T114
 linear_id: G1L-639
 linear_url: https://linear.app/g1lom/issue/G1L-639/t114-add-scoped-revocable-api-tokens
-status: In Progress
+status: Done
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -57,6 +57,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-12-06: Applied the security review. Unverified credentials produce structured logs,
   verified refusals retain token and owner IDs, rate-limit evidence is recorded once per
   token window, and CLI token files require private permissions and current-user ownership.
+- 2026-12-06: Merged in PR #388 (`52a45bb`) and marked Done in Linear (G1L-639).
 
 ## Synchronization
 
