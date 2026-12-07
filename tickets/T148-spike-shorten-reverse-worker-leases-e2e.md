@@ -2,7 +2,7 @@
 ticket: T148
 linear_id: G1L-706
 linear_url: https://linear.app/g1lom/issue/G1L-706/t148-spike-shorten-reverse-worker-leases-in-the-e2e-runtime
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -49,6 +49,9 @@ configuration constraint is that the heartbeat stays shorter than the lease.
 ## Progress
 
 - 2026-10-21: Created in Linear (G1L-706) from the owner-approved K5 recommendations. Not started.
+- 2026-12-07: Started the E2E-only spike on `chore/t148-reverse-lease-spike`. Evaluate 10 s for
+  the worker and recovery leases, using the existing recovery assertions and 30 s maximum attempt
+  duration.
 
 ## Synchronization
 
