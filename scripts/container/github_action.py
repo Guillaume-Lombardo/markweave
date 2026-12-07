@@ -127,9 +127,10 @@ def add_mask(
     source: Path,
     indirect: bool = False,
 ) -> None:
-    """Fall back for names OCI cannot encode, without shadowing the selection."""
+    """Fall back for paths Podman cannot preserve, without shadowing the selection."""
     original = path
-    while not is_utf8_path(path):
+    # Podman's CSV parser also normalizes CRLF inside a quoted destination.
+    while not is_utf8_path(path) or "\r\n" in str(path):
         path = path.parent
         directory = True
     if path != original:

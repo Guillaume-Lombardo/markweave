@@ -50,6 +50,8 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-12-07: Switched Git masks to CSV-encoded Podman mounts so unusual directory names
   preserve adjacent documents. Non-UTF-8 fallback warns and protects the selected source.
   Added coverage for Git symlinks pointing to pointer files.
+- 2026-12-07: Applied the same fallback to metadata paths containing CRLF, which Podman's
+  CSV parser normalizes. Tests cover masking an ancestor and preserving an overlapping selection.
 
 ## Synchronization
 

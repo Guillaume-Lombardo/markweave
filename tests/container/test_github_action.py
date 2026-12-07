@@ -205,8 +205,9 @@ def test_mounts_special_git_paths_without_masking_the_parent(tmp_path, name, dir
     assert fields == [*expected, f"destination=/work/input/safe/{name}/.git"]
 
 
-def test_masks_nearest_ancestor_of_non_utf8_git_path(tmp_path, capsys):
-    (tmp_path / "safe/name\udcff/.git").mkdir(parents=True)
+@pytest.mark.parametrize("name", ["name\udcff", "cr\r\nlf"])
+def test_masks_nearest_ancestor_of_unmountable_git_path(tmp_path, capsys, name):
+    (tmp_path / "safe" / name / ".git").mkdir(parents=True)
 
     masks = github_action.input_masks(tmp_path, tmp_path, Path("docs/report.md"))
 
@@ -217,10 +218,11 @@ def test_masks_nearest_ancestor_of_non_utf8_git_path(tmp_path, capsys):
 @pytest.mark.parametrize(
     "source", ["safe/nested/report.md", "safe/nested", "safe", "."]
 )
-def test_warns_without_masking_a_non_utf8_fallback_overlapping_source(
-    tmp_path, capsys, source
+@pytest.mark.parametrize("name", ["name\udcff", "cr\r\nlf"])
+def test_warns_without_masking_a_fallback_overlapping_source(
+    tmp_path, capsys, source, name
 ):
-    (tmp_path / "safe/nested/name\udcff/.git").mkdir(parents=True)
+    (tmp_path / "safe/nested" / name / ".git").mkdir(parents=True)
 
     masks = github_action.input_masks(tmp_path, tmp_path, Path(source))
 
@@ -230,8 +232,9 @@ def test_warns_without_masking_a_non_utf8_fallback_overlapping_source(
     )
 
 
-def test_warns_when_no_mountable_ancestor_exists_below_root(tmp_path, capsys):
-    (tmp_path / "name\udcff/.git").mkdir(parents=True)
+@pytest.mark.parametrize("name", ["name\udcff", "cr\r\nlf"])
+def test_warns_when_no_mountable_ancestor_exists_below_root(tmp_path, capsys, name):
+    (tmp_path / name / ".git").mkdir(parents=True)
 
     assert github_action.input_masks(tmp_path, tmp_path, Path("report.md")) == {}
     assert (
