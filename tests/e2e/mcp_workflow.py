@@ -14,6 +14,7 @@ from zipfile import ZipFile
 import anyio
 from mcp import ClientSession, StdioServerParameters, stdio_client
 
+from markweave.version import VERSION
 from tests.e2e.service_workflow import ServiceClient, decode_object, expect
 from tests.e2e.test_flexible_conversion_limits import _ARCHIVE_WARNINGS, _archive
 
@@ -58,7 +59,8 @@ async def _exercise(container: str, root: PurePosixPath, credential: str) -> Non
         stdio_client(parameters) as (read, write),
         ClientSession(read, write, read_timeout_seconds=150) as client,
     ):
-        await client.initialize()
+        identity = await client.initialize()
+        assert identity.server_info.version == VERSION
         tools = {tool.name for tool in (await client.list_tools()).tools}
         assert tools == {
             "list_templates",

@@ -8,13 +8,14 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from markweave.cli.commands.mcp import DEFAULT_DOWNLOAD_MAX_BYTES
 from markweave.cli.errors import CliError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from types import TracebackType
 
-DEFAULT_DOWNLOAD_MAX_BYTES = 256 * 1024 * 1024
+__all__ = ["DEFAULT_DOWNLOAD_MAX_BYTES", "ToolFiles", "check_size"]
 
 
 def _file_id(metadata: os.stat_result) -> tuple[int, int]:
@@ -57,18 +58,46 @@ def _absolute_path(cwd: Path, filename: str | Path) -> Path:
     return Path("/", *path.parts[1:])
 
 
+def _root_check_failed() -> CliError:
+    return CliError(
+        "allow_dir_required",
+        "The working directory could not be checked. Pass --allow-dir <project dir> to grant file access.",
+    )
+
+
+def _home_directories() -> list[str]:
+    """Return the account home from ``HOME`` and from the password database."""
+    try:
+        import pwd  # noqa: PLC0415 - POSIX-only module
+
+        account_home = pwd.getpwuid(os.getuid()).pw_dir
+    except ImportError, KeyError:
+        account_home = ""
+    # An empty value names no directory and is treated as unset. Keep the raw
+    # strings: Path drops "." and trailing "/" components that must be resolved.
+    homes = [home for home in (os.environ.get("HOME", ""), account_home) if home]
+    # A relative home has no fixed location, and without any home the check
+    # cannot tell whether the working directory contains it. Fail closed.
+    if not homes or not all(Path(home).is_absolute() for home in homes):
+        raise _root_check_failed()
+    return homes
+
+
 def _is_broad_root(cwd: Path) -> bool:
-    home = Path.home().resolve()
-    if home.is_relative_to(cwd):
-        return True
-    # A differently spelled directory on a case-insensitive volume can
-    # still be the user's home or one of its ancestors.
-    for ancestor in (home, *home.parents):
-        try:
-            if cwd.samefile(ancestor):
-                return True
-        except FileNotFoundError:
-            continue
+    for home in _home_directories():
+        # Missing components are allowed, but a component that is not a
+        # directory makes the home unknown rather than silently skipped.
+        resolved = Path(os.path.realpath(home, strict=os.path.ALLOW_MISSING))
+        if resolved.is_relative_to(cwd):
+            return True
+        # A differently spelled directory on a case-insensitive volume can
+        # still be the user's home or one of its ancestors.
+        for ancestor in (resolved, *resolved.parents):
+            try:
+                if cwd.samefile(ancestor):
+                    return True
+            except FileNotFoundError:
+                continue
     return False
 
 
@@ -79,18 +108,21 @@ class ToolFiles:
         self, allow_dirs: Sequence[Path], *, protected_paths: Sequence[Path] = ()
     ) -> None:
         self.allow_dirs = allow_dirs
-        self.cwd = Path.cwd()
         self.roots: dict[Path, int] = {}
         self.protected_paths = {Path("/proc")}
-        for path in protected_paths:
-            # The CLI token reader permits a launcher-supplied symlink. Block
-            # both that name and its target, including symlinked state homes.
-            self.protected_paths.update(
-                (
-                    _absolute_path(self.cwd, path),
-                    _absolute_path(self.cwd, path.resolve()),
+        try:
+            self.cwd = Path.cwd()
+            for path in protected_paths:
+                # The CLI token reader permits a launcher-supplied symlink. Block
+                # both that name and its target, including symlinked state homes.
+                self.protected_paths.update(
+                    (
+                        _absolute_path(self.cwd, path),
+                        _absolute_path(self.cwd, path.resolve()),
+                    )
                 )
-            )
+        except OSError:
+            raise _root_check_failed() from None
         self._protected_ids: set[tuple[int, int]] = set()
         self._stack = ExitStack()
 
@@ -100,7 +132,12 @@ class ToolFiles:
                 "platform_unsupported",
                 "The MCP server requires POSIX file descriptor support.",
             )
-        if not self.allow_dirs and _is_broad_root(self.cwd):
+        try:
+            broad = not self.allow_dirs and _is_broad_root(self.cwd)
+        except OSError:
+            # Fail closed without exposing the home path or a traceback.
+            raise _root_check_failed() from None
+        if broad:
             raise CliError(
                 "allow_dir_required",
                 "The working directory is too broad. Pass --allow-dir <project dir> to grant file access.",
