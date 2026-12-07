@@ -138,6 +138,23 @@ async function assertGenerationFailure(ownerPage, otherPages) {
 
   await ownerPage.reload();
   await alert.getByText(guidance, { exact: true }).waitFor();
+
+  await ownerPage
+    .getByRole("textbox", { name: "Editable Markdown" })
+    .fill("# Draft\n\n`<iframe>`\n");
+  await ownerPage
+    .getByRole("button", { name: "Generate DOCX", exact: true })
+    .click();
+  await ownerPage
+    .getByText("Generated revision is ready to preview and download.", {
+      exact: true,
+    })
+    .waitFor({ timeout: 60_000 });
+  await ownerPage.reload({ waitUntil: "networkidle" });
+  await ownerPage
+    .getByRole("button", { name: "Download this revision" })
+    .waitFor();
+  assert.equal(await alert.count(), 0);
 }
 
 async function waitForGeneratedRevision(page, draftPath, previousId, output) {

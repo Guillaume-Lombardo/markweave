@@ -402,10 +402,12 @@ test.each([
       ],
     });
     await settleInitial();
+    expect(screen.getByText("Generating DOCX…")).toBeVisible();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
     expect(screen.getByText(/Generation · DOCX · failed/)).toBeVisible();
+    expect(screen.queryByText("Generating DOCX…")).toBeNull();
     const alert = screen.getByRole("alert");
     expect(alert).toBeVisible();
     expect(alert).toHaveTextContent(message ?? "Generation failed.");
@@ -415,6 +417,37 @@ test.each([
     ).toHaveValue(draft.content);
     expect(screen.getByText(/Selected revision 1/)).toBeVisible();
     expect(api.publishGeneration).not.toHaveBeenCalled();
+  },
+);
+
+test.each([false, true])(
+  "recovery skips a failure superseded by a published generation (saved handle: %s)",
+  async (savedHandle) => {
+    const failed = {
+      ...queuedGeneration,
+      status: "failed",
+      error_code: "validation",
+      error_message: "Markdown input contains raw HTML.",
+    };
+    const published = {
+      ...generation,
+      id: "00000000-0000-4000-8000-000000000702",
+      status: "published",
+      result_revision_id: generatedRevision.id,
+      publishable: false,
+    };
+    const api = setup({
+      initialGenerated: true,
+      generationList: [published, failed],
+      ...(savedHandle
+        ? { savedGeneration: failed.id, generationResponse: failed }
+        : {}),
+    });
+    await settleInitial();
+    expect(screen.getByText(/Selected revision 2/)).toBeVisible();
+    expect(screen.queryByText(failed.error_message)).toBeNull();
+    expect(sessionStorage.getItem(generationKey)).toBeNull();
+    expect(api.generations).toHaveBeenCalledWith(draft.id);
   },
 );
 
