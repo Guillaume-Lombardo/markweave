@@ -450,7 +450,7 @@ def _read_markup(  # noqa: PLR0913 - the tag view mirrors the inline parser
     if view is not None and view.positions is not None:
         # The quote marker of the next line ended this inspection before
         # quoted tags were read without their markers: keep escaping there.
-        tag = _parse_tag(view.text, view.start, location, tail_stops="<>\n")
+        tag = _parse_tag(view.text, view.start, location, quoted=True)
         end = None if tag is None else view.source_end(tag.end)
         if tag is not None and end is not None:
             return _Markup(start, end, scope, location, replace(tag, end=end))
@@ -702,13 +702,15 @@ def _parse_tag(
     location: str,
     *,
     operand: bool = False,
-    tail_stops: str = "<>",
+    quoted: bool = False,
 ) -> _Tag | None:
     """Read a tag with the service grammar, rejecting active names and attributes.
 
     With ``operand``, the text starts a math comparison such as ``<c+ x``. Its
     tail is not a list of attributes: only a complete tag is validated.
-    ``tail_stops`` ends the inspection of an incomplete tag's tail.
+    With ``quoted``, the text is a blockquote's inline text. The next line's
+    quote marker used to end an unfinished tag there, so only its first line
+    is inspected; a complete tag is validated in full.
     """
     match = _TAG_START.match(text, start)
     if match is None:
@@ -724,7 +726,7 @@ def _parse_tag(
     while attribute := _TAG_ATTRIBUTE.match(text, offset):
         key = attribute[1].casefold()
         raw = next((value for value in attribute.groups()[1:] if value is not None), "")
-        if operand:
+        if operand or quoted:
             pending.append((key, raw))
         else:
             _validate_attribute(key, raw, location)
@@ -732,16 +734,18 @@ def _parse_tag(
         attributes[key] = unescape(raw)
         offset = attribute.end()
     end = _TAG_END.match(text, offset)
-    if operand:
-        if end is None:
-            return None
-        if name in _ACTIVE:
+    if operand and end is None:
+        return None
+    if end is not None:
+        if operand and name in _ACTIVE:
             raise validation_error(f"{RAW_HTML} [html_active_markup{location}]")
         for key, raw in pending:
             _validate_attribute(key, raw, location)
     if end is None or duplicate or (closing and (attributes or end[1])):
-        if not operand:
-            _validate_malformed_tail(text, offset, location, tail_stops)
+        if end is None and quoted:
+            _validate_malformed_tail(text, match.end(), location, "<>\n")
+        elif not operand:
+            _validate_malformed_tail(text, offset, location)
         return None
     return _Tag(name, end.end(), closing, bool(end[1]), attributes)
 

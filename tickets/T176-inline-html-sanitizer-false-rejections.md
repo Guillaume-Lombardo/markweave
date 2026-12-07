@@ -76,8 +76,9 @@ automaton and rules) and the HTML policy sanitizer used by forward conversion.
   a quote marker between `=` and an attribute value, so the sanitizer kept a comparison that
   markdown-it read as a tag with `onclick` (only the second layer refused it, as on `main`); the
   value-quote check now skips quote markers. An unfinished quoted tag is again escaped when its
-  next line holds attribute-like text, as on `main`, and a quoted tag whose end cannot be mapped
-  to the document is escaped instead of re-read from the document text.
+  later lines hold active attributes, as on `main` where the next quote marker ended it; its first
+  line and every complete tag are still validated. A quoted tag whose end cannot be mapped to the
+  document is escaped instead of re-read from the document text.
 
 ## Synchronization
 

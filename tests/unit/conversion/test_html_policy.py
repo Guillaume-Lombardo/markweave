@@ -739,8 +739,6 @@ def test_html_code_in_a_blockquote_drops_the_quote_markers(
             "> > > <div\n> > > onmouseover=sample>y</div>",
             "html_active_attribute at 1:7",
         ),
-        # Attributes the tag reads across the line are still validated.
-        ("> <b\n> onclick=sample", "html_active_attribute at 1:3"),
         ("> <script\n> >sample", "html_active_markup at 1:3"),
         ("> <iframe\n> src=sample>", "html_active_markup at 1:3"),
         (
@@ -780,15 +778,16 @@ def test_a_quoted_tag_without_a_mapped_end_is_escaped() -> None:
     [
         '> <b-\n> "a href=javascript:sample',
         '> <b\n> "a onclick=sample',
+        "> <b\n> onclick=sample",
+        "> > <c-<img\n> > img onclick=1img",
+        "> <img\n> onerror=sample",
     ],
 )
 def test_unfinished_quoted_tags_are_escaped_at_the_line_end(source: str) -> None:
     approved = validate_markdown(source)
 
-    assert approved.text == source.replace("<", "&lt;", 1)
-    assert approved.warnings == (
-        "html_literal at 1:3: Tag-like text rendered literally.",
-    )
+    assert approved.text == source.replace("<", "&lt;")
+    assert approved.warnings[0].startswith("html_literal at 1:")
     assert validate_markdown(approved.text, html_policy="reject").text == approved.text
 
 
