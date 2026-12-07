@@ -2,7 +2,7 @@
 ticket: T183
 linear_id: G1L-954
 linear_url: https://linear.app/g1lom/issue/G1L-954/t183-guard-the-linear-markdown-it-html-rules-against-upstream-drift
-status: Backlog
+status: In Progress
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -43,6 +43,31 @@ check the pnpm workspace for `markdown-it` usage and its `html_re` equivalent.
 
 - 2026-12-07: Created in Linear (G1L-954) from the post-merge follow-up review of the
   2026-12-06/07 deliveries. Not started.
+- 2026-12-07: Started (G1L-954 In Progress). Chose a unit-test literal comparison over a version
+  pin and over an import-time check. `markweave[packaging]` is published with
+  `markdown-it-py>=4,<5` unlocked, so an import-time failure would break user installs on a later
+  4.x release, while a lockfile or Dependabot update now fails CI on the literal test. A drift
+  cannot reintroduce the backtracking through the linear rules: it can only make them diverge
+  from markdown-it-py's matching, which the literal test now reports.
+- 2026-12-07: Implemented in `tests/unit/conversion/test_markdown_html.py`. The test compares
+  `html_re.open_tag`, `close_tag`, `HTML_OPEN_CLOSE_TAG_STR`, and every `HTML_SEQUENCES` start
+  and end pattern, flag set, and paragraph-termination flag with the literals verified in T174
+  (markdown-it-py 4.3.0), and checks that the linear rules use the same objects. New `html_block`
+  tests put a `<` earlier in the source, including an unterminated quoted attribute that would span
+  into the copied line, in plain, blockquote, and list contexts, and call the rule directly on a
+  later line. Mutations that read the source before the copied line fail those tests.
+- 2026-12-07: Web client evaluated. `web/src/conversion/packaging.ts` parses the selected Markdown
+  with markdown-it 15.0.3 and `html: true` in `imageReferences`, which `prepareSelection` runs on
+  the browser main thread when a Markdown file is selected with other files. markdown-it 15.0.3
+  builds the same `open_tag` pattern, and JavaScript's `\s` also accepts U+00A0 and U+3000, so it
+  backtracks the same way. The client's own `parseHtmlTag` is not ambiguous, but it rejects the
+  payload and falls through to markdown-it's `html_inline`. Measured with Node 24 on
+  `imageReferences`: the `<b` + ` a=x\u00a0y` * n payload takes about 0.2 s at n=20 and 0.75 s at
+  n=22, growing about fourfold for every two more units on the inline and block paths, so a file of
+  about 300 bytes freezes the tab for minutes. The service is not affected (T174). Impact is limited
+  to the user's own browser tab, triggered by a file the user selects. A follow-up ticket is needed
+  to replace markdown-it's open-tag matching in the web client; it is proposed to the project
+  coordinator rather than created here.
 
 ## Synchronization
 

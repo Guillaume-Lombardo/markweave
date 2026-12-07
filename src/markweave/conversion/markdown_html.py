@@ -7,6 +7,11 @@ replaces the ``html_inline`` rule and the type-7 start condition of the
 ``html_block`` rule with an automaton that follows every state of the same
 grammar at once. Every other HTML construct keeps markdown-it's own matching.
 
+The automaton encodes markdown-it-py's ``open_tag``, ``close_tag``, and
+``HTML_SEQUENCES`` as they were verified. A unit test compares them with those
+literals, so a markdown-it-py update that changes them fails until this module
+is reviewed against the new patterns.
+
 The module depends only on markdown-it-py, so the lightweight packaging client
 can share it with the service.
 """
