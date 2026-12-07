@@ -460,6 +460,25 @@ def test_glob_resolves_symlink_before_parent_component(tmp_path: Path) -> None:
         assert selection.sources(directory) == [Path("correct.md")]
 
 
+def test_existing_literal_path_takes_precedence_over_glob(tmp_path: Path) -> None:
+    literal = tmp_path / "report[1].md"
+    expanded = tmp_path / "report1.md"
+    literal.touch()
+    expanded.touch()
+
+    with batch.OpenDirectory(tmp_path) as directory:
+        assert batch.Selection.parse(str(literal)).sources(directory) == [
+            Path(literal.name)
+        ]
+        literal.unlink()
+        literal.symlink_to("missing.md")
+        assert batch.Selection.parse(str(literal)).sources(directory) == []
+        literal.unlink()
+        assert batch.Selection.parse(str(literal)).sources(directory) == [
+            Path(expanded.name)
+        ]
+
+
 def test_batch_escapes_human_failures_and_preserves_json_error() -> None:
     result = {
         "source": "doc.md",

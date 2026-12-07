@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import ModuleType
 
+from markweave.cli.batch import SeparateFilesystem, check_path_descriptor
+from markweave.conversion.errors import reference_preview
 from markweave.conversion.source_format import decode_markdown
 
 ENTRYPOINT = "document.md"
@@ -281,7 +283,9 @@ def _read_asset(  # noqa: PLR0913 - shared safe read with asset-specific diagnos
         for component in path.parts[:-1]:
             relative /= component
             try:
-                parent = os.open(component, _DIRECTORY_FLAGS, dir_fd=parent)
+                parent = _open_asset_component(
+                    parent, relative, _DIRECTORY_FLAGS, check_asset
+                )
             except OSError as error:
                 # Linux reports a symlink opened with O_NOFOLLOW | O_DIRECTORY
                 # as ENOTDIR; tell it apart from a regular file.
@@ -290,7 +294,7 @@ def _read_asset(  # noqa: PLR0913 - shared safe read with asset-specific diagnos
                 raise
             descriptors.append(parent)
             verify(parent, relative)
-        descriptor = os.open(path.parts[-1], _FILE_FLAGS, dir_fd=parent)
+        descriptor = _open_asset_component(parent, path, _FILE_FLAGS, check_asset)
         descriptors.append(descriptor)
         verify(descriptor, path)
         metadata = os.fstat(descriptor)
@@ -305,6 +309,11 @@ def _read_asset(  # noqa: PLR0913 - shared safe read with asset-specific diagnos
         return content
     except PackageError:
         raise
+    except SeparateFilesystem:
+        asset = reference_preview(path.as_posix())
+        raise PackageError(
+            f"Referenced asset {asset!r} is on a separate filesystem."
+        ) from None
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise PackageError(escaping) from None
@@ -312,6 +321,21 @@ def _read_asset(  # noqa: PLR0913 - shared safe read with asset-specific diagnos
     finally:
         for descriptor in reversed(descriptors):
             os.close(descriptor)
+
+
+def _open_asset_component(
+    parent: int, relative: PurePosixPath, flags: int, check_asset: AssetCheck | None
+) -> int:
+    try:
+        return os.open(relative.name, flags, dir_fd=parent)
+    except PermissionError:
+        if check_asset is not None and hasattr(os, "O_PATH"):
+            check_path_descriptor(
+                parent,
+                relative.name,
+                lambda descriptor: check_asset(descriptor, relative),
+            )
+        raise
 
 
 def _is_symlink(name: str, directory: int) -> bool:

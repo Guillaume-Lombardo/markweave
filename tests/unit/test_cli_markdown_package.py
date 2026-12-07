@@ -15,7 +15,7 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from markweave import conversion as conversion_package
-from markweave.cli import markdown_package
+from markweave.cli import batch, markdown_package
 from markweave.cli.commands import conversions
 from markweave.cli.commands.conversion_http import ConversionHttpResponse
 from markweave.cli.main import main
@@ -302,6 +302,71 @@ def test_package_rejects_missing_escaping_and_invalid_references(
         _package(root / "doc.md", markdown)
 
     assert raised.value.message == message
+
+
+@pytest.mark.parametrize(
+    "mount", [PurePosixPath("assets"), PurePosixPath("assets/logo.png")]
+)
+def test_package_locates_an_asset_on_a_separate_filesystem(
+    tmp_path: Path, mount: PurePosixPath
+) -> None:
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets/logo.png").write_bytes(PNG)
+
+    def check_asset(_descriptor: int, relative: PurePosixPath) -> None:
+        if relative == mount:
+            raise batch.SeparateFilesystem
+
+    with (
+        batch.OpenDirectory(tmp_path) as directory,
+        pytest.raises(PackageError) as raised,
+    ):
+        package_markdown(
+            directory, b"![Logo](assets/logo.png)", check_asset=check_asset
+        )
+
+    assert raised.value.code == "validation"
+    assert raised.value.message == (
+        "Referenced asset 'assets/logo.png' is on a separate filesystem."
+    )
+
+
+@pytest.mark.requires_linux
+@pytest.mark.parametrize(
+    "denied", [PurePosixPath("assets"), PurePosixPath("assets/logo.png")]
+)
+@pytest.mark.parametrize("separate_mount", [False, True])
+def test_package_checks_the_mount_of_an_unreadable_asset(
+    tmp_path: Path, mocker, denied: PurePosixPath, separate_mount: bool
+) -> None:
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets/logo.png").write_bytes(PNG)
+    real_open = os.open
+
+    def opener(path: str, flags: int, *, dir_fd: int | None = None) -> int:
+        if dir_fd is not None and path == denied.name and not flags & os.O_PATH:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        return real_open(path, flags, dir_fd=dir_fd)
+
+    def check_asset(_descriptor: int, relative: PurePosixPath) -> None:
+        if relative == denied and separate_mount:
+            raise batch.SeparateFilesystem
+
+    mocker.patch.object(markdown_package.os, "open", side_effect=opener)
+    with (
+        batch.OpenDirectory(tmp_path) as directory,
+        pytest.raises(PackageError) as raised,
+    ):
+        package_markdown(
+            directory, b"![Logo](assets/logo.png)", check_asset=check_asset
+        )
+
+    assert raised.value.code == "validation"
+    assert raised.value.message == (
+        "Referenced asset 'assets/logo.png' is on a separate filesystem."
+        if separate_mount
+        else missing_image_message("assets/logo.png")
+    )
 
 
 def test_package_rejects_symlinks_escaping_the_markdown_directory(
