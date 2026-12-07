@@ -544,6 +544,9 @@ def test_html_and_markdown_badge_have_the_same_safe_destination() -> None:
         ("> $$a<<!---->b- c\n> d$$", "> $$a<b- c\n> d$$"),
         # A quote mark that cannot open an attribute value.
         ("$$a<b- c' <!---->d$$", "$$a<b- c' d$$"),
+        # An arrow after the equation is not a quote marker.
+        ('$$a<<!---->b-1$$ => "yes"', '$$a<b-1$$ => "yes"'),
+        ('> $$a<<!---->b-1$$ => "yes"', '> $$a<b-1$$ => "yes"'),
     ],
 )
 def test_math_comparisons_are_not_escaped_or_rejected(
@@ -781,6 +784,7 @@ def test_a_quoted_tag_without_a_mapped_end_is_escaped() -> None:
         "> <b\n> onclick=sample",
         "> > <c-<img\n> > img onclick=1img",
         "> <img\n> onerror=sample",
+        '> <b title=\n> "file:sample"',
     ],
 )
 def test_unfinished_quoted_tags_are_escaped_at_the_line_end(source: str) -> None:
@@ -791,9 +795,18 @@ def test_unfinished_quoted_tags_are_escaped_at_the_line_end(source: str) -> None
     assert validate_markdown(approved.text, html_policy="reject").text == approved.text
 
 
-def test_unfinished_tags_on_their_own_line_are_still_rejected() -> None:
+@pytest.mark.parametrize(
+    "source",
+    [
+        "> <b- onclick=sample\n> y",
+        # Complete for markdown-it, which reads the value across the NBSP.
+        "> <b\ntitle=x\u00a0/y formaction=sample>",
+        "> <b\n> title=x\u00a0/y formaction=sample>",
+    ],
+)
+def test_unfinished_tags_on_their_own_line_are_still_rejected(source: str) -> None:
     with pytest.raises(ConversionError, match="html_active_attribute at 1:3"):
-        validate_markdown("> <b- onclick=sample\n> y")
+        validate_markdown(source)
 
 
 def test_edit_shifts_do_not_map_offsets_inside_an_edit() -> None:

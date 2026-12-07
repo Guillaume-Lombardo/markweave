@@ -134,8 +134,8 @@ _ANGLE_REACH = re.compile(r"[^<>]*$")
 _INDENT_MARGIN = re.compile(r"[ \t]+")
 _MATH_END_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*")
 _MATH_OPERAND = re.compile(r"<[A-Za-z][A-Za-z0-9]*(?=[$+*^_=,.)}\]\\-])")
-# A quote marker left in the window may separate a value from its ``=``.
-_VALUE_QUOTE = re.compile(r"=[\s>]*[\"']")
+# A quote marker left at a line start may separate a value from its ``=``.
+_VALUE_QUOTE = re.compile(r"=[ \t\r\f\v]*(?:\n[ \t>]*)*[\"']")
 _INLINE_MATH = math_inline_dollar(allow_space=False, allow_double=True)
 _ESCAPED_PIPE = re.compile(r"\\(?=\|)")
 _ENTITY_PUNCTUATION = re.compile(r"[!-/:-@\[-`{-~]")
@@ -680,17 +680,18 @@ def _validate_attribute(key: str, value: str, location: str) -> None:
 
 
 def _validate_malformed_tail(
-    text: str, offset: int, location: str, stops: str = "<>"
+    text: str, offset: int, location: str, stop: int | None = None
 ) -> None:
     """Inspect attributes after malformed syntax without treating quoted text as markup."""
-    while offset < len(text) and text[offset] not in stops:
-        if attribute := _ATTRIBUTE_AT_POSITION.match(text, offset):
+    stop = len(text) if stop is None else stop
+    while offset < stop and text[offset] not in "<>":
+        if attribute := _ATTRIBUTE_AT_POSITION.match(text, offset, stop):
             raw = next(
                 (value for value in attribute.groups()[1:] if value is not None), ""
             )
             _validate_attribute(attribute[1].casefold(), raw, location)
             offset = attribute.end()
-        elif quoted := _QUOTE.match(text, offset):
+        elif quoted := _QUOTE.match(text, offset, stop):
             offset = quoted.end()
         else:
             offset += 1
@@ -743,11 +744,30 @@ def _parse_tag(
             _validate_attribute(key, raw, location)
     if end is None or duplicate or (closing and (attributes or end[1])):
         if end is None and quoted:
-            _validate_malformed_tail(text, match.end(), location, "<>\n")
+            _validate_unfinished_quoted(text, start, match.end(), pending, location)
         elif not operand:
             _validate_malformed_tail(text, offset, location)
         return None
     return _Tag(name, end.end(), closing, bool(end[1]), attributes)
+
+
+def _validate_unfinished_quoted(
+    text: str,
+    start: int,
+    name_end: int,
+    attributes: list[tuple[str, str]],
+    location: str,
+) -> None:
+    if is_open_tag(text, start):
+        # markdown-it reads a complete tag: validate it in full.
+        for key, raw in attributes:
+            _validate_attribute(key, raw, location)
+        _validate_malformed_tail(text, name_end, location)
+        return
+    line_end = text.find("\n", name_end)
+    _validate_malformed_tail(
+        text, name_end, location, len(text) if line_end < 0 else line_end
+    )
 
 
 def _literal(text: str) -> str:
