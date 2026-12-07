@@ -408,7 +408,9 @@ test.each([
     });
     expect(screen.getByText(/Generation · DOCX · failed/)).toBeVisible();
     expect(screen.queryByText("Generating DOCX…")).toBeNull();
-    const alert = screen.getByRole("alert");
+    const alert = screen
+      .getByText(message ?? "Generation failed.")
+      .closest('[role="alert"]');
     expect(alert).toBeVisible();
     expect(alert).toHaveTextContent(message ?? "Generation failed.");
     if (guidance) expect(alert).toHaveTextContent(guidance);
