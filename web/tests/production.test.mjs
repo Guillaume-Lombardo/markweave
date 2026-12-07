@@ -199,6 +199,28 @@ test("internal probes are isolated on the probe listener", async () => {
   );
 });
 
+test("the production server serves original images and rejects optimization", async () => {
+  const origin = `http://127.0.0.1:${pagePort}`;
+  const imagePath = "/markweave-logo.png";
+  const original = await fetch(origin + imagePath);
+  assert.equal(original.status, 200);
+  assert.equal(original.headers.get("content-type"), "image/png");
+  assert.deepEqual(
+    Buffer.from(await original.arrayBuffer()),
+    await readFile(resolve(webRoot, "public", imagePath.slice(1))),
+  );
+  for (const accept of ["image/webp", "text/html"]) {
+    const optimized = await fetch(
+      `${origin}/_next/image?url=${encodeURIComponent(imagePath)}&w=64&q=75`,
+      { headers: { Accept: accept } },
+    );
+    assert.equal(optimized.status, 404);
+    assert.equal(optimized.headers.get("cache-control"), "no-store");
+    assert.equal(optimized.headers.get("content-security-policy"), null);
+    assert.equal(await optimized.text(), "");
+  }
+});
+
 test("hashed assets are immutable and receive no nonce CSP", async () => {
   const html = await (
     await fetch(`http://127.0.0.1:${pagePort}/convert`)

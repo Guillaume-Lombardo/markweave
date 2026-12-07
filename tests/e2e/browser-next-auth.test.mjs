@@ -91,6 +91,14 @@ test("Next authentication shell uses FastAPI authority for three identities", as
     const bobPage = await bobContext.newPage();
 
     await login(adminPage, "e2e-admin", "e2e-admin-password");
+    const wordmark = adminPage.locator('img[src="/markweave-icon.svg"]');
+    await wordmark.evaluate((image) => image.decode());
+    const optimizer = await adminContext.request.get("/_next/image", {
+      params: { url: "/markweave-logo.png", w: 64, q: 75 },
+      headers: { Accept: "image/webp" },
+    });
+    assert.equal(optimizer.status(), 404);
+    assert.equal(await optimizer.text(), "");
     await openAccountMenu(adminPage);
     const adminLink = adminPage.getByRole("link", {
       name: "Administration",

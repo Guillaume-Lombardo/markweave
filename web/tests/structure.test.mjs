@@ -52,15 +52,24 @@ test("tooling and runtime preserve the reviewed production configuration", async
   for (const ignored of ["build/**", "next-env.d.ts", "out/**"])
     assert.ok(eslint.includes(JSON.stringify(ignored)));
   const container = await readFile("Containerfile", "utf8");
-  assert.match(container, /COPY --from=build[^\n]+next\.config\.ts/);
   assert.match(
     container,
-    /COPY --chown=1001:0 web\/router\.mjs \.\/router\.mjs/,
+    /COPY --from=build --chown=0:0[^\n]+next\.config\.ts/,
   );
+  assert.match(
+    container,
+    /COPY --from=build --chown=0:0[^\n]+web\/\.next \.\/\.next/,
+  );
+  assert.match(container, /COPY --chown=0:0 web\/router\.mjs \.\/router\.mjs/);
   const generator = await readFile("scripts/generate-openapi.mjs", "utf8");
   assert.doesNotMatch(generator, /process\.exit\s*\(/);
   assert.match(generator, /result\.error/);
   assert.match(generator, /finally\s*\{[\s\S]*rmSync\(/);
+});
+
+test("the web configuration disables Next.js image optimization", async () => {
+  const { default: config } = await import("../next.config.ts");
+  assert.equal(config.images.unoptimized, true);
 });
 
 test("binding generation reports spawn failures and cleans its temporary tree", async () => {

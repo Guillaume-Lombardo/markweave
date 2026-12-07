@@ -2,7 +2,7 @@
 ticket: T193
 linear_id: G1L-964
 linear_url: https://linear.app/g1lom/issue/G1L-964/t193-disable-the-nextjs-image-optimizer-and-make-web-build-output-read
-status: Backlog
+status: In Progress
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -47,6 +47,16 @@ stay writable; if so, point it at a writable volume or disable it. Consider drop
 
 - 2026-12-07: Created in Linear (G1L-964) from the post-merge follow-up review of the
   2026-12-06/07 deliveries. Not started.
+- 2026-12-07: Started implementation for the frontend runtime and final-image tests.
+- 2026-12-07: Disabled Next.js image optimization and added an empty, uncacheable 404 for
+  optimizer requests before Next.js can initialize its disk cache. Removed Sharp and its native
+  packages from the runtime image. The build, production dependencies, public assets,
+  launchers, and version metadata are root-owned and read-only.
+- 2026-12-07: Passed web checks, production HTTP tests, container asset tests, and the final-image
+  rootless smoke. The smoke verifies application file modes without a read-only mount and
+  confirms that the frontend starts and reports ready as an arbitrary UID in group 0.
+- 2026-12-07: Passed final-image browser smoke and verified the optimizer response through the
+  production router in both storage profiles. The full final-image E2E matrix runs in CI.
 
 ## Synchronization
 

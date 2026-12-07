@@ -4,6 +4,7 @@ import { readProjectVersion } from "./project-version.mjs";
 
 const nextConfig: NextConfig = {
   env: { NEXT_PUBLIC_MARKWEAVE_VERSION: readProjectVersion() },
+  images: { unoptimized: true },
   poweredByHeader: false,
   productionBrowserSourceMaps: false,
   reactStrictMode: true,

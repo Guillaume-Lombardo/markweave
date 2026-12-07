@@ -66,7 +66,7 @@ def test_frontend_container_uses_frozen_root_workspace_and_pruned_graph() -> Non
         "pnpm --filter @markweave/web deploy --prod --legacy",
         "/opt/markweave-web-production/node_modules",
         "COPY web/scripts ./web/scripts",
-        "COPY --from=build --chown=1001:0 /opt/app-root/src/web/public ./public",
+        "COPY --from=build --chown=0:0 /opt/app-root/src/web/public ./public",
     ):
         assert contract in containerfile
     assert containerfile.index("COPY web/scripts ./web/scripts") < containerfile.index(
