@@ -9,8 +9,10 @@ from importlib import import_module
 from pathlib import Path
 
 
-def export_with_indexes(soffice: str, workspace: Path, pipe_name: str) -> int:
-    """Start a private office session, update indexes and export its PDF."""
+def export_with_indexes(
+    soffice: str, workspace: Path, pipe_name: str, *, prepare_odt: bool = False
+) -> int:
+    """Update indexes in a private Writer session before exporting."""
     uno = import_module("uno")
     local_context = uno.getComponentContext()
     resolver = local_context.ServiceManager.createInstanceWithContext(
@@ -81,10 +83,16 @@ def export_with_indexes(soffice: str, workspace: Path, pipe_name: str) -> int:
                 return 1
             for index in range(count):
                 indexes.getByIndex(index).update()
-            document.storeToURL(
-                (workspace / "output" / "source.pdf").as_uri(),
-                (property_value("FilterName", "writer_pdf_Export"),),
-            )
+            if prepare_odt:
+                document.storeToURL(
+                    (workspace / "source.odt").as_uri(),
+                    (property_value("FilterName", "writer8"),),
+                )
+            else:
+                document.storeToURL(
+                    (workspace / "output" / "source.pdf").as_uri(),
+                    (property_value("FilterName", "writer_pdf_Export"),),
+                )
         finally:
             document.close(True)
         return 0
@@ -96,4 +104,11 @@ def export_with_indexes(soffice: str, workspace: Path, pipe_name: str) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(export_with_indexes(sys.argv[1], Path.cwd(), sys.argv[2]))
+    raise SystemExit(
+        export_with_indexes(
+            sys.argv[1],
+            Path.cwd(),
+            sys.argv[2],
+            prepare_odt=sys.argv[3:] == ["--prepare-odt"],
+        )
+    )

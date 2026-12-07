@@ -12,7 +12,7 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.mark.parametrize(
-    "case", ["success", "exited", "rejected", "empty", "update-failed"]
+    "case", ["success", "prepare-odt", "exited", "rejected", "empty", "update-failed"]
 )
 def test_uno_load_update_export_and_cleanup(
     tmp_path: Path,
@@ -53,8 +53,11 @@ def test_uno_load_update_export_and_cleanup(
             )
     else:
         assert update_document_indexes.export_with_indexes(
-            "/trusted/soffice", tmp_path, "markweave_fixture/uno"
-        ) == (0 if case == "success" else 1)
+            "/trusted/soffice",
+            tmp_path,
+            "markweave_fixture/uno",
+            prepare_odt=case == "prepare-odt",
+        ) == (0 if case in {"success", "prepare-odt"} else 1)
 
     argv = start.call_args.args[0]
     assert argv[0] == "/trusted/soffice"
@@ -66,9 +69,9 @@ def test_uno_load_update_export_and_cleanup(
     assert start.call_args.kwargs == {"close_fds": True, "umask": 0o077}
     office.terminate.assert_called_once_with()
     office.wait.assert_called_once_with()
-    if case in {"success", "empty", "update-failed"}:
+    if case in {"success", "prepare-odt", "empty", "update-failed"}:
         document.close.assert_called_once_with(True)
-    if case == "success":
+    if case in {"success", "prepare-odt"}:
         assert indexes.getByIndex.call_args_list == [mocker.call(0), mocker.call(1)]
         assert indexes.getByIndex.return_value.update.call_count == 2
         assert {
@@ -77,9 +80,12 @@ def test_uno_load_update_export_and_cleanup(
             "MacroExecutionMode",
             "UpdateDocMode",
         }
-        assert (
-            document.storeToURL.call_args.args[0]
-            == (tmp_path / "output/source.pdf").as_uri()
-        )
+        destination, properties = document.storeToURL.call_args.args
+        if case == "prepare-odt":
+            assert destination == (tmp_path / "source.odt").as_uri()
+            assert properties[0].Value == "writer8"
+        else:
+            assert destination == (tmp_path / "output/source.pdf").as_uri()
+            assert properties[0].Value == "writer_pdf_Export"
     else:
         document.storeToURL.assert_not_called()

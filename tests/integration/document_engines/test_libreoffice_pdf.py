@@ -14,12 +14,14 @@ import zipfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 
 import pypdfium2 as pdfium
 import pytest
 from PIL import Image
 
+from markweave.conversion.document_options import DocumentOptions, PdfProfile
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.conversion.libreoffice import (
     LibreOfficeConfig,
@@ -32,6 +34,7 @@ from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter
 from markweave.conversion.validation import ApprovedMarkdown
 from tests.golden.limits import RasterLimits
 from tests.golden.pdf import render_pdf
+from tests.golden.pdf_profiles import PDF_PROFILE_CORPUS, assert_exported_pdf_profile
 from tests.golden.raster import RasterPage, RasterTolerance, compare_pdf_rasters
 from tests.golden.reference import normalize_reference_docx
 from tests.process_exit import wait_for_process_exit
@@ -187,25 +190,39 @@ def test_concurrent_real_conversions_use_unique_profiles(tmp_path: Path) -> None
 @pytest.mark.requires_pandoc
 @pytest.mark.requires_libreoffice
 @pytest.mark.parametrize(
-    ("markdown_path", "golden_root"),
+    ("markdown_path", "golden_root", "profile"),
     (
-        (Path("tests/corpus/pdf/document.md"), Path("tests/corpus/pdf/golden")),
+        (Path(PDF_PROFILE_CORPUS), Path("tests/corpus/pdf/golden"), None),
+        (
+            Path(PDF_PROFILE_CORPUS),
+            Path("tests/corpus/pdf/golden"),
+            PdfProfile.PDF_A_2B,
+        ),
+        (Path(PDF_PROFILE_CORPUS), Path("tests/corpus/pdf/golden"), PdfProfile.TAGGED),
         (
             Path("tests/corpus/math/document.md"),
             Path("tests/corpus/math/golden/pdf"),
+            None,
         ),
     ),
-    ids=("structures", "math"),
+    ids=("structures", "pdf-a-2b", "tagged", "math"),
 )
 def test_real_pdf_matches_locked_structural_raster_golden(
-    tmp_path: Path, markdown_path: Path, golden_root: Path
+    tmp_path: Path, markdown_path: Path, golden_root: Path, profile: PdfProfile | None
 ) -> None:
     workspace = _workspace(tmp_path)
     reference = _reference_docx()
     markdown = markdown_path.read_bytes()
+    trace = _trace(reference)
+    if profile is not None:
+        trace = replace(trace, document_options=DocumentOptions(pdf_profile=profile))
     artifact = _converter(workspace).convert(
-        _docx(workspace, reference, markdown.decode("utf-8")), _trace(reference)
+        _docx(workspace, reference, markdown.decode("utf-8")), trace
     )
+    if profile is not None:
+        assert artifact.warnings == ()
+        assert artifact.manifest.pdf_profile_applied is True
+        assert_exported_pdf_profile(artifact.pdf, profile)
     manifest = json.loads((golden_root / "manifest.json").read_text(encoding="utf-8"))
     assert set(manifest) == {
         "dpi",

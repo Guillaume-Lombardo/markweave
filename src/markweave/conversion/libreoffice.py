@@ -24,12 +24,18 @@ from typing import NoReturn
 from xml.etree.ElementTree import ParseError
 
 from defusedxml.common import DefusedXmlException
-from defusedxml.ElementTree import iterparse
+from defusedxml.ElementTree import fromstring, iterparse
 from pypdf import PdfReader, apply_configuration
 from pypdf.errors import LimitReachedError, PyPdfError
-from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
+from pypdf.generic import (
+    ArrayObject,
+    BooleanObject,
+    DictionaryObject,
+    IndirectObject,
+    StreamObject,
+)
 
-from markweave.conversion.document_options import DocumentOptions
+from markweave.conversion.document_options import DocumentOptions, PdfProfile
 from markweave.conversion.engine_launcher import (
     ENGINE_UNAVAILABLE_EXIT_STATUS,
     isolated_engine_command,
@@ -38,6 +44,11 @@ from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.conversion.link_policy import is_safe_external_link
 
 _PDF_EXPORT_FILTER = "pdf:writer_pdf_Export"
+_PROFILE_FILTER_OPTIONS = {
+    PdfProfile.PDF_A_2B: {"SelectPdfVersion": {"type": "long", "value": "2"}},
+    PdfProfile.TAGGED: {"UseTaggedPDF": {"type": "boolean", "value": "true"}},
+}
+_PDF_A_ID = "{http://www.aiim.org/pdfa/ns/id/}"
 _OUTPUT_FORMAT = "pdf"
 _READ_CHUNK_BYTES = 64 * 1024
 _PROHIBITED_PDF_KEYS = frozenset(
@@ -287,6 +298,7 @@ class PdfTraceabilityManifest:
     output_format: str
     template_mode: str = "versioned"
     document_options: DocumentOptions | None = None
+    pdf_profile_applied: bool | None = None
 
     def canonical_json(self) -> bytes:
         """Serialize without timestamps, paths, user data, or unstable whitespace."""
@@ -294,6 +306,10 @@ class PdfTraceabilityManifest:
         fields = asdict(self)
         if self.document_options is None:
             del fields["document_options"]
+        else:
+            fields["document_options"] = self.document_options.as_dict()
+        if self.pdf_profile_applied is None:
+            del fields["pdf_profile_applied"]
         return json.dumps(
             fields, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         ).encode("utf-8")
@@ -305,6 +321,11 @@ class PdfArtifact:
 
     pdf: bytes
     manifest: PdfTraceabilityManifest
+    warnings: tuple[str, ...] = ()
+
+
+class _EngineExportError(ConversionError):
+    """LibreOffice exited unsuccessfully after starting."""
 
 
 def _error(code: ConversionErrorCode, message: str) -> NoReturn:
@@ -497,6 +518,8 @@ def _read_pdf(path: Path, limit: int) -> bytes:
 @dataclass
 class _PdfWalkState:
     limits: PdfLimits
+    check_embedded_fonts: bool = False
+    missing_embedded_font: bool = False
     seen_indirect: set[tuple[int, int, bool]] = field(default_factory=set)
     seen_direct: set[tuple[int, bool]] = field(default_factory=set)
     claimed_indirect: set[tuple[int, int]] = field(default_factory=set)
@@ -510,6 +533,19 @@ class _PdfWalkState:
                 ConversionErrorCode.PDF_LIMIT_EXCEEDED,
                 "PDF exceeds configured limits.",
             )
+
+
+def _font_is_embedded(font: DictionaryObject) -> bool:
+    # Type 0 delegates to its descendant fonts. Type 3 contains its own glyphs.
+    if font.get("/Subtype") in {"/Type0", "/Type3"}:
+        return True
+    descriptor = font.get("/FontDescriptor")
+    if isinstance(descriptor, IndirectObject):
+        descriptor = descriptor.get_object()
+    return isinstance(descriptor, DictionaryObject) and any(
+        key in descriptor and isinstance(descriptor[key], StreamObject)
+        for key in ("/FontFile", "/FontFile2", "/FontFile3")
+    )
 
 
 def _walk_pdf_dictionary(
@@ -527,6 +563,12 @@ def _walk_pdf_dictionary(
     )
     action_name = str(action) if action is not None else ""
     dictionary_type = str(value.get("/Type", ""))
+    if (
+        state.check_embedded_fonts
+        and dictionary_type == "/Font"
+        and not _font_is_embedded(value)
+    ):
+        state.missing_embedded_font = True
     is_action = action_context or dictionary_type == "/Action"
     if action_name in _PROHIBITED_ACTIONS or (
         is_action and action_name not in _SAFE_PDF_ACTIONS
@@ -604,7 +646,45 @@ def _walk_pdf_object(
             _walk_pdf_object(child, state, depth + 1, action_context=action_context)
 
 
-def _validate_pdf(data: bytes, limits: PdfLimits) -> tuple[PdfPage, ...]:
+def _has_profile(reader: PdfReader, profile: PdfProfile) -> bool:
+    root = reader.root_object
+    if profile is PdfProfile.TAGGED:
+        mark = root.get("/MarkInfo")
+        structure = root.get("/StructTreeRoot")
+        if isinstance(mark, IndirectObject):
+            mark = mark.get_object()
+        if isinstance(structure, IndirectObject):
+            structure = structure.get_object()
+        marked = mark.get("/Marked") if isinstance(mark, DictionaryObject) else None
+        return (
+            isinstance(marked, BooleanObject)
+            and marked.value
+            and isinstance(structure, DictionaryObject)
+            and "/K" in structure
+        )
+    metadata = root.get("/Metadata")
+    if isinstance(metadata, IndirectObject):
+        metadata = metadata.get_object()
+    if not isinstance(metadata, StreamObject):
+        return False
+    try:
+        xmp = fromstring(metadata.get_data(), forbid_dtd=True)
+    except DefusedXmlException, ParseError:
+        return False
+    # XMP can express the identification fields as either RDF attributes or elements.
+    return all(
+        xmp.findtext(f".//{field}") == expected
+        or any(element.get(field) == expected for element in xmp.iter())
+        for field, expected in (
+            (f"{_PDF_A_ID}part", "2"),
+            (f"{_PDF_A_ID}conformance", "B"),
+        )
+    )
+
+
+def _validate_pdf(
+    data: bytes, limits: PdfLimits, profile: PdfProfile | None = None
+) -> tuple[tuple[PdfPage, ...], bool | None]:
     if not data.startswith(b"%PDF-") or not data.rstrip().endswith(b"%%EOF"):
         _error(ConversionErrorCode.INVALID_PDF, "LibreOffice produced an invalid PDF.")
     stream_limit = limits.max_pdf_decoded_stream_bytes
@@ -626,7 +706,8 @@ def _validate_pdf(data: bytes, limits: PdfLimits) -> tuple[PdfPage, ...]:
                     ConversionErrorCode.INVALID_PDF,
                     "LibreOffice produced an encrypted PDF.",
                 )
-            _walk_pdf_object(reader.trailer, _PdfWalkState(limits), 0)
+            state = _PdfWalkState(limits, check_embedded_fonts=profile is not None)
+            _walk_pdf_object(reader.trailer, state, 0)
             if not reader.pages or len(reader.pages) > limits.max_pages:
                 _error(
                     ConversionErrorCode.PDF_LIMIT_EXCEEDED,
@@ -644,6 +725,11 @@ def _validate_pdf(data: bytes, limits: PdfLimits) -> tuple[PdfPage, ...]:
                         "LibreOffice produced an invalid PDF.",
                     )
                 pages.append(PdfPage(width, height))
+            profile_applied = (
+                not state.missing_embedded_font and _has_profile(reader, profile)
+                if profile is not None
+                else None
+            )
     except ConversionError:
         raise
     except LimitReachedError:
@@ -659,7 +745,7 @@ def _validate_pdf(data: bytes, limits: PdfLimits) -> tuple[PdfPage, ...]:
         ValueError,
     ):
         _error(ConversionErrorCode.INVALID_PDF, "LibreOffice produced an invalid PDF.")
-    return tuple(pages)
+    return tuple(pages), profile_applied
 
 
 class LibreOfficePdfConverter:
@@ -684,7 +770,7 @@ class LibreOfficePdfConverter:
         deadline_monotonic: float | None = None,
         large_archive_confirmed: bool = False,
     ) -> PdfArtifact:
-        """Convert once and validate the resulting PDF before returning it."""
+        """Export and validate the PDF, with a bounded fallback for optional profiles."""
 
         cancelled = cancellation_requested or (lambda: False)
         if type(docx) is not bytes or not docx:
@@ -776,22 +862,34 @@ class LibreOfficePdfConverter:
             source.write_bytes(docx)
         except OSError:
             self._workspace_error()
-        with ExitStack() as cleanup:
-            arguments = self._arguments(
-                workspace, source, docx, traceability, cleanup=cleanup
+        options = traceability.document_options
+        requested = options.pdf_profile if options is not None else None
+        if requested is None or requested is PdfProfile.STANDARD:
+            pdf, pages = self._standard_pdf(
+                workspace, docx, options, cancelled, deadline_monotonic
             )
-            process = self._start(arguments, workspace)
-            self._wait(
-                process,
-                cancelled,
+            profile_applied = None
+            warnings = ()
+        else:
+            pdf, pages, profile_applied = self._try_profile_export(
+                workspace,
+                docx,
+                options,
+                requested,
+                cancelled=cancelled,
                 deadline_monotonic=deadline_monotonic,
             )
-        if self._cancelled(cancelled):
-            self._cancelled_error()
-        pdf = _read_pdf(workspace / "output" / "source.pdf", self._limits.max_pdf_bytes)
-        pages = _validate_pdf(pdf, self._limits)
+            warnings = (
+                ()
+                if profile_applied
+                else (
+                    f"[pdf_profile_unavailable] PDF export could not meet the {requested} profile.",
+                )
+            )
         manifest = PdfTraceabilityManifest(
-            schema_version=3 if traceability.document_options is not None else 2,
+            schema_version=4
+            if profile_applied is not None
+            else (3 if options is not None else 2),
             application_version=traceability.application_version,
             conversion_contract_version=traceability.conversion_contract_version,
             template_mode=traceability.template_mode,
@@ -810,58 +908,144 @@ class LibreOfficePdfConverter:
             font_manifest_sha256=traceability.font_manifest_sha256,
             export_filter=_PDF_EXPORT_FILTER,
             output_format=_OUTPUT_FORMAT,
-            document_options=traceability.document_options,
+            document_options=options,
+            pdf_profile_applied=profile_applied,
         )
-        return PdfArtifact(pdf, manifest)
+        return PdfArtifact(pdf, manifest, warnings)
 
-    def _arguments(
+    def _try_profile_export(  # noqa: PLR0913 - explicit profile and execution bounds
+        self,
+        workspace: Path,
+        docx: bytes,
+        options: DocumentOptions | None,
+        profile: PdfProfile,
+        *,
+        cancelled: Callable[[], bool],
+        deadline_monotonic: float | None,
+    ) -> tuple[bytes, tuple[PdfPage, ...], bool]:
+        export_deadline = time.monotonic() + self._config.timeout_seconds
+        if deadline_monotonic is not None:
+            export_deadline = min(export_deadline, deadline_monotonic)
+        output = workspace / "profile-output"
+        try:
+            output.mkdir(mode=0o700)
+        except OSError:
+            self._workspace_error()
+        try:
+            profile_source = workspace / "source.docx"
+            if options is not None and options.toc:
+                # Save the populated Writer indexes before applying the CLI PDF filter.
+                with ExitStack() as cleanup:
+                    self._run_export(
+                        [*self._index_arguments(docx, cleanup), "--prepare-odt"],
+                        workspace,
+                        cancelled,
+                        export_deadline,
+                    )
+                profile_source = workspace / "source.odt"
+            arguments = self._cli_arguments(workspace, profile_source, output, profile)
+            self._run_export(arguments, workspace, cancelled, export_deadline)
+            pdf = _read_pdf(output / "source.pdf", self._limits.max_pdf_bytes)
+            pages, applied = _validate_pdf(pdf, self._limits, profile)
+        except ConversionError as error:
+            if not isinstance(error, _EngineExportError) and error.code not in {
+                ConversionErrorCode.INVALID_PDF,
+                ConversionErrorCode.PDF_LIMIT_EXCEEDED,
+            }:
+                raise
+            if self._cancelled(cancelled):
+                self._cancelled_error()
+            pdf, pages = self._standard_pdf(
+                workspace, docx, options, cancelled, export_deadline
+            )
+            return pdf, pages, False
+        return pdf, pages, bool(applied)
+
+    def _standard_pdf(
+        self,
+        workspace: Path,
+        docx: bytes,
+        options: DocumentOptions | None,
+        cancelled: Callable[[], bool],
+        deadline_monotonic: float | None,
+    ) -> tuple[bytes, tuple[PdfPage, ...]]:
+        output = workspace / "output"
+        with ExitStack() as cleanup:
+            arguments = (
+                self._index_arguments(docx, cleanup)
+                if options is not None and options.toc
+                else self._cli_arguments(workspace, workspace / "source.docx", output)
+            )
+            self._run_export(arguments, workspace, cancelled, deadline_monotonic)
+        pdf = _read_pdf(output / "source.pdf", self._limits.max_pdf_bytes)
+        pages, _applied = _validate_pdf(pdf, self._limits)
+        return pdf, pages
+
+    def _run_export(
+        self,
+        arguments: list[str],
+        workspace: Path,
+        cancelled: Callable[[], bool],
+        deadline_monotonic: float | None,
+    ) -> None:
+        process = self._start(arguments, workspace)
+        self._wait(process, cancelled, deadline_monotonic=deadline_monotonic)
+        if self._cancelled(cancelled):
+            self._cancelled_error()
+
+    def _index_arguments(self, docx: bytes, cleanup: ExitStack) -> list[str]:
+        if not _has_toc_field(docx):
+            _error(
+                ConversionErrorCode.INVALID_DOCX,
+                "DOCX table of contents field is missing.",
+            )
+        executable = shutil.which(
+            self._config.executable, path=self._host_environment.get("PATH")
+        )
+        if executable is None:
+            _error(
+                ConversionErrorCode.LIBREOFFICE_UNAVAILABLE,
+                "LibreOffice is unavailable.",
+            )
+        soffice = Path(executable).resolve()
+        bundled_python = soffice.with_name("python")
+        uno_python = (
+            str(bundled_python) if bundled_python.is_file() else "/usr/bin/python3"
+        )
+        return [
+            uno_python,
+            str(_INDEX_EXPORT_SCRIPT),
+            str(soffice),
+            _private_uno_pipe(cleanup),
+        ]
+
+    def _cli_arguments(
         self,
         workspace: Path,
         source: Path,
-        docx: bytes,
-        traceability: PdfTraceabilityContext,
-        *,
-        cleanup: ExitStack,
+        output: Path,
+        profile: PdfProfile | None = None,
     ) -> list[str]:
-        if (
-            traceability.document_options is not None
-            and traceability.document_options.toc
-        ):
-            if not _has_toc_field(docx):
-                _error(
-                    ConversionErrorCode.INVALID_DOCX,
-                    "DOCX table of contents field is missing.",
-                )
-            executable = shutil.which(
-                self._config.executable, path=self._host_environment.get("PATH")
-            )
-            if executable is None:
-                _error(
-                    ConversionErrorCode.LIBREOFFICE_UNAVAILABLE,
-                    "LibreOffice is unavailable.",
-                )
-            soffice = Path(executable).resolve()
-            bundled_python = soffice.with_name("python")
-            uno_python = (
-                str(bundled_python) if bundled_python.is_file() else "/usr/bin/python3"
-            )
-            return [
-                uno_python,
-                str(_INDEX_EXPORT_SCRIPT),
-                str(soffice),
-                _private_uno_pipe(cleanup),
-            ]
+        export_filter = _PDF_EXPORT_FILTER
+        installation = workspace / "profile"
+        if profile is not None:
+            installation = workspace / "profile-export"
+            properties = {
+                **_PROFILE_FILTER_OPTIONS[profile],
+                "EmbedStandardFonts": {"type": "boolean", "value": "true"},
+            }
+            export_filter += ":" + json.dumps(properties, separators=(",", ":"))
         return [
             self._config.executable,
             "--headless",
             "--nologo",
             "--nodefault",
             "--nofirststartwizard",
-            f"-env:UserInstallation={(workspace / 'profile').as_uri()}",
+            f"-env:UserInstallation={installation.as_uri()}",
             "--convert-to",
-            _PDF_EXPORT_FILTER,
+            export_filter,
             "--outdir",
-            str(workspace / "output"),
+            str(output),
             str(source),
         ]
 
@@ -923,7 +1107,7 @@ class LibreOfficePdfConverter:
                     "LibreOffice is unavailable.",
                 )
             if return_code != 0:
-                _error(
+                raise _EngineExportError(
                     ConversionErrorCode.PDF_FAILURE,
                     "LibreOffice PDF conversion failed.",
                 )

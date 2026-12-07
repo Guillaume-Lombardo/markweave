@@ -26,6 +26,12 @@ default. The depth accepts 1 through 6. The same flags work with `convert --loca
 provide all defaults you want to keep if you pass any of these flags.
 Use `templates update --reset-document-options` to restore the built-in defaults.
 
+Use `--pdf-profile pdf-a-2b` for archival output or `--pdf-profile tagged` for structural
+tags. The flag also works with `convert --local` and Word template commands. Choose
+`--pdf-profile standard` to override a template profile. If the requested profile cannot be
+applied, a safe PDF can still be returned with a warning. A tagged export carries no PDF/UA
+conformance claim.
+
 ## Markdown with local images
 
 When a Markdown source references local images, `markweave convert` collects them and uploads a
@@ -261,6 +267,8 @@ and SHA-256 digest, the template mode and digest, each required engine's approve
 version and status, whether every engine matched its pin, the requested outputs with sizes and
 digests, and, for PDF, the service's PDF traceability manifest including page sizes and the font
 manifest digest.
+For PDF/A-2b and tagged requests, the PDF manifest records the requested
+`document_options.pdf_profile` and the export check outcome in `pdf_profile_applied`.
 
 Reproducibility depends on the engines and fonts actually used. On a host, engine versions,
 Fontconfig, and installed fonts can differ from the approved toolchain; local mode records engine

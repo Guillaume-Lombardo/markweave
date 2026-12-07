@@ -33,7 +33,11 @@ from markweave.conversion.archive import (
     scan_archive_members,
 )
 from markweave.conversion.citations import selected_catalogue_style
-from markweave.conversion.document_options import MAX_TOC_DEPTH, DocumentOptions
+from markweave.conversion.document_options import (
+    MAX_TOC_DEPTH,
+    DocumentOptions,
+    PdfProfile,
+)
 from markweave.conversion.errors import ConversionError
 from markweave.conversion.runtime_manifest import COMPONENT_VERSIONS
 from markweave.conversion.size_policy import (
@@ -279,6 +283,9 @@ def build_router(
         toc: Annotated[bool | None, Form()] = None,
         toc_depth: Annotated[int | None, Form(ge=1, le=MAX_TOC_DEPTH)] = None,
         number_sections: Annotated[bool | None, Form()] = None,
+        pdf_profile: Annotated[
+            PdfProfile | None, Form(description="PDF export profile. Omit to inherit.")
+        ] = None,
         allow_large_archive: Annotated[bool, Form()] = False,
         strict: Annotated[
             bool, Form(description="Treat input warnings as validation errors.")
@@ -327,11 +334,11 @@ def build_router(
                     strict=strict,
                     citation_style=citation_style,
                     document_options=(
-                        DocumentOptions(toc, toc_depth, number_sections)
+                        DocumentOptions(toc, toc_depth, number_sections, pdf_profile)
                         if not output.is_presentation
                         or any(
                             value is not None
-                            for value in (toc, toc_depth, number_sections)
+                            for value in (toc, toc_depth, number_sections, pdf_profile)
                         )
                         else None
                     ),

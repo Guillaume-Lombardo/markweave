@@ -569,7 +569,12 @@ export class ConversionController {
       form.append("presentation_dialect", this.state.dialect);
       form.append("slide_level", String(this.state.slideLevel));
     } else {
-      appendDocumentOptions(form, this.state.documentOptions);
+      appendDocumentOptions(
+        form,
+        this.state.output === "docx"
+          ? { ...this.state.documentOptions, pdf_profile: undefined }
+          : this.state.documentOptions,
+      );
     }
     if (this.state.selection) {
       form.append("template_id", this.state.selection.id);

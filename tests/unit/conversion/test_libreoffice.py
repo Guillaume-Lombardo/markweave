@@ -17,7 +17,9 @@ from pypdf import PdfWriter, get_configuration
 from pypdf import filters as pypdf_filters
 from pypdf.errors import LimitReachedError, PyPdfError
 from pypdf.generic import (
+    BooleanObject,
     ContentStream,
+    DecodedStreamObject,
     DictionaryObject,
     NameObject,
     TextStringObject,
@@ -25,7 +27,7 @@ from pypdf.generic import (
 from pytest_mock import MockerFixture
 
 from markweave.conversion import libreoffice
-from markweave.conversion.document_options import DocumentOptions
+from markweave.conversion.document_options import DocumentOptions, PdfProfile
 from markweave.conversion.engine_launcher import ENGINE_UNAVAILABLE_EXIT_STATUS
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.conversion.libreoffice import (
@@ -84,6 +86,182 @@ def _pdf(*, pages: int = 1, active: bool = False, encrypted: bool = False) -> by
     return output.getvalue()
 
 
+def _profile_pdf(
+    *, tagged: bool = False, xmp: bytes | None = None, font: str = "embedded"
+) -> bytes:
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    if tagged:
+        writer.root_object[NameObject("/MarkInfo")] = writer._add_object(
+            DictionaryObject({NameObject("/Marked"): BooleanObject(True)})
+        )
+        writer.root_object[NameObject("/StructTreeRoot")] = writer._add_object(
+            DictionaryObject({NameObject("/K"): DictionaryObject()})
+        )
+    if xmp is not None:
+        metadata = DecodedStreamObject()
+        metadata.set_data(xmp)
+        writer.root_object[NameObject("/Metadata")] = writer._add_object(metadata)
+    font_dictionary = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+        }
+    )
+    if font == "embedded":
+        stream = DecodedStreamObject()
+        stream.set_data(b"fixture font content")
+        font_dictionary[NameObject("/FontDescriptor")] = writer._add_object(
+            DictionaryObject({NameObject("/FontFile"): writer._add_object(stream)})
+        )
+    elif font == "type3":
+        font_dictionary[NameObject("/Subtype")] = NameObject("/Type3")
+    writer.pages[0][NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_dictionary})}
+    )
+    output = io.BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+_PDF_A_XMP = b"""<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">
+  <rdf:Description pdfaid:part="2"><pdfaid:conformance>B</pdfaid:conformance></rdf:Description>
+</rdf:RDF>"""
+
+
+@pytest.mark.parametrize(
+    ("profile", "pdf", "applied"),
+    [
+        (PdfProfile.PDF_A_2B, _profile_pdf(xmp=_PDF_A_XMP), True),
+        (PdfProfile.PDF_A_2B, _profile_pdf(xmp=b"not an XMP packet"), False),
+        (PdfProfile.PDF_A_2B, _profile_pdf(), False),
+        (PdfProfile.TAGGED, _profile_pdf(tagged=True), True),
+        (PdfProfile.TAGGED, _profile_pdf(tagged=True, font="type3"), True),
+        (PdfProfile.TAGGED, _profile_pdf(tagged=True, font="missing"), False),
+        (PdfProfile.TAGGED, _profile_pdf(), False),
+    ],
+)
+def test_profile_checks_structure_and_embedding(
+    profile: PdfProfile, pdf: bytes, applied: bool
+) -> None:
+    pages, profile_applied = libreoffice._validate_pdf(pdf, LIMITS, profile)
+    assert len(pages) == 1
+    assert profile_applied is applied
+
+
+@pytest.mark.parametrize(
+    ("profile", "switch", "pdf"),
+    [
+        (PdfProfile.PDF_A_2B, ("SelectPdfVersion", "2"), _profile_pdf(xmp=_PDF_A_XMP)),
+        (PdfProfile.TAGGED, ("UseTaggedPDF", "true"), _profile_pdf(tagged=True)),
+        (PdfProfile.STANDARD, None, _pdf()),
+    ],
+)
+def test_profile_uses_fixed_cli_filter_arguments(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    profile: PdfProfile,
+    switch: tuple[str, str] | None,
+    pdf: bytes,
+) -> None:
+    process = mocker.Mock()
+    process.wait.return_value = 0
+
+    def start(arguments: list[str], workspace: Path) -> Any:
+        assert Path(arguments[-1]) == workspace / "source.docx"
+        export_filter = arguments[arguments.index("--convert-to") + 1]
+        if switch is None:
+            assert export_filter == "pdf:writer_pdf_Export"
+            assert (
+                f"-env:UserInstallation={(workspace / 'profile').as_uri()}" in arguments
+            )
+        else:
+            assert (
+                f"-env:UserInstallation={(workspace / 'profile-export').as_uri()}"
+                in arguments
+            )
+            filter_data = json.loads(
+                export_filter.removeprefix("pdf:writer_pdf_Export:")
+            )
+            name, value = switch
+            assert filter_data[name]["value"] == value
+            assert filter_data["EmbedStandardFonts"]["value"] == "true"
+            assert "PDFUACompliance" not in filter_data
+        outdir = Path(arguments[arguments.index("--outdir") + 1])
+        (outdir / "source.pdf").write_bytes(pdf)
+        return process
+
+    mocker.patch.object(LibreOfficePdfConverter, "_start", side_effect=start)
+    mocker.patch.object(libreoffice, "_terminate_group")
+    result = _converter(tmp_path).convert(
+        _docx(), replace(TRACE, document_options=DocumentOptions(pdf_profile=profile))
+    )
+    manifest = json.loads(result.manifest.canonical_json())
+    assert result.warnings == ()
+    assert manifest["document_options"]["pdf_profile"] == profile
+    if profile is PdfProfile.STANDARD:
+        assert "pdf_profile_applied" not in manifest
+    else:
+        assert manifest["schema_version"] == 4
+        assert manifest["pdf_profile_applied"] is True
+
+
+@pytest.mark.parametrize(
+    ("attempt", "expects_retry"),
+    [
+        ("ignored-filter", False),
+        ("unsafe", True),
+        ("no-file", True),
+        ("engine-error", True),
+    ],
+)
+def test_unmet_pdf_profile_returns_safe_result_with_warning(
+    tmp_path: Path, mocker: MockerFixture, attempt: str, expects_retry: bool
+) -> None:
+    def start(arguments: list[str], _workspace: Path) -> Any:
+        process = mocker.Mock()
+        outdir = Path(arguments[arguments.index("--outdir") + 1])
+        process.wait.return_value = 0
+        if outdir.name == "output" or attempt == "ignored-filter":
+            (outdir / "source.pdf").write_bytes(_pdf())
+        elif attempt == "unsafe":
+            (outdir / "source.pdf").write_bytes(_pdf(active=True))
+        elif attempt == "engine-error":
+            process.wait.return_value = 7
+        return process
+
+    launched = mocker.patch.object(LibreOfficePdfConverter, "_start", side_effect=start)
+    mocker.patch.object(libreoffice, "_terminate_group")
+    result = _converter(tmp_path).convert(
+        _docx(),
+        replace(TRACE, document_options=DocumentOptions(pdf_profile=PdfProfile.TAGGED)),
+    )
+    assert launched.call_count == (2 if expects_retry else 1)
+    assert result.manifest.pdf_profile_applied is False
+    assert len(result.warnings) == 1
+    assert "tagged" in result.warnings[0]
+    assert libreoffice._validate_pdf(result.pdf, LIMITS)[0]
+
+
+def test_pdf_profile_does_not_retry_engine_unavailability(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    process = mocker.Mock()
+    process.wait.return_value = ENGINE_UNAVAILABLE_EXIT_STATUS
+    start = mocker.patch.object(LibreOfficePdfConverter, "_start", return_value=process)
+    mocker.patch.object(libreoffice, "_terminate_group")
+    with pytest.raises(ConversionError) as error:
+        _converter(tmp_path).convert(
+            _docx(),
+            replace(
+                TRACE, document_options=DocumentOptions(pdf_profile=PdfProfile.TAGGED)
+            ),
+        )
+    assert error.value.code is ConversionErrorCode.LIBREOFFICE_UNAVAILABLE
+    start.assert_called_once()
+
+
 def _config(tmp_path: Path) -> LibreOfficeConfig:
     return LibreOfficeConfig(
         "soffice",
@@ -128,6 +306,39 @@ TOC_DOCUMENT = (
     '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
     '<w:instrText>TOC \\o "1-2"</w:instrText></w:document>'
 )
+
+
+def test_profile_with_toc_exports_prepared_document_via_cli(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(libreoffice, "_UNO_PIPE_BASES", (tmp_path,))
+    mocker.patch.object(libreoffice.shutil, "which", return_value="/trusted/soffice")
+    process = mocker.Mock()
+    process.wait.return_value = 0
+
+    def start(args: list[str], workspace: Path) -> Any:
+        if args[-1] == "--prepare-odt":
+            (workspace / "source.odt").write_bytes(b"prepared document")
+        else:
+            assert args[-1] == str(workspace / "source.odt")
+            assert '"SelectPdfVersion":{"type":"long","value":"2"}' in args[-4]
+            (workspace / "profile-output" / "source.pdf").write_bytes(
+                _profile_pdf(xmp=_PDF_A_XMP)
+            )
+        return process
+
+    launch = mocker.patch.object(LibreOfficePdfConverter, "_start", side_effect=start)
+    mocker.patch.object(libreoffice, "_terminate_group")
+    result = _converter(tmp_path).convert(
+        _docx(TOC_DOCUMENT),
+        replace(
+            TRACE,
+            document_options=DocumentOptions(toc=True, pdf_profile=PdfProfile.PDF_A_2B),
+        ),
+    )
+    assert launch.call_count == 2
+    assert result.manifest.pdf_profile_applied is True
+    assert not result.warnings
 
 
 @pytest.mark.parametrize("bundled", [True, False])
@@ -776,7 +987,7 @@ def test_pdf_parser_enforces_the_declared_stream_length() -> None:
     page.replace_contents(stream)
     writer.write(output)
 
-    assert libreoffice._validate_pdf(output.getvalue(), LIMITS)
+    assert libreoffice._validate_pdf(output.getvalue(), LIMITS)[0]
     with pytest.raises(ConversionError) as captured:
         libreoffice._validate_pdf(
             output.getvalue(), replace(LIMITS, max_pdf_decoded_stream_bytes=99)
@@ -796,7 +1007,7 @@ def test_pdf_stream_limit_ignores_legacy_pypdf_constants(
     writer.write(output)
     mocker.patch.object(pypdf_filters, "ZLIB_MAX_OUTPUT_LENGTH", 10**12)
 
-    assert libreoffice._validate_pdf(output.getvalue(), LIMITS)
+    assert libreoffice._validate_pdf(output.getvalue(), LIMITS)[0]
     with pytest.raises(ConversionError) as captured:
         libreoffice._validate_pdf(
             output.getvalue(), replace(LIMITS, max_pdf_decoded_stream_bytes=99)

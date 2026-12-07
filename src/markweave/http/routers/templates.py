@@ -18,7 +18,11 @@ from fastapi import (
 from starlette.concurrency import run_in_threadpool
 
 from markweave.auth.models import User
-from markweave.conversion.document_options import MAX_TOC_DEPTH, DocumentOptions
+from markweave.conversion.document_options import (
+    MAX_TOC_DEPTH,
+    DocumentOptions,
+    PdfProfile,
+)
 from markweave.http.api_token_auth import token_principal
 from markweave.http.dependencies import HttpDependencies
 from markweave.http.errors import error_responses
@@ -176,6 +180,9 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
         toc: Annotated[bool | None, Form()] = None,
         toc_depth: Annotated[int | None, Form(ge=1, le=MAX_TOC_DEPTH)] = None,
         number_sections: Annotated[bool | None, Form()] = None,
+        pdf_profile: Annotated[
+            PdfProfile | None, Form(description="Default export profile for PDF jobs.")
+        ] = None,
     ) -> TemplateResponse | CitationStyleResponse:
         try:
             data = await content.read(settings.template_max_archive_bytes + 1)
@@ -207,10 +214,10 @@ def build_router(  # noqa: PLR0915 - route declarations are intentionally groupe
                     description,
                     kind="csl" if citation_styles else kind,
                     document_options=(
-                        DocumentOptions(toc, toc_depth, number_sections)
+                        DocumentOptions(toc, toc_depth, number_sections, pdf_profile)
                         if any(
                             value is not None
-                            for value in (toc, toc_depth, number_sections)
+                            for value in (toc, toc_depth, number_sections, pdf_profile)
                         )
                         else None
                     ),

@@ -2,7 +2,7 @@
 ticket: T118
 linear_id: G1L-648
 linear_url: https://linear.app/g1lom/issue/G1L-648/t118-add-pdfa-and-tagged-accessible-pdf-output
-status: Backlog
+status: In Progress
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -35,7 +35,12 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 ## Progress
 
 - 2026-10-09: Created in Linear and mirrored here from the owner-accepted repository analysis.
-  Not started.
+- 2026-12-07: Started implementation on `feat/t118-pdfa-tagged-pdf` after confirming T89, T90,
+  T91, and T96 are Done.
+- 2026-12-07: Added PDF/A-2b and tagged PDF profiles, frozen at submission, with font checks and
+  traceability of the export outcome. The rootless image passed the PDF profile workflow in
+  standalone and distributed mode. The digest-pinned veraPDF 1.30.4 image validated both PDF/A-2b
+  results.
 
 ## Synchronization
 
