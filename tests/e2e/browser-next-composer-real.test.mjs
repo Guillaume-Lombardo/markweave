@@ -89,6 +89,74 @@ function exactStatus(result, status) {
   return result.json;
 }
 
+async function assertGenerationFailure(ownerPage, otherPages) {
+  const draft = exactStatus(
+    await api(ownerPage, "POST", "/api/v1/composer/drafts", {
+      upload: {
+        content: "# Draft\n\n<iframe></iframe>\n",
+        filename: "raw-html.md",
+        title: "Raw HTML validation",
+      },
+    }),
+    201,
+  );
+  const draftPath = `/api/v1/composer/drafts/${draft.id}`;
+  const generationsPath = `${draftPath}/generations`;
+  await ownerPage.goto(`${baseURL}/composer?draft=${draft.id}`);
+  await ownerPage
+    .getByRole("button", { name: "Generate DOCX", exact: true })
+    .click();
+  const reason = "Markdown input contains raw HTML.";
+  const guidance =
+    "Remove the HTML or put literal angle-bracket text in a code span.";
+  const alert = ownerPage.getByRole("alert").filter({ hasText: reason });
+  await alert.getByText(guidance, { exact: true }).waitFor({ timeout: 60_000 });
+  assert.match(await alert.innerText(), /html_active_markup/);
+
+  const { generations } = exactStatus(
+    await api(ownerPage, "GET", generationsPath),
+    200,
+  );
+  assert.equal(generations.length, 1);
+  const { id, job_id } = generations[0];
+  const generationPath = `${generationsPath}/${id}`;
+  const failed = exactStatus(await api(ownerPage, "GET", generationPath), 200);
+  const job = exactStatus(
+    await api(ownerPage, "GET", `/api/v1/conversions/${job_id}`),
+    200,
+  );
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.error_code, "validation");
+  assert.equal(failed.error_message, job.error_message);
+  for (const otherPage of otherPages) {
+    for (const path of [generationPath, generationsPath]) {
+      const denied = await api(otherPage, "GET", path);
+      assert.equal(denied.status, 404);
+      assert.equal(denied.text.includes(reason), false);
+    }
+  }
+
+  await ownerPage.reload();
+  await alert.getByText(guidance, { exact: true }).waitFor();
+
+  await ownerPage
+    .getByRole("textbox", { name: "Editable Markdown" })
+    .fill("# Draft\n\n`<iframe>`\n");
+  await ownerPage
+    .getByRole("button", { name: "Generate DOCX", exact: true })
+    .click();
+  await ownerPage
+    .getByText("Generated revision is ready to preview and download.", {
+      exact: true,
+    })
+    .waitFor({ timeout: 60_000 });
+  await ownerPage.reload({ waitUntil: "networkidle" });
+  await ownerPage
+    .getByRole("button", { name: "Download this revision" })
+    .waitFor();
+  assert.equal(await alert.count(), 0);
+}
+
 async function waitForGeneratedRevision(page, draftPath, previousId, output) {
   const mediaType = {
     docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -681,6 +749,7 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
       { clientCertificate, clientKey },
     );
     await testConnection(alicePage, personal.card, personal.connection.id, 200);
+    await assertGenerationFailure(alicePage, [bobPage, adminPage]);
 
     const instance = exactStatus(
       await api(adminPage, "POST", "/api/v1/composer/connections", {

@@ -134,6 +134,8 @@ const generationSchema = v.object({
   source_revision_id: v.string(),
   job_id: v.nullable(v.string()),
   status: v.string(),
+  error_code: v.optional(v.nullable(v.string())),
+  error_message: v.optional(v.nullable(v.string())),
   output: v.picklist(["docx", "pdf", "pptx"]),
   template_id: v.nullable(v.string()),
   template_version_id: v.nullable(v.string()),

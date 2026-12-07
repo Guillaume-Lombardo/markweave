@@ -155,6 +155,8 @@ remains available while work is pending or if conversion fails. A concurrent cha
 fresh review before publication. The selected template version, render options, approved text,
 and model provenance are recorded with the generated revision. The generation card supports
 cancellation and can be recovered after refresh.
+If generation fails, Composer shows the conversion error beside **Generate**. For raw HTML,
+remove the HTML or put literal angle-bracket text in a Markdown code span before trying again.
 
 ## Inspect and restore revisions
 
