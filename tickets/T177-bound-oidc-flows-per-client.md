@@ -53,7 +53,8 @@ M1) is tested on SQLite only.
 ## Implementation notes
 
 Source: T115 post-merge follow-up list (2026-12-07 tracking sync). The client key for a per-client
-cap must not trust spoofable headers; reuse the trusted-proxy client address logic.
+cap must not trust spoofable headers. No trusted-proxy client address logic exists yet; option A
+under Blocking points would add it.
 
 ## Progress
 

@@ -693,6 +693,7 @@ def exercise_admission_loss_revocation(
     ):
         assert callback(first, start(first, idp)).headers["location"] == "/convert"
         previous = first.get("/api/v1/session").json()
+        assert previous["role"] == ("admin" if admin else "user")
         token = issue_conversions_token(first)
         assert second.get("/api/v1/whoami", headers=token).status_code == 200
         idp.claims.update(groups=[], iat=now - 1)
