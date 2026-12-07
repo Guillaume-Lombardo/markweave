@@ -1,6 +1,7 @@
 """Real SQLite durable queue integration coverage."""
 
 import hashlib
+import importlib
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -14,6 +15,7 @@ from sqlalchemy import Engine, inspect, select, update
 from sqlalchemy.orm import Session as DatabaseSession
 
 from markweave.auth.models import Role, User
+from markweave.conversion import processor as processor_module
 from markweave.conversion.document_options import DocumentOptions
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.jobs.models import (
@@ -73,6 +75,66 @@ INTEGRITY_COLUMNS = {
     "source_size",
     "result_manifest_object_id",
 }
+
+
+@pytest.mark.integration
+def test_error_detail_migration_scrubs_stored_template_failure_content(
+    tmp_path: Path,
+) -> None:
+    migration = importlib.import_module(
+        "markweave.persistence.migrations.versions.20261207_37_job_error_detail"
+    )
+    assert {
+        code.value: summary
+        for code, summary in processor_module._TEMPLATE_FAILURE_SUMMARIES.items()
+    } == migration._TEMPLATE_FAILURE_SUMMARIES
+    engine = create_database_engine(standalone_database_url(tmp_path))
+    try:
+        upgrade_database(engine)
+        owner = User(uuid4(), "Owner", "scrub-owner", "hash:owner", Role.USER)
+        SqlUserRepository(engine).create(owner)
+        repository = SqlJobRepository(engine)
+        messages = {
+            "template_integrity": (
+                "[font_contract] Template font 'Confidential Font' is unavailable "
+                "or missing from the font declaration."
+            ),
+            "validation": "Markdown input contains raw HTML.",
+        }
+        job_ids = {}
+        for code, message in messages.items():
+            created, _ = repository.create(
+                replace(
+                    submission(owner.id), template_id=None, template_version_id=None
+                )
+            )
+            job_ids[code] = created.id
+            with DatabaseSession(engine) as database, database.begin():
+                database.execute(
+                    update(ConversionJobRow)
+                    .where(ConversionJobRow.id == str(created.id))
+                    .values(
+                        state=JobState.FAILED.value,
+                        error_code=code,
+                        error_message=message,
+                        expires_at=datetime.now(UTC) + timedelta(days=1),
+                    )
+                )
+
+        downgrade_database(engine, "20261207_36")
+        upgrade_database(engine)
+
+        scrubbed = repository.get(job_ids["template_integrity"])
+        assert scrubbed is not None
+        assert scrubbed.error_message == (
+            "[font_contract] Template font contract is invalid."
+        )
+        assert scrubbed.error_detail is None
+        untouched = repository.get(job_ids["validation"])
+        assert untouched is not None
+        assert untouched.error_message == messages["validation"]
+    finally:
+        engine.dispose()
 
 
 @pytest.mark.integration
