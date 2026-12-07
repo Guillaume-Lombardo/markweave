@@ -195,6 +195,18 @@ test(
             56,
             `The primary navigation is one row on ${route} at ${width}px`,
           );
+          if (width === 390) {
+            await page.evaluate(() => document.fonts.ready);
+            const selector = navigation.getByRole("group", { name: "Workspace" });
+            assert.ok(
+              await selector.evaluate((group) =>
+                Array.from(group.children).every(
+                  (item) => item.scrollWidth <= item.clientWidth,
+                ),
+              ),
+              `Both workspace labels fit on ${route} at ${width}px`,
+            );
+          }
           const input = page.locator('input[name="source"]');
           await input.waitFor({ state: "attached" });
           await input.setInputFiles({

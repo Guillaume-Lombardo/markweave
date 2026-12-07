@@ -153,7 +153,7 @@ export function AppShell({
           <Wordmark version />
           <div
             aria-label="Workspace"
-            className="segmented min-w-0 [&>*]:min-w-0 [&>*]:truncate [&>*]:px-1.5 lg:[&>*]:overflow-visible lg:[&>*]:px-2"
+            className="segmented min-w-0 [&>*]:min-w-0 [&>*]:truncate [&>*]:px-1 sm:[&>*]:px-1.5 lg:[&>*]:overflow-visible lg:[&>*]:px-2"
             role="group"
           >
             <NavigationLink
