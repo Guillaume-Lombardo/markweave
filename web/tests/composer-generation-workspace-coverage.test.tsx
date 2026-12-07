@@ -259,7 +259,11 @@ function setup(
     generation: vi
       .fn()
       .mockResolvedValue(options.existingGeneration ?? queuedGeneration),
-    generations: vi.fn().mockResolvedValue([]),
+    generations: vi
+      .fn()
+      .mockResolvedValue(
+        options.existingGeneration ? [options.existingGeneration] : [],
+      ),
     cancelGeneration: vi.fn(),
     publishGeneration: vi.fn().mockImplementation(() => options.publication),
     diff: vi.fn().mockResolvedValue({

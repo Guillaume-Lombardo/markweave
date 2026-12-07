@@ -48,6 +48,7 @@ const authorDirectoryApi = new AuthorDirectoryApi();
 const settled = new Set(["completed", "failed", "cancelled"]);
 const generationSettled = new Set([
   "succeeded",
+  "published",
   "failed",
   "cancelled",
   "expired",
@@ -734,33 +735,44 @@ function ComposerWorkspaceInner({
           const savedGenerationId = readLocal(
             `composer:generation:${ownerId}:${id}`,
           );
+          const restoreRecent = async () => {
+            const recent = await api.generations(id);
+            const candidate = recent.find((item) => !item.result_revision_id);
+            if (candidate?.status === "failed" && candidate !== recent[0])
+              return null;
+            return candidate ?? null;
+          };
           void (
             savedGenerationId
-              ? api.generation(id, savedGenerationId).catch(async (failure) => {
-                  if (expireIfUnauthorized(failure)) return null;
-                  removeLocal(`composer:generation:${ownerId}:${id}`);
-                  const recent = await api.generations(id);
-                  return (
-                    recent.find((item) => !item.result_revision_id) ?? null
-                  );
-                })
-              : api
-                  .generations(id)
-                  .then(
-                    (recent) =>
-                      recent.find((item) => !item.result_revision_id) ?? null,
-                  )
+              ? api.generation(id, savedGenerationId).then(
+                  (restored) => {
+                    if (restored.status !== "failed") return restored;
+                    return restoreRecent().catch((failure) => {
+                      if (
+                        failure instanceof ApiError &&
+                        [401, 403, 404].includes(failure.status)
+                      )
+                        throw failure;
+                      return restored;
+                    });
+                  },
+                  (failure) => {
+                    if (expireIfUnauthorized(failure)) return null;
+                    removeLocal(`composer:generation:${ownerId}:${id}`);
+                    return restoreRecent();
+                  },
+                )
+              : restoreRecent()
           )
             .then((restored) => {
               if (request !== refreshCounter.current || !currentOwner()) return;
-              if (restored?.result_revision_id === revision?.id) {
+              if (!restored || restored.result_revision_id === revision?.id) {
                 removeLocal(`composer:generation:${ownerId}:${id}`);
                 setGeneration(null);
                 return;
               }
               setGeneration(restored);
-              if (restored)
-                writeLocal(`composer:generation:${ownerId}:${id}`, restored.id);
+              writeLocal(`composer:generation:${ownerId}:${id}`, restored.id);
             })
             .catch((failure) => {
               if (expireIfUnauthorized(failure)) return;
@@ -1436,9 +1448,6 @@ function ComposerWorkspaceInner({
       setGeneration(accepted.data);
       if (ownerId)
         remember(`composer:generation:${ownerId}:${draftId}`, accepted.data.id);
-      setNotice(
-        `Generating ${output.toUpperCase()} from approved content. The current preview remains available.`,
-      );
       await load(draftId, view.revision?.id);
     } catch (failure) {
       if (expireIfUnauthorized(failure)) return;
@@ -2761,6 +2770,27 @@ function ComposerWorkspaceInner({
                 >
                   {busy ? "Preparing…" : `Generate ${output.toUpperCase()}`}
                 </Button>
+                {generation?.draft_id === draft.id &&
+                  !generationSettled.has(generation.status) && (
+                    <Alert role="status">
+                      Generating {generation.output.toUpperCase()}…
+                    </Alert>
+                  )}
+                {generation?.draft_id === draft.id &&
+                  generation.status === "failed" && (
+                    <Alert tone="danger">
+                      <p>{generation.error_message ?? "Generation failed."}</p>
+                      {generation.error_code === "validation" && (
+                        <p>
+                          {generation.error_message?.startsWith(
+                            "Markdown input contains raw HTML.",
+                          )
+                            ? "Remove the HTML or put literal angle-bracket text in a code span."
+                            : "Review the Markdown and generate again."}
+                        </p>
+                      )}
+                    </Alert>
+                  )}
                 {generation && generation.draft_id === draft.id && (
                   <details
                     className="rounded-card border border-line bg-surface p-3"
