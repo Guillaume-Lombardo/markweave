@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Literal
@@ -23,7 +22,12 @@ from markweave.conversion.archive import (
     ArchiveLimits,
     prepare_archive,
 )
-from markweave.conversion.errors import ConversionError, diagnostic, validation_error
+from markweave.conversion.errors import (
+    ConversionError,
+    ConversionErrorDetail,
+    diagnostic,
+    validation_error,
+)
 from markweave.conversion.html_policy import _STRUCTURE_SPAN, HtmlPolicy, sanitize_html
 from markweave.conversion.image_references import (
     image_destinations,
@@ -31,6 +35,7 @@ from markweave.conversion.image_references import (
     yaml_mapping,
 )
 from markweave.conversion.images import ImageLimits
+from markweave.conversion.markdown_blockquote import bounded_blockquote_plugin
 from markweave.conversion.markdown_html import linear_html_plugin
 from markweave.conversion.source_format import INVALID_ENCODING, decode_markdown
 from markweave.conversion.validation import MetadataLocations, validate_document
@@ -38,6 +43,7 @@ from markweave.presentations.models import PresentationDialect, PresentationOpti
 
 _PARSER = (
     MarkdownIt("commonmark", {"html": True})
+    .use(bounded_blockquote_plugin)
     .use(linear_html_plugin)
     .use(front_matter_plugin)
 )
@@ -291,8 +297,11 @@ def _normalize_divs(
 def presentation_images(markdown: str, dialect: PresentationDialect) -> tuple[str, ...]:
     """Return the image destinations a presentation of ``markdown`` reads."""
     text, _, warnings, _, _ = _apply_marp(markdown, dialect)
-    with suppress(ConversionError):
+    try:
         text, _ = sanitize_html(text)
+    except ConversionError as error:
+        if error.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY:
+            raise
     normalized, _, _ = _normalize_divs(
         text, tuple(range(1, len(markdown_lines(text)) + 1)), warnings
     )

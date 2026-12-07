@@ -96,6 +96,7 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_CONVERSION_REQUEST_MAX_BYTES` | Required positive integer | Must exceed the standard upload limit. The difference is the multipart overhead added to the effective hard upload ceiling |
 | `MARKWEAVE_CONVERSION_UPLOAD_MAX_IN_FLIGHT` | Positive integer, defaults to 4 | Shared forward-upload slots per API process, from authenticated multipart reading through response cleanup |
 | `MARKWEAVE_CONVERSION_UPLOAD_BODY_TIMEOUT_SECONDS` | Positive finite number, defaults to 120 | Total time allowed to receive the authenticated forward-upload body once it has a slot |
+| `MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS` | Integer from 1 to 256, defaults to 256 | Maximum visits to each physical line per Markdown parse during forward job submission, presentation planning, and forward workers |
 | `MARKWEAVE_CONVERSION_MAX_DECOMPRESSED_BYTES` | Required positive integer | Standard uncompressed archive total and absolute limit for each ZIP member |
 | `MARKWEAVE_CONVERSION_HARD_MAX_DECOMPRESSED_BYTES` | Optional, defaults to four times the standard total | Absolute uncompressed archive total, at least the standard limit |
 | `MARKWEAVE_CONVERSION_CITATION_AST_MAX_BYTES` | Optional positive integer, defaults to 32 MiB | Pandoc JSON size for citation rendering. Values above 32 MiB are capped at 32 MiB. The general AST limit and, for workers, one forty-eighth of the memory budget also apply. The loaded Python AST can use about 16 times the JSON size |
@@ -130,6 +131,13 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_CONVERSION_PDF_MAX_OBJECT_DEPTH` | Required positive integer | Both |
 | `MARKWEAVE_CONVERSION_FONT_MANIFEST_PATH` | Required path | Both; image's locked font manifest |
 | `MARKWEAVE_CONVERSION_RETRY_AFTER_SECONDS` | Required positive integer | API responses in both profiles |
+
+The parser counts each line once per blockquote scan and caps total scanning work in proportion
+to the input length.
+A document that exhausts either limit receives a `markdown_blockquote_complexity` validation
+diagnostic. Split the surrounding quotation into separate blocks or simplify its nesting.
+Large-archive confirmation does not raise either limit. Set the same value in the API and workers
+when deploying the distributed profile. Other callers of the shared parser use the defaults.
 
 PDF export profiles are selected on the job or inherited from a Word template. Both profiles
 use the existing LibreOffice executable, deadline, and PDF validation limits. The published image

@@ -6,6 +6,7 @@ import json
 import os
 import zipfile
 from contextlib import ExitStack
+from time import monotonic
 from urllib.parse import urlsplit
 
 import pytest
@@ -274,3 +275,37 @@ def test_final_image_refuses_protocol_relative_links() -> None:
     assert finished["state"] == "failed"
     assert finished["error_code"] == "validation"
     expect(client.request("GET", location + "/result"), 409, "refuse unsafe URI result")
+
+
+def test_final_image_bounds_blockquote_previews_and_jobs() -> None:
+    client = ServiceClient(os.environ["MARKWEAVE_E2E_CONVERSION_URL"])
+    client.login("e2e-admin", "e2e-admin-password")
+    # Ordinary nested quotations exceed the reduced test deployment budget.
+    text = b"## Example\n\n" + b"> " * 18 + b"<em>Private quotation</em>\n"
+    body, media_type = multipart([], [("source", "example.md", text)])
+    started = monotonic()
+    response = client.request(
+        "POST",
+        "/api/v1/presentation-plan",
+        body=body,
+        content_type=media_type,
+        mutate=True,
+    )
+    assert monotonic() - started < 10
+    expect(response, 422, "bound blockquote presentation preview")
+    error = error_payload(response)
+    assert error["code"] == "CONVERSION_VALIDATION"
+    assert error["message"].startswith("[markdown_blockquote_complexity at ")
+    assert "Private quotation" not in error["message"]
+
+    _, location = submit_conversion(client, None, "docx", text)
+    failed = wait_for_job(client, location, timeout_seconds=15)
+    assert failed["state"] == "failed", failed
+    assert failed["error_code"] == "validation"
+    assert failed["error_detail"] == "markdown_blockquote_complexity"
+    assert "Private quotation" not in failed["error_message"]
+
+    _, location = submit_conversion(client, None, "docx", b"> An ordinary quotation.\n")
+    converted = wait_for_job(client, location, timeout_seconds=30)
+    assert converted["state"] == "succeeded", converted.get("error_message")
+    expect(client.request("GET", location + "/result"), 200, "download quoted DOCX")

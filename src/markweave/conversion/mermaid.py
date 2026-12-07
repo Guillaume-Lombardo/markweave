@@ -43,6 +43,7 @@ from markweave.conversion.images import (
     NormalizedImage,
     normalize_conversion_image,
 )
+from markweave.conversion.markdown_blockquote import bounded_blockquote_plugin
 from markweave.conversion.markdown_html import linear_html_plugin
 from markweave.conversion.validation import ApprovedMarkdown, validate_document
 from markweave.jobs.policy import DiagramResourceBudget
@@ -51,6 +52,7 @@ _GENERATED_DIRECTORY = ".md-converter-mermaid"
 _SOURCE_MAP_SIZE = 2
 _MARKDOWN = (
     MarkdownIt("commonmark")
+    .use(bounded_blockquote_plugin)
     .use(linear_html_plugin)
     .use(front_matter_plugin)
     .use(footnote_plugin)

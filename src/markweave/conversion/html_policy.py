@@ -33,6 +33,7 @@ from markweave.conversion.image_references import (
     decoded_destination_variants,
     yaml_mapping,
 )
+from markweave.conversion.markdown_blockquote import bounded_blockquote_plugin
 from markweave.conversion.markdown_html import html_inline_linear, is_open_tag
 
 HtmlPolicy = Literal["sanitize", "reject"]
@@ -649,6 +650,7 @@ def _collect_source(state: StateCore) -> None:
 
 def _source_parser(*, metadata: bool) -> MarkdownIt:
     parser = type(MARKDOWN)("commonmark", {"html": True, "inline_definitions": True})
+    parser.use(bounded_blockquote_plugin, report_line=not metadata)
     parser.enable("table").use(footnote_plugin)
     if not metadata:
         parser.use(front_matter_plugin)

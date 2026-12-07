@@ -5,6 +5,7 @@ import json
 import os
 import zipfile
 from pathlib import Path
+from time import perf_counter
 
 import pytest
 from fastapi.testclient import TestClient
@@ -299,6 +300,48 @@ def test_presentation_plan_uses_upload_confirmation_and_safe_reason(tmp_path):
         assert error["code"] == "CONVERSION_VALIDATION"
         assert error["message"].startswith("[yaml_front_matter at ")
         assert "private" not in error["message"]
+
+
+def test_blockquote_limit_reaches_admission_and_preview_threads(tmp_path):
+    settings = settings_for(tmp_path).model_copy(
+        update={"conversion_blockquote_max_line_visits": 1}
+    )
+    content = b"---\ntitle: Notes\n---\n\n> > Private quotation\n"
+    package = io.BytesIO()
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("document.md", content)
+    with TestClient(
+        create_app(settings, scanner=TrustingUploadScanner()),
+        base_url="https://testserver",
+    ) as client:
+        headers = authenticate(client)
+        started = perf_counter()
+        conversion = client.post(
+            "/api/v1/conversions",
+            headers=headers,
+            files={"source": ("notes.zip", package.getvalue())},
+            data={"output": "docx"},
+        )
+        preview = client.post(
+            "/api/v1/presentation-plan",
+            headers=headers,
+            files={"source": ("notes.md", content)},
+        )
+        assert perf_counter() - started < 5
+        for reply in (conversion, preview):
+            assert reply.status_code == 422, reply.text
+            error = reply.json()["error"]
+            assert error["code"] == "CONVERSION_VALIDATION"
+            assert error["message"].startswith("[markdown_blockquote_complexity at 5]")
+            assert "Private quotation" not in error["message"]
+        assert client.get("/api/v1/conversions").json()["items"] == []
+        recovered = client.post(
+            "/api/v1/presentation-plan",
+            headers=headers,
+            files={"source": ("notes.md", b"## Next slide\n\nPlain text.")},
+        )
+        assert recovered.status_code == 200
+        assert recovered.json()["titles"] == ["Next slide"]
 
 
 @pytest.mark.light_coverage

@@ -48,6 +48,7 @@ class ConversionErrorDetail(StrEnum):
     """Stable content-free sub-codes that refine one failure category."""
 
     RAW_HTML = "raw_html"
+    BLOCKQUOTE_COMPLEXITY = "markdown_blockquote_complexity"
 
 
 class ConversionError(RuntimeError):

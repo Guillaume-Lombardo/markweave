@@ -21,6 +21,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from markweave.conversion.markdown_blockquote import DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS
 from markweave.jobs.models import DEFAULT_MAX_LEASE_RECOVERIES, MAX_LEASE_RECOVERIES
 
 
@@ -167,6 +168,11 @@ class Settings(ConversionLimitSettings):
     conversion_upload_max_in_flight: int = Field(default=4, gt=0)
     conversion_upload_body_timeout_seconds: float = Field(
         default=120, gt=0, allow_inf_nan=False
+    )
+    conversion_blockquote_max_line_visits: int = Field(
+        default=DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
+        gt=0,
+        le=DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
     )
     reversion_upload_max_bytes: int | None = Field(default=None, gt=0)
     reversion_request_max_bytes: int | None = Field(default=None, gt=0)
