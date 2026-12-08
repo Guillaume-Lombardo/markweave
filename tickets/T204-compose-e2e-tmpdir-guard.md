@@ -2,7 +2,7 @@
 ticket: T204
 linear_id: G1L-976
 linear_url: https://linear.app/g1lom/issue/G1L-976/t204-accept-any-tmpdir-in-the-compose-e2e-cleanup-guards
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -57,6 +57,7 @@ cleanup trap.
   it, reuses the T52 removal helper, and reports the path when cleanup refuses an unowned
   directory. Both runners preserve a replacement symlink and its target. ShellCheck, Ruff, ty,
   and 593 targeted Pytest cases passed.
+- 2026-12-08: Merged in PR #441 (`06ff4f47`) after required checks; Done in Linear.
 
 ## Synchronization
 

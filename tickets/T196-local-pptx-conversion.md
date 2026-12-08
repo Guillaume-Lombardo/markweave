@@ -2,7 +2,7 @@
 ticket: T196
 linear_id: G1L-968
 linear_url: https://linear.app/g1lom/issue/G1L-968/t196-add-local-pptx-conversion-for-the-cli-and-the-github-action
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -74,6 +74,9 @@ invocation path.
   `pptx` and probes the pinned image's `convert --help` before converting; the published-image
   pin is unchanged, so T121 closes at release adoption. Unit, real-Pandoc integration, and
   final-image E2E coverage (local PPTX and the Action's PPTX path, with failure cases) added.
+- 2026-12-07: Merged in PR #435 (`9eb63aad`) after required checks; Done in Linear. Security review
+  notes are tracked in T215. T121 still waits for a release containing this ticket, its adoption,
+  and an Action smoke run that builds PPTX with the adopted digest.
 
 ## Synchronization
 

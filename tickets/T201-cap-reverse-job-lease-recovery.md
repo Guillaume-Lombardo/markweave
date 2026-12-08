@@ -2,7 +2,7 @@
 ticket: T201
 linear_id: G1L-973
 linear_url: https://linear.app/g1lom/issue/G1L-973/t201-cap-reverse-conversion-job-lease-recovery-attempts
-status: Backlog
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -83,6 +83,7 @@ Source: G1L-957 (T186) "Separate follow-up" note and the 2026-12-07 follow-up li
   the logs of both forward workers. A missing record reports that the container log may have been
   rotated. A test-owned log sink was not added: the owner judged log eviction not credible for a
   record read within minutes in a fresh CI container.
+- 2026-12-08: Merged in PR #440 (`ea8fcd1c`) after required checks; Done in Linear.
 
 ## Synchronization
 

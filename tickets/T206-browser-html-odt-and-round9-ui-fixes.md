@@ -2,7 +2,7 @@
 ticket: T206
 linear_id: G1L-978
 linear_url: https://linear.app/g1lom/issue/G1L-978/t206-offer-html-and-odt-in-the-browser-and-fix-round-9-ui-regressions
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -53,6 +53,8 @@ T122 (Done), round-8 UX decisions.
 - 2026-12-08 — Implemented J13-1 through J13-7. Playwright verified the first-preview toolbar at
   640 px and fitted DOCX pages at 390 and 1440 px on the production frontend with the standalone
   backend. The revised design still needs its independent council score.
+- 2026-12-08: Merged in PR #438 (`759b20aa`) after required checks; Done in Linear. T209 applied the
+  round-14 council's optional Composer preview items.
 
 ## Synchronization
 

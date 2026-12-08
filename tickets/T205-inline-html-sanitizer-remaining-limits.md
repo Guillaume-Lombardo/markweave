@@ -2,7 +2,7 @@
 ticket: T205
 linear_id: G1L-977
 linear_url: https://linear.app/g1lom/issue/G1L-977/t205-fix-the-remaining-inline-html-sanitizer-over-escaping-and-fail
-status: Backlog
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -89,6 +89,9 @@ Source: T176 progress notes and the 2026-12-07 follow-up list. Code:
       `validate_pandoc_ast` is the guard, and an integration test pins it.
     - The cyclic footnote memory issue found during the review predates this work and is
       tracked separately.
+- 2026-12-08: Merged in PR #445 (`883c9e50`) after required checks; Done in Linear. The escaping
+  decision for unfinished active constructs (review finding F3) is tracked in T220, and the
+  block-structure divergence rejections (R2-2) in T221.
 
 ## Synchronization
 

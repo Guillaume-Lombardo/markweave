@@ -63,6 +63,9 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   published image containing T120 is adopted.
 - 2026-12-07: The owner approved local PPTX conversion (D22, T190). T196 (G1L-968) implements it
   and blocks this ticket, which stays In Progress until the Action builds PPTX.
+- 2026-12-08: T196 merged in PR #435 (`9eb63aad`) and is Done in Linear. This ticket stays In
+  Progress. Closure waits on a published release that contains T196, the release adoption that pins
+  its image digest in the Action, and an Action smoke run that builds PPTX with that digest.
 
 ## Synchronization
 

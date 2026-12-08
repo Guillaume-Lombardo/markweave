@@ -2,7 +2,7 @@
 ticket: T209
 linear_id: G1L-981
 linear_url: https://linear.app/g1lom/issue/G1L-981/t209-composer-preview-toolbar-polish-ux-council-round-14-leftovers
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -52,6 +52,7 @@ T206 (PR #438, round-14 context).
   muted zoom placeholder, a "Download N" label below 360 px with the full accessible name, and a
   reserved message line under a displayed preview. The pairing E2E test drives the zoom bounds
   with the keyboard and checks the 320 px toolbar row for revisions 9 and 10.
+- 2026-12-08: Merged in PR #450 (`526a8df8`) after required checks; Done in Linear.
 
 ## Synchronization
 

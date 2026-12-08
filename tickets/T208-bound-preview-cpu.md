@@ -2,7 +2,7 @@
 ticket: T208
 linear_id: G1L-980
 linear_url: https://linear.app/g1lom/issue/G1L-980/t208-bound-api-process-cpu-for-large-markdown-previews
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -75,6 +75,8 @@ Source: round-3 security review of PR #437, finding 3 (informational, outside T1
   bounded `StreamMaxLength`; scanning stays enabled. The E2E test also checks with `podman top`
   that a preview process runs inside the container, and that a second preview from the same user
   receives HTTP 429.
+- 2026-12-08: Merged in PR #447 (`4b5fb652`) after required checks; Done in Linear. Security review
+  round 2 low-severity notes are tracked in T222.
 
 ## Synchronization
 

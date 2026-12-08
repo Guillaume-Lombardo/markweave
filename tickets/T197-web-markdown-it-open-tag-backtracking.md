@@ -2,7 +2,7 @@
 ticket: T197
 linear_id: G1L-969
 linear_url: https://linear.app/g1lom/issue/G1L-969/t197-remove-markdown-it-open-tag-backtracking-from-the-web-client
-status: Backlog
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -63,6 +63,8 @@ T182.
   link-label, and metadata payloads at n=26 with U+00A0 and U+3000; each stays under the 1 s bound. The service-generated parity fixture gained
   ten tags with no-break and ideographic spaces. The final-image local-images browser E2E packages
   and converts a Markdown file with n=28 payloads and an image within 15 s.
+- 2026-12-08: Merged in PR #436 (`18a6f4bc`) after required checks; Done in Linear. The client and
+  service whitespace divergences found in the security review are tracked in T216.
 
 ## Synchronization
 

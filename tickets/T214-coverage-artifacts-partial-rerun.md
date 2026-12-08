@@ -1,0 +1,45 @@
+---
+ticket: T214
+linear_id: G1L-987
+linear_url: https://linear.app/g1lom/issue/G1L-987/t214-keep-python-coverage-artifacts-valid-across-partial-ci-reruns
+status: Backlog
+priority: Low
+project: Markdown to DOCX and PDF Converter
+---
+
+# T214 - Keep Python coverage artifacts valid across partial CI reruns
+
+## Objective
+
+The Python test shards in `.github/workflows/ci.yml` upload coverage as `light-coverage-${{
+github.run_attempt }}-<shard>`, and the coverage job downloads both shards with the current attempt
+number. "Re-run failed jobs" reruns only the failed shard, so the other shard keeps the earlier
+attempt number and the coverage job cannot find its artifact. A partial rerun therefore always fails
+the coverage gate, and only a full rerun recovers.
+
+## Acceptance criteria
+
+- After a partial rerun of one Python test shard, the coverage job combines the latest coverage of
+  every shard and passes or fails on the real coverage.
+- The coverage job never combines a shard's coverage from a different commit, and never silently
+  combines stale coverage from a superseded attempt when a newer one exists.
+- A missing shard artifact still fails the job with a clear message.
+- The approach is documented in the workflow, and the workflow checks pass. The behavior is verified
+  with an actual partial rerun on a pull request, recorded in the ticket.
+
+## Dependencies
+
+- T135 - Build CI images once and split long final-image jobs (Done; related)
+
+## Source
+
+Observed during the partial rerun of CI run 48071862772 on `main` (`10fcec9f`).
+
+## Progress
+
+- 2026-12-08: Created in Linear (G1L-987) from the 2026-12-08 review and CI follow-up list.
+  Not started.
+
+## Synchronization
+
+Keep status, scope, acceptance criteria, dependencies, and progress aligned with G1L-987.

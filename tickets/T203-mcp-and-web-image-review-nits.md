@@ -2,7 +2,7 @@
 ticket: T203
 linear_id: G1L-975
 linear_url: https://linear.app/g1lom/issue/G1L-975/t203-address-mcp-root-check-and-web-image-review-nits
-status: Backlog
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -66,6 +66,7 @@ Source: 2026-12-07 follow-up list (T180 nits, T193 nits). Code: `src/markweave/m
   rejects the `@img` scope and every `@img+*` package. The stricter smoke found
   `@img+colour@1.1.0` (a sharp-only dependency) in the image, so `web/Containerfile` now prunes
   the whole `@img` family. Awaiting review.
+- 2026-12-08: Merged in PR #442 (`22b1b57c`) after required checks; Done in Linear.
 
 ## Synchronization
 

@@ -2,7 +2,7 @@
 ticket: T202
 linear_id: G1L-974
 linear_url: https://linear.app/g1lom/issue/G1L-974/t202-release-the-composer-egress-slot-before-acknowledging
-status: Backlog
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -51,6 +51,8 @@ Source: T178 investigation (2026-12-07 follow-up list).
 - 2026-12-08: Passed the restored-backup Composer scenario on the final rootless images for
   standalone and distributed. The full local E2E shard stopped earlier at the reverse CLI login
   prompt, so the Composer diagnostic ran the restored-backup scenario directly after seeding.
+- 2026-12-08: Merged in PR #446 (`d7be47b1`) after required checks; Done in Linear. Review nits 6 to
+  8 are tracked in T218; the cross-replica slot release decision is tracked in T219.
 
 ## Synchronization
 
