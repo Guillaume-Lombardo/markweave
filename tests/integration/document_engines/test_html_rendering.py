@@ -37,6 +37,11 @@ from markweave.presentations.models import PresentationDialect, PresentationOpti
 from markweave.presentations.pandoc import PandocPptxConverter
 from markweave.presentations.preparation import plan_presentation
 from tests.blockquote_corpus import alternating_fence_quotes
+from tests.golden.html_block_boundaries import (
+    BOUNDARY_CASES,
+    BoundaryCase,
+    assert_boundary_docx,
+)
 from tests.golden.html_policy import (
     HTML_POLICY_SOURCE,
     UNFINISHED_ACTIVE_TEXT,
@@ -81,6 +86,95 @@ def test_html_docx_golden(tmp_path: Path) -> None:
         "html_unwrapped",
         "html_literal",
     ]
+
+
+def _boundary_ast(source: str) -> bytes:
+    return subprocess.run(
+        ["pandoc", "+RTS", "-M200m", "-RTS", "--from", PANDOC_READER, "--to", "json"],
+        input=source.encode(),
+        check=True,
+        capture_output=True,
+        timeout=30,
+    ).stdout
+
+
+@pytest.mark.parametrize("case", BOUNDARY_CASES, ids=lambda case: case.name)
+def test_block_boundary_corpus_has_no_raw_nodes_and_renders_in_word(
+    tmp_path: Path, case: BoundaryCase
+) -> None:
+    source = case.source()
+    before = _boundary_ast(source)
+    for node in {case.pandoc, case.raw_node}:
+        assert f'"{node}"'.encode() in before
+    with pytest.raises(ConversionError, match="raw HTML"):
+        validate_pandoc_ast(
+            ijson.basic_parse(io.BytesIO(before)), ApprovedMarkdown("x")
+        )
+
+    approved = validate_markdown(source)
+    after = _boundary_ast(approved.text)
+    assert b'"RawBlock"' not in after
+    assert b'"RawInline"' not in after
+    validate_pandoc_ast(ijson.basic_parse(io.BytesIO(after)), approved)
+
+    warnings: list[str] = []
+    docx = _service(tmp_path).convert(source, None, warnings=warnings)
+    assert_boundary_docx(docx, (case,))
+    if case.plain:
+        _, line, column = case.unsafe_source()
+        assert warnings == [
+            f"html_literal at {line}:{column}: Tag-like text rendered literally."
+        ]
+
+
+@pytest.mark.parametrize("case", BOUNDARY_CASES, ids=lambda case: case.name)
+def test_block_boundary_corpus_rejects_complete_active_tags(
+    tmp_path: Path, case: BoundaryCase
+) -> None:
+    source, line, column = case.unsafe_source()
+    with pytest.raises(
+        ConversionError, match=rf"html_active_attribute at {line}:{column}"
+    ):
+        _service(tmp_path).convert(source, None)
+
+
+def test_html_image_in_spaced_list_continuation_is_discovered_and_rendered(
+    tmp_path: Path,
+) -> None:
+    package = io.BytesIO()
+    image = io.BytesIO()
+    Image.new("RGB", (4, 3), "blue").save(image, format="PNG")
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr(
+            "document.md", '- - -\n\n    <img src="figure.png" alt="Figure">'
+        )
+        archive.writestr("figure.png", image.getvalue())
+    document = prepare_archive(
+        package.getvalue(),
+        ArchiveLimits(100_000, 10, 100_000, 200_000, 100, 100_000, 10),
+        _IMAGE_LIMITS,
+    )
+
+    content = _service(tmp_path).convert_document(document, None)
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        assert b"<w:drawing>" in archive.read("word/document.xml")
+        assert any(name.startswith("word/media/") for name in archive.namelist())
+
+
+@pytest.mark.parametrize(
+    ("source", "block"),
+    [
+        ("Setext title\n---\n\n    <script>code</script>", b'"Header"'),
+        ("> Quote\n---\n\n    <script>code</script>", b'"HorizontalRule"'),
+    ],
+)
+def test_setext_and_thematic_break_leave_indented_code_literal(
+    tmp_path: Path, source: str, block: bytes
+) -> None:
+    raw_ast = _boundary_ast(source)
+    assert block in raw_ast and b'"CodeBlock"' in raw_ast
+    content = _service(tmp_path).convert(source, None, strict=True)
+    assert "<script>code</script>" in _word_texts(content)
 
 
 def test_unfinished_active_html_is_only_text_in_docx(tmp_path: Path) -> None:

@@ -29,7 +29,9 @@ from markweave.conversion.errors import (
     reference_preview,
     validation_error,
 )
+from markweave.conversion.html_block_boundaries import pandoc_html_block_boundaries
 from markweave.conversion.markdown_blockquote import bounded_blockquote_plugin
+from markweave.conversion.markdown_footnotes import pandoc_footnote_blocks
 from markweave.conversion.markdown_html import linear_html_plugin
 
 INVALID_IMAGE_PATH = "Markdown image path is invalid."
@@ -75,12 +77,16 @@ MARKDOWN = (
     .use(linear_html_plugin)
     .use(pandoc_front_matter_plugin)
     .use(footnote_plugin)
+    .use(pandoc_footnote_blocks)
+    .use(pandoc_html_block_boundaries)
 )
 METADATA_MARKDOWN = (
     _ResourceParser("commonmark", {"html": True})
     .use(bounded_blockquote_plugin, report_line=False)
     .use(linear_html_plugin)
     .use(footnote_plugin)
+    .use(pandoc_footnote_blocks)
+    .use(pandoc_html_block_boundaries)
 )
 
 
