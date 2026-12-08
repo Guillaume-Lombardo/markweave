@@ -45,8 +45,16 @@ class TemplateValidationErrorCode(StrEnum):
 
 
 class TemplateValidationError(RuntimeError):
-    """A stable failure that never includes uploaded content or local paths."""
+    """A template validation failure that may name elements in the template."""
 
-    def __init__(self, code: TemplateValidationErrorCode, message: str) -> None:
+    def __init__(
+        self,
+        code: TemplateValidationErrorCode,
+        message: str,
+        *,
+        safe_for_job: bool = False,
+    ) -> None:
         super().__init__(message)
         self.code = code
+        # Set only when the message consists entirely of product constants.
+        self.safe_for_job = safe_for_job

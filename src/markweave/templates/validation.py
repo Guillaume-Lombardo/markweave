@@ -809,9 +809,10 @@ def _inspect_styles(root: ElementTree.Element) -> None:
             required.style_type,
             _font_key(required.name),
         ):
-            _error(
+            raise TemplateValidationError(
                 TemplateValidationErrorCode.REQUIRED_STYLES,
                 f"Word template is missing required {required.style_type} style {required.name!r}.",
+                safe_for_job=True,
             )
 
 

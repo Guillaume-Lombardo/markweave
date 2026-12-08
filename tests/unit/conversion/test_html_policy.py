@@ -412,24 +412,49 @@ def test_lexical_code_closing_inside_an_image_title_is_literal() -> None:
 
 
 @pytest.mark.parametrize(
-    ("node", "message"),
+    ("node", "message", "detail"),
     [
-        ({"t": "RawInline", "c": ["html", "sample"]}, "raw HTML"),
-        ({"t": "RawBlock", "c": ["latex", "sample"]}, "raw HTML"),
-        ({"t": "Image", "c": [[], [], ["image.png", ""]]}, "missing or unapproved"),
+        (
+            {"t": "RawInline", "c": ["html", "sample"]},
+            "raw HTML",
+            ConversionErrorDetail.RAW_HTML,
+        ),
+        (
+            {"t": "RawBlock", "c": ["latex", "sample"]},
+            "raw HTML",
+            ConversionErrorDetail.RAW_HTML,
+        ),
+        (
+            {"t": "Image", "c": [[], [], ["image.png", ""]]},
+            "missing or unapproved",
+            None,
+        ),
         (
             {"t": "Image", "c": [[], [], ["https://example.com/image.png", ""]]},
             "remote resource",
+            None,
         ),
-        ({"t": "Link", "c": [[], [], ["ftp://example.com", ""]]}, "remote resource"),
-        ({"t": "Link", "c": [[], []]}, "raw HTML"),
-        ({"t": "Link", "c": [[], [], [0, ""]]}, "raw HTML"),
+        (
+            {"t": "Link", "c": [[], [], ["ftp://example.com", ""]]},
+            "remote resource",
+            None,
+        ),
+        (
+            {"t": "Link", "c": [[], []]},
+            "invalid document structure",
+            ConversionErrorDetail.INVALID_PANDOC_AST,
+        ),
+        (
+            {"t": "Link", "c": [[], [], [0, ""]]},
+            "invalid document structure",
+            ConversionErrorDetail.INVALID_PANDOC_AST,
+        ),
     ],
 )
 def test_final_ast_is_validated_through_metadata(
-    node: dict[str, object], message: str
+    node: dict[str, object], message: str, detail: ConversionErrorDetail | None
 ) -> None:
-    with pytest.raises(ConversionError, match=message):
+    with pytest.raises(ConversionError, match=message) as captured:
         validate_pandoc_ast(
             ijson.basic_parse(
                 json.dumps(
@@ -442,6 +467,7 @@ def test_final_ast_is_validated_through_metadata(
             ),
             ApprovedMarkdown("safe", PurePosixPath("source.md")),
         )
+    assert captured.value.detail is detail
 
 
 @pytest.mark.parametrize(
@@ -455,9 +481,9 @@ def test_final_ast_is_validated_through_metadata(
     ],
 )
 def test_final_ast_requires_pandoc_document_shape(ast: bytes) -> None:
-    with pytest.raises(ConversionError, match="raw HTML") as captured:
+    with pytest.raises(ConversionError, match="invalid document structure") as captured:
         validate_pandoc_ast(ijson.basic_parse(ast), ApprovedMarkdown("safe"))
-    assert captured.value.detail is ConversionErrorDetail.RAW_HTML
+    assert captured.value.detail is ConversionErrorDetail.INVALID_PANDOC_AST
 
 
 def test_raw_html_error_keeps_its_detail_with_any_diagnostic() -> None:
