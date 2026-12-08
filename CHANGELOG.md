@@ -49,6 +49,9 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Fixed
 
+- Stop combined local document and PowerPoint conversion before preparing the slides when the
+  run has been cancelled or the deadline has passed.
+- Show the same external-relationship error for Word and PowerPoint templates.
 - `markweave validate` and CLI Markdown packaging honor the configured blockquote limits and
   share the CPU-time budget across all parsing passes in each operation. Both report a
   blockquote limit refusal as `markdown_blockquote_complexity`.

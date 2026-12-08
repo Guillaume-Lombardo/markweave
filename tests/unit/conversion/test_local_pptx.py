@@ -191,6 +191,42 @@ def test_combined_outputs_share_validation_and_report_each_warning_once(
     assert manifest["presentation"]["slide_level"] == 2
 
 
+@pytest.mark.parametrize("reason", ["cancelled", "timeout"])
+def test_combined_archive_stops_before_presentation_preparation(
+    engines, mocker, reason: str
+) -> None:
+    prepare_archive = local_module.prepare_archive
+    document_prepared = False
+
+    def prepare_document(*args, **kwargs):
+        nonlocal document_prepared
+        document = prepare_archive(*args, **kwargs)
+        document_prepared = True
+        return document
+
+    mocker.patch.object(local_module, "prepare_archive", side_effect=prepare_document)
+    if reason == "timeout":
+        mocker.patch.object(local_module, "time").monotonic.side_effect = lambda: (
+            2.0 if document_prepared else 0.0
+        )
+    docx, _, created = engines
+    with pytest.raises(LocalConversionError) as captured:
+        convert(
+            request(
+                archive(b"# Deck\n"),
+                SourceKind.ARCHIVE,
+                (LocalOutput.DOCX, LocalOutput.PPTX),
+            ),
+            deadline_monotonic=1.0 if reason == "timeout" else None,
+            cancellation_requested=lambda: reason == "cancelled" and document_prepared,
+        )
+
+    assert captured.value.code == f"conversion_{reason}"
+    assert document_prepared
+    assert created[0].plans == []
+    assert docx.calls == []
+
+
 def test_powerpoint_template_is_validated_and_styles_the_presentation(
     engines, mocker
 ) -> None:
