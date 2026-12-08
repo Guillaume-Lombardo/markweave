@@ -24,6 +24,17 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   conversion with an actionable message.
 - The local traceability manifest records the template `kind` (`docx` or `pptx`).
 
+### Fixed
+
+- Display an unfinished HTML tag, such as `<b onclick=x` without a closing `>`, literally with a
+  warning instead of rejecting the document. Complete tags with event handlers or prohibited URIs
+  are still rejected.
+- Keep `<` comparisons in math intact when a comment line inside quoted math is removed or a later
+  paragraph holds HTML-like text, instead of escaping them with a warning.
+- Accept a no-break space inside an unquoted HTML attribute value, such as a link `title`, instead
+  of rejecting the document.
+- Keep two code runs apart in display math when an HTML comment between them is removed.
+
 ### Security
 
 - The web client matches raw HTML opening tags in linear time when it packages a selected

@@ -448,3 +448,92 @@ def test_html_link_continued_on_a_blockquote_line_renders(tmp_path: Path) -> Non
 def test_unsafe_quoted_or_math_markup_is_rejected(tmp_path: Path, source: str) -> None:
     with pytest.raises(ConversionError, match="html_active_attribute"):
         _service(tmp_path).convert(source, None)
+
+
+_MATH = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+_WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+@pytest.mark.parametrize(
+    ("source", "equation"),
+    [
+        # T205: a removed comment-only line inside quoted math.
+        ("> Compare $$a<b-\n> <!-- note -->\n> c$$.", "a<b\u2212c"),
+        # A quote marker or a later block after the equation.
+        ("> Compare $$a<<!-- note -->b- c$$\n> and more.", "a<b\u2212c"),
+        ('Compare $$a<<!-- note -->b-1$$.\n\nAnswer =\n> \u00a0"yes"', "a<b\u22121"),
+    ],
+)
+def test_projected_math_renders_without_escaping(
+    tmp_path: Path, source: str, equation: str
+) -> None:
+    warnings: list[str] = []
+    content = _service(tmp_path).convert(source, None, strict=True, warnings=warnings)
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        root = fromstring(archive.read("word/document.xml"))
+    assert [
+        "".join(node.text or "" for node in found.iter(_MATH + "t"))
+        for found in root.iter(_MATH + "oMath")
+    ] == [equation]
+    assert not warnings
+
+
+def test_math_comment_between_backticks_keeps_the_runs_apart(tmp_path: Path) -> None:
+    # texmath cannot read backticks, so Pandoc keeps the TeX source as text.
+    content = _service(tmp_path).convert(
+        "Compare $$a<b-`x`<!-- note -->`y`$$.", None, strict=True
+    )
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        root = fromstring(archive.read("word/document.xml"))
+    rendered = "".join(node.text or "" for node in root.iter(_WORD + "t"))
+    assert "$$a<b-`x` `y`$$" in rendered
+
+
+@pytest.mark.parametrize(
+    ("source", "text"),
+    [
+        ("Use <b onclick=sample to bold.", "Use <b onclick=sample to bold."),
+        ("> Use <img\n> onerror=sample here.", "Use <img onerror=sample here."),
+        ("Use <b\n\nonclick=sample> later.", "onclick=sample> later."),
+        ("[a](<img- <!-- note -->onclick=sample)", "[a](<img- onclick=sample)"),
+        # The code span keeps the escape that the final validation needs.
+        ("Use `b\n<div>c` here.", "b &lt;div>c"),
+    ],
+)
+def test_unfinished_or_hidden_markup_renders_as_text(
+    tmp_path: Path, source: str, text: str
+) -> None:
+    warnings: list[str] = []
+    content = _service(tmp_path).convert(source, None, warnings=warnings)
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        root = fromstring(archive.read("word/document.xml"))
+    rendered = " ".join(node.text or "" for node in root.iter(_WORD + "t"))
+    assert text in " ".join(rendered.split())
+    assert [warning.split()[0] for warning in warnings] == ["html_literal"]
+
+
+def test_a_no_break_space_in_an_unquoted_title_keeps_the_link(tmp_path: Path) -> None:
+    content = _service(tmp_path).convert(
+        '<a href="https://example.com/no-break" title=Read\u00a0only>guide</a>',
+        None,
+        strict=True,
+    )
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        xml = archive.read("word/document.xml")
+        relationships = archive.read("word/_rels/document.xml.rels")
+    assert b"<w:hyperlink" in xml
+    assert b"https://example.com/no-break" in relationships
+    assert b"title=" not in xml
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "<b title=x\u00a0onclick=sample>t</b>",
+        "> <b\n> onclick=sample>t</b>",
+        '<b "x" onclick=sample>t</b>',
+    ],
+)
+def test_completed_unsafe_markup_is_still_rejected(tmp_path: Path, source: str) -> None:
+    with pytest.raises(ConversionError, match="html_active_attribute"):
+        _service(tmp_path).convert(source, None)

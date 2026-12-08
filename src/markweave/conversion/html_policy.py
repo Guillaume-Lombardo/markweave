@@ -34,7 +34,11 @@ from markweave.conversion.image_references import (
     yaml_mapping,
 )
 from markweave.conversion.markdown_blockquote import bounded_blockquote_plugin
-from markweave.conversion.markdown_html import html_inline_linear, is_open_tag
+from markweave.conversion.markdown_html import (
+    html_inline_linear,
+    interrupts_paragraph,
+    is_open_tag,
+)
 from markweave.conversion.source_format import normalize_markdown_source
 
 HtmlPolicy = Literal["sanitize", "reject"]
@@ -42,8 +46,16 @@ RAW_HTML = "Markdown input contains raw HTML."
 _UNSAFE_SCHEME = re.compile(r"^(?:javascript|vbscript|data|file):", re.IGNORECASE)
 _TAG_START = re.compile(r"</?([A-Za-z][A-Za-z0-9:-]*)")
 _ATTRIBUTE_NAME = r"""[^\s"'<>=/`]+"""
+_UNQUOTED_RUN = r"""[^\s"'<>=`]+"""
+# As in HTML and markdown-it, only ASCII spaces end an unquoted value: a
+# no-break space continues it. A run followed by ``=`` is the next attribute,
+# which markdown-it can also read there. The lookaheads keep it linear.
+_UNQUOTED = (
+    rf"{_UNQUOTED_RUN}(?:[^\S\x00-\x20]+{_UNQUOTED_RUN}"
+    rf"""(?![^\s"'<>=`])(?!\s*=))*"""
+)
 _ATTRIBUTE = (
-    rf"""({_ATTRIBUTE_NAME})(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>=`]+)))?"""
+    rf"""({_ATTRIBUTE_NAME})(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|({_UNQUOTED})))?"""
 )
 _TAG_ATTRIBUTE = re.compile(r"\s+" + _ATTRIBUTE)
 _ATTRIBUTE_AT_POSITION = re.compile(_ATTRIBUTE)
@@ -197,7 +209,15 @@ class _SourceMarkup:
     quote_prefixes: dict[int, tuple[int, list[int]]] = field(default_factory=dict)
     math_ranges: list[tuple[int, int]] = field(default_factory=list)
     math_content_ends: dict[tuple[int, int], int] = field(default_factory=dict)
+    # The end of the inline block holding each equation, and where each line
+    # of that block resumes after its container prefix, as markdown-it reads
+    # them. Joined math angles are classified on this projection.
+    math_block_ends: dict[tuple[int, int], int] = field(default_factory=dict)
     math_line_starts: dict[int, int] = field(default_factory=dict)
+    # Angles kept literal after ``](``, with the end of their inline block.
+    destination_angles: list[tuple[int, int]] = field(default_factory=list)
+    # Continuation lines that start an HTML block for the final validation.
+    html_block_starts: list[int] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,21 +330,25 @@ def _track_math(state: StateInline, silent: bool) -> bool:
         last = positions[base + content_end - 1] if content_end > begin else None
         if last is not None:
             state.env["math_content_ends"][(start, finish + 1)] = last + 1
-        _track_math_lines(state, begin, end)
+        state.env["math_block_ends"][(start, finish + 1)] = state.env["block_end"]
+        state.env["block_has_math"] = True
     return False
 
 
-def _track_math_lines(state: StateInline, begin: int, end: int) -> None:
-    """Record where the inline text resumes after a quoted line's prefix."""
-    positions = state.env["inline_positions"]
-    base = state.env["inline_offset"]
-    prefixes = state.env["quote_prefixes"]
-    newline = state.src.find("\n", begin, end)
+def _track_block_lines(
+    content: str, positions: list[int | None], line_starts: dict[int, int]
+) -> None:
+    """Record where each line of an inline block resumes after its prefix.
+
+    markdown-it drops the container prefix of continuation lines, such as a
+    quote marker or an indentation, from the inline text.
+    """
+    newline = content.find("\n")
     while newline >= 0:
-        line_end, resume = positions[base + newline], positions[base + newline + 1]
-        if line_end is not None and resume is not None and line_end + 1 in prefixes:
-            state.env["math_line_starts"][line_end] = resume
-        newline = state.src.find("\n", newline + 1, end)
+        line_end, resume = positions[newline], positions[newline + 1]
+        if line_end is not None and resume is not None and resume > line_end + 1:
+            line_starts[line_end] = resume
+        newline = content.find("\n", newline + 1)
 
 
 def _mask_comment_dollars(inline: str) -> tuple[str, dict[int, int]]:
@@ -370,11 +394,12 @@ def _source_markup(state: StateInline, silent: bool) -> bool:
         text = state.env["source"]
         scope = state.env["inline_scope"]
         location = _location(state.env["lines"], start, metadata=state.env["metadata"])
-        view = _tag_view(state, start)
+        view = _tag_view(state)
         if _is_math_operator(state, view, location):
             return False
         markup = _read_markup(text, start, scope, location, state.env, view=view)
         if markup.end == start + 1 and _broken_angle_destination(state):
+            state.env["destination_angles"].append((start, state.env["block_end"]))
             return False
         if state.env["policy"] == "reject":
             raise raw_html_error(f" [html_rejected{location}]")
@@ -394,30 +419,25 @@ def _source_markup(state: StateInline, silent: bool) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class _TagView:
-    """The text a tag is read from, and the document offset of each character."""
+    """The inline text a tag is read from, and the document offset of each character."""
 
     text: str
     start: int
-    positions: list[int | None] | None = None
+    positions: list[int | None]
     offset: int = 0
 
     def source_end(self, end: int) -> int | None:
-        if self.positions is None:
-            return end
         last = self.positions[self.offset + end - 1]
         return None if last is None else last + 1
 
 
-def _tag_view(state: StateInline, start: int) -> _TagView:
-    """Read tags in a blockquote from the inline text, without its line prefixes.
+def _tag_view(state: StateInline) -> _TagView:
+    """Read tags from the inline text of their Markdown block, as markdown-it does.
 
-    A ``>`` quote marker on a continuation line belongs to the Markdown
-    container, not to the tag, as in markdown-it's own inline parse.
+    The inline text ends with the block and drops the container prefixes of
+    continuation lines, such as ``>`` quote markers, so a tag can neither
+    reach into a later block nor end at a quote marker.
     """
-    lines = state.env["lines"]
-    line = lines[bisect_right(lines, start) - 1]
-    if line not in state.env["quote_prefixes"]:
-        return _TagView(state.env["source"], start)
     return _TagView(
         state.src,
         state.pos,
@@ -458,7 +478,7 @@ def _read_markup(  # noqa: PLR0913 - the tag view mirrors the inline parser
     location: str,
     environment: EnvType,
     *,
-    view: _TagView | None = None,
+    view: _TagView,
 ) -> _Markup:
     if text.startswith("<!--", start):
         end = -1 if environment["comments_exhausted"] else text.find("-->", start + 4)
@@ -468,15 +488,12 @@ def _read_markup(  # noqa: PLR0913 - the tag view mirrors the inline parser
         return _Markup(start, end + 3, scope, location, comment="complete")
     if _ACTIVE_DECLARATION.match(text, start):
         raise raw_html_error(f" [html_active_markup{location}]")
-    if view is not None and view.positions is not None:
-        tag = _parse_tag(view.text, view.start, location)
-        end = None if tag is None else view.source_end(tag.end)
-        if tag is not None and end is not None:
-            return _Markup(start, end, scope, location, replace(tag, end=end))
-        # A tag the document text cannot hold is escaped.
-        return _Markup(start, start + 1, scope, location)
-    tag = _parse_tag(text, start, location)
-    return _Markup(start, tag.end if tag else start + 1, scope, location, tag)
+    tag = _parse_tag(view.text, view.start, location)
+    end = None if tag is None else view.source_end(tag.end)
+    if tag is not None and end is not None:
+        return _Markup(start, end, scope, location, replace(tag, end=end))
+    # A tag that the document text cannot hold is escaped.
+    return _Markup(start, start + 1, scope, location)
 
 
 def _mapped_paragraph(state: StateBlock, first: int, last: int, silent: bool) -> bool:
@@ -484,11 +501,22 @@ def _mapped_paragraph(state: StateBlock, first: int, last: int, silent: bool) ->
     if not paragraph(state, first, last, silent):
         return False
     token = state.tokens[-2]
+    begin = state.bMarks[first] + state.tShift[first]
+    if state.src[begin : begin + 1].isspace():
+        # The native paragraph strips its content, so a leading line holding
+        # only Unicode spaces, such as U+00A0, is not part of its inline text.
+        content = state.getLines(first, state.line, state.blkIndent, False)
+        lead = len(content) - len(content.lstrip())
+        token.meta["skipped_lines"] = content.count("\n", 0, lead)
     if "<" not in token.content:
         return True
     tabs = {}
     for line in range(first, state.line):
         begin, end = state.bMarks[line], state.eMarks[line]
+        if line > first and interrupts_paragraph(state, line):
+            # Final validation, with HTML blocks enabled, ends the paragraph
+            # here. The line must not keep its HTML start.
+            state.env["html_block_starts"].append(begin + state.tShift[line])
         # Ask the native paragraph extractor while the list/quote state is
         # still in scope. Its only inserted text is a partial tab's spaces.
         logical = state.getLines(line, line + 1, state.blkIndent, False)
@@ -618,6 +646,7 @@ def _collect_source(state: StateCore) -> None:
             state.env["multiline_scopes"][scope] = (
                 offsets[last] if last < len(offsets) else len(state.src)
             )
+        first += token.meta.get("skipped_lines", 0)
         for index, fragment in enumerate(fragments, first):
             if index > first:
                 positions.append(offsets[index] - 1 if index < last else None)
@@ -643,10 +672,33 @@ def _collect_source(state: StateCore) -> None:
                 columns[index] = logical[-1] + 1
             else:
                 positions.extend([None] * len(fragment))
-        state.env["inline_scope"] = scope
-        state.env["inline_positions"] = positions
-        state.env["inline_offset"] = 0
-        state.md.inline.parse(token.content, state.md, state.env, [])
+        _parse_projected(state, scope, token.content, positions, offsets[first])
+
+
+def _parse_projected(
+    state: StateCore,
+    scope: int,
+    content: str,
+    positions: list[int | None],
+    fallback: int,
+) -> None:
+    """Parse one inline token with its document offsets in scope."""
+    state.env["inline_scope"] = scope
+    state.env["inline_positions"] = positions
+    state.env["inline_offset"] = 0
+    state.env["block_end"] = _block_end(positions, fallback)
+    state.env["block_has_math"] = False
+    state.md.inline.parse(content, state.md, state.env, [])
+    if state.env["block_has_math"] and "\n" in content:
+        _track_block_lines(content, positions, state.env["math_line_starts"])
+
+
+def _block_end(positions: list[int | None], fallback: int) -> int:
+    """Return the document offset after the last mapped character of a block."""
+    for position in reversed(positions):
+        if position is not None:
+            return position + 1
+    return fallback
 
 
 def _source_parser(*, metadata: bool) -> MarkdownIt:
@@ -699,19 +751,24 @@ def _validate_attribute(key: str, value: str, location: str) -> None:
         raise raw_html_error(f" [html_active_attribute{location}]")
 
 
-def _validate_malformed_tail(text: str, offset: int, location: str) -> None:
-    """Inspect attributes after malformed syntax without treating quoted text as markup."""
+def _malformed_tail(text: str, offset: int, attributes: list[tuple[str, str]]) -> int:
+    """Collect attributes after malformed syntax without treating quoted text as markup.
+
+    Return where the scan stopped: at a ``<`` or ``>`` outside quoted text, or
+    at the end of the text.
+    """
     while offset < len(text) and text[offset] not in "<>":
         if attribute := _ATTRIBUTE_AT_POSITION.match(text, offset):
             raw = next(
                 (value for value in attribute.groups()[1:] if value is not None), ""
             )
-            _validate_attribute(attribute[1].casefold(), raw, location)
+            attributes.append((attribute[1].casefold(), raw))
             offset = attribute.end()
         elif quoted := _QUOTE.match(text, offset):
             offset = quoted.end()
         else:
             offset += 1
+    return offset
 
 
 def _parse_tag(
@@ -722,6 +779,10 @@ def _parse_tag(
     operand: bool = False,
 ) -> _Tag | None:
     """Read a tag with the service grammar, rejecting active names and attributes.
+
+    Attributes are validated only when some reader can complete the tag: the
+    service grammar, markdown-it, or a ``>`` that ends a malformed tag. The
+    caller escapes the ``<`` of an incomplete tag, so its text stays inert.
 
     With ``operand``, the text starts a math comparison such as ``<c+ x``. Its
     tail is not a list of attributes: only a complete tag is validated.
@@ -740,24 +801,24 @@ def _parse_tag(
     while attribute := _TAG_ATTRIBUTE.match(text, offset):
         key = attribute[1].casefold()
         raw = next((value for value in attribute.groups()[1:] if value is not None), "")
-        if operand:
-            pending.append((key, raw))
-        else:
-            _validate_attribute(key, raw, location)
+        pending.append((key, raw))
         duplicate |= key in attributes
         attributes[key] = unescape(raw)
         offset = attribute.end()
     end = _TAG_END.match(text, offset)
-    if operand:
-        if end is None:
+    if end is None:
+        if operand:
             return None
-        if name in _ACTIVE:
-            raise raw_html_error(f" [html_active_markup{location}]")
-        for key, raw in pending:
-            _validate_attribute(key, raw, location)
-    if end is None or duplicate or (closing and (attributes or end[1])):
-        if not operand:
-            _validate_malformed_tail(text, offset, location)
+        stop = _malformed_tail(text, offset, pending)
+        if text[stop : stop + 1] == ">" or is_open_tag(text, start):
+            for key, raw in pending:
+                _validate_attribute(key, raw, location)
+        return None
+    if name in _ACTIVE:
+        raise raw_html_error(f" [html_active_markup{location}]")
+    for key, raw in pending:
+        _validate_attribute(key, raw, location)
+    if duplicate or (closing and (attributes or end[1])):
         return None
     return _Tag(name, end.end(), closing, bool(end[1]), attributes)
 
@@ -913,7 +974,12 @@ def _source_environment(
         "quote_prefixes": source.quote_prefixes,
         "math_ranges": source.math_ranges,
         "math_content_ends": source.math_content_ends,
+        "math_block_ends": source.math_block_ends,
         "math_line_starts": source.math_line_starts,
+        "destination_angles": source.destination_angles,
+        "html_block_starts": source.html_block_starts,
+        "block_end": 0,
+        "block_has_math": False,
         "math_end": {},
         "math_operand_end": {},
         "math_sources": {},
@@ -956,6 +1022,48 @@ def _rewrite(
     return original if result == text else result
 
 
+def _edited_destination_angles(
+    source: _SourceMarkup, shifts: _EditShifts
+) -> list[tuple[int, int]]:
+    """Return broken destination angles that a later edit in their block reaches.
+
+    An angle left for a broken Markdown destination was not a tag in the
+    source text. An edit later in its block can complete one: escape it.
+    """
+    found = []
+    for original, block_end in source.destination_angles:
+        following = bisect_right(shifts.starts, original)
+        angle = shifts.result_offset(original)
+        if (
+            angle is not None
+            and following < len(shifts.starts)
+            and shifts.starts[following] < block_end
+        ):
+            found.append((angle, original))
+    return found
+
+
+def _math_context(
+    source: _SourceMarkup,
+    shifts: _EditShifts,
+    original: int,
+    line_starts: dict[int, int],
+    result_size: int,
+) -> _MathContext | None:
+    """Return the surviving bounds of the equation holding ``original``."""
+    equation = _enclosing_math(source.math_ranges, original, original + 1)
+    if equation is None:
+        return None
+    content_end = source.math_content_ends.get(equation)
+    last = None if content_end is None else shifts.result_offset(content_end - 1)
+    block_end = source.math_block_ends.get(equation)
+    return _MathContext(
+        None if last is None else last + 1,
+        line_starts,
+        result_size if block_end is None else shifts.surviving(block_end),
+    )
+
+
 def _apply_edits(
     text: str,
     source: _SourceMarkup,
@@ -985,27 +1093,18 @@ def _apply_edits(
         cursor = end
         shifts.add(start, end, size)
     result = "".join((*pieces, text[cursor:]))
+    destinations = _edited_destination_angles(source, shifts)
+    literal = {angle for angle, _ in destinations}
+    if destinations:
+        angles = sorted(dict(angles + destinations).items())
     # Decide from the surviving text. Separate deletions can both contribute
     # to a tag or autolink after a literal angle bracket. Go from right to
     # left: escaping a later angle can extend the text an earlier one reaches.
-    literal: set[int] = set()
-    # Where each quoted math line resumes after its prefix, in the result.
-    line_starts = {}
-    if angles:
-        for line_end, resume in source.math_line_starts.items():
-            mapped = shifts.result_offset(line_end)
-            last = shifts.result_offset(resume - 1)
-            if mapped is not None and last is not None:
-                line_starts[mapped] = last + 1
+    line_starts = _result_line_starts(source, shifts) if angles else {}
     for angle, original in reversed(angles):
-        equation = _enclosing_math(source.math_ranges, original, original + 1)
-        context = None
-        if equation is not None:
-            content_end = source.math_content_ends.get(equation)
-            last = (
-                None if content_end is None else shifts.result_offset(content_end - 1)
-            )
-            context = _MathContext(None if last is None else last + 1, line_starts)
+        if angle in literal:
+            continue
+        context = _math_context(source, shifts, original, line_starts, len(result))
         if _tag_or_autolink_after_angle(
             result, angle, math=context, literal=literal
         ) and not _is_escaped(result, angle):
@@ -1046,6 +1145,38 @@ class _EditShifts:
         if offset < self.ends[index]:
             return None
         return self.result_ends[index] + offset - self.ends[index]
+
+    def surviving(self, offset: int) -> int:
+        """Map an offset, or the next surviving one when an edit removed it."""
+        index = bisect_right(self.starts, offset) - 1
+        if index < 0:
+            return offset
+        return self.result_ends[index] + max(0, offset - self.ends[index])
+
+
+def _result_line_starts(source: _SourceMarkup, shifts: _EditShifts) -> dict[int, int]:
+    """Map where each projected line resumes after its prefix to the result.
+
+    A removed comment-only line takes its newline with it. The surviving
+    newline before it then continues on the line after the removal, so it
+    resumes where that line's prefix ends.
+    """
+    line_starts = {}
+    pending = None
+    for line_end, resume in sorted(source.math_line_starts.items()):
+        mapped = shifts.result_offset(line_end)
+        if mapped is None:
+            if pending is None or shifts.surviving(line_end) != pending + 1:
+                pending = None
+                continue
+            mapped = pending
+        last = shifts.result_offset(resume - 1)
+        if last is None:
+            pending = mapped
+            continue
+        line_starts[mapped] = last + 1
+        pending = None
+    return line_starts
 
 
 def _translate_markup(
@@ -1113,6 +1244,29 @@ def _translate_markup(
     for equation, comments in math_comments.items():
         edits.extend(_math_comment_edits(text, source, equation, comments))
     _escape_brackets(text, source.brackets, paired_ranges, edits)
+    _escape_block_starts(source, edits, diagnostics)
+
+
+def _escape_block_starts(
+    source: _SourceMarkup, edits: list[tuple[int, int, str]], diagnostics: _Diagnostics
+) -> None:
+    """Escape an HTML block start that no edit sanitized.
+
+    A code span or a math comparison can keep it literal inline, but the final
+    validation reads the line as an HTML block before any inline rule.
+    """
+    replacements = iter(sorted(edits))
+    replacement = next(replacements, None)
+    for position in sorted(source.html_block_starts):
+        while replacement is not None and replacement[1] <= position:
+            replacement = next(replacements, None)
+        if replacement is None or position < replacement[0]:
+            edits.append((position, position + 1, "&lt;"))
+            diagnostics.warn(
+                "html_literal",
+                "Tag-like text rendered literally.",
+                _location(source.lines, position, metadata=source.metadata),
+            )
 
 
 def _keep_emptied_lines(
@@ -1213,8 +1367,10 @@ def _keep_code_boundaries(
 
 
 def _reaches_math_edit(source: _SourceMarkup, text: str, angle: int, edit: int) -> bool:
-    # The edit may also follow the closing delimiter: ``$$a<x- y$$ <!---->>``.
-    if not _math_contains(source.math_ranges, angle, angle + 1):
+    # The edit may also follow the closing delimiter: ``$$a<x- y$$ <!---->>``,
+    # but not leave the inline block that holds the equation.
+    equation = _enclosing_math(source.math_ranges, angle, angle + 1)
+    if equation is None or edit >= source.math_block_ends.get(equation, len(text)):
         return False
     # Quote markers of continuation lines are not text of the paragraph.
     tail = _inline_text(text, angle + 1, edit, source.math_line_starts)
@@ -1240,6 +1396,7 @@ class _MathContext:
 
     content_end: int | None
     line_starts: dict[int, int]
+    block_end: int
 
 
 def _tag_or_autolink_after_angle(
@@ -1270,12 +1427,16 @@ def _tag_after_math_angle(
     # Every candidate is a literal '<', so windows ending at the next '<' never
     # overlap and the whole pass stays linear, even when no '>' follows. An
     # angle escaped later no longer ends the window: fail toward escaping.
-    next_angle = text.find("<", angle + 1)
+    # A later inline block cannot complete the tag.
+    next_angle = text.find("<", angle + 1, math.block_end)
     if next_angle in literal:
         return True
     # The inline rule reads a quoted paragraph without its quote markers.
     window = _inline_text(
-        text, angle, len(text) if next_angle == -1 else next_angle, math.line_starts
+        text,
+        angle,
+        math.block_end if next_angle == -1 else next_angle,
+        math.line_starts,
     )
     head = _TAG_START.match(window)
     # A quoted value could cross the next '<'.
@@ -1329,10 +1490,6 @@ def _remove_comment(text: str, element: _Markup, source: _SourceMarkup) -> str:
         for line in line_starts[:-1]
     )
     return leading + inside + "\n" + trailing
-
-
-def _math_contains(ranges: list[tuple[int, int]], start: int, end: int) -> bool:
-    return _enclosing_math(ranges, start, end) is not None
 
 
 def _enclosing_math(
@@ -1393,10 +1550,21 @@ def _math_comment_edits(
                 end = body_end
                 start = _math_margin_start(text, source, body_start, start, quote_depth)
         if start != group[0][0] or end != group[-1][1]:
-            edits.append((start, end, ""))
+            edits.append((start, end, _math_gap(text, start, end)))
         else:
-            edits.extend((begin, stop, "") for begin, stop in group)
+            edits.extend(
+                (begin, stop, _math_gap(text, begin, stop)) for begin, stop in group
+            )
     return edits
+
+
+def _math_gap(text: str, start: int, end: int) -> str:
+    """Keep distinct backtick runs apart when a math comment is removed.
+
+    Pandoc reads the equation as TeX, where a space is insignificant, while
+    markdown-it, which validates the result, pairs the backtick runs.
+    """
+    return " " if text[start - 1 : start] == text[end : end + 1] == "`" else ""
 
 
 def _math_margin_end(

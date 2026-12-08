@@ -49,6 +49,29 @@ Source: T176 progress notes and the 2026-12-07 follow-up list. Code:
 
 - 2026-12-07: Created in Linear (G1L-977) from the 2026-12-07 owner-decision and follow-up
   tracking sync. Not started.
+- 2026-12-08: Implemented on `fix/t205-inline-html-sanitizer-limits`.
+  - Incomplete tags, quoted or unquoted, are escaped with an `html_literal` warning. Attribute
+    validation now runs only on a tag that markdown-it or the sanitizer closes with `>`, so a
+    complete tag with an event handler, a prohibited URI, or an active name stays rejected.
+    Active tag names (`script`, `iframe`, ...) stay rejected even when unfinished, as a
+    conservative choice.
+  - Tags are read from the projected paragraph text, never across a block boundary. The joined
+    math angle check stops at the equation's block end, and an unmapped newline (a removed
+    comment-only line) maps to the next surviving offset. This removes the cross-block
+    over-escaping interpreted as review cases S17/S19 and the later-block `=` plus quoted value
+    case.
+  - Known limits fixed: a comment-only line in quoted math; a quote marker on a paragraph line
+    after the equation; a comment between backticks in display math (the runs stay apart); `](`
+    destinations and HTML block starts inside a paragraph (a multi-line comment) are now escaped
+    by the first layer; a no-break space in an unquoted value is part of the value, as in
+    markdown-it.
+  - Known limits kept: a comment inside a code span inside math stays literal TeX text (Pandoc
+    reads math and markdown-it reads code, so neither reads HTML); a code span that crosses a
+    line starting an HTML block shows the escaped `&lt;` literally; a bare `on*` name after a
+    no-break space inside an unquoted value is part of that value and inert.
+  - Tests: unit and security cases, linearity tests for every new scan, the HTML policy corpus
+    and golden, Pandoc integration tests that inspect the DOCX OpenXML, and a final-image E2E
+    scenario.
 
 ## Synchronization
 

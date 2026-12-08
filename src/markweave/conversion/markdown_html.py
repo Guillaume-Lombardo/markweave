@@ -153,6 +153,20 @@ def html_inline_linear(state: StateInline, silent: bool) -> bool:
     return True
 
 
+def interrupts_paragraph(state: StateBlock, line: int) -> bool:
+    """Whether ``line`` starts an HTML block that can interrupt a paragraph.
+
+    Only the start conditions before type 7 can interrupt one.
+    """
+    if state.is_code_block(line):
+        return False
+    pos = state.bMarks[line] + state.tShift[line]
+    text = state.src[pos : state.eMarks[line]]
+    return text.startswith("<") and any(
+        start.search(text) for start in _EARLIER_SEQUENCES
+    )
+
+
 def _is_type_7_start(line: str) -> bool:
     end = open_tag_end(line, 0)
     if end is None:
