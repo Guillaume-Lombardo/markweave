@@ -107,11 +107,13 @@ pytestmark = [
 ]
 
 # These tests verify supervisor proof and reconciliation semantics, not the
-# transport watchdog, which test_unix_broker_transport.py covers with tight
-# bounds. One dispatch here takes under 0.2 s even with every core saturated
-# and a concurrent fsync writer (T213), yet a hosted runner once stalled two
-# xdist workers past a 2 s deadline at the same moment, so the fatal watchdog
-# stopped both servers. The deadline only needs to exceed such host stalls.
+# transport watchdog, which test_unix_broker_transport.py and the transport unit
+# tests cover with tight bounds. A 2 s deadline once stopped these servers on a
+# hosted runner; the likely cause, a watchdog scheduled after a dispatch that
+# had already finished in time, is fixed in the transports (T213). One dispatch
+# here takes under 0.2 s with every core saturated and a concurrent fsync
+# writer, but a 1.8 s dispatch budget leaves no room for a scheduling stall on
+# a shared runner, which these tests do not exercise, so they keep a wider one.
 TRANSPORT_OPERATION_SECONDS = 10
 
 

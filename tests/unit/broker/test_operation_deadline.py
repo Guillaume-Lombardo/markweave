@@ -15,6 +15,7 @@ from markweave.broker import operation_deadline, podman_cgroups
 from markweave.broker.errors import BrokerError
 from markweave.broker.inventory import SQLiteBrokerInventory
 from markweave.broker.operation_deadline import (
+    DispatchCompletion,
     bounded_seconds,
     dispatch_budget,
     operation_budget,
@@ -30,6 +31,7 @@ from tests.integration.broker.slow_reaping import (
     budget_exhausting_runner,
     install_slow_reaping,
 )
+from tests.unit.broker.late_watchdog import ControlledClock
 
 pytestmark = pytest.mark.unit
 
@@ -37,6 +39,38 @@ pytestmark = pytest.mark.unit
 def test_dispatch_budget_reserves_a_tenth_of_the_operation_timeout() -> None:
     assert dispatch_budget(100.0, 5.0) == pytest.approx(99.5)
     assert operation_deadline.RESPONSE_RESERVE_FRACTION == 0.1
+
+
+@pytest.mark.parametrize(
+    ("finished_at", "checked_at", "overran"),
+    [
+        # The watchdog runs late, after a dispatch that ended in time.
+        (0.1, 0.3, False),
+        # The watchdog runs late, after a dispatch that ended too late.
+        (0.25, 0.3, True),
+        # Ending exactly at the deadline is already too late.
+        (0.2, 0.3, True),
+        # The watchdog checks after a dispatch that ended in time.
+        (0.1, 0.15, False),
+    ],
+)
+def test_dispatch_completion_judges_the_recorded_end_not_the_check_time(
+    mocker: MockerFixture, finished_at: float, checked_at: float, overran: bool
+) -> None:
+    clock = ControlledClock(finished_at)
+    mocker.patch.object(operation_deadline, "monotonic", clock)
+    completion = DispatchCompletion()
+    completion.finish()
+    clock.now = checked_at
+
+    assert completion.overran(0.2) is overran
+
+
+def test_dispatch_completion_reports_an_unfinished_dispatch_as_overrun() -> None:
+    assert DispatchCompletion().overran(time.monotonic() - 1)
+    started = time.monotonic()
+    assert DispatchCompletion().overran(started + 0.01)
+    assert time.monotonic() - started >= 0.01
 
 
 def test_budget_is_scoped_to_the_dispatch_and_restored_after_it() -> None:

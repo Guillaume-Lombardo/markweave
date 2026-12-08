@@ -288,9 +288,7 @@ class PodmanIsolationRuntime:
         ):
             raise PodmanRuntimeError("Podman workspace response identity is invalid")
         try:
-            state = self._copy_workspace_file(
-                verified, "response.state", MAX_METADATA_BYTES
-            )
+            state = self._copy_response_state(verified)
             channel_state = decode_channel_state(state, expected_attempt_id)
             if channel_state == "pending":
                 response: ReverseAttemptResponse | None = None
@@ -318,20 +316,50 @@ class PodmanIsolationRuntime:
             raise PodmanRuntimeError("Podman workspace response is invalid") from error
         return response
 
+    def _copy_response_state(self, runtime_unit: PodmanRuntimeUnit) -> bytes:
+        """Copy the commit marker across the one replacement it ever undergoes.
+
+        The attempt replaces ``response.state`` exactly once, atomically, from the
+        pending to the complete marker, which is one byte longer. ``podman cp``
+        sizes the TAR header from an ``lstat`` of the path and opens the path
+        afterwards, so a copy that straddles the rename fails on the size
+        mismatch. A copy that failed this way has already observed the rename,
+        so one more copy of the now final marker is enough. It runs only after
+        the exact live incarnation is revalidated, and any failure of that
+        second copy stays fatal.
+        """
+
+        return self._copy_workspace_file(
+            runtime_unit, "response.state", MAX_METADATA_BYTES, copies=2
+        )
+
     def _copy_workspace_file(
-        self, runtime_unit: PodmanRuntimeUnit, leaf: str, maximum: int
+        self,
+        runtime_unit: PodmanRuntimeUnit,
+        leaf: str,
+        maximum: int,
+        *,
+        copies: int = 1,
     ) -> bytes:
-        try:
-            _, output = self._call(
-                ("cp", f"{runtime_unit.container_id}:/work/{leaf}", "-"),
-                max_output_bytes=_tar_output_ceiling(maximum),
-            )
-            content = _read_single_file_archive(output, leaf, maximum)
-        except BaseException:
+        attempts = 1
+        while True:
+            try:
+                _, output = self._call(
+                    ("cp", f"{runtime_unit.container_id}:/work/{leaf}", "-"),
+                    max_output_bytes=_tar_output_ceiling(maximum),
+                )
+                content = _read_single_file_archive(output, leaf, maximum)
+            except PodmanRuntimeError:
+                self._workspace_context(runtime_unit)
+                if attempts < copies:
+                    attempts += 1
+                    continue
+                raise
+            except BaseException:
+                self._workspace_context(runtime_unit)
+                raise
             self._workspace_context(runtime_unit)
-            raise
-        self._workspace_context(runtime_unit)
-        return content
+            return content
 
     def _workspace_context(
         self, runtime_unit: PodmanRuntimeUnit

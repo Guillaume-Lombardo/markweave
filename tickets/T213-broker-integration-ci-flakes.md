@@ -51,7 +51,8 @@ CI run 48071862772 on `main` (`10fcec9f`).
 
 - 2026-12-08: Created in Linear (G1L-986) from the 2026-12-08 review and CI follow-up list.
   Not started.
-- 2026-12-08: Root causes identified; all three are test timing assumptions, with no product race.
+- 2026-12-08: First analysis, superseded by the review entry below: all three read as test
+  timing assumptions.
   - Supervisor tests ("Broker dispatch deadline expired"): the fatal dispatch watchdog fired after
     the test bodies completed, on two xdist workers (gw0, gw2) at the same moment, which points to
     a host-wide stall. Measured locally, the slowest dispatch was 0.175 s with four CPU burners and
@@ -74,6 +75,37 @@ CI run 48071862772 on `main` (`10fcec9f`).
     `[unix]` passed 5 of 5 iterations at the original 2 s bound, and both variants passed 5 of 5
     iterations after the change (slowest collect 0.40 s).
     Markers are unchanged.
+- 2026-12-08: Review r1 of PR #454 found two product races behind the broker failures. Both
+  are fixed in the product with regression tests.
+  - Collect race (systemd workspace `[unix]`): `podman cp` (Podman 4.9.3, Buildah copier) sizes
+    the TAR header from an `lstat`, then opens the path. The attempt can atomically replace the
+    146-byte `pending` marker with the 147-byte `complete` marker in between. The copy then fails,
+    and the broker reports `RUNTIME_FAILURE` and loses `ready`. The CI log cannot tell this from
+    budget exhaustion. The runtime now copies `response.state` once more after a failed copy, and
+    only after it revalidates the live incarnation; a second failure stays fatal. A
+    fixed-size marker was rejected because released attempt images and brokers decode the
+    canonical marker bytes strictly. The unit tests force the replacement between the size read
+    and the open, and fail without the fix.
+  - Late watchdog (supervisor tests, "Broker dispatch deadline expired"): the watchdog checked
+    the deadline before it checked completion, so a watchdog scheduled late stopped the server
+    even when the dispatch had finished in time. The two printed traces come from the Pytest
+    summary and do not prove a simultaneous host stall. Both transports now record the monotonic
+    end of the dispatch (`DispatchCompletion`) and judge that instant against the deadline. A
+    dispatch that really overruns still stops the server. Unit tests cover both orderings with
+    a controlled clock in each transport.
+  - Deadlines: both integration files keep 10 s, with a revised justification in the tests.
+    These tests do not cover the transport deadline. The supervisor dispatch takes under 0.2 s,
+    but a 1.8 s budget leaves no room for a scheduling stall on a shared runner. The systemd
+    collect runs up to seven rootless Podman commands (0.58 s under load), and budget exhaustion
+    cannot be ruled out from the job log.
+  - Webhooks: the delivery test keeps waiting for the persisted `succeeded` state. A new
+    contract, run on SQLite and PostgreSQL, blocks the receiver's response over HTTP, then
+    HTTPS, and stops the dispatcher mid-exchange. It checks that the stop returns in under 5 s,
+    the delivery goes back to `pending` with zero attempts and no lease, and a restarted
+    dispatcher delivers it with one attempt under the same `webhook-id`.
+  - Stress evidence under four CPU burners and a concurrent fsync writer: the supervisor and
+    SQLite webhook files (21 tests) passed 5 of 5 iterations with `-n 4`, and both systemd
+    workspace variants passed 3 of 3 iterations. Markers are unchanged.
 
 ## Synchronization
 

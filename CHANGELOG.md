@@ -44,6 +44,13 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 - Translate supported HTML in a setext heading, and after a leading line that holds only
   spaces such as U+00A0, instead of rejecting the document.
 - Reject named pipes (FIFOs) configured as Composer or webhook key files during startup.
+- Keep the isolation broker ready when a reverse attempt publishes its response while the broker
+  copies the response marker. Podman could read the marker size before the replacement and its
+  content after it; the broker now copies the marker once more after confirming the same
+  container, and still fails if the second copy fails.
+- Keep the isolation broker running when its deadline watchdog starts late, after a dispatch had
+  already finished in time. The watchdog now judges the instant the dispatch ended, and a
+  dispatch that really outlives its deadline still stops the broker.
 
 ### Security
 

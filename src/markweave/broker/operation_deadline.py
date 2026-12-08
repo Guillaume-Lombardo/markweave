@@ -7,6 +7,10 @@ reap a cancelled command. Runtime commands and observation loops clamp
 themselves to the remaining budget, so a slow operation is refused through the
 ordinary error path instead of tripping the fatal dispatch watchdog. Every
 bound here is the smaller of its own policy limit and the time remaining.
+
+The watchdog judges the instant a dispatch ended, not the instant the watchdog
+itself observed it: a watchdog thread scheduled late must not stop the broker
+for a dispatch that finished before its deadline.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from threading import Event
 from time import monotonic
 from typing import Final
 
@@ -54,3 +59,31 @@ def bounded_seconds(limit: float) -> float:
 
     remaining = remaining_seconds()
     return limit if remaining is None else min(limit, remaining)
+
+
+class DispatchCompletion:
+    """Record when one dispatch ended, for a watchdog that may run late."""
+
+    __slots__ = ("_ended", "_finished_at")
+
+    def __init__(self) -> None:
+        self._ended = Event()
+        self._finished_at: float | None = None
+
+    def finish(self) -> None:
+        """Record the monotonic end of the dispatch, then wake the watchdog."""
+
+        self._finished_at = monotonic()
+        self._ended.set()
+
+    def overran(self, deadline: float) -> bool:
+        """Wait until ``deadline`` at most, then report whether the dispatch outlived it.
+
+        The verdict depends only on the recorded end: a dispatch that ended before
+        its deadline is on time even when this check starts after the deadline,
+        and a dispatch that has not ended, or ended at or after it, overran.
+        """
+
+        self._ended.wait(max(0.0, deadline - monotonic()))
+        finished_at = self._finished_at
+        return finished_at is None or finished_at >= deadline
