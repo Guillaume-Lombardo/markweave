@@ -49,6 +49,8 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Fixed
 
+- Invalid 2md attempt output fails that conversion while the isolation broker continues
+  serving other attempts. Runtime and inventory faults still require reconciliation.
 - Stop combined local document and PowerPoint conversion before preparing the slides when the
   run has been cancelled or the deadline has passed.
 - Show the same external-relationship error for Word and PowerPoint templates.

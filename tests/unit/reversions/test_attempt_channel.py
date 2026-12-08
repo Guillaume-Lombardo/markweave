@@ -285,6 +285,7 @@ def test_response_rejects_invalid_shapes_categories_and_modes() -> None:
         ("category", "unknown", None),
         ("category", 1, None),
         ("category", "lease_lost", None),
+        ("category", "timed_out", None),
         ("category", "malformed", b"stale"),
     ):
         changed = dict(failure_metadata)

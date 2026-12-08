@@ -139,7 +139,10 @@ class IsolationRuntime(Protocol):
     def try_collect_response(
         self, runtime_unit: RuntimeUnit, expected_attempt_id: UUID
     ) -> ReverseAttemptResponse | None:
-        """Return a committed bounded response, or None while it remains pending."""
+        """Return a bounded result or attempt failure, or None while pending.
+
+        Raise on runtime or identity failures that require broker reconciliation.
+        """
 
     def hard_terminate(self, runtime_unit: RuntimeUnit) -> None:
         """Request termination of the whole stable unit and every descendant."""

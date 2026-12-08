@@ -274,6 +274,9 @@ def test_collect_and_every_response_shape_round_trip() -> None:
         WorkspaceSuccessResponse(
             collect.request_id, receipt, ReverseOutputMode.MARKDOWN, b"result"
         ),
+        WorkspaceFailureResponse(
+            collect.request_id, receipt, ReverseErrorCategory.TIMED_OUT
+        ),
         WorkspaceErrorResponse(
             collect.request_id,
             WorkspaceOperation.COLLECT,

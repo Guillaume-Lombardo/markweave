@@ -6,19 +6,20 @@ import json
 import os
 import signal
 import socket
+import sqlite3
 import ssl
 import subprocess
 import sys
 import time
 from collections.abc import Generator, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 from pytest_mock import MockerFixture
 
-from markweave.broker.errors import BrokerError
+from markweave.broker.errors import BrokerError, BrokerErrorCategory
 from markweave.broker.models import (
     AuthenticatedPrincipal,
     ManagedUnitState,
@@ -36,6 +37,7 @@ from markweave.broker.protocol import (
     AcknowledgeResponse,
     CreateRequest,
     CreateResponse,
+    ErrorResponse,
     ProofRequest,
     ProofResponse,
     ReadyRequest,
@@ -45,16 +47,24 @@ from markweave.broker.protocol import (
     TerminateRequest,
     TerminateResponse,
 )
+from markweave.broker.reconciliation_protocol import (
+    ReconciliationErrorResponse,
+    ReconciliationRequest,
+    ReconciliationResponse,
+)
 from markweave.broker.unix_transport import UnixBrokerClient
 from markweave.broker.workspace_protocol import (
     WorkspaceCollectRequest,
+    WorkspaceErrorResponse,
     WorkspaceFailureResponse,
+    WorkspaceOperation,
     WorkspacePendingResponse,
     WorkspaceStageReceipt,
     WorkspaceStageRequest,
     WorkspaceSuccessResponse,
     encode_workspace_request,
 )
+from markweave.reversions.errors import ReverseErrorCategory
 from markweave.reversions.models import ReverseContentLimits
 
 pytestmark = pytest.mark.integration
@@ -573,6 +583,8 @@ def _start_mtls(
     endpoint: MtlsEndpoint,
     local_identity: MtlsLocalIdentity,
     server_identity: MtlsPeerIdentity,
+    *,
+    operation_timeout_seconds: float = 3,
 ) -> tuple[subprocess.Popen[bytes], MtlsBrokerClient]:
     environment = dict(os.environ)
     environment.update(
@@ -595,10 +607,10 @@ def _start_mtls(
         endpoint,
         local_identity=local_identity,
         server_identity=server_identity,
-        operation_timeout_seconds=3,
+        operation_timeout_seconds=operation_timeout_seconds,
         workspace_limits=CHANNEL_LIMITS,
     )
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + max(10, operation_timeout_seconds)
     while time.monotonic() < deadline:
         try:
             response = client.request(ReadyRequest(uuid4(), 1))
@@ -1276,6 +1288,240 @@ def test_real_process_workspace_pending_success_and_failure_over_mtls(  # noqa: 
             process.wait(timeout=3)
         for _, unit_id in units:
             _cleanup_unit(unit_id)
+
+
+@pytest.fixture
+def collect_broker(
+    tmp_path: Path,
+    process_workspace_image: tuple[str, str],
+    request: pytest.FixtureRequest,
+) -> Iterator[tuple[MtlsBrokerClient, list[UUID]]]:
+    config, endpoint, local, peer = _write_mtls_configuration(
+        tmp_path, *process_workspace_image
+    )
+    value = json.loads(config.read_text(encoding="ascii"))
+    value["runtime_limits"]["wall_time_millis"] = getattr(request, "param", 180_000)
+    value["transport"]["operation_timeout_seconds"] = 30
+    config.write_text(
+        json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n",
+        encoding="ascii",
+    )
+    process, client = _start_mtls(
+        config,
+        endpoint,
+        local,
+        peer,
+        operation_timeout_seconds=35,
+    )
+    units: list[UUID] = []
+    try:
+        yield client, units
+        _stop(process, signal.SIGTERM)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+        for unit_id in units:
+            _cleanup_unit(unit_id)
+
+
+def _stage_collect_attempt(
+    broker: tuple[MtlsBrokerClient, list[UUID]], create_sequence: int
+) -> WorkspaceStageReceipt:
+    client, units = broker
+    attempt = uuid4()
+    created = client.request(CreateRequest(uuid4(), create_sequence, attempt))
+    assert isinstance(created, CreateResponse)
+    units.append(created.unit_id)
+    staged = client.stage_workspace(
+        WorkspaceStageRequest(
+            uuid4(),
+            create_sequence,
+            attempt,
+            created.unit_id,
+            create_sequence,
+            ".pdf",
+            CONTENT_LIMITS,
+            (ROOT / "toolchain/anydoc/corpus/pdf/text.pdf").read_bytes(),
+        )
+    )
+    assert isinstance(staged, WorkspaceStageReceipt)
+    return staged
+
+
+def _collect_request(receipt: WorkspaceStageReceipt) -> WorkspaceCollectRequest:
+    return WorkspaceCollectRequest(
+        uuid4(),
+        receipt.stage_sequence,
+        receipt.request_id,
+        receipt.stage_sequence,
+        receipt.attempt_id,
+        receipt.unit_id,
+        receipt.create_sequence,
+        receipt.incarnation_id,
+    )
+
+
+def _publish_collect_fixture(receipt: WorkspaceStageReceipt, kind: str) -> None:
+    _podman(
+        "exec",
+        f"markweave-reverse-{receipt.unit_id.hex}",
+        "/opt/markweave/venv/bin/python",
+        "-E",
+        "-c",
+        "import sys; from markweave.reversions.attempt_main import publish_test_response; "
+        "publish_test_response(sys.argv[1])",
+        kind,
+    )
+
+
+@pytest.mark.requires_linux
+@pytest.mark.requires_podman
+@pytest.mark.parametrize("kind", ["invalid", "missing-metadata"])
+def test_real_collect_invalid_workspace_leaves_other_attempt_available(
+    collect_broker: tuple[MtlsBrokerClient, list[UUID]],
+    kind: str,
+) -> None:
+    client, _ = collect_broker
+    invalid = _stage_collect_attempt(collect_broker, 2)
+    valid = _stage_collect_attempt(collect_broker, 3)
+
+    _publish_collect_fixture(invalid, kind)
+    failed_request = _collect_request(invalid)
+    assert client.collect_workspace(failed_request) == WorkspaceFailureResponse(
+        failed_request.request_id, invalid, ReverseErrorCategory.PROTOCOL_ERROR
+    )
+    ready = ReadyRequest(uuid4(), 1)
+    assert client.request(ready) == ReadyResponse(ready.request_id, True)
+
+    _publish_collect_fixture(valid, "success")
+    success = client.collect_workspace(_collect_request(valid))
+    assert isinstance(success, WorkspaceSuccessResponse)
+    assert success.receipt == valid and success.result
+
+    for receipt in (invalid, valid):
+        _terminate_collect_attempt(client, receipt)
+
+
+def _terminate_collect_attempt(
+    client: MtlsBrokerClient, receipt: WorkspaceStageReceipt
+) -> None:
+    terminated = client.request(
+        TerminateRequest(
+            uuid4(), receipt.create_sequence, receipt.attempt_id, receipt.unit_id
+        )
+    )
+    assert isinstance(terminated, TerminateResponse)
+    assert terminated.proof.attempt_id == receipt.attempt_id
+    assert terminated.proof.unit_id == receipt.unit_id
+    _assert_unit_absent(receipt.unit_id)
+
+
+@pytest.mark.requires_linux
+@pytest.mark.requires_podman
+@pytest.mark.parametrize(
+    ("collect_broker", "category"),
+    [
+        (180_000, ReverseErrorCategory.PROTOCOL_ERROR),
+        (30_000, ReverseErrorCategory.TIMED_OUT),
+    ],
+    indirect=["collect_broker"],
+    ids=["killed", "wall-time"],
+)
+def test_real_collect_exited_attempt_still_returns_termination_proof(
+    collect_broker: tuple[MtlsBrokerClient, list[UUID]], category: ReverseErrorCategory
+) -> None:
+    client, _ = collect_broker
+    receipt = _stage_collect_attempt(collect_broker, 2)
+    container = f"markweave-reverse-{receipt.unit_id.hex}"
+    if category is ReverseErrorCategory.PROTOCOL_ERROR:
+        _podman("kill", "--signal", "KILL", container)
+    _podman("wait", container)
+
+    collect = _collect_request(receipt)
+    assert client.collect_workspace(collect) == WorkspaceFailureResponse(
+        collect.request_id, receipt, category
+    )
+    ready = ReadyRequest(uuid4(), 1)
+    assert client.request(ready) == ReadyResponse(ready.request_id, True)
+    _terminate_collect_attempt(client, receipt)
+
+
+@pytest.mark.requires_linux
+@pytest.mark.requires_podman
+def test_real_collect_paused_runtime_requires_reconciliation(
+    collect_broker: tuple[MtlsBrokerClient, list[UUID]],
+) -> None:
+    client, _ = collect_broker
+    receipt = _stage_collect_attempt(collect_broker, 2)
+    container = f"markweave-reverse-{receipt.unit_id.hex}"
+    _podman("pause", container)
+    try:
+        collect = _collect_request(receipt)
+        assert client.collect_workspace(collect) == WorkspaceErrorResponse(
+            collect.request_id,
+            WorkspaceOperation.COLLECT,
+            BrokerErrorCategory.RUNTIME_FAILURE,
+        )
+        ready = ReadyRequest(uuid4(), 1)
+        assert client.request(ready) == ReadyResponse(ready.request_id, False)
+        blocked = client.request(CreateRequest(uuid4(), 3, uuid4()))
+        assert isinstance(blocked, ErrorResponse)
+        assert blocked.category is BrokerErrorCategory.RECONCILIATION_INCOMPLETE
+    finally:
+        _podman("unpause", container)
+
+    reconciled = client.reconcile(ReconciliationRequest(uuid4(), 0))
+    assert isinstance(reconciled, ReconciliationResponse)
+    assert reconciled.tombstone is not None
+    assert reconciled.tombstone.proof.unit_id == receipt.unit_id
+    _assert_unit_absent(receipt.unit_id)
+    ready = ReadyRequest(uuid4(), 1)
+    assert client.request(ready) == ReadyResponse(ready.request_id, True)
+
+
+@pytest.mark.requires_linux
+@pytest.mark.requires_podman
+def test_real_collect_inventory_fault_requires_reconciliation(
+    collect_broker: tuple[MtlsBrokerClient, list[UUID]], tmp_path: Path
+) -> None:
+    client, _ = collect_broker
+    receipt = _stage_collect_attempt(collect_broker, 2)
+    inventory = tmp_path / "state" / "inventory.sqlite3"
+    with closing(sqlite3.connect(inventory, autocommit=True)) as connection:
+        unit = (str(receipt.unit_id),)
+        (original_mac,) = connection.execute(
+            "SELECT mac FROM units WHERE unit_id = ?", unit
+        ).fetchone()
+        connection.execute("UPDATE units SET mac = X'00' WHERE unit_id = ?", unit)
+        try:
+            collect = _collect_request(receipt)
+            assert client.collect_workspace(collect) == WorkspaceErrorResponse(
+                collect.request_id,
+                WorkspaceOperation.COLLECT,
+                BrokerErrorCategory.INVENTORY_FAILURE,
+            )
+            blocked = client.request(CreateRequest(uuid4(), 3, uuid4()))
+            assert isinstance(blocked, ErrorResponse)
+            assert blocked.category is BrokerErrorCategory.RECONCILIATION_INCOMPLETE
+            reconcile = ReconciliationRequest(uuid4(), 0)
+            assert client.reconcile(reconcile) == ReconciliationErrorResponse(
+                reconcile.request_id, BrokerErrorCategory.INVENTORY_FAILURE
+            )
+        finally:
+            connection.execute(
+                "UPDATE units SET mac = ? WHERE unit_id = ?", (original_mac, *unit)
+            )
+
+    ready = ReadyRequest(uuid4(), 1)
+    assert client.request(ready) == ReadyResponse(ready.request_id, False)
+    reconciled = client.reconcile(ReconciliationRequest(uuid4(), 0))
+    assert isinstance(reconciled, ReconciliationResponse)
+    assert reconciled.tombstone is not None
+    assert reconciled.tombstone.proof.unit_id == receipt.unit_id
+    _assert_unit_absent(receipt.unit_id)
+    ready = ReadyRequest(uuid4(), 1)
+    assert client.request(ready) == ReadyResponse(ready.request_id, True)
 
 
 @pytest.mark.requires_podman

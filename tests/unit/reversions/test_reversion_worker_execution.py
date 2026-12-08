@@ -692,10 +692,19 @@ def test_heartbeat_reports_duration_shutdown_cancellation_and_lease_loss(
         ReversionHeartbeat(runtime, claimed).progress(ReversionJobStep.CONVERTING)
 
 
+@pytest.mark.parametrize(
+    "category",
+    [
+        ReverseErrorCategory.MALFORMED,
+        ReverseErrorCategory.PROTOCOL_ERROR,
+        ReverseErrorCategory.TIMED_OUT,
+    ],
+)
 def test_worker_maps_child_failure_to_safe_terminal_state_and_acks(
     tmp_path: Path,
     repository: tuple[SqlReversionJobRepository, User, Engine],
     mocker: MockerFixture,
+    category: ReverseErrorCategory,
 ) -> None:
     repo, owner, _engine = repository
     metrics = OperationalMetrics()
@@ -723,9 +732,7 @@ def test_worker_maps_child_failure_to_safe_terminal_state_and_acks(
 
     def collect(message: WorkspaceCollectRequest) -> WorkspaceFailureResponse:
         assert receipt is not None
-        return WorkspaceFailureResponse(
-            message.request_id, receipt, ReverseErrorCategory.MALFORMED
-        )
+        return WorkspaceFailureResponse(message.request_id, receipt, category)
 
     broker.stage_workspace.side_effect = stage
     broker.collect_workspace.side_effect = collect
@@ -734,9 +741,11 @@ def test_worker_maps_child_failure_to_safe_terminal_state_and_acks(
 
     retained = repo.get_internal(job.id)
     assert retained is not None and retained.state is ReversionJobState.FAILED
-    assert retained.error_code == ReverseErrorCategory.MALFORMED.value
-    failure_metric.assert_called_once_with(ReverseErrorCategory.MALFORMED.value)
-    log_event.assert_any_call("reversion_job_processing_failed", error_code="malformed")
+    assert retained.error_code == category.value
+    failure_metric.assert_called_once_with(category.value)
+    log_event.assert_any_call(
+        "reversion_job_processing_failed", error_code=category.value
+    )
     attempts = repo.list_attempts(job.id)
     assert len(attempts) == 1 and attempts[0].proof_acknowledged_at == NOW
 
