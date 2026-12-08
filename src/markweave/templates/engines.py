@@ -355,6 +355,9 @@ def validate_template_for_activation(
         _run(
             (
                 config.pandoc_executable,
+                "+RTS",
+                "-M128m",
+                "-RTS",
                 f"--from={PANDOC_READER}",
                 f"--to={extension}",
                 f"--reference-doc={reference}",

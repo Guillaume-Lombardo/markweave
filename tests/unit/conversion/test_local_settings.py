@@ -102,6 +102,27 @@ def test_citation_ast_limit_is_passed_to_pandoc(
     assert engines.pandoc.citation_ast_max_bytes == 16_000_000
 
 
+@pytest.mark.parametrize(
+    ("configured", "writer", "reader"),
+    [(None, 1024, 512), ("256000000", 256_000_000, 256_000_000), ("", 1024, 512)],
+)
+def test_local_pandoc_heap_caps_have_larger_defaults(
+    local_environment: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    configured: str | None,
+    writer: int,
+    reader: int,
+) -> None:
+    if configured is not None:
+        monkeypatch.setenv("MARKWEAVE_CONVERSION_PANDOC_HEAP_MAX_BYTES", configured)
+    engines = build_document_engines(
+        LocalConversionSettings.load(), libreoffice_version="26.2.5.2", environment={}
+    )
+    scale = 1024 * 1024 if writer == 1024 else 1
+    assert engines.pandoc.writer_heap_bytes == writer * scale
+    assert engines.pandoc.reader_heap_bytes == reader * scale
+
+
 @pytest.mark.parametrize("suffix", ("CONVERSION_MAX_IMAGES", "STORAGE_PROFILE"))
 def test_load_rejects_removed_aliases(
     local_environment: dict[str, str], monkeypatch: pytest.MonkeyPatch, suffix: str

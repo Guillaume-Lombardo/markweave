@@ -113,8 +113,10 @@ filters preserves the complete owner-scoped history. Use `GET /api/v1/conversion
 job. `DELETE` on the job requests cancellation.
 A failed job reports a stable `error_code` and a user-safe `error_message`. When a stable
 sub-code refines the failure, the response also includes `error_detail`. Raw HTML is reported as
-`raw_html` and invalid Pandoc document structure as `invalid_pandoc_ast`. Choose client behavior
-from `error_code` and `error_detail`. Under `template_integrity`, validation failures have a
+`raw_html` and invalid Pandoc document structure as `invalid_pandoc_ast`. A `pandoc_failure` with
+`memory_limit` means the document engine reached its heap cap. The job fails at once and is not
+retried; resubmitting the same document fails the same way, so split it or reduce repeated content.
+Choose client behavior from `error_code` and `error_detail`. Under `template_integrity`, validation failures have a
 `template_` detail such as `template_required_styles` or `template_font_contract`. A message may
 name a missing product-required style or layout. Template-supplied names are kept private.
 Completed output is available from `/result`; `/result/manifest` returns its traceability manifest.
@@ -548,6 +550,12 @@ HTTP 413 with `ARCHIVE_SIZE_CONFIRMATION_REQUIRED` indicates that confirmation c
 `CONVERSION_SIZE_LIMIT_EXCEEDED` indicates an absolute ceiling. Both include `dimension`
 (`upload` or `decompressed`), `actual_bytes`, `soft_limit_bytes`, and `hard_limit_bytes`.
 The job response can include `warnings` with original and final image dimensions.
+A footnote reference inside a footnote definition, such as `[^1]: See [^1].`, is kept as literal
+text with a `footnote_nested` warning that gives its source line and column; `strict=true` refuses
+it as a validation error. A document whose repeated references to long footnotes would make the
+engine copy more note text than the largest admitted source fails validation with the
+`footnote_expansion` category. Reference each long footnote once. Neither message contains
+document text.
 
 ## Webhooks
 

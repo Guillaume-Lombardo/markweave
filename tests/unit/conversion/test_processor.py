@@ -28,6 +28,10 @@ from markweave.conversion.libreoffice import (
     PdfPage,
     PdfTraceabilityManifest,
 )
+from markweave.conversion.markdown_footnotes import (
+    DEFAULT_FOOTNOTE_EXPANSION_MAX_BYTES,
+    FOOTNOTE_EXPANSION_CATEGORY,
+)
 from markweave.conversion.processor import (
     TEMPLATE_FAILURE_DETAILS,
     ProcessorTraceability,
@@ -150,6 +154,7 @@ def _processor(
     *,
     reference_limits: TemplateLimits | None = None,
     blockquote_timeout_seconds: float = markdown_blockquote.DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
+    footnote_expansion_max_bytes: int = DEFAULT_FOOTNOTE_EXPANSION_MAX_BYTES,
 ):
     objects = mocker.Mock()
     objects.get.return_value = source
@@ -164,6 +169,7 @@ def _processor(
         pdf=pdf,
         reference_limits=reference_limits,
         blockquote_timeout_seconds=blockquote_timeout_seconds,
+        footnote_expansion_max_bytes=footnote_expansion_max_bytes,
         archive_limits=ArchiveLimits(1000, 10, 1000, 2000, 100, 1000, 3),
         image_limits=ImageLimits(1000, 100, 100, 10_000, 100, 10),
         traceability=ProcessorTraceability("0.1.0", "1", "commonmark_x", "5" * 64),
@@ -368,6 +374,40 @@ def test_processor_uses_configured_blockquote_time_budget(mocker) -> None:
             progress=mocker.Mock(),
         )
     assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    pdf.convert.assert_not_called()
+
+
+@pytest.mark.parametrize("with_template", [False, True])
+def test_processor_uses_configured_footnote_expansion_budget(
+    mocker, with_template: bool
+) -> None:
+    source = b"a" + b"[^1]" * 20 + b"\n\n[^1]: " + b"x" * 100 + b"\n"
+    job = _job(JobOutput.DOCX, source)
+    if not with_template:
+        job = replace(job, template_id=None, template_version_id=None)
+    processor, _objects, docx, pdf = _processor(
+        mocker, source, footnote_expansion_max_bytes=len(source) + 100
+    )
+    docx.convert.side_effect = lambda text, *_args, **_kwargs: validate_markdown(text)
+
+    with pytest.raises(ConversionError) as raised:
+        if with_template:
+            processor.process_with_template(
+                job,
+                _template(job, b"reference"),
+                b"reference",
+                cancelled=_Cancellation(),
+                deadline_monotonic=None,
+                progress=mocker.Mock(),
+            )
+        else:
+            processor.process_without_template(
+                job,
+                cancelled=_Cancellation(),
+                deadline_monotonic=None,
+                progress=mocker.Mock(),
+            )
+    assert raised.value.category == FOOTNOTE_EXPANSION_CATEGORY
     pdf.convert.assert_not_called()
 
 

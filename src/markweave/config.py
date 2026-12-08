@@ -88,6 +88,10 @@ class ConversionLimitSettings(BaseSettings):
     conversion_html_policy: Literal["sanitize", "reject"] = "sanitize"
     conversion_image_decode_max_pixels: int = Field(default=32_000_000, gt=0)
     conversion_html_max_bytes: int | None = Field(default=None, gt=0)
+    # Pandoc writer heap cap; the AST read and citeproc caps derive from it.
+    conversion_pandoc_heap_max_bytes: int | None = Field(
+        default=None, ge=128 * 1024 * 1024
+    )
     conversion_blockquote_max_line_visits: int = Field(
         default=DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
         gt=0,
@@ -104,6 +108,7 @@ class ConversionLimitSettings(BaseSettings):
         "conversion_hard_max_decompressed_bytes",
         "conversion_citation_ast_max_bytes",
         "conversion_html_max_bytes",
+        "conversion_pandoc_heap_max_bytes",
         mode="before",
     )
     @classmethod
@@ -126,6 +131,15 @@ class ConversionLimitSettings(BaseSettings):
         return (
             self.conversion_hard_max_decompressed_bytes
             or 4 * self.conversion_max_decompressed_bytes
+        )
+
+    @property
+    def footnote_expansion_max_bytes(self) -> int:
+        """Return the largest Markdown source any admission path accepts."""
+
+        return max(
+            self.effective_conversion_upload_hard_max_bytes,
+            self.effective_conversion_hard_max_decompressed_bytes,
         )
 
     @model_validator(mode="after")

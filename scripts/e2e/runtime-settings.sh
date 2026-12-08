@@ -48,6 +48,10 @@ e2e_runtime_settings() {
     --env MARKWEAVE_JOB_GLOBAL_QUEUE_CAPACITY=24
     --env MARKWEAVE_JOB_MAX_DURATION_SECONDS=90
     --env MARKWEAVE_WORKER_MEMORY_BUDGET_BYTES=805306368
+    # The hardened containers apply the budget as their exact memory limit, and
+    # the standalone container also runs the API. A 384 MiB Pandoc cap leaves
+    # room for the Python processes so the cap, not the cgroup, stops Pandoc.
+    --env MARKWEAVE_CONVERSION_PANDOC_HEAP_MAX_BYTES=402653184
     --env MARKWEAVE_WORKER_EPHEMERAL_STORAGE_BUDGET_BYTES=268435456
     --env MARKWEAVE_WORKER_LEASE_SECONDS=6
     --env MARKWEAVE_WORKER_HEARTBEAT_SECONDS=1

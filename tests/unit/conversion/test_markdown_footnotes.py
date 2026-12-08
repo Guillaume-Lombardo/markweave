@@ -1,0 +1,297 @@
+"""Unit and security tests for nested footnote neutralization (T210)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import suppress
+from pathlib import PurePosixPath
+from time import process_time
+
+import pytest
+
+from markweave.conversion.archive import ApprovedDocument
+from markweave.conversion.errors import ConversionError
+from markweave.conversion.markdown_footnotes import (
+    DEFAULT_FOOTNOTE_EXPANSION_MAX_BYTES,
+    FOOTNOTE_EXPANSION_CATEGORY,
+    footnote_expansion_limit,
+    footnote_expansion_max_bytes,
+    footnote_label,
+    neutralize_nested_footnotes,
+)
+from markweave.conversion.validation import (
+    PANDOC_READER,
+    validate_document,
+    validate_markdown,
+)
+
+WARNING = "A footnote reference inside a footnote was kept as text."
+
+
+def neutralized(source: str) -> str:
+    return neutralize_nested_footnotes(source).text
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param(
+            "a[^1]\n\n[^1]: b[^1]\n", "a[^1]\n\n[^1]: b\\[^1]\n", id="direct-cycle"
+        ),
+        pytest.param(
+            "a[^1]\n\n[^1]: b[^2]\n\n[^2]: c[^1]\n",
+            "a[^1]\n\n[^1]: b\\[^2]\n\n[^2]: c\\[^1]\n",
+            id="indirect-cycle",
+        ),
+        pytest.param(
+            "a[^A]\n\n[^a]: b[^A]\n", "a[^A]\n\n[^a]: b\\[^A]\n", id="case-folding"
+        ),
+        pytest.param(
+            "a[^STRASSE]\n\n[^straße]: b[^Strasse]\n",
+            "a[^STRASSE]\n\n[^straße]: b\\[^Strasse]\n",
+            id="unicode-case-folding",
+        ),
+        pytest.param(
+            "a[^x  Y]\n\n[^X y]: b[^ x\ty ]\n",
+            "a[^x  Y]\n\n[^X y]: b\\[^ x\ty ]\n",
+            id="whitespace-labels",
+        ),
+        pytest.param(
+            "a[^1]\n\n> [^1]: q[^1]\n>\n>     more[^1]\n\nout[^1]\n",
+            "a[^1]\n\n> [^1]: q\\[^1]\n>\n>     more\\[^1]\n\nout[^1]\n",
+            id="blockquote-definition",
+        ),
+        pytest.param(
+            "a[^1]\n\n- [^1]: item[^1]\n", "a[^1]\n\n- [^1]: item\\[^1]\n", id="list"
+        ),
+        pytest.param(
+            "a[^1]\n\n[^1]: one\nlazy[^1]\n\n    indented[^1]\n\nbody[^1]\n",
+            "a[^1]\n\n[^1]: one\nlazy\\[^1]\n\n    indented\\[^1]\n\nbody[^1]\n",
+            id="continuation",
+        ),
+        pytest.param(
+            "x[^1]\n\n[^1]: [^2]: inner[^1]\n",
+            "x[^1]\n\n[^1]: [^2]: inner\\[^1]\n",
+            id="definition-inside-definition",
+        ),
+        pytest.param(
+            "a[^1]\n\n[^1]: b\\[^1] \\\\[^1]\n",
+            "a[^1]\n\n[^1]: b\\[^1] \\\\\\[^1]\n",
+            id="backslashes",
+        ),
+    ],
+)
+def test_nested_references_become_literal_text(source: str, expected: str) -> None:
+    assert neutralized(source) == expected
+    assert neutralized(expected) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("a[^1]\n\n[^1]: b `[^1]` c\n", id="code-span"),
+        pytest.param("a[^1]\n\n[^1]: b ``x ` [^1]`` c\n", id="double-code-span"),
+        pytest.param("a[^1]\n\n[^1]: b\n\n    ```\n    [^1]\n    ```\n", id="fence"),
+        pytest.param("a[^1]\n\n[^1]: b\n\n    ~~~~\n    [^1]\n    ~~~~~\n", id="tilde"),
+        pytest.param("a[^1]\n\n```\n[^1]: b[^1]\n```\n", id="top-level-fence"),
+        pytest.param("a[^1]\n\n[^1]: b[^2]\n", id="undefined-label"),
+        pytest.param("a[^1]\n\n[^1]: b\n\nbody[^1]\n", id="outside-note"),
+        pytest.param("plain text without notes\n", id="no-footnotes"),
+    ],
+)
+def test_code_and_top_level_references_are_unchanged(source: str) -> None:
+    assert neutralized(source) == source
+
+
+@pytest.mark.unit
+def test_inline_notes_are_text_in_the_pinned_reader() -> None:
+    # Pandoc 3.10.2 renders ^[...] literally without inline_notes, so its
+    # references are top-level references.
+    assert "inline_notes" not in PANDOC_READER
+    source = "a^[inline [^1]]\n\n[^1]: one\n"
+    assert neutralized(source) == source
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            "a[^1]\n\n`` [^1]: x[^1]\n\n[^1]: y`` [^1]\n", id="span-across-blank"
+        ),
+        pytest.param("a[^1]\n\n[^1]: \\`b[^1]`\n", id="escaped-backtick"),
+        pytest.param(
+            "a[^2]\n\n[^1]: x\n\n    ```\n[^2]: b[^2]\n", id="note-fence-ends-with-note"
+        ),
+        pytest.param(
+            "a[^2]\n\n> ```\n[^2]: b[^2]\n", id="quoted-fence-ends-with-quote"
+        ),
+        pytest.param("a[^2]\n\n- ```\n[^2]: b[^2]\n", id="list-fence-ends-with-list"),
+        pytest.param(
+            "a[^2]\n\n    ```\n[^2]: b[^2]\n", id="indented-code-is-not-a-fence"
+        ),
+        pytest.param(
+            "a[^1]\n\n[^1]: x\n    a\u2028\u2028b[^1]\n", id="unicode-separators"
+        ),
+        pytest.param(
+            "a[^1]\n\n[^1]: x\n\u00a0\nb[^1]\n", id="no-break-space-is-not-blank"
+        ),
+    ],
+)
+def test_scanner_constructs_cannot_hide_a_cycle(source: str) -> None:
+    result = neutralize_nested_footnotes(source)
+    (edit,) = result.edits
+    assert source[edit[0] : edit[0] + 2] == "[^"
+    assert source.rfind("[^") == edit[0]
+
+
+@pytest.mark.unit
+def test_unclosed_top_level_fence_keeps_the_rest_as_code() -> None:
+    source = "a[^1]\n\n```\n[^1]: b[^1]\n"
+    assert neutralized(source) == source
+
+
+@pytest.mark.unit
+def test_footnote_label_matches_pandoc() -> None:
+    assert footnote_label(" X\t\n  Y ") == "x y"
+    assert footnote_label("STRASSE") == footnote_label("straße")
+
+
+@pytest.mark.unit
+def test_expansion_budget_refuses_repeated_long_notes_without_content() -> None:
+    note = "secret " * 20
+    source = "a" + "[^n]" * 50 + f"\n\n[^n]: {note}\n"
+    limit = len(source) + 49 * len(f"[^n]: {note}\n")
+    with (
+        footnote_expansion_limit(limit - 1),
+        pytest.raises(ConversionError) as raised,
+    ):
+        neutralize_nested_footnotes(source)
+    assert raised.value.category == FOOTNOTE_EXPANSION_CATEGORY
+    assert raised.value.detail is None
+    assert str(raised.value).startswith("[footnote_expansion] ")
+    assert "Reference each long footnote once." in str(raised.value)
+    assert "secret" not in str(raised.value)
+    with footnote_expansion_limit(limit):
+        assert neutralized(source) == source
+
+
+@pytest.mark.unit
+def test_expansion_budget_counts_only_extra_top_level_copies() -> None:
+    notes = "".join(f"[^{index}]: {'x' * 100}\n" for index in range(50))
+    references = "".join(f"[^{index}]" for index in range(50))
+    source = f"{references}\n\n{notes}"
+    with footnote_expansion_limit(len(source)):
+        assert neutralized(source) == source
+    # Nested copies are neutralized before the budget is computed.
+    nested = f"a[^1]\n\n[^1]: {'[^1]' * 1000}\n"
+    with footnote_expansion_limit(len(nested)):
+        assert neutralized(nested).count("\\[^1]") == 1000
+
+
+@pytest.mark.unit
+def test_expansion_budget_never_refuses_an_admitted_source_by_size_alone() -> None:
+    source = "a[^1]\n\n[^1]: " + "x" * 200 + "\n"
+    with footnote_expansion_limit(10):
+        assert neutralized(source) == source
+    with footnote_expansion_limit(10), pytest.raises(ConversionError):
+        neutralized(source + "\nb[^1]\n")
+
+
+@pytest.mark.unit
+def test_expansion_limit_context_is_validated_and_restored() -> None:
+    assert footnote_expansion_max_bytes.get() == DEFAULT_FOOTNOTE_EXPANSION_MAX_BYTES
+    with footnote_expansion_limit(123):
+        assert footnote_expansion_max_bytes.get() == 123
+    assert footnote_expansion_max_bytes.get() == DEFAULT_FOOTNOTE_EXPANSION_MAX_BYTES
+    for invalid in (0, -1, True, 1.5):
+        with (
+            pytest.raises(ValueError, match="positive integer"),
+            footnote_expansion_limit(invalid),  # ty: ignore[invalid-argument-type]
+        ):
+            pass
+
+
+@pytest.mark.unit
+def test_validation_warns_with_the_original_source_location() -> None:
+    approved = validate_markdown(
+        "Intro <b>bold</b>\r\n\r\na[^1]\r\n\r\n[^1]: b <i>x</i> c[^1]\r\n"
+    )
+    assert approved.text.endswith(" c\\[^1]\n")
+    assert approved.warnings == (f"[footnote_nested at 5:19] {WARNING}",)
+    plain = validate_markdown("a[^1]\n\n[^1]: b[^1] c[^1]\n")
+    assert plain.warnings == (f"[footnote_nested at 3:8] {WARNING}",)
+
+
+@pytest.mark.unit
+def test_strict_validation_refuses_nested_references() -> None:
+    with pytest.raises(ConversionError) as raised:
+        validate_markdown("a[^1]\n\n[^1]: secret[^1]\n", strict=True)
+    assert raised.value.category == "footnote_nested"
+    assert raised.value.location == (3, 13)
+    assert "secret" not in str(raised.value)
+
+
+@pytest.mark.unit
+def test_document_validation_maps_package_lines_and_is_idempotent() -> None:
+    document = ApprovedDocument(
+        "a[^1]\n\n[^1]: b[^1]\n",
+        PurePosixPath("docs/input.md"),
+        (),
+        source_lines=(10, 11, 12),
+    )
+    approved = validate_document(document)
+    assert approved.warnings == (f"[footnote_nested at 12:8] {WARNING}",)
+    again = validate_document(
+        ApprovedDocument(approved.text, document.entrypoint, ()),
+        html_policy="reject",
+    )
+    assert again.text == approved.text
+    assert again.warnings == ()
+
+
+def _scaled(builder: Callable[[int], str]) -> tuple[float, float]:
+    timings = []
+    for count in (20_000, 80_000):
+        source = builder(count)
+        best = float("inf")
+        for _ in range(3):
+            started = process_time()
+            with suppress(ConversionError):
+                neutralize_nested_footnotes(source)
+            best = min(best, process_time() - started)
+        timings.append(best)
+    return timings[0], timings[1]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "builder",
+    [
+        pytest.param(lambda count: "a[^1]\n\n[^1]: " + "[^1]" * count, id="refs"),
+        pytest.param(
+            lambda count: (
+                "[^1]: x\n" + "".join(f"`{'`' * (i % 50)} " for i in range(count))
+            ),
+            id="backtick-runs",
+        ),
+        pytest.param(
+            lambda count: "".join(f"[^{i}]: [^{i + 1}]\n" for i in range(count)),
+            id="definition-chain",
+        ),
+        pytest.param(
+            lambda count: "[^1]: x\n" + "\\" * count + "[^1]" * (count // 4),
+            id="backslashes",
+        ),
+        pytest.param(
+            lambda count: "".join("[^1]: x\n\n    ```\n" for _ in range(count // 4)),
+            id="fences",
+        ),
+    ],
+)
+def test_neutralization_is_linear(builder: Callable[[int], str]) -> None:
+    small, large = _scaled(builder)
+    # Four times the input; a quadratic scan would take about sixteen times longer.
+    assert large < max(small, 0.005) * 8

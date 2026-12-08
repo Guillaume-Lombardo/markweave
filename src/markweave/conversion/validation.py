@@ -43,6 +43,11 @@ from markweave.conversion.images import (
 )
 from markweave.conversion.link_policy import link_action
 from markweave.conversion.markdown_blockquote import blockquote_error_locations
+from markweave.conversion.markdown_footnotes import (
+    nested_footnote_error,
+    nested_footnote_warning,
+    neutralize_nested_footnotes,
+)
 from markweave.conversion.markdown_html import html_inline_linear
 from markweave.conversion.markdown_resources import (
     ResourceWarning,
@@ -550,12 +555,51 @@ def _prepare_source(  # noqa: PLR0913 - explicit policy and source location inpu
         positions = _SourcePositions.from_edits(
             text, rewritten, resource_edits, source_lines, previous=positions
         )
+    rewritten, positions, footnote_warnings = _neutralize_footnotes(
+        rewritten, positions, source_lines, strict=strict
+    )
+    warnings += footnote_warnings
     if positions is not None:
         source_lines = tuple(
             positions.locate(index, 1)[0]
             for index in range(len(_references.markdown_lines(rewritten)))
         )
     return rewritten, warnings, source_lines, positions
+
+
+def _neutralize_footnotes(
+    text: str,
+    positions: _SourcePositions | None,
+    source_lines: tuple[int, ...],
+    *,
+    strict: bool,
+) -> tuple[str, _SourcePositions | None, tuple[str, ...]]:
+    """Keep nested footnote references as text before Pandoc expands them."""
+
+    normalized = normalize_markdown_source(text)
+    neutralized = neutralize_nested_footnotes(normalized)
+    offset = neutralized.first_offset
+    if offset is None:
+        return text, positions, ()
+    row = normalized.count("\n", 0, offset)
+    column = offset - (normalized.rfind("\n", 0, offset) + 1) + 1
+    if positions is not None:
+        location = positions.locate(row, column)
+    else:
+        location = (source_lines[row] if row < len(source_lines) else row + 1, column)
+    if strict:
+        raise nested_footnote_error(location)
+    return (
+        neutralized.text,
+        _SourcePositions.from_edits(
+            normalized,
+            neutralized.text,
+            list(neutralized.edits),
+            source_lines,
+            previous=positions,
+        ),
+        (nested_footnote_warning(location),),
+    )
 
 
 def _locate_resource_warning(

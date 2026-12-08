@@ -39,6 +39,14 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Security
 
+- Every Pandoc process runs with a heap cap. A document that reaches it fails at once with
+  `pandoc_failure` and the new `memory_limit` error detail instead of exhausting the worker's
+  memory and being retried. `MARKWEAVE_CONVERSION_PANDOC_HEAP_MAX_BYTES` overrides the writer cap,
+  which defaults to 640 MiB for workers (bounded by the memory budget) and 1 GiB locally.
+- A footnote reference inside a footnote definition no longer makes Pandoc grow without bound. It
+  is kept as literal text with a located `footnote_nested` warning, and strict mode refuses it.
+  Repeated references to long footnotes that would copy more note text than the largest admitted
+  source fail validation with the content-free `footnote_expansion` category.
 - The web client matches raw HTML opening tags in linear time when it packages a selected
   Markdown file with its local images, which bounds HTML tag matching time in the browser tab.
 

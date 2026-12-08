@@ -46,6 +46,7 @@ from markweave.conversion.engine_launcher import (
 from markweave.conversion.errors import (
     ConversionError,
     ConversionErrorCode,
+    ConversionErrorDetail,
     invalid_pandoc_ast,
     validation_error,
 )
@@ -64,7 +65,17 @@ _HTML_FORMATTING_FILTER = Path(__file__).resolve().with_name("html_formatting.lu
 PANDOC_AST_VALIDATION_CAP = 64 * 1024 * 1024
 # Citeproc preparation materializes the AST instead of just streaming it.
 PANDOC_CITATION_AST_CAP = 32 * 1024 * 1024
-_BIBTEX_HEAP_LIMIT = "-M128m"
+MIB = 1024 * 1024
+# Pandoc's GHC heap caps. Writers get the worker budget less room for the
+# worker itself; the AST read and citeproc need far less. See docs/configuration.md.
+PANDOC_WRITER_HEAP_BYTES = 640 * MIB
+PANDOC_READER_HEAP_BYTES = 384 * MIB
+LOCAL_PANDOC_WRITER_HEAP_BYTES = 1024 * MIB
+LOCAL_PANDOC_READER_HEAP_BYTES = 512 * MIB
+PANDOC_PROBE_HEAP_BYTES = 128 * MIB
+PANDOC_WORKER_HEAP_RESERVE_BYTES = 128 * MIB
+# GHC's runtime exits with these statuses on heap and stack exhaustion.
+GHC_HEAP_EXHAUSTED_STATUSES = frozenset({251, 252})
 _PANDOC_PARSE_ERROR_STATUS = 64
 _MISSING_CITATION_WARNING = (
     "[citations_missing] Some citation keys were absent from the bibliography."
@@ -95,6 +106,8 @@ class PandocConfig:
     cancellation_poll_seconds: float = 0.1
     ast_max_bytes: int = PANDOC_AST_VALIDATION_CAP
     citation_ast_max_bytes: int = PANDOC_CITATION_AST_CAP
+    writer_heap_bytes: int = PANDOC_WRITER_HEAP_BYTES
+    reader_heap_bytes: int = PANDOC_READER_HEAP_BYTES
 
     def __post_init__(self) -> None:
         if not self.executable or "\0" in self.executable:
@@ -114,6 +127,25 @@ class PandocConfig:
             raise ValueError("Pandoc workspace root must be an existing directory")
         if self.ast_max_bytes <= 0 or self.citation_ast_max_bytes <= 0:
             raise ValueError("Pandoc AST limit must be positive")
+        for heap in (self.writer_heap_bytes, self.reader_heap_bytes):
+            if type(heap) is not int or heap < MIB:
+                raise ValueError("Pandoc heap caps must be at least one MiB")
+
+
+def pandoc_heap_arguments(heap_bytes: int) -> list[str]:
+    """Return the GHC runtime options that cap Pandoc's heap."""
+
+    size = f"{heap_bytes // MIB}m" if heap_bytes % MIB == 0 else str(heap_bytes)
+    return ["+RTS", f"-M{size}", "-RTS"]
+
+
+def pandoc_memory_limit() -> ConversionError:
+    return ConversionError(
+        ConversionErrorCode.PANDOC_FAILURE,
+        "The document needs more memory than this server allows. "
+        "Split it or reduce repeated content.",
+        detail=ConversionErrorDetail.MEMORY_LIMIT,
+    )
 
 
 def _ast_limit_error() -> ConversionError:
@@ -229,6 +261,24 @@ def _with_normalized_image_paths(markdown: ApprovedMarkdown) -> ApprovedMarkdown
             for resource in markdown.resources
         ),
     )
+
+
+def _check_exit_status(return_code: int, *, bibtex_reader: bool) -> None:
+    if return_code == ENGINE_UNAVAILABLE_EXIT_STATUS:
+        raise ConversionError(
+            ConversionErrorCode.PANDOC_UNAVAILABLE,
+            "Pandoc is unavailable.",
+        )
+    if bibtex_reader and return_code == _PANDOC_PARSE_ERROR_STATUS:
+        raise invalid_bibliography()
+    if return_code in GHC_HEAP_EXHAUSTED_STATUSES:
+        # Deterministic for the same input: fail the job, never retry it.
+        raise pandoc_memory_limit()
+    if return_code != 0:
+        raise ConversionError(
+            ConversionErrorCode.PANDOC_FAILURE,
+            "Pandoc conversion failed.",
+        )
 
 
 class PandocDocxConverter:
@@ -421,6 +471,7 @@ class PandocDocxConverter:
         )
         arguments = [
             self._config.executable,
+            *pandoc_heap_arguments(self._config.writer_heap_bytes),
             "--from=json",
             f"--to={self.output_format}",
             f"--resource-path={markdown_path.parent}",
@@ -430,7 +481,10 @@ class PandocDocxConverter:
             str(ast_path),
         ]
         if reference_docx is not None:
-            arguments.insert(3, f"--reference-doc={reference_path}")
+            arguments.insert(
+                arguments.index(f"--to={self.output_format}") + 1,
+                f"--reference-doc={reference_path}",
+            )
         process = self._start(arguments, workspace)
         self._wait(
             process,
@@ -567,9 +621,9 @@ class PandocDocxConverter:
             reader = self._start(
                 [
                     self._config.executable,
-                    "+RTS",
-                    _BIBTEX_HEAP_LIMIT,
-                    "-RTS",
+                    *pandoc_heap_arguments(
+                        min(PANDOC_PROBE_HEAP_BYTES, self._config.reader_heap_bytes)
+                    ),
                     "--from=bibtex",
                     "--to=csljson",
                     "--sandbox",
@@ -617,7 +671,11 @@ class PandocDocxConverter:
         try:
             with ast_path.open("xb") as target:
                 reader = self._start(
-                    [self._config.executable, *arguments],
+                    [
+                        self._config.executable,
+                        *pandoc_heap_arguments(self._config.reader_heap_bytes),
+                        *arguments,
+                    ],
                     ast_path.parent,
                     stdout=subprocess.PIPE,
                 )
@@ -778,18 +836,7 @@ class PandocDocxConverter:
                     break
                 except subprocess.TimeoutExpired:
                     continue
-        if return_code == ENGINE_UNAVAILABLE_EXIT_STATUS:
-            raise ConversionError(
-                ConversionErrorCode.PANDOC_UNAVAILABLE,
-                "Pandoc is unavailable.",
-            )
-        if bibtex_reader and return_code == _PANDOC_PARSE_ERROR_STATUS:
-            raise invalid_bibliography()
-        if return_code != 0:
-            raise ConversionError(
-                ConversionErrorCode.PANDOC_FAILURE,
-                "Pandoc conversion failed.",
-            )
+        _check_exit_status(return_code, bibtex_reader=bibtex_reader)
 
     def _terminate_group(self, process: subprocess.Popen[bytes]) -> None:
         try:

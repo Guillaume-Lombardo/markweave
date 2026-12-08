@@ -8,6 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from markweave.config import ConfigurationError, MalwareScanningMode, Settings
+from markweave.conversion.processor import pandoc_heap_caps
 from tests.settings import template_settings
 
 TEMPLATE_REQUIRED_FIELDS = tuple(template_settings())
@@ -330,6 +331,57 @@ def test_blockquote_cpu_budget_can_be_raised_from_environment(
     assert Settings.load().conversion_blockquote_timeout_seconds == 6
 
 
+MIB = 1024 * 1024
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("budget", "configured", "writer", "reader"),
+    [
+        (768 * MIB, "", 640 * MIB, 384 * MIB),
+        (512 * MIB, None, 384 * MIB, 384 * MIB),
+        (4096 * MIB, None, 640 * MIB, 384 * MIB),
+        (200 * MIB, None, 128 * MIB, 128 * MIB),
+        (768 * MIB, 2048 * MIB, 768 * MIB, 384 * MIB),
+        (4096 * MIB, 2048 * MIB, 2048 * MIB, 384 * MIB),
+        (768 * MIB, 256 * MIB, 256 * MIB, 256 * MIB),
+    ],
+)
+def test_pandoc_heap_caps_derive_from_the_worker_budget(
+    monkeypatch: pytest.MonkeyPatch,
+    budget: int,
+    configured: int | str | None,
+    writer: int,
+    reader: int,
+) -> None:
+    _set_environment_configuration(
+        monkeypatch,
+        worker_memory_budget_bytes=budget,
+        conversion_pandoc_heap_max_bytes=configured,
+    )
+    settings = Settings.load()
+    assert settings.conversion_pandoc_heap_max_bytes == (configured or None)
+    assert pandoc_heap_caps(settings) == {
+        "writer_heap_bytes": writer,
+        "reader_heap_bytes": reader,
+    }
+
+
+@pytest.mark.unit
+def test_footnote_expansion_budget_is_the_largest_admitted_source() -> None:
+    settings = Settings.model_validate(
+        _environment_configuration(conversion_max_decompressed_bytes=3_000_000)
+    )
+    assert settings.footnote_expansion_max_bytes == 12_000_000
+    narrow = Settings.model_validate(
+        _environment_configuration(
+            conversion_max_decompressed_bytes=500_000,
+            conversion_large_archive_override=False,
+        )
+    )
+    assert narrow.footnote_expansion_max_bytes == 1_000_000
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize("value", ["-1", "1.5", "1001", "2147483647"])
 def test_invalid_forward_recovery_cap_fails_configuration(
@@ -462,6 +514,8 @@ def test_public_origin_rejects_non_origin_urls(public_origin: str) -> None:
         {"conversion_blockquote_max_line_visits": 65_537},
         {"conversion_blockquote_timeout_seconds": 0},
         {"conversion_blockquote_timeout_seconds": float("inf")},
+        {"conversion_pandoc_heap_max_bytes": 128 * 1024 * 1024 - 1},
+        {"conversion_pandoc_heap_max_bytes": 0},
         {"conversion_request_max_bytes": 1_000_000},
         {"conversion_retry_after_seconds": 0},
         {"conversion_mermaid_max_total_source_bytes": 99_999},

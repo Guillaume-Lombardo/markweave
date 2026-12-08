@@ -416,6 +416,39 @@ def test_blockquote_limit_reaches_admission_and_preview_threads(
         assert recovered.json()["titles"] == ["Next slide"]
 
 
+def test_footnote_expansion_budget_reaches_admission_and_preview(tmp_path) -> None:
+    settings = settings_for(tmp_path).model_copy(
+        update={
+            "conversion_upload_max_bytes": 2_000,
+            "conversion_request_max_bytes": 100_000,
+            "conversion_large_archive_override": False,
+            "conversion_max_decompressed_bytes": 2_000,
+        }
+    )
+    content = b"# Notes\n\na" + b"[^1]" * 20 + b"\n\n[^1]: Private " + b"x" * 90
+    with TestClient(
+        create_app(settings, scanner=TrustingUploadScanner()),
+        base_url="https://testserver",
+    ) as client:
+        headers = authenticate(client)
+        preview = client.post(
+            "/api/v1/presentation-plan",
+            headers=headers,
+            files={"source": ("notes.md", content)},
+        )
+        assert preview.status_code == 422, preview.text
+        error = preview.json()["error"]
+        assert error["code"] == "CONVERSION_VALIDATION"
+        assert error["message"].startswith("[footnote_expansion] ")
+        assert "Private" not in error["message"]
+        nested = client.post(
+            "/api/v1/presentation-plan",
+            headers=headers,
+            files={"source": ("notes.md", b"# Notes\n\na[^1]\n\n[^1]: b[^1]\n")},
+        )
+        assert nested.status_code == 200, nested.text
+
+
 @pytest.mark.light_coverage
 def test_plan_formats_badges_and_file_link_titles(tmp_path) -> None:
     with client_for(tmp_path) as client:

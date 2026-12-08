@@ -189,6 +189,9 @@ def test_html_adapter_uses_inert_template_and_final_attribute_filter(
         assert arguments == isolated_engine_command(
             [
                 "pandoc",
+                "+RTS",
+                "-M640m",
+                "-RTS",
                 "--from=json",
                 "--to=html5",
                 f"--resource-path={workspace / 'package'}",

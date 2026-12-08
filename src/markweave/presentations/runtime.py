@@ -51,7 +51,13 @@ def default_reference(settings: Settings) -> bytes:
         output = workspace / "reference.pptx"
         with output.open("xb") as destination:
             _run(
-                (config.pandoc_executable, "--print-default-data-file=reference.pptx"),
+                (
+                    config.pandoc_executable,
+                    "+RTS",
+                    "-M128m",
+                    "-RTS",
+                    "--print-default-data-file=reference.pptx",
+                ),
                 workspace,
                 _environment(workspace, os.environ),
                 config,

@@ -40,6 +40,7 @@ from markweave.conversion.document_options import (
 )
 from markweave.conversion.errors import ConversionError, ConversionErrorDetail
 from markweave.conversion.markdown_blockquote import blockquote_limits
+from markweave.conversion.markdown_footnotes import footnote_expansion_limit
 from markweave.conversion.runtime_manifest import COMPONENT_VERSIONS
 from markweave.conversion.size_policy import (
     ConversionSizeError,
@@ -146,9 +147,12 @@ def upload_route(dependencies: HttpDependencies) -> type[APIRoute]:
                 bounded_request = Request(request.scope, receive)
                 try:
                     settings = dependencies.settings
-                    with blockquote_limits(
-                        settings.conversion_blockquote_max_line_visits,
-                        settings.conversion_blockquote_timeout_seconds,
+                    with (
+                        blockquote_limits(
+                            settings.conversion_blockquote_max_line_visits,
+                            settings.conversion_blockquote_timeout_seconds,
+                        ),
+                        footnote_expansion_limit(settings.footnote_expansion_max_bytes),
                     ):
                         return await handler(bounded_request)
                 finally:
