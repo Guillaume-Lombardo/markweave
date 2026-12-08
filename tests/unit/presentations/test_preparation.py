@@ -9,7 +9,11 @@ import pytest
 from markweave.conversion.archive import ApprovedDocument
 from markweave.conversion.errors import ConversionError
 from markweave.presentations.models import PresentationDialect, PresentationOptions
-from markweave.presentations.preparation import plan_presentation, prepare_source
+from markweave.presentations.preparation import (
+    plan_presentation,
+    prepare_source,
+    presentation_images,
+)
 from tests.unit.conversion.test_archive import (
     IMAGE_LIMITS,
     LIMITS,
@@ -330,6 +334,62 @@ def test_unfinished_active_html_cannot_hide_marp_notes(fragment: str) -> None:
     result = plan(source)
     assert "::: notes\nSpeaker note\n:::" in result.document.markdown
     assert result.warnings[0].startswith("html_literal at 7:1")
+
+
+@pytest.mark.parametrize(
+    "fragment",
+    ["<pre", "<pre>", "<pre>\ncode", "<PRE class=x>", "<!ELEMENT", "<!ELEMENT note"],
+)
+def test_literal_html_blocks_cannot_hide_marp_notes(fragment: str) -> None:
+    source = f"---\nmarp: true\n---\n\n# Slide\n\n{fragment}\n\n<!-- Speaker note -->"
+    result = plan(source)
+    assert result.document.markdown.endswith("\n\n::: notes\nSpeaker note\n:::\n")
+    assert result.document.markdown.count("&lt;") == 1
+    assert result.warnings[0].startswith("html_literal at 7:1")
+    assert not any("marp_note_dropped" in warning for warning in result.warnings)
+
+
+def test_literal_html_view_keeps_note_lines_and_closed_pre_blocks() -> None:
+    source = (
+        "---\nmarp: true\n---\n\n# Slide\n\n<pre>\ncode\n</pre>\n\n"
+        "> <!ELEMENT\n>\n> <!-- Quoted note -->\n\n<!-- Line\ntwo -->"
+    )
+    result = plan(source)
+    assert result.document.markdown.endswith(
+        "&lt;pre>\ncode\n&lt;/pre>\n\n> &lt;!ELEMENT\n>\n"
+        "::: notes\nQuoted note\n:::\n\n::: notes\nLine\ntwo\n:::\n"
+    )
+    assert result.document.source_lines[-6:] == (13, 14, 15, 15, 16, 16)
+
+
+def test_literal_html_fragments_still_hide_notes_from_plain_markdown() -> None:
+    result = plan("# Slide\n\n<pre>\n\n<!-- Comment -->")
+    assert "notes" not in result.document.markdown
+    assert not any("marp_note_dropped" in warning for warning in result.warnings)
+
+
+@pytest.mark.parametrize(
+    ("body", "location"),
+    [
+        ("<div>\n<!-- Hidden note -->\n</div>", "8:1"),
+        ("Text <!-- Kept inline --> before\n\n<!-- a --> tail", "9:1"),
+        ("- Item\n\n  <span>\n  <!-- Hidden note -->", "10:3"),
+    ],
+)
+def test_marp_comment_sharing_an_html_block_is_named(body: str, location: str) -> None:
+    source = f"---\nmarp: true\n---\n\n# Slide\n\n{body}\n"
+    result = plan(source)
+    assert "::: notes" not in result.document.markdown
+    dropped = [w for w in result.warnings if "marp_note_dropped" in w]
+    assert dropped == [
+        f"[marp_note_dropped at {location}] HTML comment that shares an HTML block "
+        "with other content is not used as a speaker note."
+    ]
+
+
+def test_marp_image_discovery_tolerates_html_that_validation_rejects() -> None:
+    source = "<pre>\n\n<script>x</script>\n\n<!-- ![Logo](logo.png) -->"
+    assert set(presentation_images(source, PresentationDialect.MARP)) == {"logo.png"}
 
 
 def test_html_block_start_inside_inline_code_cannot_hide_marp_notes() -> None:
