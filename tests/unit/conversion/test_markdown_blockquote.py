@@ -133,7 +133,13 @@ def test_sibling_quotes_share_the_work_limit(mocker: MockerFixture) -> None:
     assert raised.value.location == (3, None)
 
 
-def test_quote_scan_budget_accounts_for_long_lines(mocker: MockerFixture) -> None:
+@pytest.mark.parametrize(
+    ("visits", "timeout", "expected_scans"),
+    [(256, 3, 32), (256, 60, 32), (512, 3, 64)],
+)
+def test_quote_scan_budget_accounts_for_long_lines(
+    mocker: MockerFixture, visits: int, timeout: float, expected_scans: int
+) -> None:
     completed_visits = 0
 
     def probe_line(state: StateBlock, start: int, end: int, silent: bool) -> bool:
@@ -148,10 +154,10 @@ def test_quote_scan_budget_accounts_for_long_lines(mocker: MockerFixture) -> Non
 
     mocker.patch.object(markdown_blockquote, "blockquote", probe_line)
     guarded = MarkdownIt().use(bounded_blockquote_plugin)
-    source = "> Quotation\n\n" * 64 + "Ordinary prose. " * 10_000 + "\n"
-    with pytest.raises(ConversionError) as raised:
+    source = "> Quotation\n\n" * 96 + "Ordinary prose. " * 10_000 + "\n"
+    with blockquote_limits(visits, timeout), pytest.raises(ConversionError) as raised:
         guarded.parse(source)
-    assert completed_visits == 32
+    assert completed_visits == expected_scans
     assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
 
 

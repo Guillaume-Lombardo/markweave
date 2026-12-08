@@ -4,6 +4,7 @@ import http.client
 import io
 import json
 import os
+import subprocess
 import zipfile
 from contextlib import ExitStack
 from time import monotonic
@@ -12,8 +13,13 @@ from urllib.parse import urlsplit
 import pytest
 from PIL import Image
 
+from markweave.conversion.markdown_blockquote import DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS
 from scripts.container.api_workflow_smoke import multipart
-from tests.blockquote_corpus import quoted_document
+from tests.blockquote_corpus import (
+    NESTED_QUOTATION,
+    alternating_fence_quotes,
+    quoted_document,
+)
 from tests.e2e.service_workflow import (
     ServiceClient,
     decode_object,
@@ -31,6 +37,9 @@ from tests.golden.readme_inputs import (
 )
 
 pytestmark = [pytest.mark.e2e, pytest.mark.requires_podman]
+
+# Default blockquote limits refuse this generic shape in under one CPU second.
+_DEFAULT_REFUSED_QUOTES = alternating_fence_quotes(100, 100_000)
 
 _ARCHIVE_WARNINGS = [
     "[image_resize] Image 'assets/photo.png' resized from 2500\u00d71000 to 2000\u00d7800.",
@@ -278,14 +287,78 @@ def test_final_image_refuses_protocol_relative_links() -> None:
     expect(client.request("GET", location + "/result"), 409, "refuse unsafe URI result")
 
 
+def _assert_cli_blockquote_limits() -> None:
+    # Run the installed CLI in the existing rootless image. The first conversion
+    # drops the container's blockquote settings to use the parser defaults.
+    script = """
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from time import monotonic
+from zipfile import ZipFile
+
+defaults = {
+    name: value
+    for name, value in os.environ.items()
+    if not name.startswith("MARKWEAVE_CONVERSION_BLOCKQUOTE_")
+}
+raised = defaults | {
+    "MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS": "1024",
+    "MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS": "20",
+}
+with tempfile.TemporaryDirectory(prefix="blockquote-", dir="/work") as directory:
+    root = Path(directory)
+    source = root / "example.md"
+    source.write_text(sys.stdin.read(), encoding="utf-8")
+    command = ["markweave", "convert", str(source), "--local", "--to", "docx",
+               "-o", directory]
+    started = monotonic()
+    refused = subprocess.run(command, env=defaults, capture_output=True, text=True,
+                             check=False, timeout=30)
+    elapsed = monotonic() - started
+    assert refused.returncode != 0, refused.stdout
+    assert "markdown_blockquote_complexity" in refused.stdout + refused.stderr, (
+        refused.stdout + refused.stderr
+    )
+    assert elapsed < 10, elapsed
+    assert not (root / "example.docx").exists()
+
+    subprocess.run(command, env=raised, check=True, timeout=60)
+    with ZipFile(root / "example.docx") as docx:
+        assert b">x</w:t>" in docx.read("word/document.xml")
+"""
+    completed = subprocess.run(
+        [
+            "podman",
+            "exec",
+            "--interactive",
+            os.environ["MARKWEAVE_E2E_CONVERSION_CONTAINER"],
+            "/opt/md-converter/venv/bin/python",
+            "-c",
+            script,
+        ],
+        input=_DEFAULT_REFUSED_QUOTES,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+
+
 def test_final_image_applies_blockquote_limits_to_previews_and_jobs() -> None:
     client = ServiceClient(os.environ["MARKWEAVE_E2E_CONVERSION_URL"])
     client.login("e2e-admin", "e2e-admin-password")
 
-    # The standalone image uses parser defaults. The distributed deployment
-    # sets a smaller limit to exercise both API and worker diagnostics.
-    reduced_limit = bool(os.environ.get("MARKWEAVE_E2E_BLOCKQUOTE_LINE_VISITS"))
-    text = b"## Example\n\n" + b"> " * 18 + b"<em>Private quotation</em>\n"
+    # Standalone uses defaults. Distributed uses a reduced limit to exercise
+    # both API and worker diagnostics.
+    visits = int(
+        os.environ.get("MARKWEAVE_E2E_BLOCKQUOTE_LINE_VISITS")
+        or DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS
+    )
+    text = NESTED_QUOTATION.encode("utf-8")
     body, media_type = multipart([], [("source", "example.md", text)])
     started = monotonic()
     response = client.request(
@@ -296,7 +369,7 @@ def test_final_image_applies_blockquote_limits_to_previews_and_jobs() -> None:
         mutate=True,
     )
     assert monotonic() - started < 10
-    if reduced_limit:
+    if visits < DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS:
         expect(response, 422, "bound blockquote presentation preview")
         error = error_payload(response)
         assert error["code"] == "CONVERSION_VALIDATION"
@@ -310,11 +383,29 @@ def test_final_image_applies_blockquote_limits_to_previews_and_jobs() -> None:
         assert failed["error_detail"] == "markdown_blockquote_complexity"
         assert "Private quotation" not in failed["error_message"]
 
+        _assert_cli_blockquote_limits()
         text = b"> An ordinary quotation.\n"
     else:
-        expect(response, 200, "plan nested quotation with default parser limits")
+        expect(response, 200, "plan nested quotation")
         plan = decode_object(response, "read the quotation presentation plan")
         assert plan["titles"] == ["Example"]
+
+        body, media_type = multipart(
+            [], [("source", "quotes.md", _DEFAULT_REFUSED_QUOTES.encode("utf-8"))]
+        )
+        started = monotonic()
+        refused = client.request(
+            "POST",
+            "/api/v1/presentation-plan",
+            body=body,
+            content_type=media_type,
+            mutate=True,
+        )
+        assert monotonic() - started < 10
+        expect(refused, 422, "bound default blockquote presentation preview")
+        error = error_payload(refused)
+        assert error["code"] == "CONVERSION_VALIDATION"
+        assert error["message"].startswith("[markdown_blockquote_complexity at ")
 
     _, location = submit_conversion(client, None, "docx", text)
     converted = wait_for_job(client, location, timeout_seconds=30)

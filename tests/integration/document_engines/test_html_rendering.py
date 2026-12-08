@@ -4,7 +4,7 @@ import io
 import os
 import zipfile
 from pathlib import Path, PurePosixPath
-from time import perf_counter
+from time import perf_counter, thread_time
 
 import pytest
 from defusedxml.ElementTree import fromstring
@@ -19,13 +19,17 @@ from markweave.conversion.archive import (
 )
 from markweave.conversion.errors import ConversionError, ConversionErrorDetail
 from markweave.conversion.images import ImageLimits, normalize_image
-from markweave.conversion.markdown_blockquote import DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS
+from markweave.conversion.markdown_blockquote import (
+    DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
+    blockquote_limits,
+)
 from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter
 from markweave.conversion.service import DocxConversionService
 from markweave.conversion.validation import validate_markdown
 from markweave.presentations.models import PresentationOptions
 from markweave.presentations.pandoc import PandocPptxConverter
 from markweave.presentations.preparation import plan_presentation
+from tests.blockquote_corpus import alternating_fence_quotes
 from tests.golden.html_policy import (
     HTML_POLICY_SOURCE,
     assert_html_docx,
@@ -95,6 +99,43 @@ def test_blockquote_budget_and_pandoc_conversion(tmp_path: Path, mocker) -> None
         "Quoted example",
         "A second paragraph.",
     }
+
+
+def _word_texts(content: bytes) -> list[str | None]:
+    with zipfile.ZipFile(io.BytesIO(content)) as docx:
+        root = fromstring(docx.read("word/document.xml"))
+    word = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    return [node.text for node in root.iter(word + "t")]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("run_lines", [100, 200])
+def test_default_blockquote_limits_refuse_a_megabyte_with_a_real_clock(
+    tmp_path: Path, run_lines: int
+) -> None:
+    # The CPU deadline stops both shapes near the default 3 s budget.
+    source = alternating_fence_quotes(run_lines, 1_000_000)
+    started = thread_time()
+    with pytest.raises(ConversionError) as raised:
+        _service(tmp_path).convert(source, None)
+    assert thread_time() - started < 2 * DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS
+    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    assert not list(tmp_path.iterdir())
+
+
+def test_raised_blockquote_limits_convert_a_refused_document(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    source = alternating_fence_quotes(100, 100_000)
+    started = thread_time()
+    with pytest.raises(ConversionError) as raised:
+        service.convert(source, None)
+    assert thread_time() - started < 2 * DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS
+    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    assert not list(tmp_path.iterdir())
+
+    with blockquote_limits(1_024, 20):
+        result = service.convert(source, None)
+    assert _word_texts(result).count("x") == source.count("\nx\n")
 
 
 def test_html_pptx_golden(tmp_path: Path) -> None:

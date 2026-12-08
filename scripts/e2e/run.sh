@@ -2107,6 +2107,7 @@ e2e_phase_service() {
     --api-metrics-url "$base_url/metrics" "${worker_metrics[@]}"
 
   MARKWEAVE_E2E_CONVERSION_URL="$base_url" \
+    MARKWEAVE_E2E_CONVERSION_CONTAINER="$application_name" \
     MARKWEAVE_E2E_BLOCKQUOTE_LINE_VISITS="$blockquote_line_visits" uv run pytest --no-cov \
     tests/e2e/test_flexible_conversion_limits.py
 
