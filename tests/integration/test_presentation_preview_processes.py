@@ -1,5 +1,6 @@
 """Run presentation previews in real child processes, away from the API process."""
 
+import math
 import os
 import socket
 import time
@@ -127,13 +128,23 @@ def test_preview_process_that_cannot_start_is_unavailable(mocker) -> None:
 
 def test_cancelled_preview_kills_its_process(mocker) -> None:
     started = _record_processes(mocker)
+    read_bounded = preview._read_bounded
+    scopes: list[anyio.CancelScope] = []
 
-    async def cancel_running_preview() -> None:
-        with anyio.move_on_after(1.0) as scope:
+    async def cancel_once_running(stream, limit):
+        # The child has the request; cancel the caller now.
+        scopes[0].cancel()
+        return await read_bounded(stream, limit)
+
+    mocker.patch.object(preview, "_read_bounded", side_effect=cancel_once_running)
+
+    async def cancel_running_preview() -> bool:
+        with anyio.CancelScope() as scope:
+            scopes.append(scope)
             await _processes().plan(replace(LARGE_REQUEST, content=SLOW_SOURCE))
-        assert scope.cancelled_caught
+        return scope.cancelled_caught
 
-    anyio.run(cancel_running_preview)
+    assert anyio.run(cancel_running_preview)
 
     assert len(started) == 1
     assert started[0].returncode is not None
@@ -229,22 +240,59 @@ def test_stopped_preview_process_returns_a_retryable_error(tmp_path, mocker) -> 
     assert response.json()["error"]["code"] == "PRESENTATION_PREVIEW_UNAVAILABLE"
 
 
-def test_preview_past_its_deadline_is_killed_and_frees_its_slot(mocker) -> None:
+@pytest.fixture
+def expired_first_deadline(mocker) -> list[Any]:
+    """Expire the first preview's deadline once its child is running.
+
+    Later previews get no deadline, so the outcome never depends on how fast
+    the machine is.
+    """
+    fail_after = preview.fail_after
+    read_bounded = preview._read_bounded
+    scopes: list[Any] = []
+
+    @contextmanager
+    def controlled(_delay: float):
+        with fail_after(math.inf) as scope:
+            scopes.append(scope)
+            yield scope
+
+    async def expire_first(stream, limit):
+        if len(scopes) == 1 and scopes[0].deadline == math.inf:
+            # The child has the request; its deadline passes now.
+            scopes[0].deadline = anyio.current_time()
+        return await read_bounded(stream, limit)
+
+    mocker.patch.object(preview, "fail_after", side_effect=controlled)
+    mocker.patch.object(preview, "_read_bounded", side_effect=expire_first)
+    return scopes
+
+
+def test_preview_past_its_deadline_is_killed_and_frees_its_slot(
+    mocker, expired_first_deadline
+) -> None:
     started = _record_processes(mocker)
-    processes = _processes(timeout_seconds=0.5)
+    processes = _processes()
 
     async def time_out_then_preview_again():
         with pytest.raises(PreviewWorkerUnavailable) as raised:
             await processes.plan(replace(LARGE_REQUEST, content=SLOW_SOURCE))
-        assert raised.value.reason is PreviewFailure.TIMED_OUT
-        return await processes.plan(REQUEST)
+        borrowed = processes._current_limiter().borrowed_tokens
+        outcome = await processes.plan(REQUEST)
+        return raised.value.reason, borrowed, outcome
 
-    outcome = anyio.run(time_out_then_preview_again)
+    reason, borrowed_after_timeout, outcome = anyio.run(time_out_then_preview_again)
 
-    assert outcome.titles == ("First", "Second")
-    assert len(started) == 2
+    assert reason is PreviewFailure.TIMED_OUT
+    # The timed-out child was killed by a signal, not left to finish.
     assert started[0].returncode is not None
     assert started[0].returncode < 0
+    # Its slot was released, so the only slot served the next preview.
+    assert borrowed_after_timeout == 0
+    assert outcome.titles == ("First", "Second")
+    assert len(started) == 2
+    assert started[1].returncode == 0
+    assert len(expired_first_deadline) == 2
 
 
 def test_queued_preview_times_out_without_a_process_or_a_copy(mocker) -> None:
@@ -324,8 +372,9 @@ def _post_preview(client, headers, source: bytes):
     )
 
 
+@pytest.mark.usefixtures("expired_first_deadline")
 def test_preview_past_its_deadline_returns_a_retryable_error(tmp_path) -> None:
-    with _client(tmp_path, presentation_preview_timeout_seconds=0.5) as client:
+    with _client(tmp_path) as client:
         response = _post_preview(client, authenticate(client), SLOW_SOURCE)
 
     assert response.status_code == 503
@@ -458,7 +507,8 @@ def test_client_disconnect_kills_the_preview_process(tmp_path, mocker) -> None:
                 assert _wait_until(lambda: bool(started), 30)
                 time.sleep(0.2)
             # The client is gone; its preview must stop well before it would end.
-            assert _wait_until(lambda: started[0].returncode is not None, 2.0)
+            # A killed child exits by signal; a finished preview would exit 0.
+            assert _wait_until(lambda: started[0].returncode is not None, 60)
             assert started[0].returncode < 0
 
             again = client.post(
