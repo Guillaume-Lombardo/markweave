@@ -77,7 +77,7 @@ def validate_public_base_path(value: str) -> str:
 
 
 def cookie_path(base_path: str) -> str:
-    """Scope browser cookies to the prefix so other host paths never get them."""
+    """Scope browser cookies to the prefix; the browser does not send them to other host paths."""
     return base_path or "/"
 
 

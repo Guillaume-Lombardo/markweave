@@ -161,13 +161,18 @@ open a Markweave page, and read its cookies, including the CSRF cookie. `Path` o
 cookies out of the other applications' server requests. Share a host only with applications that
 you trust as much as Markweave, and use a dedicated host otherwise.
 
-`__Secure-` cookies, unlike `__Host-` cookies, can be set by a sibling subdomain with a parent
-`Domain`. Under a prefix, a sibling subdomain can therefore plant the SSO flow cookie and sign a
-victim in as the attacker's account (login CSRF). A planted CSRF cookie is harmless, because the
-server compares the header with a digest bound to the session. Do not run untrusted sibling
-subdomains under the same parent domain, and set
-`MARKWEAVE_SESSION_COOKIE_NAME=__Secure-md_converter_session` so that the session cookie
-requires a secure origin. A root deployment keeps the `__Host-` CSRF and SSO flow cookies.
+Only `__Host-` cookies are safe from a sibling subdomain, and they require `Path=/`. A sibling
+subdomain served over HTTPS can set any other cookie with a parent `Domain` and a path under the
+prefix, and the browser sends that cookie first. Under a prefix, it can therefore plant the SSO
+flow cookie or the session cookie, signing a victim in as the attacker's account (login CSRF) or
+locking the victim out until the planted cookie expires. The `__Secure-` prefix does not prevent
+this: it only stops cookies from being set over plain HTTP. A planted CSRF cookie is harmless,
+because the server compares the header with a digest bound to the session. Do not run untrusted
+sibling subdomains under the same parent domain, and set
+`MARKWEAVE_SESSION_COOKIE_NAME=__Secure-md_converter_session` so that the session cookie is never
+sent or set over plain HTTP. Only a dedicated host closes the sibling-subdomain gap under a
+prefix. A root deployment keeps the `__Host-` CSRF and SSO flow cookies and can also set
+`MARKWEAVE_SESSION_COOKIE_NAME=__Host-md_converter_session`.
 
 The reverse proxy may either forward the prefix or strip it. The router accepts both forms of
 every request and forwards the prefixed path to the frontend and to FastAPI. Route only the
