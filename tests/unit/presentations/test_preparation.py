@@ -311,7 +311,7 @@ def test_marp_notes_keep_referenced_archive_images() -> None:
         [
             (
                 "README.md",
-                b"---\nmarp: true\n---\n\n# Slide\n\n<!-- notes: ![Logo](logo.png) -->",
+                b"---\nmarp: true\n---\n\n# Slide\n\n<script\n\n<!-- notes: ![Logo](logo.png) -->",
             ),
             ("logo.png", png_bytes()),
         ]
@@ -322,6 +322,20 @@ def test_marp_notes_keep_referenced_archive_images() -> None:
     prepared = plan_presentation(document, PresentationOptions())
     assert len(prepared.document.resources) == 1
     assert "::: notes\n![Logo](logo.png)\n:::" in prepared.document.markdown
+
+
+@pytest.mark.parametrize("fragment", ["<script", "<?xml", "<!DOCTYPE", "<![CDATA["])
+def test_unfinished_active_html_cannot_hide_marp_notes(fragment: str) -> None:
+    source = f"---\nmarp: true\n---\n\n# Slide\n\n{fragment}\n\n<!-- Speaker note -->"
+    result = plan(source)
+    assert "::: notes\nSpeaker note\n:::" in result.document.markdown
+    assert result.warnings[0].startswith("html_literal at 7:1")
+
+
+def test_html_block_start_inside_inline_code_cannot_hide_marp_notes() -> None:
+    source = "## Slide\n\nShow `sample\n<script\ncontinued`\n\n<!-- Speaker note -->"
+    result = plan(source, dialect=PresentationDialect.MARP)
+    assert "::: notes\nSpeaker note\n:::" in result.document.markdown
 
 
 def test_presentation_plan_surfaces_an_omitted_badge() -> None:

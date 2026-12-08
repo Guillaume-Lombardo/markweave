@@ -1007,13 +1007,20 @@ def test_completed_malformed_tags_with_active_attributes_are_rejected(
     assert "sample" not in str(caught.value)
 
 
-def test_a_tag_markdown_it_completes_is_validated(mocker) -> None:
+@pytest.mark.parametrize(
+    ("name", "category"),
+    [("b", "html_active_attribute"), ("script", "html_active_markup")],
+)
+def test_a_tag_markdown_it_completes_is_validated(
+    name: str, category: str, mocker
+) -> None:
     # The service grammar stops at ``<``; markdown-it still decides.
     complete = mocker.patch.object(html_policy, "is_open_tag", return_value=True)
+    source = f"<{name} onclick=sample <"
 
-    with pytest.raises(ConversionError, match="html_active_attribute"):
-        html_policy._parse_tag("<b onclick=sample <", 0, "")
-    complete.assert_called_once_with("<b onclick=sample <", 0)
+    with pytest.raises(ConversionError, match=category):
+        html_policy._parse_tag(source, 0, "")
+    complete.assert_called_once_with(source, 0)
 
 
 @pytest.mark.parametrize(
@@ -1153,6 +1160,229 @@ def test_a_broken_destination_without_a_later_edit_is_kept() -> None:
     assert approved.text == "[a](<b"
 
 
+_ACTIVE_NAMES = (
+    "script",
+    "style",
+    "iframe",
+    "frame",
+    "frameset",
+    "object",
+    "embed",
+    "applet",
+    "base",
+    "link",
+    "meta",
+    "form",
+    "input",
+    "button",
+    "select",
+    "option",
+    "optgroup",
+    "textarea",
+    "label",
+    "fieldset",
+    "legend",
+    "datalist",
+    "output",
+    "template",
+    "noscript",
+    "svg",
+    "math",
+)
+_ACTIVE_DECLARATIONS = (
+    ("<?", "?>"),
+    ("<?php", " ?>"),
+    ("<![CDATA[", "x]]>"),
+    ("<! [cDaTa[", "x]]>"),
+    ("<!DOCTYPE", ">"),
+    ("<!doctype html", ">"),
+    ("<!\tDoCtYpE", " html>"),
+)
+
+
+@pytest.mark.parametrize(
+    ("fragment", "end"),
+    [
+        *(
+            (f"<{prefix}{name.title()}", ">")
+            for name in _ACTIVE_NAMES
+            for prefix in ("", "/")
+        ),
+        *_ACTIVE_DECLARATIONS,
+        ('<script src="example"', ">"),
+    ],
+)
+def test_unfinished_active_html_is_literal_but_complete_forms_are_rejected(
+    fragment: str, end: str
+) -> None:
+    approved = validate_markdown(fragment)
+    assert approved.text == "&lt;" + fragment[1:]
+    assert approved.warnings == (
+        "html_literal at 1:1: Tag-like text rendered literally.",
+    )
+    assert validate_markdown(approved.text, html_policy="reject").text == approved.text
+    with pytest.raises(ConversionError, match="html_rejected at 1:1"):
+        validate_markdown(fragment, html_policy="reject")
+    with pytest.raises(ConversionError, match="html_literal at 1:1"):
+        validate_markdown(fragment, strict=True)
+    with pytest.raises(ConversionError, match="html_active_markup at 1:1"):
+        validate_markdown(fragment + end)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "<script/x>",
+        '<script "x">',
+        '<script a="1"b="2">',
+        '<script title=">',
+        "</script foo>",
+        "<iframe/src=x>",
+        "<output>",
+        "<?>",
+        "Text\n<?>",
+        "> <?>",
+        "> <script\n> >",
+        "> <!DOCTYPE\n> html>",
+        "> <!DOCTYPE\n> >",
+        "> <?php\n> ?>",
+        "> <![CDATA[\n> ]]>",
+        "<![CDATA[<script>",
+        "<?php <script>",
+        "<script <iframe src=x>",
+        "<!-- note -->\n\n</script>",
+    ],
+)
+def test_complete_active_html_cannot_be_downgraded_to_literal(source: str) -> None:
+    with pytest.raises(ConversionError, match="html_active_markup"):
+        validate_markdown(source)
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "<img src=chart.png onerror=sample>",
+        "<div srcdoc=sample>",
+        '<a href="javascript:sample">',
+    ],
+)
+def test_unfinished_active_html_does_not_hide_later_active_attributes(tag: str) -> None:
+    with pytest.raises(ConversionError, match=r"html_active_attribute|html_unsafe"):
+        validate_markdown("<?draft " + tag)
+
+
+@pytest.mark.parametrize("fragment", ["<script", "<?", "<!DOCTYPE", "<![CDATA["])
+@pytest.mark.parametrize("prefix", ["[a](", "[a]: "])
+def test_unfinished_active_html_in_broken_destinations(
+    fragment: str, prefix: str
+) -> None:
+    source = prefix + fragment
+    approved = validate_markdown(source)
+    assert approved.text == prefix + "&lt;" + fragment[1:]
+    assert len(approved.warnings) == 1
+    assert approved.warnings[0].startswith("html_literal")
+    with pytest.raises(ConversionError, match="html_rejected"):
+        validate_markdown(source, html_policy="reject")
+    with pytest.raises(ConversionError, match="html_literal"):
+        validate_markdown(source, strict=True)
+
+
+def test_destination_rewriting_cannot_complete_an_unfinished_doctype() -> None:
+    approved = validate_markdown(
+        "[a](<!DOCTYPE ![](img.png?v=1)", allow_local_images=True
+    )
+
+    assert approved.text == "[a](&lt;!DOCTYPE ![](<img.png>)"
+    assert approved.warnings[0].startswith("html_literal at 1:5")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Text <input_max",
+        "Text <math.pi",
+        "<script\n\nLater >",
+        "<?\n\n?>",
+        "<![CDATA[\n\n]]>",
+        "<!DOCTYPE\n\nlater>",
+        "> <!DOCTYPE\n> html",
+        "> <script\n> src=x",
+        "> Intro\n<script",
+        "Text\n<script",
+        "Text\n<?xml",
+        "Text\n<!DOCTYPE",
+        "Text\n<![CDATA[",
+        "Text\n<iframe",
+        "Text <?>",
+        "# <?>",
+        "- <iframe",
+        "-\t<script",
+        "| Name |\n| --- |\n| <!DOCTYPE |",
+        "# Heading <script",
+        "Heading <!DOCTYPE\n=======",
+        "[Name <script](#section)",
+        "![Description <iframe](image.png)",
+        "Body[^note]\n\n[^note]: <script",
+        "Text ^[<iframe]",
+        "\ufeffFirst\r\n<script\r\nLast",
+    ],
+)
+def test_unfinished_active_html_preserves_markdown_structure(source: str) -> None:
+    approved = validate_markdown(source, allow_local_images=True)
+    assert approved.text == source.removeprefix("\ufeff").replace("\r\n", "\n").replace(
+        "<", "&lt;"
+    )
+    assert len(approved.warnings) == 1
+    assert approved.warnings[0].startswith("html_literal")
+    assert (
+        validate_markdown(
+            approved.text, html_policy="reject", allow_local_images=True
+        ).text
+        == approved.text
+    )
+
+
+@pytest.mark.parametrize("fragment", ["<script", "<?php", "<!DOCTYPE", "<![CDATA["])
+def test_unfinished_active_html_in_yaml_title_and_other_scalars(fragment: str) -> None:
+    source = f"---\ntitle: '{fragment}'\nsubtitle: '{fragment}'\n---\n\nBody"
+    approved = validate_markdown(source)
+    escaped = "&lt;" + fragment[1:]
+
+    assert yaml.safe_load(approved.text.split("---", 2)[1]) == {
+        "title": escaped,
+        "subtitle": escaped,
+    }
+    assert len(approved.warnings) == 1
+    assert approved.warnings[0].startswith("html_literal")
+    assert validate_markdown(approved.text, html_policy="reject").text == approved.text
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("<scr<!---->ipt", "&lt;script"),
+        ("<<!---->script", "&lt;script"),
+        ("<<!---->?", "&lt;?"),
+        ("<<!---->![CDATA[", "&lt;![CDATA["),
+    ],
+)
+def test_comment_joins_leave_unfinished_active_html_literal(
+    source: str, expected: str
+) -> None:
+    approved = validate_markdown(source)
+    assert approved.text == expected
+    assert approved.warnings == (
+        "html_literal at 1:1: Tag-like text rendered literally.",
+    )
+
+
+@pytest.mark.parametrize(
+    "source", ["$a<script$", "$a<input+1$", "`<script`", "&lt;script", "&#60;script"]
+)
+def test_inert_active_html_like_text_needs_no_warning(source: str) -> None:
+    assert validate_markdown(source, strict=True).text == source
+
+
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
@@ -1179,6 +1409,14 @@ _T205_PAYLOADS = {
     "broken-destinations": "[a](<img- <!---->x\n",
     "html-block-lines": "a `b\n<div>c`\n",
     "comment-lines-in-math": "> $$a<<!---->b- x=\n> <!---->\n> y$$\n>\n",
+    "active-tag": "<script ",
+    "active-tag-lines": "<script\n",
+    "active-tag-quote": '<script a="',
+    "active-pi": "<? ",
+    "active-cdata": "<![CDATA[ ",
+    "active-doctype": "<!DOCTYPE ",
+    "active-and-comments": "<script <!-- editor --> <? <![CDATA[\n",
+    "active-doctype-and-comments": "<!DOCTYPE\n\n<!-- editor -->\n\n",
 }
 
 

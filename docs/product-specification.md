@@ -690,7 +690,7 @@ day. On 2026-12-07 the owner amended D8 (T177) and added D22 (T190).
   reference module through the optional `markweave[packaging]` extra, so the base CLI stays
   standard-library only, and the browser uses markdown-it (the original of the service parser)
   with parity proved against a service-generated fixture. Clients package only referenced images.
-- **D3 – Raw HTML policy (T105, amended 2026-12-06).**
+- **D3 – Raw HTML policy (T105, T220, amended 2026-12-08).**
   - Remove complete HTML comments after the Marp notes and directives pass for PPTX. Preserve an
     unclosed `<!--` as literal text and warn.
   - Translate attribute-free `br`, `b`, `strong`, `i`, `em`, `u`, `ins`, `s`, `del`,
@@ -704,10 +704,11 @@ day. On 2026-12-07 the owner amended D8 (T177) and added D22 (T190).
     `details`/`summary`, `figure`/`figcaption`, and `section`. Keep their content, drop
     attributes such as `align`, `class`, and `style`, and warn once. Expand `details` with a
     bold summary.
-  - Reject active elements, including `script`, `style`, `iframe`, `frame`, `frameset`,
+  - Reject complete active elements, including `script`, `style`, `iframe`, `frame`, `frameset`,
     `object`, `embed`, `applet`, `base`, `link`, `meta`, forms and their controls,
-    `template`, `noscript`, `svg`, and `math`. Reject processing instructions, DOCTYPE, CDATA,
-    `on*`, `srcdoc`, and `formaction`, and reject `javascript:`, `vbscript:`, `data:`, and
+    `template`, `noscript`, `svg`, and `math`. Reject complete processing instructions, DOCTYPE,
+    and CDATA. Escape unfinished ones like other malformed fragments, with an `html_literal`
+    warning. Reject `on*`, `srcdoc`, and `formaction`, and reject `javascript:`, `vbscript:`, `data:`, and
     `file:` values after entity and percent decoding.
   - Escape the opening `<` in other tag-like text, including unknown tags and malformed fragments,
     and emit one aggregated warning. Preserve code spans, code blocks, and Markdown autolinks.
