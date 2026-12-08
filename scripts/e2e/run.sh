@@ -2552,12 +2552,19 @@ start_base_path_router() {
     "$frontend_image" node router.mjs >/dev/null
 }
 
+# The proxy, the test provider and the router share the application's network
+# namespace. Podman refuses to remove a namespace parent in the same call as its
+# dependents, so they go first, and every removal tolerates a missing container.
+remove_base_path_runtime() {
+  podman rm --force --ignore "$base_path_proxy_name" "$oidc_claims_name" >/dev/null
+  podman rm --force --ignore "$router_name" >/dev/null
+  podman rm --force --ignore "$application_name" >/dev/null
+}
+
 # Replace the application with one served below the public base path. The
 # frontend must already run with the same prefix.
 start_base_path_application() {
-  podman rm --force --ignore "$base_path_proxy_name" >/dev/null
-  podman rm --force --ignore "$router_name" >/dev/null
-  podman rm --force --ignore "$application_name" >/dev/null
+  remove_base_path_runtime
   start_application --env MARKWEAVE_PUBLIC_ORIGIN=http://localhost:3100 \
     --env "MARKWEAVE_PUBLIC_BASE_PATH=$e2e_base_path" "$@"
   if [[ "$profile" == distributed ]]; then
@@ -2885,8 +2892,7 @@ e2e_phase_browser_base_path() {
     --env MARKWEAVE_E2E_BASE_PATH_SCENARIO=oidc
   reject_oidc_query_in_logs
 
-  podman rm --force --ignore "$base_path_proxy_name" "$oidc_claims_name" \
-    "$router_name" "$application_name" >/dev/null
+  remove_base_path_runtime
   start_frontend
   use_api_runtime
 }
