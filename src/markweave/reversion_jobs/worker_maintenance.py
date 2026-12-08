@@ -16,6 +16,8 @@ from markweave.broker.protocol import (
     TerminateRequest,
     TerminateResponse,
 )
+from markweave.observability import log_reversion_failure
+from markweave.reversion_jobs.errors import REVERSION_LEASE_RECOVERY_EXHAUSTED
 from markweave.reversion_jobs.models import ReversionAttempt
 from markweave.reversion_jobs.runtime import ReversionWorkerRuntime
 from markweave.reversion_jobs.worker_publication import ReversionPublicationService
@@ -25,7 +27,11 @@ from markweave.storage import ObjectKey, ObjectScope
 
 @dataclass(frozen=True, slots=True)
 class ReversionRecoveryResult:
-    """Bounded recovery progress separated from newly claimable jobs."""
+    """Bounded recovery progress separated from newly claimable jobs.
+
+    ``progressed`` includes jobs failed after exhausting lease recovery;
+    ``requeued`` never does.
+    """
 
     progressed: int
     requeued: int
@@ -60,11 +66,27 @@ class ReversionMaintenanceService:
             now + timedelta(seconds=self._runtime.policy.result_retention_seconds),
             now - timedelta(seconds=self._runtime.policy.incomplete_submission_seconds),
             remaining,
+            max_lease_recoveries=self._runtime.policy.max_lease_recoveries,
         )
+        for job_id in lease_recovery.exhausted_job_ids:
+            self._record_exhausted(job_id)
         return ReversionRecoveryResult(
             len(attempts) + lease_recovery.progressed,
             lease_recovery.requeued,
         )
+
+    def _record_exhausted(self, job_id: UUID) -> None:
+        """Report one exhausted job apart from the requeue completion signal."""
+
+        metrics = self._runtime.metrics
+        if metrics is None:
+            log_reversion_failure(
+                REVERSION_LEASE_RECOVERY_EXHAUSTED, recovered_job_id=job_id
+            )
+        else:
+            metrics.record_reversion_failure(
+                REVERSION_LEASE_RECOVERY_EXHAUSTED, recovered_job_id=job_id
+            )
 
     def _recover_attempt(self, attempt: ReversionAttempt) -> ReversionAttempt:
         unit_id = attempt.unit_id

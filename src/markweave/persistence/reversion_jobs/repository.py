@@ -15,7 +15,11 @@ from markweave.broker.models import (
     EvidenceDigest,
     TerminationProof,
 )
-from markweave.jobs.models import MAX_JOB_ERROR_MESSAGE_CHARACTERS
+from markweave.jobs.models import (
+    DEFAULT_MAX_LEASE_RECOVERIES,
+    MAX_JOB_ERROR_MESSAGE_CHARACTERS,
+    MAX_LEASE_RECOVERIES,
+)
 from markweave.persistence.job_admission import (
     ACTIVE_JOB_STATES,
     lock_reverse_claim,
@@ -33,6 +37,8 @@ from markweave.persistence.schema import (
 )
 from markweave.persistence.sql import serialize_sqlite_write
 from markweave.reversion_jobs.errors import (
+    REVERSION_LEASE_RECOVERY_EXHAUSTED,
+    REVERSION_LEASE_RECOVERY_EXHAUSTED_MESSAGE,
     ReversionJobConflictError,
     ReversionJobLeaseLostError,
     ReversionJobRepositoryError,
@@ -54,6 +60,16 @@ from markweave.reversions.models import ReverseOutputMode
 
 _MAX_WORKER_ID_LENGTH = _reconciliation._MAX_WORKER_ID_LENGTH
 _SqlReversionReconciliation = _reconciliation._SqlReversionReconciliation
+
+
+def _validate_recovery_limits(limit: int | None, max_lease_recoveries: int) -> None:
+    if limit is not None and (type(limit) is not int or limit <= 0):
+        raise ValueError("Reverse recovery limit must be a positive integer")
+    if (
+        type(max_lease_recoveries) is not int
+        or not 0 <= max_lease_recoveries <= MAX_LEASE_RECOVERIES
+    ):
+        raise ValueError("Reverse lease recovery limit is invalid")
 
 
 class SqlReversionJobRepository(
@@ -582,9 +598,16 @@ class SqlReversionJobRepository(
         expires_at: datetime,
         incomplete_before: datetime,
         limit: int | None = None,
+        *,
+        max_lease_recoveries: int = DEFAULT_MAX_LEASE_RECOVERIES,
     ) -> ReversionLeaseRecoveryResult:
-        if limit is not None and (type(limit) is not int or limit <= 0):
-            raise ValueError("Reverse recovery limit must be a positive integer")
+        """Requeue, cancel, or fail expired attempts already proven recoverable.
+
+        An attempt with a committed create intent becomes eligible only after its
+        termination proof is durable, so the recovery limit never bypasses it.
+        """
+
+        _validate_recovery_limits(limit, max_lease_recoveries)
         try:
             with DatabaseSession(self._engine) as database, database.begin():
                 serialize_sqlite_write(database, self._engine)
@@ -609,28 +632,25 @@ class SqlReversionJobRepository(
                     statement = statement.limit(limit)
                 if self._engine.dialect.name == "postgresql":
                     statement = statement.with_for_update(skip_locked=True)
-                requeued = 0
-                cancelled_count = 0
-                for job, attempt in database.execute(statement):
-                    cancelled = job.cancel_requested
-                    job.state = (
-                        ReversionJobState.CANCELLED.value
-                        if cancelled
-                        else ReversionJobState.QUEUED.value
+                outcomes: dict[ReversionJobState, list[UUID]] = {
+                    state: []
+                    for state in (
+                        ReversionJobState.QUEUED,
+                        ReversionJobState.CANCELLED,
+                        ReversionJobState.FAILED,
                     )
-                    job.step = job.step if cancelled else ReversionJobStep.QUEUED.value
-                    job.updated_at = now
-                    job.expires_at = expires_at if cancelled else job.expires_at
-                    for key, value in self._clear_lease().items():
-                        setattr(job, key, value)
-                    attempt.recovery_owner = None
-                    attempt.recovery_token = None
-                    attempt.recovery_expires_at = None
-                    if cancelled:
-                        cancelled_count += 1
-                    else:
-                        requeued += 1
-                recovered = ReversionLeaseRecoveryResult(requeued, cancelled_count, 0)
+                }
+                for job, attempt in database.execute(statement):
+                    outcome = self._release_expired_attempt(
+                        job, attempt, now, expires_at, max_lease_recoveries
+                    )
+                    outcomes[outcome].append(UUID(job.id))
+                recovered = ReversionLeaseRecoveryResult(
+                    len(outcomes[ReversionJobState.QUEUED]),
+                    len(outcomes[ReversionJobState.CANCELLED]),
+                    0,
+                    tuple(outcomes[ReversionJobState.FAILED]),
+                )
                 remaining = None if limit is None else limit - recovered.progressed
                 if remaining == 0:
                     return recovered
@@ -671,9 +691,41 @@ class SqlReversionJobRepository(
                     recovered.requeued,
                     recovered.cancelled,
                     int(getattr(incomplete_result, "rowcount", 0)),
+                    recovered.exhausted_job_ids,
                 )
         except SQLAlchemyError:
             raise ReversionJobRepositoryError from None
+
+    def _release_expired_attempt(
+        self,
+        job: ReversionJobRow,
+        attempt: ReversionAttemptRow,
+        now: datetime,
+        expires_at: datetime,
+        max_lease_recoveries: int,
+    ) -> ReversionJobState:
+        """Apply one proof-gated expired-lease transition and return its state."""
+
+        if job.cancel_requested:
+            outcome = ReversionJobState.CANCELLED
+            job.expires_at = expires_at
+        # The first claim has attempt=1. Each later claim followed a recovery.
+        elif job.attempt > max_lease_recoveries:
+            outcome = ReversionJobState.FAILED
+            job.error_code = REVERSION_LEASE_RECOVERY_EXHAUSTED
+            job.error_message = REVERSION_LEASE_RECOVERY_EXHAUSTED_MESSAGE
+            job.expires_at = expires_at
+        else:
+            outcome = ReversionJobState.QUEUED
+            job.step = ReversionJobStep.QUEUED.value
+        job.state = outcome.value
+        job.updated_at = now
+        for key, value in self._clear_lease().items():
+            setattr(job, key, value)
+        attempt.recovery_owner = None
+        attempt.recovery_token = None
+        attempt.recovery_expires_at = None
+        return outcome
 
     def _after_incomplete_recovery_select(self) -> None:
         """Private synchronization seam overridden only by concurrency tests."""

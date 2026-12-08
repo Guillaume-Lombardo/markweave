@@ -82,6 +82,15 @@ interruptions.” The failed job follows normal result retention. Attempts remai
 recovery. Terminal transitions atomically honor a durable cancellation request, including when
 recovery would otherwise fail the job.
 
+Reverse jobs apply the same cap through `MARKWEAVE_REVERSION_WORKER_MAX_LEASE_RECOVERIES`, with the
+same provisional default of three and range of 0 to 1,000. The cap never bypasses the reverse
+termination-proof gate: an expired attempt that reserved a create intent is neither requeued nor
+failed until its broker termination proof is durable, while an attempt that never reserved a
+create intent recovers without one. After the last allowed reverse attempt loses its lease,
+recovery ends the job as `failed` with `lease_recovery_exhausted` and the message “Reverse
+conversion could not resume after repeated interruptions.” A durable cancellation request still
+wins over exhaustion.
+
 ## Worker modes
 
 `WorkerLoop` is shared by external processes and the standalone `EmbeddedWorker` lifecycle. It

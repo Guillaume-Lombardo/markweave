@@ -20,7 +20,7 @@ import sys
 import time
 import uuid
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -2412,6 +2412,7 @@ def validate_recovery_attempt(job: dict[str, Any], *, previous_attempt: int) -> 
 
 _LEASE_CAP_SOURCE = b"# Lease recovery cap fixture"
 _LEASE_CAP_PASSWORD = "lease-cap-fixture-password"  # noqa: S105 - synthetic E2E password
+_LEASE_CAP_MESSAGE = "Conversion could not resume after repeated interruptions."
 
 
 def prepare_lease_recovery_cap(arguments: argparse.Namespace) -> None:
@@ -2428,7 +2429,7 @@ def prepare_lease_recovery_cap(arguments: argparse.Namespace) -> None:
     job, location = submit_conversion(
         owner, None, "docx", _LEASE_CAP_SOURCE, idempotency_key=owner_name
     )
-    subprocess.run(
+    seeded = subprocess.run(
         [
             "podman",
             "exec",
@@ -2476,36 +2477,369 @@ with managed_database_engine(url) as engine, engine.begin() as connection:
     )
     if changed.rowcount != 1:
         raise SystemExit("lease cap fixture was unexpectedly claimed")
+print(settings.worker_max_lease_recoveries + 1)
 """,
         text=True,
+        capture_output=True,
         check=True,
         timeout=30,
     )
-    write_state(arguments.state_file, {"owner": owner_name, "location": location})
+    attempt = seeded.stdout.strip()
+    if not attempt.isdecimal():
+        raise WorkflowFailure("lease cap: seeded attempt is invalid")
+    write_state(
+        arguments.state_file,
+        {"owner": owner_name, "location": location, "attempt": attempt},
+    )
 
 
 def verify_lease_recovery_cap(arguments: argparse.Namespace) -> None:
+    """Prove forward exhaustion independently of the short failed-job retention.
+
+    The router readiness probe can delay the first read past the 60-second
+    retention, so an expired job passes when its attempt is unchanged and exactly
+    one forward worker logged its exhaustion.
+    """
     state = json.loads(arguments.state_file.read_text(encoding="utf-8"))
     owner = ServiceClient(arguments.base_url)
     owner.login(state["owner"], _LEASE_CAP_PASSWORD)
     location = state["location"]
+    job_id = location.rsplit("/", 1)[-1]
     job = wait_for_job(owner, location, timeout_seconds=arguments.timeout_seconds)
-    if (
-        job.get("state") != "failed"
-        or job.get("error_code") != "lease_recovery_exhausted"
-        or job.get("error_message")
-        != "Conversion could not resume after repeated interruptions."
-    ):
-        raise WorkflowFailure("lease cap: owner did not receive the stable failure")
+    require_exhausted_outcome(
+        FORWARD_EXHAUSTION_LOG,
+        job,
+        seeded_attempt=int(state["attempt"]),
+        message=_LEASE_CAP_MESSAGE,
+    )
     expect(owner.request("GET", f"{location}/result"), 409, "lease cap result denial")
-    replay, replay_location = submit_conversion(
+    replay, _ = submit_conversion(
         owner, None, "docx", _LEASE_CAP_SOURCE, idempotency_key=state["owner"]
     )
-    if replay_location != location or replay.get("state") != "failed":
-        raise WorkflowFailure("lease cap: idempotent submission changed the failed job")
+    require_unchanged_replay(FORWARD_EXHAUSTION_LOG, job | {"id": job_id}, replay)
     other = ServiceClient(arguments.base_url)
     other.login(f"{state['owner']}-other", _LEASE_CAP_PASSWORD)
     expect(other.request("GET", location), 404, "lease cap ownership denial")
+    wait_for_exhaustion_log(
+        FORWARD_EXHAUSTION_LOG, arguments.log_containers, job_id, timeout_seconds=30
+    )
+
+
+_REVERSE_LEASE_CAP_SOURCE = b"{\\rtf1 Reverse lease recovery cap fixture}"
+_REVERSE_LEASE_CAP_SEED = """\
+import sys
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+from sqlalchemy import insert, select, update
+
+from markweave.config import Settings, StorageProfile
+from markweave.persistence.schema import (
+    ReversionAttemptRow,
+    ReversionBrokerPrincipalRow,
+    ReversionJobRow,
+)
+from markweave.persistence.sql import managed_database_engine, standalone_database_url
+
+settings = Settings.load()
+if settings.storage_profile is StorageProfile.STANDALONE:
+    url = standalone_database_url(settings.standalone_data_directory)
+else:
+    url = settings.distributed_database_url.get_secret_value()
+now = datetime.now(UTC)
+attempt_number = settings.reversion_worker_max_lease_recoveries + 1
+attempt_id = str(uuid4())
+lease_token = str(uuid4())
+worker_id = "abandoned-e2e-reverse-worker"
+# A restarted worker may hold an incomplete reconciliation lease on the
+# principal; a pre-intent attempt never reaches the broker, so reconciliation
+# completes around it exactly as after a real crash before the create intent.
+principal_filter = (
+    ()
+    if settings.reversion_broker_principal_id is None
+    else (
+        ReversionBrokerPrincipalRow.principal_id
+        == str(settings.reversion_broker_principal_id),
+    )
+)
+with managed_database_engine(url) as engine, engine.begin() as connection:
+    principals = connection.execute(
+        select(
+            ReversionBrokerPrincipalRow.principal_id,
+            ReversionBrokerPrincipalRow.create_sequence_high_water,
+        )
+        .where(*principal_filter)
+        .with_for_update()
+    ).all()
+    if len(principals) != 1:
+        raise SystemExit("reverse lease cap fixture needs one persisted principal")
+    principal_id, high_water = principals[0]
+    sequence = high_water + 1
+    connection.execute(
+        update(ReversionBrokerPrincipalRow)
+        .where(ReversionBrokerPrincipalRow.principal_id == principal_id)
+        .values(create_sequence_high_water=sequence)
+    )
+    changed = connection.execute(
+        update(ReversionJobRow)
+        .where(
+            ReversionJobRow.id == sys.argv[1],
+            ReversionJobRow.state == "queued",
+            ReversionJobRow.source_ready.is_(True),
+            ReversionJobRow.attempt == 0,
+        )
+        .values(
+            state="running",
+            step="isolating",
+            updated_at=now,
+            attempt=attempt_number,
+            lease_owner=worker_id,
+            lease_token=lease_token,
+            heartbeat_at=now - timedelta(seconds=2),
+            lease_expires_at=now - timedelta(seconds=1),
+            current_attempt_id=attempt_id,
+        )
+    )
+    if changed.rowcount != 1:
+        raise SystemExit("reverse lease cap fixture was unexpectedly claimed")
+    # The final attempt crashed before reserving a create intent, so recovery
+    # needs no termination proof (T70/T71).
+    connection.execute(
+        insert(ReversionAttemptRow).values(
+            attempt_id=attempt_id,
+            job_id=sys.argv[1],
+            attempt_number=attempt_number,
+            worker_id=worker_id,
+            lease_token=lease_token,
+            leased_at=now - timedelta(seconds=3),
+            heartbeat_at=now - timedelta(seconds=2),
+            lease_expires_at=now - timedelta(seconds=1),
+            principal_id=principal_id,
+            create_sequence=sequence,
+        )
+    )
+print(attempt_number)
+"""
+
+
+def _submit_reverse_lease_cap(
+    owner: ServiceClient, idempotency_key: str
+) -> dict[str, Any]:
+    body, content_type = multipart(
+        [], [("source", "lease-cap.rtf", _REVERSE_LEASE_CAP_SOURCE)]
+    )
+    response = owner.request(
+        "POST",
+        "/api/v1/reversions",
+        body=body,
+        content_type=content_type,
+        mutate=True,
+        headers={"Idempotency-Key": idempotency_key},
+    )
+    expect(response, 202, "reverse lease cap submission")
+    return decode_object(response, "reverse lease cap submission")
+
+
+def prepare_reverse_lease_recovery_cap(arguments: argparse.Namespace) -> None:
+    """Seed one final pre-intent reverse attempt while execution is held (T201)."""
+    if not arguments.application_container:
+        raise WorkflowFailure("reverse lease cap: an application container is required")
+    admin = ServiceClient(arguments.base_url)
+    admin.login(arguments.admin_username, arguments.admin_password)
+    owner_name = f"reverse-lease-cap-{uuid.uuid4().hex[:12]}"
+    create_user(admin, owner_name, _LEASE_CAP_PASSWORD)
+    create_user(admin, f"{owner_name}-other", _LEASE_CAP_PASSWORD)
+    owner = ServiceClient(arguments.base_url)
+    owner.login(owner_name, _LEASE_CAP_PASSWORD)
+    job = _submit_reverse_lease_cap(owner, owner_name)
+    if job.get("state") != "queued":
+        raise WorkflowFailure("reverse lease cap: submission was not held in queue")
+    seeded = subprocess.run(
+        [
+            "podman",
+            "exec",
+            "-i",
+            arguments.application_container,
+            "python",
+            "-",
+            str(uuid.UUID(str(job["id"]))),
+        ],
+        input=_REVERSE_LEASE_CAP_SEED,
+        text=True,
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+    attempt = seeded.stdout.strip()
+    if not attempt.isdecimal():
+        raise WorkflowFailure("reverse lease cap: seeded attempt is invalid")
+    write_state(
+        arguments.state_file,
+        {
+            "owner": owner_name,
+            "location": f"/api/v1/reversions/{job['id']}",
+            "attempt": attempt,
+        },
+    )
+
+
+_REVERSE_LEASE_CAP_MESSAGE = (
+    "Reverse conversion could not resume after repeated interruptions."
+)
+
+
+@dataclass(frozen=True)
+class ExhaustionLog:
+    """The job-scoped log record a worker writes when it exhausts a job."""
+
+    label: str
+    event: str
+    operation: str
+
+
+FORWARD_EXHAUSTION_LOG = ExhaustionLog(
+    "lease cap", "job_processing_failed", "lease_recovery"
+)
+REVERSE_EXHAUSTION_LOG = ExhaustionLog(
+    "reverse lease cap", "reversion_job_processing_failed", "reversion_recovery"
+)
+
+
+def exhaustion_records(
+    evidence: ExhaustionLog,
+    containers: Sequence[str],
+    job_id: str,
+    *,
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> list[dict[str, Any]]:
+    """Return the job-scoped failure records across every recovering runtime."""
+    records = []
+    for container in containers:
+        completed = run(
+            ["podman", "logs", container],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+        for line in f"{completed.stdout}\n{completed.stderr}".splitlines():
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if (
+                isinstance(record, dict)
+                and record.get("event") == evidence.event
+                and record.get("job_id") == job_id
+            ):
+                records.append(record)
+    return records
+
+
+def wait_for_exhaustion_log(  # noqa: PLR0913 - injectable E2E seams
+    evidence: ExhaustionLog,
+    containers: Sequence[str],
+    job_id: str,
+    *,
+    timeout_seconds: float,
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    """Require exactly one exhaustion record, which outlives retention cleanup.
+
+    Requeues never emit a job-scoped failure, so this record distinguishes
+    ``lease_recovery_exhausted`` from a requeue even after the job expired.
+    Several runtimes may recover forward jobs, so the count spans all of them.
+    """
+    deadline = clock() + timeout_seconds
+    records = exhaustion_records(evidence, containers, job_id, run=run)
+    while not records:
+        if clock() >= deadline:
+            raise WorkflowFailure(
+                f"{evidence.label}: no worker logged exhaustion; the container log "
+                "may have been rotated or truncated"
+            )
+        sleep(0.5)
+        records = exhaustion_records(evidence, containers, job_id, run=run)
+    if (
+        len(records) != 1
+        or records[0].get("error_code") != "lease_recovery_exhausted"
+        or records[0].get("operation") != evidence.operation
+    ):
+        raise WorkflowFailure(f"{evidence.label}: worker log does not prove exhaustion")
+
+
+def require_exhausted_outcome(
+    evidence: ExhaustionLog,
+    job: dict[str, Any],
+    *,
+    seeded_attempt: int,
+    message: str,
+) -> None:
+    """Accept the retained failure, or its expiry once cleanup cleared it."""
+    if job.get("attempt") != seeded_attempt:
+        raise WorkflowFailure(f"{evidence.label}: exhausted job was claimed again")
+    if job.get("state") == "failed":
+        if (
+            job.get("error_code") != "lease_recovery_exhausted"
+            or job.get("error_message") != message
+        ):
+            raise WorkflowFailure(
+                f"{evidence.label}: owner did not receive the stable failure"
+            )
+    elif job.get("state") != "expired":
+        raise WorkflowFailure(f"{evidence.label}: job did not end as failed")
+
+
+def require_unchanged_replay(
+    evidence: ExhaustionLog, job: dict[str, Any], replay: dict[str, Any]
+) -> None:
+    """Idempotent replay must return the same exhausted job, never a new attempt."""
+    if (
+        replay.get("id") != job.get("id")
+        or replay.get("attempt") != job.get("attempt")
+        or replay.get("state") not in {"failed", "expired"}
+        or (job.get("state") == "expired" and replay.get("state") != "expired")
+    ):
+        raise WorkflowFailure(
+            f"{evidence.label}: idempotent submission changed the failed job"
+        )
+
+
+def verify_reverse_lease_recovery_cap(arguments: argparse.Namespace) -> None:
+    """Prove reverse exhaustion independently of the short failed-job retention.
+
+    Cleanup may already have expired the failed job and cleared its error before
+    the first read. The unchanged attempt number and the worker's job-scoped
+    exhaustion log outlive cleanup, so they are required in every case; the
+    owner-visible failure is checked whenever it is still retained.
+    """
+    state = json.loads(arguments.state_file.read_text(encoding="utf-8"))
+    owner = ServiceClient(arguments.base_url)
+    owner.login(state["owner"], _LEASE_CAP_PASSWORD)
+    location = state["location"]
+    job_id = location.rsplit("/", 1)[-1]
+    job = wait_for_job(owner, location, timeout_seconds=arguments.timeout_seconds)
+    require_exhausted_outcome(
+        REVERSE_EXHAUSTION_LOG,
+        job,
+        seeded_attempt=int(state["attempt"]),
+        message=_REVERSE_LEASE_CAP_MESSAGE,
+    )
+    expect(
+        owner.request("GET", f"{location}/result"),
+        409,
+        "reverse lease cap result denial",
+    )
+    replay = _submit_reverse_lease_cap(owner, state["owner"])
+    require_unchanged_replay(REVERSE_EXHAUSTION_LOG, job | {"id": job_id}, replay)
+    other = ServiceClient(arguments.base_url)
+    other.login(f"{state['owner']}-other", _LEASE_CAP_PASSWORD)
+    expect(other.request("GET", location), 404, "reverse lease cap ownership denial")
+    wait_for_exhaustion_log(
+        REVERSE_EXHAUSTION_LOG, arguments.log_containers, job_id, timeout_seconds=30
+    )
 
 
 def verify_login_origin(arguments: argparse.Namespace) -> None:
@@ -2571,6 +2905,8 @@ def build_parser() -> argparse.ArgumentParser:
             "verify-recovery",
             "prepare-lease-recovery-cap",
             "verify-lease-recovery-cap",
+            "prepare-reverse-lease-recovery-cap",
+            "verify-reverse-lease-recovery-cap",
             "verify-expiration",
             "seed-browser-prerequisites",
         ),
@@ -2583,6 +2919,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--template", type=Path)
     parser.add_argument("--api-metrics-url")
     parser.add_argument("--application-container")
+    parser.add_argument(
+        "--log-container",
+        action="append",
+        dest="log_containers",
+        help="Container whose logs record lease recovery decisions; repeatable.",
+    )
     parser.add_argument("--worker-metrics-url", action="append")
     parser.add_argument("--state-file", type=Path)
     parser.add_argument("--expiration-state-file", type=Path)
@@ -2640,14 +2982,21 @@ def validate_arguments(
             "verify-recovery",
             "prepare-lease-recovery-cap",
             "verify-lease-recovery-cap",
+            "prepare-reverse-lease-recovery-cap",
+            "verify-reverse-lease-recovery-cap",
             "verify-expiration",
             "seed-browser-prerequisites",
         }
         and arguments.state_file is None
     ):
         parser.error("--state-file is required for checkpoint and recovery commands")
-    if arguments.command == "exercise" and arguments.expiration_state_file is None:
-        parser.error("--expiration-state-file is required for exercise")
+    required = {
+        "exercise": ("expiration_state_file", "--expiration-state-file"),
+        "verify-lease-recovery-cap": ("log_containers", "--log-container"),
+        "verify-reverse-lease-recovery-cap": ("log_containers", "--log-container"),
+    }.get(arguments.command)
+    if required is not None and not getattr(arguments, required[0]):
+        parser.error(f"{required[1]} is required for {arguments.command}")
     if arguments.quickstart_pdf and (
         arguments.command != "checkpoint" or arguments.output == "docx"
     ):
@@ -2703,6 +3052,8 @@ def main(argv: list[str] | None = None) -> int:
         "verify-recovery": verify_recovery,
         "prepare-lease-recovery-cap": prepare_lease_recovery_cap,
         "verify-lease-recovery-cap": verify_lease_recovery_cap,
+        "prepare-reverse-lease-recovery-cap": prepare_reverse_lease_recovery_cap,
+        "verify-reverse-lease-recovery-cap": verify_reverse_lease_recovery_cap,
         "verify-expiration": verify_expiration,
         "seed-browser-prerequisites": seed_browser_prerequisites,
     }

@@ -987,3 +987,318 @@ def test_verify_expiration_accepts_a_late_read_of_a_timely_transition(
         now=_clock(300, 300),
         sleep=mocker.Mock(),
     )
+
+
+_EXHAUSTED = "lease_recovery_exhausted"
+_FAMILIES = {
+    "forward": (
+        workflow.FORWARD_EXHAUSTION_LOG,
+        "conversions",
+        "Conversion could not resume after repeated interruptions.",
+    ),
+    "reverse": (
+        workflow.REVERSE_EXHAUSTION_LOG,
+        "reversions",
+        "Reverse conversion could not resume after repeated interruptions.",
+    ),
+}
+# Either distributed worker can recover a forward job.
+_LOG_CONTAINERS = ["markweave-e2e-worker-1", "markweave-e2e-worker-2"]
+
+
+def _lease_cap_state(tmp_path: Path, collection: str) -> tuple[Path, str]:
+    job_id = identifier()
+    path = tmp_path / "lease-cap.json"
+    workflow.write_state(
+        path,
+        {
+            "owner": "lease-cap-owner",
+            "location": f"/api/v1/{collection}/{job_id}",
+            "attempt": "4",
+        },
+    )
+    return path, job_id
+
+
+def _lease_cap_arguments(path: Path) -> argparse.Namespace:
+    return argparse.Namespace(
+        base_url="http://service",
+        state_file=path,
+        timeout_seconds=180,
+        log_containers=_LOG_CONTAINERS,
+    )
+
+
+def _exhaustion_record(
+    evidence: workflow.ExhaustionLog, job_id: str, **changes: str
+) -> str:
+    return json.dumps(
+        {
+            "event": evidence.event,
+            "job_id": job_id,
+            "operation": evidence.operation,
+            "error_code": _EXHAUSTED,
+            "level": "ERROR",
+        }
+        | changes
+    )
+
+
+def _podman_logs(mocker: MockerFixture, *outputs: str) -> Any:
+    return mocker.Mock(
+        side_effect=[
+            mocker.Mock(stdout=output, stderr="not json\n") for output in outputs
+        ]
+    )
+
+
+def _verify(family: str) -> Any:
+    if family == "forward":
+        return workflow.verify_lease_recovery_cap
+    return workflow.verify_reverse_lease_recovery_cap
+
+
+def _patch_lease_cap_service(
+    mocker: MockerFixture, family: str, job: dict[str, Any], replay: dict[str, Any]
+) -> tuple[Any, Any]:
+    client = mocker.patch("tests.e2e.service_workflow.ServiceClient").return_value
+    client.request.side_effect = [
+        workflow.HttpResult(409, {}, b'{"error":{"code":"JOB_NOT_READY"}}', ()),
+        workflow.HttpResult(404, {}, b'{"error":{"code":"NOT_FOUND"}}', ()),
+    ]
+    mocker.patch("tests.e2e.service_workflow.wait_for_job", return_value=job)
+    if family == "forward":
+        mocker.patch(
+            "tests.e2e.service_workflow.submit_conversion",
+            return_value=(replay, f"/api/v1/conversions/{replay.get('id')}"),
+        )
+    else:
+        mocker.patch(
+            "tests.e2e.service_workflow._submit_reverse_lease_cap",
+            return_value=replay,
+        )
+    log = mocker.patch("tests.e2e.service_workflow.wait_for_exhaustion_log")
+    return client, log
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("family", sorted(_FAMILIES))
+@pytest.mark.parametrize("retained", [True, False])
+def test_lease_cap_verification_does_not_depend_on_result_retention(
+    tmp_path: Path, mocker: MockerFixture, family: str, *, retained: bool
+) -> None:
+    evidence, collection, message = _FAMILIES[family]
+    path, job_id = _lease_cap_state(tmp_path, collection)
+    # Without retention, cleanup already expired the job and cleared its error:
+    # the retained attempt and the worker log still prove exhaustion.
+    job = {"id": job_id, "attempt": 4} | (
+        {"state": "failed", "error_code": _EXHAUSTED, "error_message": message}
+        if retained
+        else {"state": "expired", "error_code": None, "error_message": None}
+    )
+    client, log = _patch_lease_cap_service(mocker, family, job, dict(job))
+
+    _verify(family)(_lease_cap_arguments(path))
+
+    location = f"/api/v1/{collection}/{job_id}"
+    assert [call.args for call in client.request.call_args_list] == [
+        ("GET", f"{location}/result"),
+        ("GET", location),
+    ]
+    log.assert_called_once_with(evidence, _LOG_CONTAINERS, job_id, timeout_seconds=30)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("family", sorted(_FAMILIES))
+@pytest.mark.parametrize(
+    "case",
+    [
+        ({"state": "expired", "attempt": 5}, {}, "claimed again"),
+        ({"state": "succeeded"}, {}, "did not end as failed"),
+        (
+            {"state": "failed", "error_code": "conversion_failed"},
+            {},
+            "stable failure",
+        ),
+        ({"state": "failed", "error_code": _EXHAUSTED}, {}, "stable failure"),
+        ({"state": "expired"}, {"id": "other"}, "idempotent submission"),
+        ({"state": "expired"}, {"state": "failed"}, "idempotent submission"),
+        ({"state": "expired"}, {"state": "queued"}, "idempotent submission"),
+        ({"state": "expired"}, {"attempt": 5}, "idempotent submission"),
+    ],
+)
+def test_lease_cap_verification_rejects_a_requeue_or_another_outcome(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    family: str,
+    case: tuple[dict[str, Any], dict[str, Any], str],
+) -> None:
+    job_changes, replay_changes, message = case
+    evidence, collection, _ = _FAMILIES[family]
+    path, job_id = _lease_cap_state(tmp_path, collection)
+    job = {"id": job_id, "attempt": 4} | job_changes
+    _, log = _patch_lease_cap_service(mocker, family, job, job | replay_changes)
+
+    with pytest.raises(
+        workflow.WorkflowFailure, match=f"^{evidence.label}: .*{message}"
+    ):
+        _verify(family)(_lease_cap_arguments(path))
+    log.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("family", sorted(_FAMILIES))
+def test_exhaustion_log_polls_until_one_runtime_records_the_job(
+    mocker: MockerFixture, family: str
+) -> None:
+    evidence = _FAMILIES[family][0]
+    job_id = identifier()
+    run = _podman_logs(
+        mocker,
+        # A requeue logs only the job-less recovery summary.
+        json.dumps({"event": "job_recovery_completed", "operation": "lease_recovery"}),
+        "",
+        _exhaustion_record(evidence, identifier()),
+        _exhaustion_record(evidence, job_id),
+    )
+    sleep = mocker.Mock()
+
+    workflow.wait_for_exhaustion_log(
+        evidence,
+        _LOG_CONTAINERS,
+        job_id,
+        timeout_seconds=30,
+        run=run,
+        clock=lambda: 0.0,
+        sleep=sleep,
+    )
+
+    sleep.assert_called_once_with(0.5)
+    assert [call.args[0] for call in run.call_args_list] == [
+        ["podman", "logs", container] for container in _LOG_CONTAINERS * 2
+    ]
+    run.assert_called_with(
+        ["podman", "logs", _LOG_CONTAINERS[1]],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("family", sorted(_FAMILIES))
+@pytest.mark.parametrize(
+    ("first", "second", "message"),
+    [
+        ((), (), "may have been rotated"),
+        (("requeue",), (), "may have been rotated"),
+        (("other-family",), (), "may have been rotated"),
+        # Two workers recording the same job is a duplicate, not two outcomes.
+        (("exhausted",), ("exhausted",), "does not prove exhaustion"),
+        (("exhausted", "exhausted"), (), "does not prove exhaustion"),
+        (("other-code",), (), "does not prove exhaustion"),
+        (("other-operation",), (), "does not prove exhaustion"),
+    ],
+)
+def test_exhaustion_log_requires_exactly_one_record_across_runtimes(
+    mocker: MockerFixture,
+    family: str,
+    first: tuple[str, ...],
+    second: tuple[str, ...],
+    message: str,
+) -> None:
+    evidence = _FAMILIES[family][0]
+    other = _FAMILIES["reverse" if family == "forward" else "forward"][0]
+    job_id = identifier()
+    rendered = {
+        "requeue": json.dumps({"event": "job_recovery_completed"}),
+        "exhausted": _exhaustion_record(evidence, job_id),
+        "other-family": _exhaustion_record(other, job_id),
+        "other-code": _exhaustion_record(
+            evidence, job_id, error_code="conversion_failed"
+        ),
+        "other-operation": _exhaustion_record(evidence, job_id, operation="claim"),
+    }
+    outputs = [
+        "\n".join(rendered[record] for record in logs) for logs in (first, second)
+    ]
+    run = _podman_logs(mocker, *outputs, *outputs)
+    times = iter([0.0, 0.0, 31.0])
+
+    with pytest.raises(
+        workflow.WorkflowFailure, match=f"^{evidence.label}: .*{message}"
+    ):
+        workflow.wait_for_exhaustion_log(
+            evidence,
+            _LOG_CONTAINERS,
+            job_id,
+            timeout_seconds=30,
+            run=run,
+            clock=lambda: next(times),
+            sleep=mocker.Mock(),
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command", ["verify-lease-recovery-cap", "verify-reverse-lease-recovery-cap"]
+)
+def test_lease_cap_verification_requires_its_log_containers(
+    tmp_path: Path, command: str
+) -> None:
+    parser = workflow.build_parser()
+    common = ["--base-url", "http://service", "--profile", "distributed"]
+    state = ["--state-file", str(tmp_path / "state")]
+    missing = parser.parse_args([command, *common, *state])
+    with pytest.raises(SystemExit):
+        workflow.validate_arguments(parser, missing)
+    complete = parser.parse_args(
+        [
+            command,
+            *common,
+            *state,
+            *("--log-container", _LOG_CONTAINERS[0]),
+            *("--log-container", _LOG_CONTAINERS[1]),
+        ]
+    )
+    workflow.validate_arguments(parser, complete)
+    assert complete.log_containers == _LOG_CONTAINERS
+
+
+@pytest.mark.unit
+def test_forward_lease_cap_seed_records_the_seeded_attempt(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    admin = mocker.patch("tests.e2e.service_workflow.ServiceClient").return_value
+    mocker.patch("tests.e2e.service_workflow.create_user")
+    job_id = identifier()
+    mocker.patch(
+        "tests.e2e.service_workflow.submit_conversion",
+        return_value=({"id": job_id}, f"/api/v1/conversions/{job_id}"),
+    )
+    run = mocker.patch("tests.e2e.service_workflow.subprocess.run")
+    run.return_value.stdout = "4\n"
+    path = tmp_path / "state.json"
+    arguments = argparse.Namespace(
+        base_url="http://service",
+        admin_username="e2e-admin",
+        admin_password=identifier(),
+        application_container="markweave-e2e-application",
+        state_file=path,
+    )
+
+    workflow.prepare_lease_recovery_cap(arguments)
+
+    assert admin.login.call_count == 2
+    state = json.loads(path.read_text(encoding="utf-8"))
+    assert state["attempt"] == "4"
+    assert state["location"] == f"/api/v1/conversions/{job_id}"
+    assert run.call_args.kwargs["capture_output"] is True
+    assert (
+        "print(settings.worker_max_lease_recoveries + 1)"
+        in (run.call_args.kwargs["input"])
+    )
+    run.return_value.stdout = "unexpected\n"
+    with pytest.raises(workflow.WorkflowFailure, match="seeded attempt is invalid"):
+        workflow.prepare_lease_recovery_cap(arguments)

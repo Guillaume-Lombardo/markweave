@@ -1396,6 +1396,40 @@ def test_runner_invokes_next_administration_with_restored_policy_evidence(
 
 
 @pytest.mark.unit
+def test_lease_caps_are_verified_from_evidence_that_outlives_cleanup() -> None:
+    runner = _runner_text()
+    runtime = _function(runner, "e2e_phase_browser_runtime")
+    prepare = runtime.index("prepare-reverse-lease-recovery-cap")
+    restart = runtime.index("\nuse_browser_runtime\n", prepare)
+    forward = runtime.index("verify-lease-recovery-cap \\", restart)
+    reverse = runtime.index("verify-reverse-lease-recovery-cap", restart)
+    stability = runtime.index("wait_for_reverse_worker_broker", reverse)
+    verifier = runtime[reverse:stability]
+
+    # Verification runs sequentially after the runtime switch; it reads the
+    # recovering runtime's job-scoped exhaustion log, so the 60-second result
+    # retention can expire the job first without weakening the assertion.
+    assert runtime.index("use_held_runtime") < prepare < restart < forward < reverse
+    assert '"${forward_log_containers[@]}"' in runtime[forward:reverse]
+    assert '--log-container "$reverse_log_container"' in verifier
+    assert '--state-file "$reverse_lease_cap_state"' in verifier
+    assert "--timeout-seconds 180" in verifier
+    selection = runtime[restart:reverse]
+    assert 'local reverse_log_container="$application_name"' in selection
+    assert 'reverse_log_container="$worker_one_name"' in selection
+    assert (
+        'local -a forward_log_containers=(--log-container "$application_name")'
+        in selection
+    )
+    assert (
+        'forward_log_containers=(--log-container "$worker_one_name" '
+        '--log-container "$worker_two_name")'
+    ) in selection
+    assert "verify_lease_recovery_caps" not in runner
+    assert '"$@"' not in _function(runner, "use_browser_runtime")
+
+
+@pytest.mark.unit
 def test_next_conversion_admission_phase_holds_workers_and_restores_runtime() -> None:
     runner = _runner_text()
     probe_function = runner.index("wait_for_embedded_worker_idle()")

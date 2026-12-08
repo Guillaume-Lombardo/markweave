@@ -2517,11 +2517,37 @@ e2e_phase_browser_runtime() {
     --base-url "$(application_base_url)" --profile "$profile" \
     --application-container "$application_name" --state-file "$lease_cap_state" \
     --artifact-dir "$temporary_directory/browser-artifacts"
+  # The reverse counterpart seeds a final attempt that crashed before its
+  # create intent, so recovery needs no termination proof (T201).
+  local reverse_lease_cap_state="$temporary_directory/reverse-lease-cap-state.json"
+  uv run python -m tests.e2e.service_workflow prepare-reverse-lease-recovery-cap \
+    --base-url "$(application_base_url)" --profile "$profile" \
+    --application-container "$application_name" --state-file "$reverse_lease_cap_state" \
+    --artifact-dir "$temporary_directory/browser-artifacts"
   use_browser_runtime
+  # Cleanup may expire either failed job and clear its error after the 60-second
+  # retention, before its verifier reads it (the router probe alone can take
+  # longer). Each verifier therefore also proves exhaustion from the job-scoped
+  # log of the runtimes that recover that family and from the unchanged attempt
+  # number, which both outlive cleanup. Either distributed worker can recover a
+  # forward job; only the first one runs reverse jobs.
+  local -a forward_log_containers=(--log-container "$application_name")
+  local reverse_log_container="$application_name"
+  if [[ "$profile" == distributed ]]; then
+    forward_log_containers=(--log-container "$worker_one_name" --log-container "$worker_two_name")
+    reverse_log_container="$worker_one_name"
+  fi
   uv run python -m tests.e2e.service_workflow verify-lease-recovery-cap \
     --base-url "$(application_base_url)" --profile "$profile" \
     --state-file "$lease_cap_state" --timeout-seconds 30 \
+    "${forward_log_containers[@]}" \
     --artifact-dir "$temporary_directory/browser-artifacts"
+  uv run python -m tests.e2e.service_workflow verify-reverse-lease-recovery-cap \
+    --base-url "$(application_base_url)" --profile "$profile" \
+    --state-file "$reverse_lease_cap_state" --timeout-seconds 180 \
+    --log-container "$reverse_log_container" \
+    --artifact-dir "$temporary_directory/browser-artifacts"
+  wait_for_reverse_worker_broker
 
   run_browser_test "$application_name" /e2e/browser-next-conversion-restart-prepare.test.mjs \
     --env MARKWEAVE_E2E_PROFILE="$profile" \

@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -58,6 +59,7 @@ from tests.reversion_job_repository_contracts import (
     RETENTION_END,
     complete_empty_reconciliation,
     exercise_reversion_job_repository_contract,
+    exercise_reversion_lease_recovery_cap,
     proof,
     submission,
     trace,
@@ -763,6 +765,42 @@ def test_in_process_reverse_repository_contract(
 ) -> None:
     repository, owner, other, _engine = reverse_repository
     exercise_reversion_job_repository_contract(repository, owner.id, other.id)
+
+
+@pytest.mark.unit
+def test_in_process_reverse_lease_recovery_cap(
+    reverse_repository: tuple[SqlReversionJobRepository, User, User, Engine],
+) -> None:
+    _repository, owner, _other, engine = reverse_repository
+    exercise_reversion_lease_recovery_cap(engine, owner.id)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("limit", "max_lease_recoveries", "message"),
+    [
+        (0, 3, "positive integer"),
+        (True, 3, "positive integer"),
+        (None, -1, "lease recovery limit"),
+        (None, 1_001, "lease recovery limit"),
+        (None, True, "lease recovery limit"),
+    ],
+)
+def test_in_process_reverse_recovery_rejects_invalid_limits(
+    reverse_repository: tuple[SqlReversionJobRepository, User, User, Engine],
+    limit: object,
+    max_lease_recoveries: object,
+    message: str,
+) -> None:
+    repository, _owner, _other, _engine = reverse_repository
+    with pytest.raises(ValueError, match=message):
+        repository.recover_expired_leases(
+            NOW,
+            RETENTION_END,
+            NOW,
+            cast(Any, limit),
+            max_lease_recoveries=cast(Any, max_lease_recoveries),
+        )
 
 
 @pytest.mark.unit

@@ -39,6 +39,7 @@ from tests.reversion_job_repository_contracts import (
     RETENTION_END,
     complete_empty_reconciliation,
     exercise_reversion_job_repository_contract,
+    exercise_reversion_lease_recovery_cap,
     proof,
     submission,
 )
@@ -111,6 +112,18 @@ def test_postgresql_reversion_repository_contract() -> None:
         SqlReversionJobRepository(engine), owner.id, other.id
     )
     engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.requires_postgres
+def test_postgresql_reverse_lease_recovery_cap() -> None:
+    engine = create_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"])
+    upgrade_database(engine)
+    owner = _user(SqlUserRepository(engine), "ReverseLeaseCap")
+    try:
+        exercise_reversion_lease_recovery_cap(engine, owner.id)
+    finally:
+        engine.dispose()
 
 
 @pytest.mark.integration
