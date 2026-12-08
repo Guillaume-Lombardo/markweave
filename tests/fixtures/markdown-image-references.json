@@ -1056,5 +1056,235 @@
       "destination": "%252f%252fx",
       "remote": true
     }
-  ]
+  ],
+  "whitespace": {
+    "service": [
+      "U+0009",
+      "U+000A",
+      "U+000B",
+      "U+000C",
+      "U+000D",
+      "U+001C",
+      "U+001D",
+      "U+001E",
+      "U+001F",
+      "U+0020",
+      "U+0085",
+      "U+00A0",
+      "U+1680",
+      "U+2000",
+      "U+2001",
+      "U+2002",
+      "U+2003",
+      "U+2004",
+      "U+2005",
+      "U+2006",
+      "U+2007",
+      "U+2008",
+      "U+2009",
+      "U+200A",
+      "U+2028",
+      "U+2029",
+      "U+202F",
+      "U+205F",
+      "U+3000"
+    ],
+    "client": [
+      "U+0009",
+      "U+000A",
+      "U+000B",
+      "U+000C",
+      "U+000D",
+      "U+0020",
+      "U+00A0",
+      "U+1680",
+      "U+2000",
+      "U+2001",
+      "U+2002",
+      "U+2003",
+      "U+2004",
+      "U+2005",
+      "U+2006",
+      "U+2007",
+      "U+2008",
+      "U+2009",
+      "U+200A",
+      "U+2028",
+      "U+2029",
+      "U+202F",
+      "U+205F",
+      "U+3000",
+      "U+FEFF"
+    ],
+    "divergences": [
+      {
+        "character": "U+001C",
+        "tag_whitespace": {
+          "service": true,
+          "client": false
+        },
+        "tag": {
+          "source": "<b\u001ca=x>",
+          "service_end": 7,
+          "client_end": null
+        },
+        "cases": [
+          {
+            "markdown": "<img\u001csrc=\"separated-tag.png\">",
+            "service_destinations": [
+              "separated-tag.png"
+            ],
+            "client_destinations": []
+          },
+          {
+            "markdown": "<img src=\"separated-attribute.png\"\u001cwidth=\"10\">",
+            "service_destinations": [
+              "separated-attribute.png"
+            ],
+            "client_destinations": []
+          }
+        ]
+      },
+      {
+        "character": "U+001D",
+        "tag_whitespace": {
+          "service": true,
+          "client": false
+        },
+        "tag": {
+          "source": "<b\u001da=x>",
+          "service_end": 7,
+          "client_end": null
+        },
+        "cases": [
+          {
+            "markdown": "<img\u001dsrc=\"separated-tag.png\">",
+            "service_destinations": [
+              "separated-tag.png"
+            ],
+            "client_destinations": []
+          },
+          {
+            "markdown": "<img src=\"separated-attribute.png\"\u001dwidth=\"10\">",
+            "service_destinations": [
+              "separated-attribute.png"
+            ],
+            "client_destinations": []
+          }
+        ]
+      },
+      {
+        "character": "U+001E",
+        "tag_whitespace": {
+          "service": true,
+          "client": false
+        },
+        "tag": {
+          "source": "<b\u001ea=x>",
+          "service_end": 7,
+          "client_end": null
+        },
+        "cases": [
+          {
+            "markdown": "<img\u001esrc=\"separated-tag.png\">",
+            "service_destinations": [
+              "separated-tag.png"
+            ],
+            "client_destinations": []
+          },
+          {
+            "markdown": "<img src=\"separated-attribute.png\"\u001ewidth=\"10\">",
+            "service_destinations": [
+              "separated-attribute.png"
+            ],
+            "client_destinations": []
+          }
+        ]
+      },
+      {
+        "character": "U+001F",
+        "tag_whitespace": {
+          "service": true,
+          "client": false
+        },
+        "tag": {
+          "source": "<b\u001fa=x>",
+          "service_end": 7,
+          "client_end": null
+        },
+        "cases": [
+          {
+            "markdown": "<img\u001fsrc=\"separated-tag.png\">",
+            "service_destinations": [
+              "separated-tag.png"
+            ],
+            "client_destinations": []
+          },
+          {
+            "markdown": "<img src=\"separated-attribute.png\"\u001fwidth=\"10\">",
+            "service_destinations": [
+              "separated-attribute.png"
+            ],
+            "client_destinations": []
+          }
+        ]
+      },
+      {
+        "character": "U+0085",
+        "tag_whitespace": {
+          "service": true,
+          "client": false
+        },
+        "tag": {
+          "source": "<b\u0085a=x>",
+          "service_end": 7,
+          "client_end": null
+        },
+        "cases": [
+          {
+            "markdown": "<img\u0085src=\"separated-tag.png\">",
+            "service_destinations": [
+              "separated-tag.png"
+            ],
+            "client_destinations": []
+          },
+          {
+            "markdown": "<img src=\"separated-attribute.png\"\u0085width=\"10\">",
+            "service_destinations": [
+              "separated-attribute.png"
+            ],
+            "client_destinations": []
+          }
+        ]
+      },
+      {
+        "character": "U+FEFF",
+        "tag_whitespace": {
+          "service": false,
+          "client": true
+        },
+        "tag": {
+          "source": "<b\ufeffa=x>",
+          "service_end": null,
+          "client_end": 7
+        },
+        "cases": [
+          {
+            "markdown": "<img\ufeffsrc=\"separated-tag.png\">",
+            "service_destinations": [],
+            "client_destinations": [
+              "separated-tag.png"
+            ]
+          },
+          {
+            "markdown": "<img src=\"separated-attribute.png\"\ufeffwidth=\"10\">",
+            "service_destinations": [],
+            "client_destinations": [
+              "separated-attribute.png"
+            ]
+          }
+        ]
+      }
+    ]
+  }
 }

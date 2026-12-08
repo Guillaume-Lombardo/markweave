@@ -42,6 +42,8 @@ from markweave.conversion.image_references import (
     missing_image_message,
 )
 from markweave.conversion.images import SUPPORTED_IMAGE_SUFFIXES, ImageLimits
+from markweave.conversion.markdown_html import open_tag_end
+from tests import markdown_image_references
 from tests.markdown_image_references import FIXTURE, render
 
 pytestmark = pytest.mark.unit
@@ -55,6 +57,32 @@ REFERENCES = json.loads(FIXTURE.read_text(encoding="utf-8"))
 def test_checked_in_parity_fixture_is_the_service_parser_output() -> None:
     """Regenerate with ``uv run python -m tests.markdown_image_references``."""
     assert FIXTURE.read_text(encoding="utf-8") == render()
+
+
+@pytest.mark.parametrize("character", ["\x85", chr(0xFEFF)])
+def test_parity_fixture_requires_every_whitespace_divergence_to_be_recorded(
+    monkeypatch: pytest.MonkeyPatch, character: str
+) -> None:
+    """T216: a new or removed divergence fails until the generator records it."""
+    monkeypatch.delitem(markdown_image_references.WHITESPACE_DIVERGENCES, character)
+    with pytest.raises(RuntimeError, match="record the divergences"):
+        render()
+
+
+def test_parity_fixture_records_the_service_side_of_each_whitespace_divergence() -> (
+    None
+):
+    """T216: the service treats a divergent character as tag whitespace or not."""
+    whitespace = REFERENCES["whitespace"]
+    assert len(whitespace["divergences"]) == 6
+    for divergence in whitespace["divergences"]:
+        character = chr(int(divergence["character"].removeprefix("U+"), 16))
+        is_space = divergence["tag_whitespace"]["service"]
+        assert character.isspace() is is_space
+        assert (divergence["character"] in whitespace["service"]) is is_space
+        tag = divergence["tag"]
+        assert (open_tag_end(tag["source"], 0) is not None) is is_space
+        assert tag["service_end"] == open_tag_end(tag["source"], 0)
 
 
 def test_service_validation_uses_the_shared_reference_module() -> None:
