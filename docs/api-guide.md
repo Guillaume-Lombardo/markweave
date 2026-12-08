@@ -565,11 +565,11 @@ text with a `footnote_nested` warning that gives its source line and column; `st
 it as a validation error. The same warning covers a definition label that validation keeps as text
 because the engine may read its line as a reference. A document whose repeated references to long
 footnotes would make the engine copy more note text than the largest admitted source fails
-validation with the `footnote_expansion` category. Reference each long footnote once. A YAML metadata string whose
-footnote references another footnote fails validation with the `footnote_metadata` category; move
-the footnote into the document body. Front matter that uses YAML anchors or aliases fails
-validation with the `yaml_front_matter` category; repeat the value instead. So does front matter
-that does not close with `---` or `...` at the start of a line. Every leading
+validation with the `footnote_expansion` category. Reference each long footnote once. A YAML
+metadata string whose footnote references another footnote fails validation with the
+`footnote_metadata` category; move the footnote into the document body. Front matter that uses YAML
+anchors or aliases fails validation with the `yaml_front_matter` category; repeat the value instead.
+So does front matter that does not close with `---` or `...` at the start of a line. Every leading
 byte-order mark is removed before validation. None of these messages contains document text.
 
 ## Webhooks
