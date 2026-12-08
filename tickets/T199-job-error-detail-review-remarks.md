@@ -2,7 +2,7 @@
 ticket: T199
 linear_id: G1L-971
 linear_url: https://linear.app/g1lom/issue/G1L-971/t199-address-the-t192-job-error-detail-review-remarks
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -52,6 +52,8 @@ before merge, drop any remark it already resolves.
   verify the backfill and error detail validation, and Composer integration tests cover the
   durable failure returned by both storage profiles. The existing final-image Composer assertions
   passed on rootless standalone and distributed deployments.
+- 2026-12-08: Merged in PR #444 (`5604b7d6`) after required checks; Done in Linear. Review rounds 1
+  and 2 informational notes are tracked in T217.
 
 ## Synchronization
 

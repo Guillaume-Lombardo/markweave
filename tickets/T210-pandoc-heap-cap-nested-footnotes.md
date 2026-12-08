@@ -2,7 +2,7 @@
 ticket: T210
 linear_id: G1L-983
 linear_url: https://linear.app/g1lom/issue/G1L-983/t210-bound-pandoc-memory-and-neutralize-nested-footnote-references
-status: In Progress
+status: Done
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -71,6 +71,8 @@ with `+RTS -M`, and to map GHC heap exhaustion to `pandoc_failure` with the `mem
   - Presentations refuse YAML aliases like documents.
   - The scanner docstring records the deferred limitation.
   - The local CLI decodes Markdown once with `decode_markdown`.
+- 2026-12-08: Merged in PR #448 (`10fcec9f`) after required checks; Done in Linear. Review finding
+  F3 (round 2) and the round-4 front matter nit are tracked in T223.
 
 ## Synchronization
 

@@ -1,0 +1,52 @@
+---
+ticket: T217
+linear_id: G1L-990
+linear_url: https://linear.app/g1lom/issue/G1L-990/t217-address-the-t199-job-error-detail-review-notes
+status: Backlog
+priority: Low
+project: Markdown to DOCX and PDF Converter
+---
+
+# T217 - Address the T199 job error detail review notes
+
+## Objective
+
+Rounds 1 and 2 of the review of PR #444 (T199) passed with informational notes. This ticket
+addresses them.
+
+Round 1:
+
+1. A malformed Pandoc AST is classified as a validation failure. It is an engine fault and should
+   use the engine error classification.
+2. `CHANGELOG.md` does not list the new `error_detail` values.
+3. Migration `20261207_37_job_error_detail` could guard its backfill with `IS DISTINCT FROM`, so it
+   does not rewrite rows that already hold the target value. Optional.
+
+Round 2:
+
+4. The PPTX missing-layout test builds a DOCX job. It should use a PPTX job.
+5. The `JobFailure` detail check belongs in a unit test rather than an integration test.
+
+## Acceptance criteria
+
+- Items 1, 2, 4 and 5 are fixed, with tests for the classification change.
+- Item 3 is applied or rejected with a recorded reason. A migration change keeps upgrade and
+  downgrade tests passing on SQLite and PostgreSQL and does not alter already-migrated data.
+- Canonical checks pass with the coverage gates met.
+
+## Dependencies
+
+- T199 - Address the T192 job error detail review remarks (Done)
+
+## Source
+
+Review rounds 1 and 2 of PR #444, informational notes.
+
+## Progress
+
+- 2026-12-08: Created in Linear (G1L-990) from the 2026-12-08 review and CI follow-up list.
+  Not started.
+
+## Synchronization
+
+Keep status, scope, acceptance criteria, dependencies, and progress aligned with G1L-990.
