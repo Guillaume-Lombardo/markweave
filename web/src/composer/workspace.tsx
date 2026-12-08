@@ -56,6 +56,7 @@ const revisionLabels = new Map([
   ["regenerate_fill", "Template regenerated"],
   ["draft_create", "Draft created"],
   ["draft_update", "Draft edited"],
+  ["generate", "Document generated"],
 ]);
 
 export function revisionLabel(operation: string): string | undefined {

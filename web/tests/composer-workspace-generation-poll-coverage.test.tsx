@@ -393,6 +393,7 @@ test.each([
   ["regenerate_fill", "Template regenerated"],
   ["draft_create", "Draft created"],
   ["draft_update", "Draft edited"],
+  ["generate:55555555-5555-5555-5555-555555555555", "Document generated"],
   ["unknown:source", undefined],
 ])("labels History operation %s", (operation, label) => {
   expect(revisionLabel(operation)).toBe(label);
