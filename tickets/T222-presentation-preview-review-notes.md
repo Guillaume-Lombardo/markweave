@@ -122,6 +122,15 @@ Security review round 2 of PR #447, low-severity notes.
   - The documentation and the `limit_preview_process` docstring present the raised out-of-memory
     score as a preference that the runtime can refuse, not as a guarantee that the kernel kills
     the preview first.
+- 2026-12-08: Revised after review round 4 (REQUEST CHANGES, 8.5/10, E2E harness only).
+  - The in-container hold records the preview PID before it sends `SIGSTOP`, and resumes that PID
+    on every exit: `SIGTERM`, `SIGINT`, or `SIGHUP`, an error while it confirms state `T`, the
+    end of its input, or its 120 s timeout.
+  - The hold exits as soon as its input closes, also before a preview process appears. If it does
+    not exit within 10 s, the test terminates it inside the container, which resumes the child,
+    and then kills the `podman exec` client. The test collects its error output for at most 2 s.
+  - The test times one session read while the child is confirmed stopped, so at least one bounded
+    latency certainly overlaps the first preview.
 
 ## Synchronization
 

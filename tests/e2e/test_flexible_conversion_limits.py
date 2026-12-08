@@ -11,7 +11,7 @@ from contextlib import ExitStack
 from queue import Empty, Queue
 from threading import Thread
 from time import monotonic, sleep
-from typing import Self
+from typing import IO, Self
 from urllib.parse import urlsplit
 
 import pytest
@@ -511,6 +511,7 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
     small_body, small_media_type = multipart([], [("source", "slides.md", b"# One\n")])
 
     latencies = []
+    stopped_latency = None
     second_preview = None
     # The hold polls inside the container from before the upload starts, so it
     # stops the preview process as soon as it exists. A stopped child cannot
@@ -530,11 +531,11 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
                 timeout=180,
             )
             while not preview.done():
-                started = monotonic()
-                expect(prober.request("GET", "/api/v1/session"), 200, "read session")
-                latencies.append(monotonic() - started)
                 if second_preview is None and hold.stopped_pid() is not None:
                     try:
+                        # The child is confirmed stopped, so this read
+                        # certainly overlaps the first preview.
+                        stopped_latency = _timed_session_read(prober)
                         second_preview = previewer.request(
                             "POST",
                             "/api/v1/presentation-plan",
@@ -544,6 +545,7 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
                         )
                     finally:
                         hold.release()
+                latencies.append(_timed_session_read(prober))
                 sleep(0.2)
         finally:
             hold.release()
@@ -565,9 +567,10 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
         == "PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED"
     )
     # One 4 MB preview alone delays no request by much; this bound guards the
-    # documented limit while the preview runs.
-    assert latencies
-    assert max(latencies) < 2.0, latencies
+    # documented limit while the preview is in flight and while it runs.
+    assert stopped_latency is not None
+    assert stopped_latency < 2.0, stopped_latency
+    assert max(latencies, default=0.0) < 2.0, latencies
     expect(
         previewer.request(
             "POST",
@@ -581,63 +584,84 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
     )
 
 
+def _timed_session_read(client: ServiceClient) -> float:
+    started = monotonic()
+    expect(client.request("GET", "/api/v1/session"), 200, "read session")
+    return monotonic() - started
+
+
 # Runs inside the API container as the API user, so it may signal the preview.
-# It prints `ready`, then polls until a preview process exists, stops it, waits
-# until the kernel reports it stopped (state T), and prints its PID. It resumes
-# that process when its standard input closes, when it is terminated, or after
-# `HOLD` seconds, whichever comes first. It exits with an error if no preview
-# process appears within `WATCH` seconds.
+# It prints its own PID, then polls until a preview process exists, stops it,
+# waits until the kernel reports it stopped (state T), and prints that PID. It
+# exits when its standard input closes, when it is terminated, or after `HOLD`
+# seconds, and on every exit it resumes the PID it recorded before stopping it.
+# It exits with an error if no preview process appears within `WATCH` seconds.
 _PREVIEW_PROCESS_HOLD = """
 import os, select, signal, sys, time
 
 MODULE = b"markweave.presentations.preview_process"
 WATCH, HOLD = (float(value) for value in sys.argv[1:3])
+held = None
+
+def resume():
+    if held is not None:
+        try:
+            os.kill(held, signal.SIGCONT)
+        except ProcessLookupError:
+            pass
+
+def terminate(*_):
+    resume()
+    os._exit(1)
+
+def released(timeout):
+    # Any input or the end of input releases the hold.
+    return bool(select.select([sys.stdin], [], [], timeout)[0])
 
 def state(pid):
     with open(f"/proc/{pid}/stat", "rb") as stat:
         return stat.read().rsplit(b")", 1)[1].split()[0]
 
-def resume(pid):
-    try:
-        os.kill(int(pid), signal.SIGCONT)
-    except ProcessLookupError:
-        pass
-
-def stop(pid):
-    os.kill(int(pid), signal.SIGSTOP)
-    deadline = time.monotonic() + 10
-    while state(pid) != b"T":
-        if time.monotonic() > deadline:
-            resume(pid)
-            raise SystemExit(f"preview process {pid} did not stop")
-        time.sleep(0.01)
-
-def stopped():
+def preview_process():
     for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
             with open(f"/proc/{pid}/cmdline", "rb") as command:
-                if MODULE not in command.read().split(b"\\0"):
-                    continue
-            stop(pid)
-        except (OSError, IndexError):
-            # Not a readable process, or it ended before it could be stopped.
+                if MODULE in command.read().split(b"\\0"):
+                    return int(pid)
+        except OSError:
             continue
-        return pid
     return None
 
-signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
-print("ready", flush=True)
-deadline = time.monotonic() + WATCH
-while (pid := stopped()) is None:
-    if time.monotonic() > deadline:
-        raise SystemExit("no preview process appeared")
-    time.sleep(0.005)
+for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    signal.signal(number, terminate)
 try:
-    print(pid, flush=True)
-    # Wait for the release: any input, the end of input, or the timeout.
-    select.select([sys.stdin], [], [], HOLD)
+    print(os.getpid(), flush=True)
+    deadline = time.monotonic() + WATCH
+    while held is None:
+        if time.monotonic() > deadline:
+            raise SystemExit("no preview process appeared")
+        if released(0.005):
+            raise SystemExit("released before a preview process appeared")
+        pid = preview_process()
+        if pid is None:
+            continue
+        held = pid
+        try:
+            os.kill(pid, signal.SIGSTOP)
+            stop_deadline = time.monotonic() + 10
+            while state(pid) != b"T":
+                if time.monotonic() > stop_deadline:
+                    raise SystemExit(f"preview process {pid} did not stop")
+                time.sleep(0.01)
+        except (OSError, IndexError):
+            # It ended, or its state was unreadable: resume it in case it is
+            # still there, and look for the next one.
+            resume()
+            held = None
+    print(held, flush=True)
+    released(HOLD)
 finally:
-    resume(pid)
+    resume()
 """
 
 
@@ -647,17 +671,21 @@ class _PreviewProcessHold:
     _READY_SECONDS = 30
     _WATCH_SECONDS = 180
     _HOLD_SECONDS = 120
+    _EXIT_SECONDS = 10
+    _DRAIN_SECONDS = 2
 
     def __init__(self) -> None:
         self.errors = ""
+        self._container = os.environ["MARKWEAVE_E2E_CONVERSION_CONTAINER"]
         self._pid: str | None = None
         self._lines: Queue[str | None] = Queue()
+        self._error_lines: Queue[str | None] = Queue()
         self._process = subprocess.Popen(
             [
                 "podman",
                 "exec",
                 "--interactive",
-                os.environ["MARKWEAVE_E2E_CONVERSION_CONTAINER"],
+                self._container,
                 "python",
                 "-c",
                 _PREVIEW_PROCESS_HOLD,
@@ -669,28 +697,28 @@ class _PreviewProcessHold:
             stderr=subprocess.PIPE,
             text=True,
         )
-        Thread(target=self._read_lines, daemon=True).start()
+        self._watcher_pid: str | None = None
+        for stream, lines in (
+            (self._process.stdout, self._lines),
+            (self._process.stderr, self._error_lines),
+        ):
+            Thread(target=_queue_lines, args=(stream, lines), daemon=True).start()
 
     def __enter__(self) -> Self:
         try:
-            ready = self._lines.get(timeout=self._READY_SECONDS)
+            self._watcher_pid = self._lines.get(timeout=self._READY_SECONDS)
         except Empty:
-            ready = None
-        if ready != "ready":
+            self._watcher_pid = None
+        if self._watcher_pid is None or not self._watcher_pid.isdigit():
             self.release()
             raise AssertionError(
-                f"the preview process hold did not start: {ready!r} {self.errors}"
+                "the preview process hold did not start: "
+                f"{self._watcher_pid!r} {self.errors}"
             )
         return self
 
     def __exit__(self, *_: object) -> None:
         self.release()
-
-    def _read_lines(self) -> None:
-        assert self._process.stdout is not None
-        for line in self._process.stdout:
-            self._lines.put(line.strip())
-        self._lines.put(None)
 
     def stopped_pid(self) -> str | None:
         """Return the PID of the stopped preview process once there is one."""
@@ -705,15 +733,52 @@ class _PreviewProcessHold:
         return self._pid
 
     def release(self) -> None:
-        """Resume the stopped process, if any, and wait for the hold to exit."""
+        """Resume the stopped process, if any, and end the hold within bounds."""
         if self._process.returncode is not None:
             return
         assert self._process.stdin is not None
         try:
             self._process.stdin.close()
-            self._process.wait(timeout=30)
+            self._process.wait(timeout=self._EXIT_SECONDS)
         except subprocess.TimeoutExpired:
+            # Terminating the hold inside the container resumes its child.
+            if self._watcher_pid is not None and self._watcher_pid.isdigit():
+                subprocess.run(
+                    [
+                        "podman",
+                        "exec",
+                        self._container,
+                        "python",
+                        "-c",
+                        "import os, signal, sys; os.kill(int(sys.argv[1]), signal.SIGTERM)",
+                        self._watcher_pid,
+                    ],
+                    check=False,
+                    capture_output=True,
+                    timeout=30,
+                )
             self._process.kill()
-            self._process.wait(timeout=30)
-        assert self._process.stderr is not None
-        self.errors = self._process.stderr.read().strip()
+            self._process.wait(timeout=self._EXIT_SECONDS)
+        self.errors = _drain(self._error_lines, self._DRAIN_SECONDS)
+
+
+def _queue_lines(stream: IO[str] | None, lines: Queue[str | None]) -> None:
+    assert stream is not None
+    for line in stream:
+        lines.put(line.strip())
+    lines.put(None)
+
+
+def _drain(lines: Queue[str | None], seconds: float) -> str:
+    """Collect the lines a reader thread queued, waiting at most `seconds`."""
+    collected = []
+    deadline = monotonic() + seconds
+    while (remaining := deadline - monotonic()) > 0:
+        try:
+            line = lines.get(timeout=remaining)
+        except Empty:
+            break
+        if line is None:
+            break
+        collected.append(line)
+    return "\n".join(collected)
