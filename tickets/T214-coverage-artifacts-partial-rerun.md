@@ -23,7 +23,7 @@ the coverage gate, and only a full rerun recovers.
   every shard and passes or fails on the real coverage.
 - The coverage job never combines a shard's coverage from a different commit, and never silently
   combines stale coverage from a superseded attempt when a newer one exists.
-- A missing shard artifact still fails the job with a clear message.
+- A missing shard artifact or unreadable report fails the job with a message identifying it.
 - The approach is documented in the workflow, and the workflow checks pass. The behavior is verified
   with an actual partial rerun on a pull request, recorded in the ticket.
 
@@ -43,6 +43,9 @@ Observed during the partial rerun of CI run 48071862772 on `main` (`10fcec9f`).
 - 2026-12-08: The two light shards and distributed job now publish under stable names within
   the workflow run, replacing their own reports on rerun. The validator and 315 workflow-policy
   tests pass locally. Coverage thresholds remain at 90%. A hosted partial rerun is pending.
+- 2026-12-08: The combine step fails on warnings from the coverage tool. A real-process regression
+  verifies that two valid reports and one unreadable report fail before the coverage JSON is
+  written. The same step succeeds with three valid reports.
 
 ## Synchronization
 

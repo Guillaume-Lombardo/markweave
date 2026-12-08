@@ -2916,8 +2916,14 @@ def test_python_source_discovery_excludes_installed_package_managers(
             "light sharding contract mismatch: Download first shard coverage",
         ),
         (
-            "artifacts/distributed-coverage/.coverage\n          uv run coverage combine",
+            "artifacts/distributed-coverage/.coverage\n"
+            "          uv run python -W error -m coverage combine",
             "artifacts/distributed-coverage/.coverage\n          uv run coverage json",
+            MISSING_COVERAGE_COMBINE_COMMAND,
+        ),
+        (
+            "python -W error -m coverage combine",
+            "python -m coverage combine",
             MISSING_COVERAGE_COMBINE_COMMAND,
         ),
         (
@@ -2998,6 +3004,7 @@ def test_python_source_discovery_excludes_installed_package_managers(
         "distributed-check",
         "cross-run-coverage-download",
         "combine-skipped",
+        "unreadable-coverage-warning-ignored",
         "coverage-threshold",
         "gate-python-tests-result",
         "gate-python-coverage-result",

@@ -392,9 +392,9 @@ COVERAGE_FILE=.coverage.shard0 uv run pytest -m 'unit or light_coverage' \
 ```
 
 The zero threshold applies only to incomplete partition data. `CI / Python coverage`
-requires both successful partitions and the distributed coverage job. It checks all
-three nonempty raw artifacts from the same workflow run before combining them
-and enforcing the unchanged 90% total, branch-only, and changed-line thresholds.
+requires both successful partitions and the distributed coverage job. It combines
+all three nonempty, readable raw reports from the same workflow run before enforcing
+the 90% total, branch-only, and changed-line thresholds.
 `CI / gate` requires rapid checks, both partitions, combined coverage, and all
 selected heavy domains. Each producer uploads its report under a stable name and
 replaces it when rerun. A partial rerun uses the report from each producer's latest
