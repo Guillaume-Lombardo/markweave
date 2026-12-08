@@ -987,3 +987,216 @@ def test_verify_expiration_accepts_a_late_read_of_a_timely_transition(
         now=_clock(300, 300),
         sleep=mocker.Mock(),
     )
+
+
+_REVERSE_EXHAUSTED = "lease_recovery_exhausted"
+
+
+def _reverse_cap_state(tmp_path: Path) -> tuple[Path, str]:
+    job_id = identifier()
+    path = tmp_path / "reverse-lease-cap.json"
+    workflow.write_state(
+        path,
+        {
+            "owner": "reverse-cap-owner",
+            "location": f"/api/v1/reversions/{job_id}",
+            "attempt": "4",
+        },
+    )
+    return path, job_id
+
+
+def _reverse_cap_arguments(path: Path) -> argparse.Namespace:
+    return argparse.Namespace(
+        base_url="http://service",
+        state_file=path,
+        timeout_seconds=180,
+        log_container="markweave-e2e-worker-1",
+    )
+
+
+def _exhaustion_record(job_id: str, **changes: str) -> str:
+    return json.dumps(
+        {
+            "event": "reversion_job_processing_failed",
+            "job_id": job_id,
+            "operation": "reversion_recovery",
+            "error_code": _REVERSE_EXHAUSTED,
+            "level": "ERROR",
+        }
+        | changes
+    )
+
+
+def _podman_logs(mocker: MockerFixture, *outputs: str) -> Any:
+    return mocker.Mock(
+        side_effect=[
+            mocker.Mock(stdout=output, stderr="not json\n") for output in outputs
+        ]
+    )
+
+
+def _patch_reverse_cap_service(
+    mocker: MockerFixture, job: dict[str, Any], replay: dict[str, Any]
+) -> tuple[Any, Any]:
+    client = mocker.patch("tests.e2e.service_workflow.ServiceClient").return_value
+    client.request.side_effect = [
+        workflow.HttpResult(409, {}, b'{"error":{"code":"JOB_NOT_READY"}}', ()),
+        workflow.HttpResult(404, {}, b'{"error":{"code":"NOT_FOUND"}}', ()),
+    ]
+    mocker.patch("tests.e2e.service_workflow.wait_for_job", return_value=job)
+    mocker.patch(
+        "tests.e2e.service_workflow._submit_reverse_lease_cap", return_value=replay
+    )
+    log = mocker.patch("tests.e2e.service_workflow.wait_for_reverse_exhaustion_log")
+    return client, log
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "job_changes",
+    [
+        {
+            "state": "failed",
+            "error_code": _REVERSE_EXHAUSTED,
+            "error_message": (
+                "Reverse conversion could not resume after repeated interruptions."
+            ),
+        },
+        # Cleanup already expired the job and cleared its error: the retained
+        # attempt and the worker log still prove exhaustion.
+        {"state": "expired", "error_code": None, "error_message": None},
+    ],
+)
+def test_reverse_lease_cap_verification_does_not_depend_on_result_retention(
+    tmp_path: Path, mocker: MockerFixture, job_changes: dict[str, Any]
+) -> None:
+    path, job_id = _reverse_cap_state(tmp_path)
+    job = {"id": job_id, "attempt": 4} | job_changes
+    client, log = _patch_reverse_cap_service(mocker, job, dict(job))
+
+    workflow.verify_reverse_lease_recovery_cap(_reverse_cap_arguments(path))
+
+    assert [call.args for call in client.request.call_args_list] == [
+        ("GET", f"/api/v1/reversions/{job_id}/result"),
+        ("GET", f"/api/v1/reversions/{job_id}"),
+    ]
+    log.assert_called_once_with("markweave-e2e-worker-1", job_id, timeout_seconds=30)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("job_changes", "replay_changes", "message"),
+    [
+        ({"state": "expired", "attempt": 5}, {}, "claimed again"),
+        ({"state": "succeeded"}, {}, "did not end as failed"),
+        (
+            {"state": "failed", "error_code": "conversion_failed"},
+            {},
+            "stable failure",
+        ),
+        ({"state": "expired"}, {"id": "other"}, "idempotent submission"),
+        ({"state": "expired"}, {"state": "failed"}, "idempotent submission"),
+        ({"state": "expired"}, {"attempt": 5}, "idempotent submission"),
+    ],
+)
+def test_reverse_lease_cap_verification_rejects_a_requeue_or_another_outcome(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    job_changes: dict[str, Any],
+    replay_changes: dict[str, Any],
+    message: str,
+) -> None:
+    path, job_id = _reverse_cap_state(tmp_path)
+    job = {"id": job_id, "attempt": 4} | job_changes
+    _, log = _patch_reverse_cap_service(mocker, job, job | replay_changes)
+
+    with pytest.raises(workflow.WorkflowFailure, match=message):
+        workflow.verify_reverse_lease_recovery_cap(_reverse_cap_arguments(path))
+    log.assert_not_called()
+
+
+@pytest.mark.unit
+def test_reverse_exhaustion_log_polls_until_the_job_scoped_record_appears(
+    mocker: MockerFixture,
+) -> None:
+    job_id = identifier()
+    run = _podman_logs(
+        mocker,
+        # A requeue logs only the job-less recovery summary.
+        json.dumps({"event": "reversion_job_recovery_completed", "requeued": 1}),
+        _exhaustion_record(identifier()) + "\n" + _exhaustion_record(job_id),
+    )
+    sleep = mocker.Mock()
+
+    workflow.wait_for_reverse_exhaustion_log(
+        "worker", job_id, timeout_seconds=30, run=run, clock=lambda: 0.0, sleep=sleep
+    )
+
+    sleep.assert_called_once_with(0.5)
+    run.assert_called_with(
+        ["podman", "logs", "worker"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("records", "message"),
+    [
+        ((), "did not log exhaustion"),
+        (("requeue",), "did not log exhaustion"),
+        (("exhausted", "exhausted"), "does not prove exhaustion"),
+        (("other-code",), "does not prove exhaustion"),
+        (("other-operation",), "does not prove exhaustion"),
+    ],
+)
+def test_reverse_exhaustion_log_requires_exactly_one_exhaustion_record(
+    mocker: MockerFixture, records: tuple[str, ...], message: str
+) -> None:
+    job_id = identifier()
+    rendered = {
+        "requeue": json.dumps({"event": "reversion_job_recovery_completed"}),
+        "exhausted": _exhaustion_record(job_id),
+        "other-code": _exhaustion_record(job_id, error_code="conversion_failed"),
+        "other-operation": _exhaustion_record(job_id, operation="reversion_claim"),
+    }
+    output = "\n".join(rendered[record] for record in records)
+    run = _podman_logs(mocker, output, output)
+    times = iter([0.0, 0.0, 31.0])
+
+    with pytest.raises(workflow.WorkflowFailure, match=message):
+        workflow.wait_for_reverse_exhaustion_log(
+            "worker",
+            job_id,
+            timeout_seconds=30,
+            run=run,
+            clock=lambda: next(times),
+            sleep=mocker.Mock(),
+        )
+
+
+@pytest.mark.unit
+def test_reverse_lease_cap_verification_requires_its_log_container(
+    tmp_path: Path,
+) -> None:
+    parser = workflow.build_parser()
+    common = ["--base-url", "http://service", "--profile", "standalone"]
+    state = ["--state-file", str(tmp_path / "state")]
+    missing = parser.parse_args(["verify-reverse-lease-recovery-cap", *common, *state])
+    with pytest.raises(SystemExit):
+        workflow.validate_arguments(parser, missing)
+    complete = parser.parse_args(
+        [
+            "verify-reverse-lease-recovery-cap",
+            *common,
+            *state,
+            "--log-container",
+            "markweave-e2e-application",
+        ]
+    )
+    workflow.validate_arguments(parser, complete)
+    assert complete.log_container == "markweave-e2e-application"

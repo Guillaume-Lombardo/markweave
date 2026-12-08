@@ -2666,32 +2666,106 @@ def prepare_reverse_lease_recovery_cap(arguments: argparse.Namespace) -> None:
     )
 
 
+_REVERSE_LEASE_CAP_MESSAGE = (
+    "Reverse conversion could not resume after repeated interruptions."
+)
+
+
+def reverse_exhaustion_records(
+    container: str,
+    job_id: str,
+    *,
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> list[dict[str, Any]]:
+    """Return the recovering worker's job-scoped reverse failure log records."""
+    completed = run(
+        ["podman", "logs", container],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    records = []
+    for line in f"{completed.stdout}\n{completed.stderr}".splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if (
+            isinstance(record, dict)
+            and record.get("event") == "reversion_job_processing_failed"
+            and record.get("job_id") == job_id
+        ):
+            records.append(record)
+    return records
+
+
+def wait_for_reverse_exhaustion_log(  # noqa: PLR0913 - injectable E2E seams
+    container: str,
+    job_id: str,
+    *,
+    timeout_seconds: float,
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    """Require exactly one exhaustion log, which outlives retention cleanup.
+
+    Requeues never emit a job-scoped failure, so this record distinguishes
+    ``lease_recovery_exhausted`` from a requeue even after the job expired.
+    """
+    deadline = clock() + timeout_seconds
+    records = reverse_exhaustion_records(container, job_id, run=run)
+    while not records:
+        if clock() >= deadline:
+            raise WorkflowFailure("reverse lease cap: worker did not log exhaustion")
+        sleep(0.5)
+        records = reverse_exhaustion_records(container, job_id, run=run)
+    if (
+        len(records) != 1
+        or records[0].get("error_code") != "lease_recovery_exhausted"
+        or records[0].get("operation") != "reversion_recovery"
+    ):
+        raise WorkflowFailure("reverse lease cap: worker log does not prove exhaustion")
+
+
 def verify_reverse_lease_recovery_cap(arguments: argparse.Namespace) -> None:
-    """Require the stable owner-visible failure for an exhausted reverse job."""
+    """Prove reverse exhaustion independently of the short failed-job retention.
+
+    Cleanup may already have expired the failed job and cleared its error before
+    the first read. The unchanged attempt number and the worker's job-scoped
+    exhaustion log outlive cleanup, so they are required in every case; the
+    owner-visible failure is checked whenever it is still retained.
+    """
     state = json.loads(arguments.state_file.read_text(encoding="utf-8"))
     owner = ServiceClient(arguments.base_url)
     owner.login(state["owner"], _LEASE_CAP_PASSWORD)
     location = state["location"]
+    job_id = location.rsplit("/", 1)[-1]
     job = wait_for_job(owner, location, timeout_seconds=arguments.timeout_seconds)
-    if (
-        job.get("state") != "failed"
-        or job.get("error_code") != "lease_recovery_exhausted"
-        or job.get("error_message")
-        != "Reverse conversion could not resume after repeated interruptions."
-    ):
-        raise WorkflowFailure(
-            "reverse lease cap: owner did not receive the stable failure"
-        )
     if job.get("attempt") != int(state["attempt"]):
         raise WorkflowFailure("reverse lease cap: exhausted job was claimed again")
+    if job.get("state") == "failed":
+        if (
+            job.get("error_code") != "lease_recovery_exhausted"
+            or job.get("error_message") != _REVERSE_LEASE_CAP_MESSAGE
+        ):
+            raise WorkflowFailure(
+                "reverse lease cap: owner did not receive the stable failure"
+            )
+    elif job.get("state") != "expired":
+        raise WorkflowFailure("reverse lease cap: job did not end as failed")
     expect(
         owner.request("GET", f"{location}/result"),
         409,
         "reverse lease cap result denial",
     )
     replay = _submit_reverse_lease_cap(owner, state["owner"])
-    if f"/api/v1/reversions/{replay.get('id')}" != location or (
-        replay.get("state") != "failed"
+    if (
+        replay.get("id") != job_id
+        or replay.get("attempt") != job.get("attempt")
+        or replay.get("state") not in {"failed", "expired"}
+        or (job.get("state") == "expired" and replay.get("state") != "expired")
     ):
         raise WorkflowFailure(
             "reverse lease cap: idempotent submission changed the failed job"
@@ -2699,6 +2773,7 @@ def verify_reverse_lease_recovery_cap(arguments: argparse.Namespace) -> None:
     other = ServiceClient(arguments.base_url)
     other.login(f"{state['owner']}-other", _LEASE_CAP_PASSWORD)
     expect(other.request("GET", location), 404, "reverse lease cap ownership denial")
+    wait_for_reverse_exhaustion_log(arguments.log_container, job_id, timeout_seconds=30)
 
 
 def verify_login_origin(arguments: argparse.Namespace) -> None:
@@ -2778,6 +2853,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--template", type=Path)
     parser.add_argument("--api-metrics-url")
     parser.add_argument("--application-container")
+    parser.add_argument(
+        "--log-container",
+        help="Container whose logs record reverse recovery decisions.",
+    )
     parser.add_argument("--worker-metrics-url", action="append")
     parser.add_argument("--state-file", type=Path)
     parser.add_argument("--expiration-state-file", type=Path)
@@ -2843,8 +2922,13 @@ def validate_arguments(
         and arguments.state_file is None
     ):
         parser.error("--state-file is required for checkpoint and recovery commands")
-    if arguments.command == "exercise" and arguments.expiration_state_file is None:
-        parser.error("--expiration-state-file is required for exercise")
+    required = {
+        "exercise": "expiration_state_file",
+        "verify-reverse-lease-recovery-cap": "log_container",
+    }.get(arguments.command)
+    if required is not None and not getattr(arguments, required):
+        option = "--" + required.replace("_", "-")
+        parser.error(f"{option} is required for {arguments.command}")
     if arguments.quickstart_pdf and (
         arguments.command != "checkpoint" or arguments.output == "docx"
     ):

@@ -69,6 +69,13 @@ Source: G1L-957 (T186) "Separate follow-up" note and the 2026-12-07 follow-up li
   with. Both lease-cap verifiers now read the direct API as soon as it is ready, concurrently and
   before the router readiness probe. A stubbed harness test covers a slow router and failure
   propagation.
+- 2026-12-08: Applied round-4 review feedback. Recovery overwrites a job's retention deadline when it
+  fails the job, so the seed cannot extend it. The final-image check no longer races cleanup. It
+  accepts a failed or already expired job and requires the unchanged seeded attempt. It also
+  requires exactly one job-scoped `lease_recovery_exhausted` record in the recovering runtime's
+  container log. A requeue never emits that record. The concurrent verification hook is removed,
+  and both verifiers run sequentially after the runtime switch again. Unit tests cover a failed
+  job, an expired job and each rejected outcome.
 
 ## Synchronization
 

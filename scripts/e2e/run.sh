@@ -1284,11 +1284,8 @@ use_api_runtime() {
   application_runtime=api
 }
 
-# An optional command runs once the direct API is ready and before the router,
-# whose readiness probe can take minutes; steps racing a short retention use it.
 use_browser_runtime() {
   if [[ "$application_runtime" == browser ]]; then
-    "$@"
     return 0
   fi
   podman rm --force --ignore "$router_name" >/dev/null
@@ -1301,32 +1298,8 @@ use_browser_runtime() {
   fi
   wait_for_url "$(application_base_url)/health/ready" \
     "$application_name" '"status":"ready"'
-  "$@"
   start_production_router "$application_name"
   application_runtime=browser
-}
-
-# Read both lease-cap failures through the direct API while their 60-second
-# result retention runs. The reverse verifier polls in the background, so the
-# forward one cannot delay its first read; its deadline leaves room for broker
-# startup and the reconciliation takeover that precedes reverse recovery.
-verify_lease_recovery_caps() {
-  local forward_state="$1" reverse_state="$2" reverse_pid reverse_exit=0
-  uv run python -m tests.e2e.service_workflow verify-reverse-lease-recovery-cap \
-    --base-url "$(application_base_url)" --profile "$profile" \
-    --state-file "$reverse_state" --timeout-seconds 180 \
-    --artifact-dir "$temporary_directory/browser-artifacts" &
-  reverse_pid=$!
-  if ! uv run python -m tests.e2e.service_workflow verify-lease-recovery-cap \
-    --base-url "$(application_base_url)" --profile "$profile" \
-    --state-file "$forward_state" --timeout-seconds 30 \
-    --artifact-dir "$temporary_directory/browser-artifacts"; then
-    kill "$reverse_pid" 2>/dev/null || true
-    wait "$reverse_pid" 2>/dev/null || true
-    return 1
-  fi
-  wait "$reverse_pid" || reverse_exit=$?
-  return "$reverse_exit"
 }
 
 # The container-to-host broker path can stall after containers restart, and
@@ -2551,9 +2524,24 @@ e2e_phase_browser_runtime() {
     --base-url "$(application_base_url)" --profile "$profile" \
     --application-container "$application_name" --state-file "$reverse_lease_cap_state" \
     --artifact-dir "$temporary_directory/browser-artifacts"
-  # Verify before the router probe can delay the first read past retention, and
-  # prove broker stability only afterwards, for the later reverse steps.
-  use_browser_runtime verify_lease_recovery_caps "$lease_cap_state" "$reverse_lease_cap_state"
+  use_browser_runtime
+  uv run python -m tests.e2e.service_workflow verify-lease-recovery-cap \
+    --base-url "$(application_base_url)" --profile "$profile" \
+    --state-file "$lease_cap_state" --timeout-seconds 30 \
+    --artifact-dir "$temporary_directory/browser-artifacts"
+  # Cleanup may expire the failed reverse job and clear its error after the
+  # 60-second retention, before the verifier reads it. The verifier therefore
+  # also proves exhaustion from the recovering worker's job-scoped log and the
+  # unchanged attempt number, which both outlive cleanup.
+  local reverse_log_container="$application_name"
+  if [[ "$profile" == distributed ]]; then
+    reverse_log_container="$worker_one_name"
+  fi
+  uv run python -m tests.e2e.service_workflow verify-reverse-lease-recovery-cap \
+    --base-url "$(application_base_url)" --profile "$profile" \
+    --state-file "$reverse_lease_cap_state" --timeout-seconds 180 \
+    --log-container "$reverse_log_container" \
+    --artifact-dir "$temporary_directory/browser-artifacts"
   wait_for_reverse_worker_broker
 
   run_browser_test "$application_name" /e2e/browser-next-conversion-restart-prepare.test.mjs \
