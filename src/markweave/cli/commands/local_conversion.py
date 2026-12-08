@@ -456,6 +456,9 @@ def _convert_document(  # noqa: PLR0915 - shared local pipeline and publication
         LocalConverter,
         LocalOutput,
     )
+    from markweave.conversion.markdown_blockquote import (  # noqa: PLC0415
+        blockquote_limits,
+    )
     from markweave.presentations.models import (  # noqa: PLC0415
         PresentationDialect,
         PresentationOptions,
@@ -471,106 +474,117 @@ def _convert_document(  # noqa: PLR0915 - shared local pipeline and publication
         else None
     )
     settings = _load_local_settings()
-    batch.checkpoint(cancelled)
-    source, packaged = _local_source(
-        source_path,
-        settings.effective_conversion_upload_hard_max_bytes,
-        batch_input,
-        cancelled,
-        _image_discovery(presentation_options, outputs - {LocalOutput.PPTX}),
-    )
-    batch.checkpoint(cancelled)
-    if packaged:
-        from markweave.jobs.models import SourceKind  # noqa: PLC0415
+    with blockquote_limits(
+        settings.conversion_blockquote_max_line_visits,
+        settings.conversion_blockquote_timeout_seconds,
+    ):
+        batch.checkpoint(cancelled)
+        source, packaged = _local_source(
+            source_path,
+            settings.effective_conversion_upload_hard_max_bytes,
+            batch_input,
+            cancelled,
+            _image_discovery(presentation_options, outputs - {LocalOutput.PPTX}),
+        )
+        batch.checkpoint(cancelled)
+        if packaged:
+            from markweave.jobs.models import SourceKind  # noqa: PLC0415
 
-        source_kind = SourceKind.ARCHIVE
-    confirmed = _confirm_source_size(
-        context,
-        settings,
-        source,
-        archive=source_kind.value == "archive",
-        confirmed=getattr(namespace, "allow_large_archive", False),
-    )
-    batch.checkpoint(cancelled)
-    template, template_parent = _local_template(
-        template_path, settings.template_max_archive_bytes, batch_input, cancelled
-    )
-    document_options = selected_options(vars(namespace))
-    names = [f"{stem}.{value}" for value in formats]
-    manifest_name = f"{stem}.traceability.json"
-    directory = (
-        _open_directory(output_directory)
-        if batch_input is None
-        else os.open(
-            ".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=batch_input.output
+            source_kind = SourceKind.ARCHIVE
+        confirmed = _confirm_source_size(
+            context,
+            settings,
+            source,
+            archive=source_kind.value == "archive",
+            confirmed=getattr(namespace, "allow_large_archive", False),
         )
-    )
-    try:
-        if template_path is not None and template_parent is not None:
-            protected_template = (
-                batch_input.template if batch_input is not None else None
-            )
-            _protect_template(
-                directory, names, protected_template or template_path, template_parent
-            )
-        for name in (*names, manifest_name):
-            check_destination(directory, name, overwrite=overwrite)
-        deadline = (
-            time.monotonic() + context.timeout_seconds
-            if context.timeout_seconds is not None
-            else None
+        batch.checkpoint(cancelled)
+        template, template_parent = _local_template(
+            template_path, settings.template_max_archive_bytes, batch_input, cancelled
         )
-        cancellation = _Cancellation() if cancelled is None else nullcontext(cancelled)
-        with cancellation as cancel_event:
-            try:
-                result = LocalConverter(settings).convert(
-                    LocalConversionRequest(
-                        source=source,
-                        source_kind=source_kind,
-                        outputs=outputs,
-                        template=template,
-                        require_pinned=require_pinned,
-                        document_options=document_options,
-                        presentation_options=presentation_options,
-                        strict=getattr(namespace, "strict", False),
-                        **({"allow_large_archive": True} if confirmed else {}),
-                    ),
-                    deadline_monotonic=deadline,
-                    cancellation_requested=cancel_event.is_set,
+        document_options = selected_options(vars(namespace))
+        names = [f"{stem}.{value}" for value in formats]
+        manifest_name = f"{stem}.traceability.json"
+        directory = (
+            _open_directory(output_directory)
+            if batch_input is None
+            else os.open(
+                ".",
+                os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC,
+                dir_fd=batch_input.output,
+            )
+        )
+        try:
+            if template_path is not None and template_parent is not None:
+                protected_template = (
+                    batch_input.template if batch_input is not None else None
                 )
-            except (LocalConversionError, ConversionError) as error:
-                raise _conversion_error(error, cancel_event, deadline) from None
-
-            def checkpoint() -> None:
-                if cancel_event.is_set():
-                    raise _cancelled_error()
-                if deadline is not None and time.monotonic() >= deadline:
-                    raise _timeout_error()
-
-            checkpoint()
-            files = [
-                (name, result.outputs[LocalOutput(value)])
-                for name, value in zip(names, formats, strict=True)
-            ]
-            identities = publish_outputs(
-                directory,
-                [*files, (manifest_name, result.manifest)],
-                overwrite=overwrite,
-                checkpoint=checkpoint,
-                expected=watched_outputs
-                if watched_outputs and not explicit_overwrite
-                else None,
-                lock_timeout_seconds=(
-                    max(0.0, deadline - time.monotonic())
-                    if deadline is not None
-                    else settings.template_engine_timeout_seconds
-                ),
+                _protect_template(
+                    directory,
+                    names,
+                    protected_template or template_path,
+                    template_parent,
+                )
+            for name in (*names, manifest_name):
+                check_destination(directory, name, overwrite=overwrite)
+            deadline = (
+                time.monotonic() + context.timeout_seconds
+                if context.timeout_seconds is not None
+                else None
             )
-    finally:
-        os.close(directory)
-    if watched_outputs is not None:
-        watched_outputs.update(identities)
-    return _payload(result, names, formats, manifest_name)
+            cancellation = (
+                _Cancellation() if cancelled is None else nullcontext(cancelled)
+            )
+            with cancellation as cancel_event:
+                try:
+                    result = LocalConverter(settings).convert(
+                        LocalConversionRequest(
+                            source=source,
+                            source_kind=source_kind,
+                            outputs=outputs,
+                            template=template,
+                            require_pinned=require_pinned,
+                            document_options=document_options,
+                            presentation_options=presentation_options,
+                            strict=getattr(namespace, "strict", False),
+                            **({"allow_large_archive": True} if confirmed else {}),
+                        ),
+                        deadline_monotonic=deadline,
+                        cancellation_requested=cancel_event.is_set,
+                    )
+                except (LocalConversionError, ConversionError) as error:
+                    raise _conversion_error(error, cancel_event, deadline) from None
+
+                def checkpoint() -> None:
+                    if cancel_event.is_set():
+                        raise _cancelled_error()
+                    if deadline is not None and time.monotonic() >= deadline:
+                        raise _timeout_error()
+
+                checkpoint()
+                files = [
+                    (name, result.outputs[LocalOutput(value)])
+                    for name, value in zip(names, formats, strict=True)
+                ]
+                identities = publish_outputs(
+                    directory,
+                    [*files, (manifest_name, result.manifest)],
+                    overwrite=overwrite,
+                    checkpoint=checkpoint,
+                    expected=watched_outputs
+                    if watched_outputs and not explicit_overwrite
+                    else None,
+                    lock_timeout_seconds=(
+                        max(0.0, deadline - time.monotonic())
+                        if deadline is not None
+                        else settings.template_engine_timeout_seconds
+                    ),
+                )
+        finally:
+            os.close(directory)
+        if watched_outputs is not None:
+            watched_outputs.update(identities)
+        return _payload(result, names, formats, manifest_name)
 
 
 def _image_discovery(

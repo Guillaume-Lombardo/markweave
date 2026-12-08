@@ -25,6 +25,8 @@ from pathlib import Path, PurePosixPath
 import pytest
 from PIL import Image
 
+from tests.blockquote_corpus import quoted_document
+
 pytestmark = pytest.mark.integration
 
 EXAMPLE_ENVIRONMENT = Path("examples/local-conversion.env")
@@ -133,6 +135,31 @@ def _wait_for(path: Path, timeout: float = 30.0) -> int:
 def _docx_text(content: bytes) -> str:
     with zipfile.ZipFile(io.BytesIO(content)) as archive:
         return archive.read("word/document.xml").decode("utf-8")
+
+
+@pytest.mark.requires_pandoc
+@pytest.mark.slow
+def test_real_local_docx_accepts_a_confirmed_four_mb_email_archive(
+    tmp_path: Path,
+) -> None:
+    package = tmp_path / "handover.zip"
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("document.md", quoted_document("email", 3_999_000))
+    output = tmp_path / "out"
+    output.mkdir()
+
+    completed = _run(
+        _environment(tmp_path),
+        "convert",
+        str(package),
+        "--local",
+        "--allow-large-archive",
+        "-o",
+        str(output),
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert "Release handover" in _docx_text((output / "handover.docx").read_bytes())
 
 
 @pytest.mark.requires_pandoc

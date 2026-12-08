@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from contextlib import suppress
 from pathlib import PurePosixPath
 from urllib.parse import unquote, urlsplit
 
@@ -22,7 +21,13 @@ from mdit_py_plugins.footnote import footnote_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
-from markweave.conversion.errors import reference_preview, validation_error
+from markweave.conversion.errors import (
+    ConversionError,
+    ConversionErrorDetail,
+    reference_preview,
+    validation_error,
+)
+from markweave.conversion.markdown_blockquote import bounded_blockquote_plugin
 from markweave.conversion.markdown_html import linear_html_plugin
 
 INVALID_IMAGE_PATH = "Markdown image path is invalid."
@@ -44,12 +49,14 @@ class _ResourceParser(MarkdownIt):
 
 MARKDOWN = (
     _ResourceParser("commonmark", {"html": True})
+    .use(bounded_blockquote_plugin)
     .use(linear_html_plugin)
     .use(front_matter_plugin)
     .use(footnote_plugin)
 )
 METADATA_MARKDOWN = (
     _ResourceParser("commonmark", {"html": True})
+    .use(bounded_blockquote_plugin, report_line=False)
     .use(linear_html_plugin)
     .use(footnote_plugin)
 )
@@ -142,12 +149,14 @@ def _image_tokens(markdown: str, parser: MarkdownIt) -> tuple[Token, ...]:
     # Keep the original Markdown bytes for the archive. Only use the translation
     # to discover destinations that the service reads after HTML normalization.
     if "<" in markdown:
-        from markweave.conversion.errors import ConversionError  # noqa: PLC0415
         from markweave.conversion.html_policy import sanitize_html  # noqa: PLC0415
 
         # The worker applies its configured policy and reports validation errors.
-        with suppress(ConversionError):
+        try:
             markdown, _ = sanitize_html(markdown, metadata=parser is METADATA_MARKDOWN)
+        except ConversionError as error:
+            if error.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY:
+                raise
     return tuple(walk(parser.parse(markdown)))
 
 

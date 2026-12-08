@@ -96,6 +96,8 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_CONVERSION_REQUEST_MAX_BYTES` | Required positive integer | Must exceed the standard upload limit. The difference is the multipart overhead added to the effective hard upload ceiling |
 | `MARKWEAVE_CONVERSION_UPLOAD_MAX_IN_FLIGHT` | Positive integer, defaults to 4 | Shared forward-upload slots per API process, from authenticated multipart reading through response cleanup |
 | `MARKWEAVE_CONVERSION_UPLOAD_BODY_TIMEOUT_SECONDS` | Positive finite number, defaults to 120 | Total time allowed to receive the authenticated forward-upload body once it has a slot |
+| `MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS` | Integer from 1 to 256, defaults to 256 | Limit on visits to each physical line per Markdown parse during forward job submission, presentation planning, worker jobs, and local conversion |
+| `MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS` | Positive finite number, defaults to 3 | Cumulative CPU time allowed for blockquote lookahead per forward submission, presentation preview, worker job, or local conversion |
 | `MARKWEAVE_CONVERSION_MAX_DECOMPRESSED_BYTES` | Required positive integer | Standard uncompressed archive total and absolute limit for each ZIP member |
 | `MARKWEAVE_CONVERSION_HARD_MAX_DECOMPRESSED_BYTES` | Optional, defaults to four times the standard total | Absolute uncompressed archive total, at least the standard limit |
 | `MARKWEAVE_CONVERSION_CITATION_AST_MAX_BYTES` | Optional positive integer, defaults to 32 MiB | Pandoc JSON size for citation rendering. Values above 32 MiB are capped at 32 MiB. The general AST limit and, for workers, one forty-eighth of the memory budget also apply. The loaded Python AST can use about 16 times the JSON size |
@@ -130,6 +132,21 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_CONVERSION_PDF_MAX_OBJECT_DEPTH` | Required positive integer | Both |
 | `MARKWEAVE_CONVERSION_FONT_MANIFEST_PATH` | Required path | Both; image's locked font manifest |
 | `MARKWEAVE_CONVERSION_RETRY_AFTER_SECONDS` | Required positive integer | API responses in both profiles |
+
+The parser charges each line once per blockquote scan, accounting for both line length and a
+fixed cost per visit. A minimum work allowance lets small documents finish quickly even when
+some lines are revisited often. A configured visit limit below the default applies from the
+first scan.
+
+A cooperative deadline uses the CPU time of the parsing thread. It counts blockquote
+lookahead and bookkeeping, pauses while ordinary rules tokenize the quoted body, and
+counts nested blockquote scans. Each scan checks the remaining budget, and a scan that
+consumes the range it examined returns its CPU time to the budget. The budget is shared
+across the Markdown parses of one forward request, worker job, or local conversion.
+Other callers use the defaults per parse. Exhausting either budget returns a
+`markdown_blockquote_complexity` diagnostic. Split the surrounding quotation into
+separate blocks or simplify its nesting. These limits also apply to confirmed large
+archives. Set the same values in the API and workers when deploying the distributed profile.
 
 PDF export profiles are selected on the job or inherited from a Word template. Both profiles
 use the existing LibreOffice executable, deadline, and PDF validation limits. The published image

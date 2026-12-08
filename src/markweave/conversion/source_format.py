@@ -18,3 +18,8 @@ def decode_markdown(source: bytes) -> str:
     if "\0" in text:
         raise UnicodeError(INVALID_ENCODING)
     return text
+
+
+def normalize_markdown_source(text: str) -> str:
+    """Use CommonMark line endings and character offsets for source edits."""
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "\ufffd")

@@ -13,15 +13,21 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from markdown_it.rules_block import StateBlock
 
 from markweave.conversion import local as local_module
+from markweave.conversion import markdown_blockquote
 from markweave.conversion.engine_versions import (
     EngineObservation,
     EngineProbeError,
     EngineVersionStatus,
     approved_engine_versions,
 )
-from markweave.conversion.errors import ConversionError, ConversionErrorCode
+from markweave.conversion.errors import (
+    ConversionError,
+    ConversionErrorCode,
+    ConversionErrorDetail,
+)
 from markweave.conversion.libreoffice import (
     PdfArtifact,
     PdfPage,
@@ -155,6 +161,35 @@ def archive(markdown: bytes, **members: bytes) -> bytes:
         for name, content in members.items():
             package.writestr(name, content)
     return output.getvalue()
+
+
+def test_local_conversion_shares_the_configured_budget_across_parses(
+    mocker, pipeline
+) -> None:
+    def scan_ahead(state: StateBlock, start: int, end: int, silent: bool) -> bool:
+        if silent or not state.src.startswith(">", state.bMarks[start]):
+            return False
+        _ = state.eMarks[end - 1]
+        state.line = start + 1
+        return True
+
+    mocker.patch.object(markdown_blockquote, "blockquote", scan_ahead)
+    clock = mocker.patch.object(
+        markdown_blockquote,
+        "thread_time",
+        side_effect=[0, 0.3, 20, 20.3],
+    )
+    docx, _, _ = pipeline
+    settings = local_conversion_settings(conversion_blockquote_timeout_seconds=0.5)
+    converter = LocalConverter(settings, {}, probe=FakeProbe())
+
+    with pytest.raises(ConversionError) as raised:
+        converter.convert(request(b"> A quotation.\n\nAn ordinary paragraph.\n"))
+
+    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    assert docx.calls == []
+    mocker.stop(clock)
+    assert converter.convert(request(b"# Local\n")).outputs
 
 
 def test_docx_conversion_probes_only_pandoc_and_writes_content_free_manifest(
