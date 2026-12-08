@@ -17,9 +17,9 @@ SCRIPTS = ROOT / "scripts/e2e"
 @pytest.mark.parametrize(
     "runner", ["run-compose-simple.sh", "run-compose-podman-insecure.sh"]
 )
-@pytest.mark.parametrize("replace_directory", [False, True])
+@pytest.mark.parametrize("replacement", ["none", "directory", "symlink"])
 def test_compose_exit_cleans_only_its_owned_directory(
-    tmp_path: Path, runner: str, replace_directory: bool
+    tmp_path: Path, runner: str, replacement: str
 ) -> None:
     temporary_root = tmp_path / "alternate temporary root"
     temporary_root.mkdir()
@@ -42,10 +42,17 @@ if [[ "$1" == up ]]; then
   owned_directory="${XDG_STATE_HOME%/state}"
   printf '%s\\n' "$owned_directory" >"$OWNED_DIRECTORY_RECORD"
   printf 'runner data' >"$owned_directory/artifact"
-  if [[ "$REPLACE_DIRECTORY" == 1 ]]; then
+  if [[ "$REPLACEMENT" != none ]]; then
     mv -- "$owned_directory" "$owned_directory.original"
-    mkdir -- "$owned_directory"
-    printf 'replacement' >"$owned_directory/keep"
+    case "$REPLACEMENT" in
+      directory)
+        mkdir -- "$owned_directory"
+        printf 'replacement' >"$owned_directory/keep"
+        ;;
+      symlink)
+        ln -s -- "$SIBLING_DIRECTORY" "$owned_directory"
+        ;;
+    esac
   fi
   exit 23
 fi
@@ -57,7 +64,7 @@ fi
     bin_directory.mkdir()
     for name, command in (
         ("docker", "exit 0"),
-        ("podman", "exit 0"),
+        ("podman", 'if [ "$1" = unshare ]; then shift; exec "$@"; fi'),
         ("uv", "printf '12345\\n'"),
     ):
         stub = bin_directory / name
@@ -75,19 +82,26 @@ fi
             "PATH": f"{bin_directory}{os.pathsep}{os.defpath}",
             "TMPDIR": str(temporary_root),
             "OWNED_DIRECTORY_RECORD": str(recorded_directory),
-            "REPLACE_DIRECTORY": str(int(replace_directory)),
+            "REPLACEMENT": replacement,
+            "SIBLING_DIRECTORY": str(sibling),
         },
     )
 
     owned_directory = Path(recorded_directory.read_text(encoding="utf-8").strip())
     assert owned_directory.parent == temporary_root
     assert sibling_marker.read_text(encoding="utf-8") == "sibling"
-    if replace_directory:
+    if replacement == "none":
+        assert result.returncode == 23, result.stderr
+        assert list(temporary_root.iterdir()) == [sibling]
+    else:
         assert result.returncode == 1, result.stderr
+        assert f"Preserving harness directory: {owned_directory}" in result.stderr
+    if replacement == "directory":
         assert "Refusing a harness directory whose identity changed." in result.stderr
         assert list(owned_directory.iterdir()) == [owned_directory / "keep"]
         assert (owned_directory / "keep").read_text(encoding="utf-8") == "replacement"
-    else:
-        assert result.returncode == 23, result.stderr
-        assert list(temporary_root.iterdir()) == [sibling]
+    elif replacement == "symlink":
+        assert "Refusing to run from an unexpected harness directory." in result.stderr
+        assert owned_directory.is_symlink()
+        assert owned_directory.readlink() == sibling
     assert owned_directory.name.startswith("markweave-e2e.")

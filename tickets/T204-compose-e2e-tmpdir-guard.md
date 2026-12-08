@@ -53,6 +53,10 @@ cleanup trap.
 - 2026-12-08: ShellCheck, Ruff, ty, and the canonical JavaScript checks passed. The default local
   Pytest selection passed 8,843 tests with 90.32% application branch coverage. The unrestricted
   host suite requires Pandoc, Mermaid/Chromium, and LibreOffice, which were unavailable locally.
+- 2026-12-08: Review follow-up routes shared harness changes to the three Compose jobs that source
+  it, reuses the T52 removal helper, and reports the path when cleanup refuses an unowned
+  directory. Both runners preserve a replacement symlink and its target. ShellCheck, Ruff, ty,
+  and 593 targeted Pytest cases passed.
 
 ## Synchronization
 

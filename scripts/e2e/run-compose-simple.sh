@@ -137,10 +137,9 @@ cleanup() {
     wait "$runtime_service_pid" 2>/dev/null || true
   fi
   if [[ "$directory_owned" == true ]]; then
-    if ! e2e_require_owned_harness_directory "$temporary_directory" "$temporary_directory_identity" ||
-      ! rm -rf -- "$temporary_directory"; then
-      exit_code=1
-    fi
+    e2e_remove_harness_directory "$temporary_directory" "$temporary_directory_identity" || exit_code=1
+  else
+    echo "Preserving harness directory: $temporary_directory" >&2
   fi
   exit "$exit_code"
 }

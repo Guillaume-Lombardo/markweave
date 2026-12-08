@@ -525,6 +525,16 @@ def test_compose_runner_exclusion_does_not_hide_other_final_image_inputs() -> No
 
 
 @pytest.mark.unit
+def test_shared_harness_selects_the_compose_runners_that_source_it() -> None:
+    assert select_domains(["scripts/e2e/harness.sh"]) == [
+        "compose-podman-insecure",
+        "compose-simple-docker",
+        "compose-simple-podman",
+        *E2E,
+    ]
+
+
+@pytest.mark.unit
 def test_draft_suppresses_only_runnable_heavy_domains() -> None:
     """Drafts retain visible planned gaps but do not run active heavy suites."""
     registry = {
