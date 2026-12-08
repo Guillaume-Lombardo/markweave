@@ -10,7 +10,10 @@ to match and the browser packager's test consumes the same file. Regenerate with
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
+from collections.abc import Callable
+from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -24,6 +27,7 @@ from markweave.conversion.image_references import (
 )
 from markweave.conversion.markdown_html import open_tag_end
 
+SPACE = re.compile(r"\s")
 FIXTURE = Path(__file__).parent / "fixtures" / "markdown-image-references.json"
 ENTRYPOINT = PurePosixPath("document.md")
 
@@ -296,12 +300,22 @@ def _code_point(character: str) -> str:
     return f"U+{ord(character):04X}"
 
 
-def _service_whitespace() -> tuple[str, ...]:
-    # The service's open-tag automaton uses str.isspace, and its other HTML
-    # patterns use re's \s; both accept the same code points.
-    return tuple(
-        character for character in map(chr, range(0x110000)) if character.isspace()
+@cache
+def _service_whitespace(matcher: Callable[[str, int], int | None]) -> tuple[str, ...]:
+    # Probe the service's own open-tag matcher, not str.isspace, so a matching
+    # change on any code point, divergent or shared, changes the fixture.
+    separators = tuple(
+        character
+        for character in map(chr, range(0x110000))
+        if matcher(tag := f"<b{character}a=x>", 0) == len(tag)
     )
+    # The service's other HTML patterns use re's \s, which must agree.
+    if separators != tuple(
+        character for character in map(chr, range(0x110000)) if SPACE.match(character)
+    ):
+        message = "The service's tag whitespace no longer matches re's \\s."
+        raise RuntimeError(message)
+    return separators
 
 
 def _divergence(character: str) -> dict[str, Any]:
@@ -327,7 +341,7 @@ def _divergence(character: str) -> dict[str, Any]:
 
 
 def _whitespace() -> dict[str, Any]:
-    service = _service_whitespace()
+    service = _service_whitespace(open_tag_end)
     divergent = {
         **dict.fromkeys(sorted(set(service) - set(CLIENT_WHITESPACE)), "service"),
         **dict.fromkeys(sorted(set(CLIENT_WHITESPACE) - set(service)), "client"),
@@ -381,15 +395,23 @@ def build() -> dict[str, Any]:
     }
 
 
-def render() -> str:
-    text = json.dumps(build(), indent=2, ensure_ascii=False) + "\n"
-    # Keep invisible control and format characters readable as escapes.
+def escape_invisible(text: str) -> str:
+    """Write control and format characters as JSON escapes, except newlines.
+
+    ``json.dumps`` of one character yields its escape, as a surrogate pair
+    outside the Basic Multilingual Plane.
+    """
     return "".join(
-        f"\\u{ord(character):04x}"
+        json.dumps(character)[1:-1]
         if unicodedata.category(character) in {"Cc", "Cf"} and character != "\n"
         else character
         for character in text
     )
+
+
+def render() -> str:
+    # Keep invisible control and format characters readable as escapes.
+    return escape_invisible(json.dumps(build(), indent=2, ensure_ascii=False) + "\n")
 
 
 if __name__ == "__main__":

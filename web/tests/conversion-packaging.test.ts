@@ -101,13 +101,11 @@ describe.each(references.resolutions)(
   },
 );
 
-// JavaScript's \s, which markdown-it's patterns and the client's HTML tag
-// matching use, as U+XXXX code points. Every code point outside the BMP is a
-// surrogate pair, and no surrogate is whitespace.
-function clientWhitespace(): string[] {
+// Every code point, outside the BMP included, that `accepts`, as U+XXXX.
+function codePoints(accepts: (character: string) => boolean): string[] {
   const points: string[] = [];
-  for (let code = 0; code <= 0xffff; code++)
-    if (/\s/.test(String.fromCharCode(code)))
+  for (let code = 0; code <= 0x10ffff; code++)
+    if ((code < 0xd800 || code > 0xdfff) && accepts(String.fromCodePoint(code)))
       points.push(`U+${code.toString(16).toUpperCase().padStart(4, "0")}`);
   return points;
 }
@@ -115,8 +113,17 @@ function clientWhitespace(): string[] {
 describe("HTML whitespace divergences (T216)", () => {
   const { service, client, divergences } = references.whitespace;
 
-  it("records the browser's own whitespace", () => {
-    expect(clientWhitespace()).toEqual(client);
+  it("records the client's tag whitespace", () => {
+    // Probe the client's own open-tag matcher, not only the engine's \s, so a
+    // matching change on any code point, divergent or shared, fails.
+    expect(
+      codePoints((character) => {
+        const tag = `<b${character}a=x>`;
+        return openTagEnd(tag, 0) === tag.length;
+      }),
+    ).toEqual(client);
+    // markdown-it's other HTML patterns use JavaScript's \s, which must agree.
+    expect(codePoints((character) => /^\s$/.test(character))).toEqual(client);
   });
 
   it("records every code point where the two sides disagree", () => {

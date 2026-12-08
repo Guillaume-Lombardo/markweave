@@ -60,13 +60,55 @@ def test_checked_in_parity_fixture_is_the_service_parser_output() -> None:
 
 
 @pytest.mark.parametrize("character", ["\x85", chr(0xFEFF)])
-def test_parity_fixture_requires_every_whitespace_divergence_to_be_recorded(
+def test_parity_fixture_rejects_an_unrecorded_whitespace_divergence(
     monkeypatch: pytest.MonkeyPatch, character: str
 ) -> None:
-    """T216: a new or removed divergence fails until the generator records it."""
+    """T216: a divergence missing from the generator fails until it is recorded."""
     monkeypatch.delitem(markdown_image_references.WHITESPACE_DIVERGENCES, character)
     with pytest.raises(RuntimeError, match="record the divergences"):
         render()
+
+
+@pytest.mark.parametrize(
+    ("character", "side"), [("\u3000", "client"), ("a", "service")]
+)
+def test_parity_fixture_rejects_a_stale_whitespace_divergence(
+    monkeypatch: pytest.MonkeyPatch, character: str, side: str
+) -> None:
+    """T216: a recorded divergence that no longer exists fails until it is removed."""
+    monkeypatch.setitem(
+        markdown_image_references.WHITESPACE_DIVERGENCES, character, side
+    )
+    with pytest.raises(RuntimeError, match="record the divergences"):
+        render()
+
+
+def test_parity_fixture_follows_the_service_tag_matcher(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T216: a matching change on a shared whitespace character fails the fixture."""
+
+    def without_ideographic_space(text: str, start: int) -> int | None:
+        return None if "\u3000" in text else open_tag_end(text, start)
+
+    monkeypatch.setattr(
+        markdown_image_references, "open_tag_end", without_ideographic_space
+    )
+    with pytest.raises(RuntimeError, match="no longer matches"):
+        render()
+
+
+def test_parity_fixture_escapes_invisible_characters_as_valid_json() -> None:
+    """Control and format characters, even outside the BMP, round-trip."""
+    text = "a\x85\ufeff\U000e0001\u00e9\n"
+    escaped = markdown_image_references.escape_invisible(json.dumps(text))
+    assert escaped == '"a\\u0085\\ufeff\\udb40\\udc01\\u00e9\\n"'
+    assert json.loads(escaped) == text
+    raw = markdown_image_references.escape_invisible(
+        json.dumps(text, ensure_ascii=False)
+    )
+    assert raw == '"a\\u0085\\ufeff\\udb40\\udc01\u00e9\\n"'
+    assert json.loads(raw) == text
 
 
 def test_parity_fixture_records_the_service_side_of_each_whitespace_divergence() -> (

@@ -55,6 +55,11 @@ Security review of PR #436, informational note.
   against the recorded client set, the divergence list, `openTagEnd`, and `imageReferences` for
   every case. Python tests check the service side and the generator guard. Matching behavior and
   the T174/T197 linear-time automata are unchanged.
+- 2026-12-08: Review R1 follow-up. Both sides now derive their tag whitespace from their own
+  open-tag matcher over every code point (`open_tag_end` and `openTagEnd`), and also require it to
+  equal the engine's `\s`, so a matching change on a shared character fails too. The fixture writer
+  escapes characters outside the BMP as surrogate pairs. Tests cover stale and unrecorded
+  divergences.
 
 ## Synchronization
 
