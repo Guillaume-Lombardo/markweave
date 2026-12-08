@@ -19,6 +19,7 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from mdit_py_plugins.footnote import footnote_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
+from yaml.events import AliasEvent
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from markweave.conversion.errors import (
@@ -76,10 +77,49 @@ def walk(tokens: list[Token]) -> Iterator[Token]:
             yield from walk(token.children)
 
 
-def yaml_mapping(metadata: str, opening_line: int) -> MappingNode | None:
-    """Parse bounded front matter without constructing YAML values."""
+YAML_ALIAS_MESSAGE = (
+    "YAML front matter must not use anchors or aliases. Repeat the value instead."
+)
+
+
+class _YamlAliasError(Exception):
+    def __init__(self, mark: yaml.Mark) -> None:
+        super().__init__()
+        self.mark = mark
+
+
+class _NoAliasLoader(yaml.SafeLoader):
+    """Compose YAML nodes, refusing anchors and aliases before they are reused.
+
+    Pandoc parses every alias occurrence as its own Markdown document, so one
+    aliased scalar can multiply note copies and nested aliases grow
+    exponentially, while validation would see the shared node once.
+    """
+
+    def compose_node(self, parent: Node | None, index: object) -> Node | None:
+        event = self.peek_event()
+        if isinstance(event, AliasEvent) or getattr(event, "anchor", None):
+            raise _YamlAliasError(event.start_mark)
+        return super().compose_node(parent, index)
+
+
+def yaml_mapping(
+    metadata: str, opening_line: int, *, allow_aliases: bool = True
+) -> MappingNode | None:
+    """Parse bounded front matter without constructing YAML values.
+
+    Markdown validation passes ``allow_aliases=False``: Pandoc metadata must not
+    reuse nodes, while image discovery and HTML sanitization still read them.
+    """
+    loader = yaml.SafeLoader if allow_aliases else _NoAliasLoader
     try:
-        root = yaml.compose(metadata, Loader=yaml.SafeLoader)
+        root = yaml.compose(metadata, Loader=loader)
+    except _YamlAliasError as error:
+        raise validation_error(
+            YAML_ALIAS_MESSAGE,
+            category="yaml_front_matter",
+            location=(opening_line + 1 + error.mark.line, error.mark.column + 1),
+        ) from None
     except (yaml.YAMLError, RecursionError) as error:
         mark = getattr(error, "problem_mark", None)
         location = (
@@ -102,9 +142,11 @@ def yaml_mapping(metadata: str, opening_line: int) -> MappingNode | None:
     return root
 
 
-def metadata_scalars(metadata: str, opening_line: int = 1) -> Iterator[ScalarNode]:
+def metadata_scalars(
+    metadata: str, opening_line: int = 1, *, allow_aliases: bool = True
+) -> Iterator[ScalarNode]:
     """Yield every YAML scalar node of one front-matter block."""
-    root = yaml_mapping(metadata, opening_line)
+    root = yaml_mapping(metadata, opening_line, allow_aliases=allow_aliases)
     if root is None:
         return
     pending: list[Node] = [root]

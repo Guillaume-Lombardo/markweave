@@ -59,6 +59,7 @@ from markweave.conversion.markdown_resources import (
 from markweave.conversion.source_format import (
     MARKDOWN_SUFFIXES,
     normalize_markdown_source,
+    strip_byte_order_marks,
 )
 
 # ``-raw_html`` does not stop Pandoc 3.10 from reading inline and block HTML
@@ -480,7 +481,10 @@ def _validate_metadata(  # noqa: PLR0913 - explicit metadata validation passes
         if token.type != "front_matter" or token.map is None:
             continue
         opening_line = source_lines[token.map[0]] if source_lines else token.map[0] + 1
-        for scalar in _metadata_scalars(token.content, opening_line):
+        # Pandoc reads every alias occurrence as its own Markdown document.
+        for scalar in _metadata_scalars(
+            token.content, opening_line, allow_aliases=False
+        ):
             mark = scalar.start_mark
             value = scalar.value
             if sanitize_scalars:
@@ -532,7 +536,11 @@ def _prepare_source(  # noqa: PLR0913 - explicit policy and source location inpu
     source_lines: tuple[int, ...] = (),
     metadata_locations: MetadataLocations | None = None,
 ) -> tuple[str, tuple[str, ...], tuple[int, ...], _SourcePositions | None]:
-    if not isinstance(markdown, str) or (not allow_empty and not markdown.strip()):
+    if not isinstance(markdown, str):
+        raise validation_error("Markdown input must not be empty.")
+    # Every parser and Pandoc must agree on where the first line starts.
+    markdown = strip_byte_order_marks(markdown)
+    if not allow_empty and not markdown.strip():
         raise validation_error("Markdown input must not be empty.")
     edits: list[tuple[int, int, str]] = []
     try:
@@ -595,6 +603,46 @@ def _prepare_source(  # noqa: PLR0913 - explicit policy and source location inpu
     return rewritten, warnings, source_lines, positions
 
 
+def _refuse_metadata_footnotes(
+    normalized: str, positions: _SourcePositions | None, source_lines: tuple[int, ...]
+) -> None:
+    """Refuse a nested metadata reference before escaping breaks its YAML quoting.
+
+    The body pass escapes a reference with ``\\[``, which stays valid inside
+    block, single-quoted and plain scalars but is an invalid escape inside a
+    double-quoted scalar, so only those are refused here.
+    """
+
+    if not normalized.startswith("---"):
+        return
+    with blockquote_error_locations(
+        positions.original_line if positions else source_lines
+    ):
+        tokens = _MARKDOWN.parse(normalized)
+    for token in tokens:
+        if token.type != "front_matter" or token.map is None:
+            continue
+        for scalar in _metadata_scalars(
+            token.content, token.map[0] + 1, allow_aliases=False
+        ):
+            if (
+                scalar.style != '"'
+                or not scan_footnotes(normalize_markdown_source(scalar.value)).edits
+            ):
+                continue
+            mark = scalar.start_mark
+            line, column = (mark.line, mark.column + 1) if mark else (0, 1)
+            row = token.map[0] + 1 + line
+            if positions is not None:
+                location = positions.locate(row, column)
+            else:
+                location = (
+                    source_lines[row] if row < len(source_lines) else row + 1,
+                    column,
+                )
+            raise metadata_footnote_error(location)
+
+
 def _neutralize_footnotes(
     text: str,
     positions: _SourcePositions | None,
@@ -609,6 +657,7 @@ def _neutralize_footnotes(
     offset = neutralized.first_offset
     if offset is None:
         return text, positions, ()
+    _refuse_metadata_footnotes(normalized, positions, source_lines)
     row = normalized.count("\n", 0, offset)
     column = offset - (normalized.rfind("\n", 0, offset) + 1) + 1
     if positions is not None:

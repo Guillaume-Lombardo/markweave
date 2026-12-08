@@ -59,6 +59,13 @@ with `+RTS -M`, and to map GHC heap exhaustion to `pandoc_failure` with the `mem
     nested reference. Every reference to a defined note counts toward the expansion budget.
   - YAML metadata strings whose footnotes nest are refused with `footnote_metadata`.
   - Only GHC status 251 maps to `memory_limit`, and every runtime option block ends with `--RTS`.
+- 2026-12-08: Addressed security review R2 of PR #448:
+  - Validation removes every leading byte-order mark, so the scanner, markdown-it and Pandoc see
+    the same first definition and front matter.
+  - Markdown validation refuses YAML anchors and aliases with `yaml_front_matter`.
+  - A multi-line double-quoted metadata scalar with a nested reference now reports
+    `footnote_metadata` instead of `yaml_front_matter`.
+  - Finding 3 (a note region running into a following top-level block) is left to a follow-up.
 
 ## Synchronization
 

@@ -9,7 +9,10 @@ source location. Oversized diagram PNGs are resized proportionally by default wi
 decoding ceiling. The administrator can require rejection instead.
 
 Validation diagnostics include a stable category and a source position when the parser can locate
-the problem. Check the indicated line and column when correcting YAML front matter. Conversion
+the problem. Check the indicated line and column when correcting YAML front matter. Front matter
+must not use YAML anchors or aliases (`&name`, `*name`), because Pandoc would parse every alias as
+a separate copy; validation refuses them with the `yaml_front_matter` category. Validation removes
+every leading byte-order mark (U+FEFF), so line 1 starts at the first visible character. Conversion
 warnings appear with the result in the browser, in the API `warnings` field, and in the CLI.
 
 ## Accepted dialect and validation

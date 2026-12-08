@@ -47,3 +47,36 @@ def code_span_reference_bomb(references: int = 20_000) -> str:
 
     note = "Repeated note text. " * 500
     return "- `\n" + "- [^1]\n" * references + f"- `\n\n[^1]: {note}\n"
+
+
+# Review R2 reproducers. Pandoc drops one leading U+FEFF; markdown-it and the
+# scanner dropped none, so a BOM hid the first definition or the front matter.
+BOM = "﻿"
+BOM_NESTED_CYCLE = b"\xef\xbb\xbf\xef\xbb\xbf[^1]: b[^1]\n\na[^1]\n"
+BOM_METADATA_CYCLE = BOM + '---\nabstract: "a[^1]\\n\\n[^1]: b[^1]"\n---\n\nBody\n'
+
+
+def bom_expansion_bomb(references: int = 20_000) -> str:
+    """Return a note bomb whose definition once hid behind a leading BOM."""
+
+    note = "Repeated note text. " * 500
+    return f"{BOM}[^1]: {note}\n\na" + "[^1]" * references + "\n"
+
+
+def aliased_metadata_notes(aliases: int = 200) -> str:
+    """Return front matter whose aliases make Pandoc copy one note many times."""
+
+    note = "x" * 10_000
+    scalar = "[^1]" * 100 + f"\\n\\n[^1]: {note}"
+    references = ", ".join(["*a"] * aliases)
+    return f'---\nx: &a "{scalar}"\ny: [{references}]\n---\n\nBody\n'
+
+
+def nested_metadata_aliases(levels: int = 5, width: int = 10) -> str:
+    """Return front matter that grows exponentially through nested aliases."""
+
+    lines = [f"l0: &l0 {'v' * 200}"]
+    for level in range(1, levels + 1):
+        items = ", ".join([f"*l{level - 1}"] * width)
+        lines.append(f"l{level}: &l{level} [{items}]")
+    return "---\n" + "\n".join(lines) + "\n---\n\nBody\n"

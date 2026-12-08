@@ -1,4 +1,4 @@
-"""Security regressions for the nested-footnote scanner bypasses of review R1 (T210).
+"""Security regressions for the footnote scanner bypasses of reviews R1 and R2 (T210).
 
 The Pandoc differential for the same inputs runs under a 200 MiB heap cap in
 ``tests/integration/document_engines/test_pandoc_memory.py``.
@@ -9,16 +9,27 @@ from __future__ import annotations
 import pytest
 
 from markweave.conversion.errors import ConversionError
+from markweave.conversion.image_references import YAML_ALIAS_MESSAGE
 from markweave.conversion.markdown_footnotes import (
     FOOTNOTE_EXPANSION_CATEGORY,
     FOOTNOTE_METADATA_CATEGORY,
     neutralize_nested_footnotes,
 )
+from markweave.conversion.source_format import (
+    decode_markdown,
+    normalize_markdown_source,
+)
 from markweave.conversion.validation import validate_markdown
 from tests.footnote_corpus import (
+    BOM,
+    BOM_METADATA_CYCLE,
+    BOM_NESTED_CYCLE,
     METADATA_CYCLES,
     NESTED_REFERENCE_BYPASSES,
+    aliased_metadata_notes,
+    bom_expansion_bomb,
     code_span_reference_bomb,
+    nested_metadata_aliases,
 )
 
 pytestmark = pytest.mark.unit
@@ -64,3 +75,89 @@ def test_metadata_scalars_cannot_carry_a_nested_reference(source: str) -> None:
     assert raised.value.location == (2, source.index('"', 4) - 3)
     assert raised.value.detail is None
     assert "b[^1]" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(decode_markdown(BOM_NESTED_CYCLE), id="decoded-double-bom"),
+        pytest.param(BOM_NESTED_CYCLE.decode("utf-8"), id="raw-single-bom"),
+    ],
+)
+def test_leading_byte_order_marks_cannot_hide_a_definition(source: str) -> None:
+    approved = validate_markdown(source)
+    # Pandoc reads exactly the text the scanner saw: no BOM is left.
+    assert approved.text == "[^1]: b\\[^1]\n\na[^1]\n"
+    assert approved.warnings == (f"[footnote_nested at 1:8] {NESTED_WARNING}",)
+
+
+def test_leading_byte_order_marks_cannot_hide_an_expansion_bomb() -> None:
+    with pytest.raises(ConversionError) as raised:
+        validate_markdown(bom_expansion_bomb())
+    assert raised.value.category == FOOTNOTE_EXPANSION_CATEGORY
+    assert "Repeated note" not in str(raised.value)
+
+
+def test_leading_byte_order_marks_cannot_hide_front_matter() -> None:
+    with pytest.raises(ConversionError) as raised:
+        validate_markdown(BOM + BOM_METADATA_CYCLE)
+    assert raised.value.category == FOOTNOTE_METADATA_CATEGORY
+    assert raised.value.location == (2, 11)
+
+
+def test_byte_order_marks_alone_are_empty_input() -> None:
+    assert normalize_markdown_source(BOM * 3 + "a\r\n") == "a\n"
+    # Only leading marks are removed; one inside the text stays content.
+    assert normalize_markdown_source(f"a{BOM}") == f"a{BOM}"
+    with pytest.raises(ConversionError, match="must not be empty"):
+        validate_markdown(BOM * 2)
+
+
+@pytest.mark.parametrize(
+    ("source", "location"),
+    [
+        pytest.param(aliased_metadata_notes(), (2, 4), id="aliased-note-copies"),
+        pytest.param(nested_metadata_aliases(), (2, 5), id="nested-aliases"),
+        pytest.param("---\ntitle: &t Title\n---\n\nBody\n", (2, 8), id="anchor"),
+    ],
+)
+def test_front_matter_anchors_and_aliases_are_refused(
+    source: str, location: tuple[int, int]
+) -> None:
+    with pytest.raises(ConversionError) as raised:
+        validate_markdown(source)
+    assert raised.value.category == "yaml_front_matter"
+    assert raised.value.location == location
+    assert str(raised.value).endswith(YAML_ALIAS_MESSAGE)
+    assert "Title" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("source", "location"),
+    [
+        pytest.param(
+            '---\nabstract: "a[^1]\n\n  [^1]: b[^1]"\n---\n\nBody\n',
+            (2, 11),
+            id="multiline-double-quoted",
+        ),
+        pytest.param(
+            '---\ntitle: <b>T</b>\nabstract: "a[^1]\n\n  [^1]: b[^1]"\n---\n\nB\n',
+            (3, 11),
+            id="after-sanitized-html",
+        ),
+    ],
+)
+def test_multiline_double_quoted_metadata_cycles_get_their_category(
+    source: str, location: tuple[int, int]
+) -> None:
+    with pytest.raises(ConversionError) as raised:
+        validate_markdown(source)
+    assert raised.value.category == FOOTNOTE_METADATA_CATEGORY
+    assert raised.value.location == location
+
+
+def test_multiline_single_quoted_metadata_cycles_are_neutralized() -> None:
+    source = "---\nabstract: 'a[^1]\n\n  [^1]: b[^1]'\n---\n\nBody\n"
+    approved = validate_markdown(source)
+    assert "  [^1]: b\\[^1]'" in approved.text
+    assert approved.warnings == (f"[footnote_nested at 4:10] {NESTED_WARNING}",)

@@ -566,7 +566,9 @@ it as a validation error. A document whose repeated references to long footnotes
 engine copy more note text than the largest admitted source fails validation with the
 `footnote_expansion` category. Reference each long footnote once. A YAML metadata string whose
 footnote references another footnote fails validation with the `footnote_metadata` category; move
-the footnote into the document body. None of these messages contains document text.
+the footnote into the document body. Front matter that uses YAML anchors or aliases fails
+validation with the `yaml_front_matter` category; repeat the value instead. Every leading
+byte-order mark is removed before validation. None of these messages contains document text.
 
 ## Webhooks
 

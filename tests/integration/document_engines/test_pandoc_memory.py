@@ -19,14 +19,20 @@ from markweave.conversion.errors import (
 from markweave.conversion.markdown_footnotes import footnote_expansion_limit
 from markweave.conversion.pandoc import MIB, PandocConfig, PandocDocxConverter
 from markweave.conversion.service import DocxConversionService
+from markweave.conversion.source_format import decode_markdown
 from markweave.conversion.validation import (
     PANDOC_READER,
     ApprovedMarkdown,
     validate_markdown,
 )
 from tests.footnote_corpus import (
+    BOM_METADATA_CYCLE,
+    BOM_NESTED_CYCLE,
     E2E_FOOTNOTE_EXPANSION_MAX_BYTES,
     NESTED_REFERENCE_BYPASSES,
+    aliased_metadata_notes,
+    bom_expansion_bomb,
+    nested_metadata_aliases,
     repeated_long_note,
 )
 from tests.golden.limits import ArchiveLimits
@@ -195,3 +201,37 @@ def test_neutralized_bypasses_read_without_a_nested_note(
     # Pandoc may read some inputs without any note, for example once the
     # unwrapped <div> leaves an unclosed fence; it never reads a nested one.
     assert _nested_notes(json.loads(completed.stdout)) == 0
+
+
+def test_double_bom_cycle_converts_with_a_warning(tmp_path: Path) -> None:
+    # Pandoc drops one BOM; validation drops them all, so it sees the cycle.
+    warnings: list[str] = []
+    started = time.monotonic()
+    docx = DocxConversionService(_converter(tmp_path)).convert(
+        decode_markdown(BOM_NESTED_CYCLE), None, warnings=warnings
+    )
+    assert time.monotonic() - started < 30
+    assert warnings == [
+        "[footnote_nested at 1:8] A footnote reference inside a footnote was kept "
+        "as text.",
+    ]
+    assert "b[^1]" in inspect_docx(docx, DOCX_LIMITS).xml_parts["word/footnotes.xml"]
+
+
+@pytest.mark.parametrize(
+    ("source", "category"),
+    [
+        pytest.param(bom_expansion_bomb(), "footnote_expansion", id="bom-bomb"),
+        pytest.param(BOM_METADATA_CYCLE, "footnote_metadata", id="bom-front-matter"),
+        pytest.param(aliased_metadata_notes(), "yaml_front_matter", id="aliases"),
+        pytest.param(nested_metadata_aliases(), "yaml_front_matter", id="nested"),
+    ],
+)
+def test_hidden_expansions_are_refused_before_pandoc_runs(
+    tmp_path: Path, mocker, source: str, category: str
+) -> None:
+    popen = mocker.spy(pandoc_module.subprocess, "Popen")
+    with pytest.raises(ConversionError) as raised:
+        DocxConversionService(_converter(tmp_path)).convert(source, None)
+    assert raised.value.category == category
+    popen.assert_not_called()
