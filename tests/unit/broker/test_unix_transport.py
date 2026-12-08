@@ -13,6 +13,7 @@ from uuid import UUID
 import pytest
 from pytest_mock import MockerFixture
 
+from markweave.broker import operation_deadline, unix_transport
 from markweave.broker.dispatch import BrokerDispatcher
 from markweave.broker.errors import BrokerError, BrokerErrorCategory
 from markweave.broker.models import (
@@ -65,6 +66,7 @@ from markweave.reversions.models import (
     ReverseContentLimits,
     ReverseOutputMode,
 )
+from tests.unit.broker.late_watchdog import ControlledClock, late_watchdog
 
 pytestmark = pytest.mark.unit
 
@@ -972,3 +974,34 @@ def test_handler_thread_start_failure_frees_its_slot_before_closing(
     assert server._fatal_error is failure
     assert not server._threads
     assert not server._connections
+
+
+@pytest.mark.parametrize("late_dispatch", [False, True])
+def test_late_watchdog_judges_when_the_dispatch_ended(
+    short_socket_directory: Path, mocker: MockerFixture, late_dispatch: bool
+) -> None:
+    dispatcher = mocker.Mock(spec=BrokerDispatcher)
+    server = UnixBrokerServer(
+        _private_parent(short_socket_directory) / "broker.sock",
+        expected_client_uid=os.geteuid(),
+        principal=PRINCIPAL,
+        dispatcher=dispatcher,
+        limits=_limits(),
+    )
+    deadline = monotonic() + 30
+    clock = ControlledClock(deadline - 10)
+    mocker.patch.object(operation_deadline, "monotonic", clock)
+    mocker.patch.object(unix_transport, "Thread", late_watchdog(clock, deadline + 1))
+    response = ReadyResponse(REQUEST_ID, True)
+
+    def dispatch(*_arguments: object) -> ReadyResponse:
+        if late_dispatch:
+            clock.now = deadline + 0.5
+        return response
+
+    dispatcher.dispatch.side_effect = dispatch
+
+    returned = server._dispatch_before_deadline(ReadyRequest(REQUEST_ID, 1), deadline)
+
+    assert server.failed is late_dispatch
+    assert returned is (None if late_dispatch else response)

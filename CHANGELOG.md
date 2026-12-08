@@ -52,8 +52,8 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   `PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED` up to twice in each open page. Each wait lasts at
   least `Retry-After`, plus a random delay. All the waits for one preview share a budget of 5
   seconds, and the client shows the refusal when the next `Retry-After` does not fit in what is
-  left, however large it is. An abandoned preview that the API is still stopping therefore no longer blocks the next
-  preview, provided it ends within those retries.
+  left, however large it is. An abandoned preview that the API is still stopping therefore no
+  longer blocks the next preview, provided it ends within those retries.
 - A presentation preview whose outline exceeds the output bound now returns HTTP 422 instead of a
   retryable HTTP 503. The memory-cap message asks the user to split or shrink the document, and
   names `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` as the setting an administrator can
@@ -64,6 +64,13 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   [Configuration](docs/configuration.md) explains how `RLIMIT_AS` and the container's memory limit
   differ, and how to size `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` below the
   container's free memory.
+- Keep the isolation broker ready when a reverse attempt publishes its response while the broker
+  copies the response marker. Podman could read the marker size before the replacement and its
+  content after it. When that copy command fails, the broker now copies the marker once more
+  after revalidating the live container, and still fails if the second copy fails.
+- Keep the isolation broker running when its deadline watchdog starts late, after a dispatch had
+  already finished in time. The watchdog now judges the instant the dispatch ended, and a
+  dispatch that really outlives its deadline still stops the broker.
 
 ### Security
 
