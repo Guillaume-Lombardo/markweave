@@ -7,6 +7,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from threading import Barrier
 from uuid import UUID, uuid4
 
@@ -57,8 +58,10 @@ from tests.job_repository_contracts import (
     RETENTION_END,
     TEMPLATE_ID,
     TEMPLATE_VERSION_ID,
+    exercise_graceful_release,
     exercise_job_repository_contract,
     exercise_lease_recovery_cap,
+    expire_processing_lease,
     submission,
 )
 from tests.template_records import publish_template_pair
@@ -232,6 +235,7 @@ def test_postgresql_job_contract_and_skip_locked_claims() -> None:
                 f"cancel-recovery-{index}", NOW, NOW + timedelta(seconds=1)
             )
             assert claimed_job is not None and claimed_job.id == cancellation_job.id
+            expire_processing_lease(engine, cancellation_job.id)
             barrier = Barrier(2)
 
             with ThreadPoolExecutor(max_workers=2) as executor:
@@ -326,6 +330,27 @@ def test_postgresql_and_s3_lease_recovery_cap() -> None:
                 )
                 connection.execute(delete(UserRow).where(UserRow.id == str(owner.id)))
         engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.requires_postgres
+def test_postgresql_graceful_release_uses_database_leases(tmp_path: Path) -> None:
+    with managed_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"]) as engine:
+        upgrade_database(engine)
+        owner = User(
+            uuid4(), "Owner", f"graceful-{uuid4().hex}", "hash:owner", Role.USER
+        )
+        SqlUserRepository(engine).create(owner)
+        try:
+            exercise_graceful_release(engine, FilesystemObjectStore(tmp_path), owner.id)
+        finally:
+            with engine.begin() as connection:
+                connection.execute(
+                    delete(ConversionJobRow).where(
+                        ConversionJobRow.owner_id == str(owner.id)
+                    )
+                )
+                connection.execute(delete(UserRow).where(UserRow.id == str(owner.id)))
 
 
 @pytest.mark.integration

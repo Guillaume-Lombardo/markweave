@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import inspect
 import io
 import os
 from hashlib import sha256
@@ -19,10 +20,11 @@ from markweave.cli.commands.conversion_http import (
     ConversionHttpResponse,
 )
 from markweave.cli.errors import CliError
-from markweave.cli.main import main
+from markweave.cli.main import build_parser, main
 from markweave.cli.profiles import ProfileStore
 from markweave.cli.types import ConnectionProfile
 from markweave.mcp.files import ToolFiles
+from markweave.mcp.limits import DEFAULT_DOWNLOAD_MAX_BYTES
 from markweave.mcp.server import ConversionTools, build_server, serve
 from markweave.version import VERSION
 
@@ -356,15 +358,45 @@ def test_root_check_failures_return_a_stable_content_free_error(
     assert caught.value.__suppress_context__
 
 
-def test_unreadable_working_directory_returns_a_stable_error(mocker):
+@pytest.mark.parametrize(
+    ("allow_dirs", "code"),
+    [
+        ((), "allow_dir_required"),
+        ((Path("/srv/project"),), "working_directory_unavailable"),
+    ],
+)
+def test_unreadable_working_directory_returns_a_stable_error(mocker, allow_dirs, code):
     mocker.patch.object(
         Path, "cwd", side_effect=FileNotFoundError(2, "gone", "/secret/cwd")
     )
     with pytest.raises(CliError) as caught:
-        ToolFiles(())
-    assert caught.value.code == "allow_dir_required"
+        ToolFiles(allow_dirs)
+    assert caught.value.code == code
     assert "secret" not in caught.value.message
     assert caught.value.__suppress_context__
+
+
+def test_deleted_working_directory_with_explicit_grant_does_not_ask_for_it(
+    tmp_path, monkeypatch, capsys, mocker
+):
+    project = tmp_path / "project"
+    project.mkdir()
+    deleted = tmp_path / "deleted"
+    deleted.mkdir()
+    monkeypatch.chdir(deleted)
+    deleted.rmdir()
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("MARKWEAVE_API_TOKEN", _TEST_API_TOKEN)
+    mocker.patch.object(
+        ProfileStore, "load", return_value=ConnectionProfile("default", _URL)
+    )
+    request = mocker.patch.object(ConversionHttpClient, "request")
+    assert main(("mcp", "--allow-dir", str(project))) == 1
+    request.assert_not_called()
+    error = capsys.readouterr().err
+    assert "working directory could not be read" in error
+    assert "--allow-dir" not in error
+    assert "Traceback" not in error
 
 
 def test_cli_reports_broad_root_without_traceback_or_home_path(
@@ -720,6 +752,15 @@ def test_base_install_reports_missing_extra(mocker, capsys):
     output = capsys.readouterr()
     assert output.out == ""
     assert "Install markweave[mcp]" in output.err
+
+
+def test_download_limit_default_is_shared_by_the_cli_and_server():
+    assert DEFAULT_DOWNLOAD_MAX_BYTES == 256 * 1024 * 1024
+    options = build_parser().parse_args(("mcp",))
+    assert options.max_download_bytes == DEFAULT_DOWNLOAD_MAX_BYTES
+    for function in (serve, build_server, ConversionTools.__init__):
+        default = inspect.signature(function).parameters["max_download_bytes"].default
+        assert default == DEFAULT_DOWNLOAD_MAX_BYTES
 
 
 def test_mcp_requires_a_positive_download_limit(capsys):

@@ -24,7 +24,11 @@ export function proxy(request: NextRequest) {
   if (request.nextUrl.pathname === "/_next/image")
     return new NextResponse(null, {
       status: 404,
-      headers: { "Cache-Control": "no-store" },
+      headers: {
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "same-origin",
+        "X-Content-Type-Options": "nosniff",
+      },
     });
   // The exact opaque child emits its own nonce and stricter isolated policy.
   if (request.nextUrl.pathname === "/composer-preview")

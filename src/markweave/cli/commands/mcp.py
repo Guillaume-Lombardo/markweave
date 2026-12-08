@@ -9,14 +9,11 @@ from typing import TYPE_CHECKING
 from markweave.cli.credentials import resolve_credentials
 from markweave.cli.errors import CliError
 from markweave.cli.profiles import ProfileStore
+from markweave.mcp.limits import DEFAULT_DOWNLOAD_MAX_BYTES
 
 if TYPE_CHECKING:
     from markweave.cli.output import OutputWriter
     from markweave.cli.types import CommandContext
-
-# The MCP package imports this module's package, so this module must not
-# import ``markweave.mcp`` before the command runs.
-DEFAULT_DOWNLOAD_MAX_BYTES = 256 * 1024 * 1024
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

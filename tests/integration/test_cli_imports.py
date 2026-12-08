@@ -72,16 +72,29 @@ for forbidden in ("boto3", "botocore"):
 
 @pytest.mark.parametrize(
     "module",
-    ["markweave.mcp.files", "markweave.mcp.server", "markweave.cli.commands.mcp"],
+    [
+        "markweave.mcp.limits",
+        "markweave.mcp.files",
+        "markweave.mcp.server",
+        "markweave.cli.commands.mcp",
+    ],
 )
 def test_mcp_and_cli_modules_import_first_without_a_cycle(module: str) -> None:
-    """Each side imports in a fresh interpreter; the CLI never loads the MCP package."""
+    """Each side imports in a fresh interpreter; the CLI loads only the MCP limits."""
     script = f"""
 import importlib
 import sys
 importlib.import_module({module!r})
-if {module!r}.startswith("markweave.cli") and "markweave.mcp" in sys.modules:
-    raise SystemExit("unexpected eager import: markweave.mcp")
+if {module!r} in ("markweave.cli.commands.mcp", "markweave.mcp.limits"):
+    for forbidden in ("mcp", "markweave.mcp.files", "markweave.mcp.server"):
+        if forbidden in sys.modules:
+            raise SystemExit(f"unexpected eager import: {{forbidden}}")
+if {module!r} == "markweave.mcp.limits":
+    # The package root loads only its version metadata.
+    allowed = {{"markweave.mcp", "markweave.mcp.limits", "markweave.version"}}
+    loaded = {{name for name in sys.modules if name.startswith("markweave.")}}
+    if loaded - allowed:
+        raise SystemExit(f"limits are not neutral: {{sorted(loaded - allowed)}}")
 """
     result = subprocess.run(
         (sys.executable, "-I", "-c", script),

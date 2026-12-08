@@ -479,12 +479,14 @@ def test_worker_rejects_result_manifest_cardinality_before_publication(
     repository.finish_cancelled.assert_not_called()
 
 
-def test_shutdown_interrupts_active_processing_without_terminal_transition(
+def test_shutdown_releases_active_processing_without_terminal_transition(
     mocker: MockerFixture,
 ) -> None:
     instance, repository, objects, processor = worker(mocker)
-    repository.claim.return_value = running_job()
+    claimed = running_job()
+    repository.claim.return_value = claimed
     repository.heartbeat.return_value = True
+    repository.release.return_value = mocker.Mock(state=JobState.QUEUED)
     shutdown = mocker.Mock(return_value=False)
 
     def process(
@@ -501,6 +503,9 @@ def test_shutdown_interrupts_active_processing_without_terminal_transition(
     processor.process.side_effect = process
 
     assert instance.run_once(shutdown_requested=shutdown)
+    repository.release.assert_called_once_with(
+        claimed.id, "worker-1", claimed.lease_token, NOW, NOW + timedelta(seconds=100)
+    )
     objects.put.assert_not_called()
     repository.succeed.assert_not_called()
     repository.fail.assert_not_called()

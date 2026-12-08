@@ -216,6 +216,8 @@ test("the production server serves original images and rejects optimization", as
     );
     assert.equal(optimized.status, 404);
     assert.equal(optimized.headers.get("cache-control"), "no-store");
+    assert.equal(optimized.headers.get("referrer-policy"), "same-origin");
+    assert.equal(optimized.headers.get("x-content-type-options"), "nosniff");
     assert.equal(optimized.headers.get("content-security-policy"), null);
     assert.equal(await optimized.text(), "");
   }

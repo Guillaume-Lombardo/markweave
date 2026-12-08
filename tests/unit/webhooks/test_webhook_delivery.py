@@ -16,7 +16,6 @@ from markweave.egress.transport import (
     EgressRedirectError,
     EgressResponseError,
     EgressUnavailableError,
-    PinnedRequest,
     PinnedResponse,
     tls_context,
 )
@@ -141,22 +140,21 @@ def test_one_special_answer_among_public_ones_refuses_the_attempt(
 def test_dns_is_resolved_again_and_rebinding_is_refused_on_the_next_attempt(
     mocker: MockerFixture,
 ) -> None:
-    exchange = mocker.patch(
-        "markweave.webhooks.delivery.exchange",
-        return_value=PinnedResponse(503, b""),
+    connect = mocker.patch(
+        "markweave.egress.transport.socket.create_connection",
+        side_effect=ConnectionRefusedError,
     )
     resolver = Resolver(("93.184.216.34",), ("169.254.169.254",))
     sender = _sender(resolver)
     first = _send(sender, "https://hooks.example.com/x")
     assert first == AttemptOutcome(
-        False, True, status=503, error=DeliveryError.HTTP_STATUS
+        False, True, error=DeliveryError.DESTINATION_UNAVAILABLE
     )
-    request: PinnedRequest = exchange.call_args.args[0]
-    assert str(request.address) == "93.184.216.34"
     second = _send(sender, "https://hooks.example.com/x")
     assert second.error is DeliveryError.DESTINATION_NOT_ALLOWED
     assert resolver.calls == [("hooks.example.com", 443), ("hooks.example.com", 443)]
-    assert exchange.call_count == 1
+    connect.assert_called_once()
+    assert connect.call_args.args == (("93.184.216.34", 443),)
 
 
 def test_request_is_signed_bounded_and_pinned(mocker: MockerFixture) -> None:

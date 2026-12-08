@@ -8,14 +8,13 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from markweave.cli.commands.mcp import DEFAULT_DOWNLOAD_MAX_BYTES
 from markweave.cli.errors import CliError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from types import TracebackType
 
-__all__ = ["DEFAULT_DOWNLOAD_MAX_BYTES", "ToolFiles", "check_size"]
+__all__ = ["ToolFiles", "check_size"]
 
 
 def _file_id(metadata: os.stat_result) -> tuple[int, int]:
@@ -62,6 +61,13 @@ def _root_check_failed() -> CliError:
     return CliError(
         "allow_dir_required",
         "The working directory could not be checked. Pass --allow-dir <project dir> to grant file access.",
+    )
+
+
+def _working_directory_unavailable() -> CliError:
+    return CliError(
+        "working_directory_unavailable",
+        "The working directory could not be read. Start the server from an existing directory.",
     )
 
 
@@ -112,6 +118,13 @@ class ToolFiles:
         self.protected_paths = {Path("/proc")}
         try:
             self.cwd = Path.cwd()
+        except OSError:
+            # An explicit grant cannot fix a missing working directory, which
+            # relative tool paths still need. Do not suggest --allow-dir again.
+            if allow_dirs:
+                raise _working_directory_unavailable() from None
+            raise _root_check_failed() from None
+        try:
             for path in protected_paths:
                 # The CLI token reader permits a launcher-supplied symlink. Block
                 # both that name and its target, including symlinked state homes.

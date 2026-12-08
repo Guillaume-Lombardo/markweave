@@ -1106,7 +1106,8 @@ def discarded_candidates_contract(client: TestClient) -> None:
     stale = endpoint("a", "/stale")
     disabled = endpoint("a", "/disabled")
     live = endpoint("a", "/live")
-    ping("a", stale)
+    for _ in range(3):
+        ping("a", stale)
     for _ in range(3):
         ping("a", disabled)
     wanted = ping("a", live)
@@ -1127,7 +1128,8 @@ def discarded_candidates_contract(client: TestClient) -> None:
         f"/api/v1/webhooks/{disabled}", headers=users["a"], json={"enabled": False}
     )
     assert turned_off.status_code == 200
-    backlog = {row.id for row in deliveries(engine, disabled)}
+    stale_backlog = {row.id for row in deliveries(engine, stale)}
+    disabled_backlog = {row.id for row in deliveries(engine, disabled)}
     batch: list[Any] = []
     statements = _captured(
         engine,
@@ -1139,13 +1141,63 @@ def discarded_candidates_contract(client: TestClient) -> None:
     # at most the ranked head's ID is ever bound.
     for _, parameters in statements:
         values = parameters.values() if isinstance(parameters, dict) else parameters
-        assert len(backlog.intersection(values)) <= 1
-    (expired,) = deliveries(engine, stale)
-    assert (expired.state, expired.last_error) == ("discarded", "expired")
+        assert len(stale_backlog.intersection(values)) <= 1
+        assert len(disabled_backlog.intersection(values)) <= 1
+    assert len(_backlog_expiry_updates(statements)) == 1
+    assert [(row.state, row.last_error) for row in deliveries(engine, stale)] == [
+        ("discarded", "expired")
+    ] * 3
     # Every due delivery of the disabled endpoint goes in that same claim.
     assert [row.state for row in deliveries(engine, disabled)] == ["discarded"] * 3
     assert store.record(claimed, AttemptOutcome(True, False, status=204))
     assert store.claim("slots", limit=1, lease_seconds=60) == []
+
+
+def _backlog_expiry_updates(statements: list[tuple[str, Any]]) -> list[str]:
+    return [
+        sql
+        for sql, _ in statements
+        if sql.startswith("UPDATE webhook_deliveries SET ") and "created_at <" in sql
+    ]
+
+
+def backlog_room_contract(client: TestClient) -> None:
+    """Manual admission discards only expired, due deliveries before counting."""
+
+    admin = session(client)
+    users = {"a": create_user(client, admin, "a")[1]}
+    endpoint, ping = _owner_helpers(client, users)
+    engine = engine_of(client)
+    store = store_of(client)
+    target = endpoint("a", "/backlog-room")
+    held_id = ping("a", target)
+    (held,) = store.claim("held", limit=1, lease_seconds=600)
+    assert held.id == held_id
+    future_id = ping("a", target)
+    expired_deliveries = {ping("a", target) for _ in range(MAX_MANUAL_BACKLOG - 2)}
+    now = datetime.now(UTC)
+    with Session(engine) as database, database.begin():
+        database.execute(
+            update(WebhookDeliveryRow)
+            .where(WebhookDeliveryRow.endpoint_id == target)
+            .values(created_at=now - MAX_PENDING_AGE - timedelta(minutes=1))
+        )
+        database.execute(
+            update(WebhookDeliveryRow)
+            .where(WebhookDeliveryRow.id == future_id)
+            .values(next_attempt_at=now + timedelta(minutes=10))
+        )
+
+    statements = _captured(engine, lambda: ping("a", target))
+    assert len(_backlog_expiry_updates(statements)) == 1
+    rows = {row.id: row for row in deliveries(engine, target)}
+    assert rows[held_id].state == "delivering"
+    assert rows[future_id].state == "pending"
+    for identifier in expired_deliveries:
+        row = rows[identifier]
+        assert (row.state, row.last_error) == ("discarded", "expired")
+        assert row.completed_at is not None
+    assert store.record(held, AttemptOutcome(True, False, status=204))
 
 
 def recreated_endpoint_fairness_contract(client: TestClient) -> None:

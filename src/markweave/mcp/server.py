@@ -27,7 +27,8 @@ from markweave.cli.commands.conversions import (
     _validated_conversion_options,
 )
 from markweave.cli.errors import CliError
-from markweave.mcp.files import DEFAULT_DOWNLOAD_MAX_BYTES, ToolFiles, check_size
+from markweave.mcp.files import ToolFiles, check_size
+from markweave.mcp.limits import DEFAULT_DOWNLOAD_MAX_BYTES
 from markweave.version import VERSION
 
 if TYPE_CHECKING:

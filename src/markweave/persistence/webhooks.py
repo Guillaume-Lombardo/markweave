@@ -308,8 +308,8 @@ class SqlWebhookStore:
             self._assert_current_actor(database, actor)
             row = self._owned(database, actor, endpoint_id)
             _require_enabled(row)
-            _require_backlog_room(database, row)
             now = self._clock.now()
+            _require_backlog_room(database, row, now)
             delivery = add_delivery(
                 database, row.id, row.owner_id, ping_event(now), now
             )
@@ -363,8 +363,8 @@ class SqlWebhookStore:
                     "WEBHOOK_DELIVERY_IN_PROGRESS",
                     "The webhook delivery is still in progress.",
                 )
-            _require_backlog_room(database, endpoint)
             now = self._clock.now()
+            _require_backlog_room(database, endpoint, now)
             row = WebhookDeliveryRow(
                 id=str(uuid4()),
                 message_id=source.message_id,
@@ -399,7 +399,7 @@ class SqlWebhookStore:
         with self._transaction() as database:
             now = self._clock.now()
             claimed: list[ClaimedDelivery] = []
-            for identifier, endpoint_id in self._ranked_candidates(
+            for identifier, endpoint_id in self._ranked_endpoint_heads(
                 database, now, limit + CLAIM_CANDIDATE_SLACK
             ):
                 if len(claimed) == limit:
@@ -413,7 +413,7 @@ class SqlWebhookStore:
             return claimed
 
     @staticmethod
-    def _ranked_candidates(
+    def _ranked_endpoint_heads(
         database: Session, now: datetime, window: int
     ) -> list[tuple[str, str]]:
         """Rank one due head per idle endpoint, taking owners in turn.
@@ -514,7 +514,10 @@ class SqlWebhookStore:
             )
             .limit(window)
         )
-        return [(identifier, owner) for identifier, owner in database.execute(ranked)]
+        return [
+            (identifier, endpoint_id)
+            for identifier, endpoint_id in database.execute(ranked)
+        ]
 
     @staticmethod
     def _lock_candidate(
@@ -577,8 +580,7 @@ class SqlWebhookStore:
             _discard_due(database, row.endpoint_id, now)
             return None
         if _utc(row.created_at) < now - MAX_PENDING_AGE:
-            _finish(row, DeliveryState.DISCARDED, now)
-            row.last_error = DeliveryError.EXPIRED.value
+            _discard_due(database, row.endpoint_id, now, expired_only=True)
             return None
         if row.attempts >= MAX_ATTEMPTS:
             # The final attempt's lease expired without a recorded outcome.
@@ -858,8 +860,14 @@ def _in_flight(now: datetime) -> ColumnElement[bool]:
     )
 
 
-def _discard_due(database: Session, endpoint_id: str, now: datetime) -> None:
-    """Discard every due delivery of an endpoint that can no longer receive.
+def _discard_due(
+    database: Session,
+    endpoint_id: str,
+    now: datetime,
+    *,
+    expired_only: bool = False,
+) -> None:
+    """Discard an endpoint's due backlog or just the expired portion.
 
     The caller holds the endpoint lock; attempts still in flight keep their
     lease and are fenced when they record. Rows maintenance holds are skipped,
@@ -867,14 +875,16 @@ def _discard_due(database: Session, endpoint_id: str, now: datetime) -> None:
     """
 
     # One statement, however long the backlog: no bound parameter per row.
-    due = (
-        select(WebhookDeliveryRow.id)
-        .where(WebhookDeliveryRow.endpoint_id == endpoint_id, _ACTIVE, _due(now))
-        .with_for_update(skip_locked=True)
+    due = select(WebhookDeliveryRow.id).where(
+        WebhookDeliveryRow.endpoint_id == endpoint_id, _ACTIVE, _due(now)
     )
+    error = {}
+    if expired_only:
+        due = due.where(WebhookDeliveryRow.created_at < now - MAX_PENDING_AGE)
+        error["last_error"] = DeliveryError.EXPIRED.value
     database.execute(
         update(WebhookDeliveryRow)
-        .where(WebhookDeliveryRow.id.in_(due))
+        .where(WebhookDeliveryRow.id.in_(due.with_for_update(skip_locked=True)))
         .values(
             state=DeliveryState.DISCARDED.value,
             completed_at=now,
@@ -882,12 +892,15 @@ def _discard_due(database: Session, endpoint_id: str, now: datetime) -> None:
             lease_owner=None,
             lease_token=None,
             lease_expires_at=None,
+            **error,
         )
-        .execution_options(synchronize_session="fetch")
+        .execution_options(synchronize_session=False)
     )
 
 
-def _require_backlog_room(database: Session, endpoint: WebhookEndpointRow) -> None:
+def _require_backlog_room(
+    database: Session, endpoint: WebhookEndpointRow, now: datetime
+) -> None:
     """Refuse manual queueing while the endpoint already has a backlog.
 
     Pings and redeliveries share the dispatcher with every owner's events, so
@@ -895,6 +908,7 @@ def _require_backlog_room(database: Session, endpoint: WebhookEndpointRow) -> No
     caller holds the endpoint lock, which serializes this check.
     """
 
+    _discard_due(database, endpoint.id, now, expired_only=True)
     backlog = database.scalar(
         select(func.count())
         .select_from(WebhookDeliveryRow)

@@ -271,16 +271,13 @@ if [[ ! -f "$blocking_evidence_directory/active.pid" ]]; then
   exit 1
 fi
 
-shutdown_started="$(date +%s)"
 podman stop --time 8 "$worker_name" >/dev/null
-shutdown_elapsed="$(( $(date +%s) - shutdown_started ))"
-test "$shutdown_elapsed" -lt 8
 test "$(podman inspect "$worker_name" --format '{{.State.ExitCode}}')" = 0
 test "$(podman inspect "$worker_name" --format '{{.State.Pid}}')" = 0
 test -f "$blocking_evidence_directory/terminated"
 uv run python -m scripts.container.api_workflow_smoke \
   --base-url "http://127.0.0.1:$application_port" \
-  --assert-running-job "$blocking_job_file"
+  --assert-released-job "$blocking_job_file"
 podman rm "$worker_name" >/dev/null
 
 podman run --detach --name "$worker_name" --network "$network_name" \

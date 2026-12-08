@@ -856,7 +856,7 @@ def test_distributed_smoke_covers_active_shutdown_and_lease_recovery() -> None:
         "blocking-mmdc.sh",
         "podman stop --time 8",
         "{{.State.Pid}}",
-        "--assert-running-job",
+        "--assert-released-job",
         "--recover-job",
     ):
         assert contract in smoke
@@ -1825,3 +1825,42 @@ def test_document_engine_font_downloads_retry_before_checksum_verification() -> 
     )
     assert "--retry-delay" not in fetch
     assert fetch.index("curl --fail") < fetch.index("sha256sum --check --strict")
+
+
+def _image_optimizer_predicate() -> str:
+    script = Path("web/scripts/run-rootless-smoke.sh").read_text(encoding="utf-8")
+    block = script[script.index('optimizer="$(find /opt/markweave-web') :]
+    block = block[: block.index("-print -quit")]
+    predicate = block.splitlines()[1].strip()
+    assert predicate.startswith("\\(")
+    assert predicate.endswith("\\) \\")
+    return predicate.removesuffix(" \\")
+
+
+@pytest.mark.parametrize(
+    "package",
+    [
+        "node_modules/.pnpm/@img+colour@1.1.0",
+        "node_modules/.pnpm/@img+sharp-linux-x64@0.35.0",
+        "node_modules/.pnpm/@img+sharp-libvips-linux-x64@1.3.0",
+        "node_modules/@img",
+        "node_modules/.pnpm/sharp@0.35.0/node_modules/sharp",
+        "lib/sharp-linux-x64.node",
+        "lib/libvips-cpp.so.8.17.0",
+    ],
+)
+def test_rootless_smoke_rejects_every_image_optimizer_package(
+    tmp_path: Path, package: str
+) -> None:
+    tree = tmp_path / "web"
+    (tree / "node_modules/.pnpm/next@16.5.0/node_modules/next").mkdir(parents=True)
+    (tree / "node_modules/.pnpm/imagesloaded@5.0.0").mkdir(parents=True)
+    (tree / package).mkdir(parents=True)
+    command = f'find "$1" {_image_optimizer_predicate()} -print'
+    result = subprocess.run(
+        ["sh", "-c", command, "sh", str(tree)],
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    assert result.stdout.splitlines() == [str(tree / package)]

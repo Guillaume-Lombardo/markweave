@@ -109,7 +109,13 @@ The operator sets the endpoint limit per user (10 by default).
 ## Delivery and retries
 
 The API process delivers webhooks; conversion workers and document engines never open network
-connections. Each attempt:
+connections. Keep UTC wall clocks synchronized on every host that runs a Markweave API replica
+or forward worker. The dispatcher compares persisted delivery deadlines with its host clock,
+and forward workers create outbox entries when jobs finish. Clock skew can cause a different
+replica to reclaim an active delivery early or delay one that is due. Verify time synchronization
+before enabling webhooks and monitor it across those hosts.
+
+Each attempt:
 
 1. resolves the endpoint host again and refuses the attempt when any answer is loopback,
    link-local, cloud metadata, multicast, reserved, documentation, translation, or another
