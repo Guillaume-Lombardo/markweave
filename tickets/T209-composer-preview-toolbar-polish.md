@@ -47,6 +47,11 @@ T206 (PR #438, round-14 context).
   The round-15 captures (24 shots: light and dark, desktop and mobile, preview empty, fitted, at
   both zoom bounds and during a revision change, plus the 640 px toolbar at revisions 9 and 10)
   were taken on the final images with a capture script that waits for `section.docx`.
+- 2026-12-08: Round-15 council passed (Opus 9.65, Sol 9.62, Neon 9.98). Applied its polish: a
+  40 px phone Download row, zoom buttons that keep focus at their bounds (`aria-disabled`), a
+  muted zoom placeholder, a "Download N" label below 360 px with the full accessible name, and a
+  reserved message line under a displayed preview. The pairing E2E test drives the zoom bounds
+  with the keyboard and checks the 320 px toolbar row for revisions 9 and 10.
 
 ## Synchronization
 
