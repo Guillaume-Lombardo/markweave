@@ -100,10 +100,10 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PROCESSES` | Integer from 1 to 64, defaults to 1 | Presentation previews parsed at once per API process. Each preview runs in its own short-lived process outside the API process. Further previews wait while they hold a forward-upload slot |
 | `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PER_USER` | Positive integer, defaults to 1 | Presentation previews one user may have in flight per API process. Further previews from that user receive HTTP 429 with `Retry-After` |
 | `MARKWEAVE_PRESENTATION_PREVIEW_TIMEOUT_SECONDS` | Positive finite number, defaults to 120 | Deadline for the wait for a preview process and the preview itself. The process is killed and the API returns HTTP 503 with `Retry-After` |
-| `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` | Integer of at least 268435456, defaults to 1073741824 | Address-space cap for each preview process. A preview that reaches it receives HTTP 422 |
+| `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` | Integer of at least 268435456, defaults to 1073741824 | Address-space cap for each preview process. A preview that reaches it receives HTTP 422. Keep it below the API container's free memory |
 | `MARKWEAVE_CONVERSION_UPLOAD_BODY_TIMEOUT_SECONDS` | Positive finite number, defaults to 120 | Total time allowed to receive the authenticated forward-upload body once it has a slot |
-| `MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS` | Integer from 1 to 65,536, defaults to 256 | Per-line visit cap and control for the total work allowed per Markdown parse during forward job submission, presentation planning, worker jobs, and local conversion |
-| `MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS` | Positive finite number, defaults to 3 | Cumulative CPU time allowed for blockquote lookahead per forward submission, presentation preview, worker job, or local conversion |
+| `MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS` | Integer from 1 to 65,536, defaults to 256 | Per-line visit cap and total work allowance per Markdown parse on the paths below |
+| `MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS` | Positive finite number, defaults to 3 | Cumulative CPU time allowed for blockquote lookahead per operation on the paths below |
 | `MARKWEAVE_CONVERSION_MAX_DECOMPRESSED_BYTES` | Required positive integer | Standard uncompressed archive total and absolute limit for each ZIP member |
 | `MARKWEAVE_CONVERSION_HARD_MAX_DECOMPRESSED_BYTES` | Optional, defaults to four times the standard total | Absolute uncompressed archive total, at least the standard limit |
 | `MARKWEAVE_CONVERSION_PANDOC_HEAP_MAX_BYTES` | Optional integer, at least 128 MiB | Pandoc heap cap (`+RTS -M`) for document writers. Workers default to half the memory budget, clamped between 256 MiB and 640 MiB (384 MiB at the default 768 MiB budget). A configured value is lowered to the budget minus 256 MiB. Local conversion defaults to 1 GiB |
@@ -140,10 +140,12 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_CONVERSION_FONT_MANIFEST_PATH` | Required path | Both; image's locked font manifest |
 | `MARKWEAVE_CONVERSION_RETRY_AFTER_SECONDS` | Required positive integer | API responses in both profiles |
 
-The parser charges each line once per blockquote scan, accounting for both line length and a
-fixed cost per visit. A minimum work allowance lets small documents finish quickly even when
-some lines are revisited often. A configured visit limit below the default applies from the
-first scan. Raise `MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS` above 256 to increase both
+Each parse counts visits to its own physical lines and sets a weighted work allowance from
+the length of its source. The parser charges each line once per blockquote scan, accounting
+for both line length and a fixed cost per visit. A minimum work allowance lets small
+documents finish quickly even when some lines are revisited often. A configured visit limit
+below the default applies from the first scan. Raise
+`MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS` above 256 to increase both
 the per-line cap and the total work allowance proportionally. For example, 512 doubles both
 relative to the defaults.
 
@@ -151,8 +153,11 @@ A cooperative deadline uses the CPU time of the parsing thread. It counts blockq
 lookahead and bookkeeping, pauses while ordinary rules tokenize the quoted body, and
 counts nested blockquote scans. Each scan checks the remaining budget, and a scan that
 consumes the range it examined returns its CPU time to the budget. The budget is shared
-across the Markdown parses of one forward request, worker job, or local conversion. Raise
-`MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS` for more CPU time. The work allowance is
+across the Markdown parses of one forward request (including presentation previews), worker
+job, local conversion, `markweave validate` invocation, or CLI packaging operation for one
+Markdown source before remote upload. When packaging discovers both images and a bibliography,
+both scans use the same CPU budget. Set the CLI's limits in the environment where `markweave`
+runs. Raise `MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS` for more CPU time. The work allowance is
 controlled separately by the visit setting. Documents that exhaust both budgets need both
 settings raised.
 Other callers use the defaults per parse. Exhausting either budget returns a
@@ -231,22 +236,66 @@ body deadline does not cover this wait.
 `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PER_USER` bounds the previews one user may have in flight,
 from the malware scan of the upload to the end of the preview. A request over the cap is
 refused at once with HTTP 429, `PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED`, and `Retry-After`, so
-one user cannot fill the queue that every user shares.
+one user cannot fill the queue that every user shares. An earlier preview that the user abandoned
+can hold the slot briefly while the API process stops it. The web client therefore retries a
+preview refused with this code at most twice, so a retry can still succeed within those two
+attempts. Before each retry it waits at least `Retry-After`, plus a random delay of up to the
+same length so several tabs do not resend their uploads at the same moment. All the waits for one
+preview share a budget of 5 seconds. When the next `Retry-After` does not fit in what is left of
+the budget, the client stops retrying and shows the refusal; it never resumes early. The retry cap applies to each page controller: two open tabs each retry up to twice, and
+each tab's upload still counts against the forward-upload slots until the API refuses it. A new
+preview, a change of source or options, or leaving the page cancels a pending retry.
 
 `MARKWEAVE_PRESENTATION_PREVIEW_TIMEOUT_SECONDS` is one deadline for the wait for a process and the
 preview itself. The default of 120 seconds leaves wide margin for a 4 MB preview, which took
 about 10 seconds on a shared four-core machine. A preview that reaches the deadline has its
 process killed, and the API returns HTTP 503 with `PRESENTATION_PREVIEW_UNAVAILABLE` and
-`Retry-After`. The same response reports a process that stops, cannot start, or returns output
-the API cannot read. The API also kills the process when the client disconnects or the request is
-cancelled. At shutdown, Uvicorn lets in-flight requests finish, so this deadline also bounds how
-long a preview can delay shutdown.
+`Retry-After`. The same response reports a process that stops, crashes, cannot start, returns
+output the API cannot read, or receives a `SIGKILL` that the API did not send. The API also kills
+the process when the client disconnects or the request is cancelled. At shutdown, Uvicorn lets
+in-flight requests finish, so this deadline also bounds how long a preview can delay shutdown.
 
-`MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` caps the address space of each preview process.
-The default of 1 GiB is more than twice the peak of a 4 MB preview. A preview that reaches the
-cap fails with HTTP 422 and a content-free message. Each preview process also sets its
-out-of-memory score to the maximum, so if the container still runs out of memory, the kernel
-stops the preview before the API process.
+The API reads at most `1 MiB + 8 × S` bytes of outline from a preview process. For a Markdown
+upload, `S` is the upload size. For a ZIP archive, `S` is `max(ZIP size, Markdown entry cap)`,
+where the Markdown entry cap is the archive's limit for its Markdown entry at the request's
+confirmation level. A small, highly compressible archive can therefore return as large an outline
+as a direct Markdown upload of the same confirmed size, and never more. The archive entry, ratio,
+member, total, and decompressed-read limits still apply before planning. A larger outline fails
+with HTTP 422, because the same source would fail again.
+
+`MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` caps the address space (`RLIMIT_AS`) of each
+preview process. The default of 1 GiB is more than twice the peak of a 4 MB preview. A preview
+that reaches the cap fails with HTTP 422 and a content-free message that asks the user to split or
+shrink the document, or an administrator to raise this setting. Each preview process also tries
+to raise its out-of-memory score to the maximum, so that if the container still runs out of
+memory, the kernel prefers to kill the preview rather than the API process. This is a preference,
+not a guarantee: the preview continues if the runtime refuses the score change, and a runtime
+that sets `memory.oom.group` stops the whole container, as described below.
+
+The address-space cap and the container's memory limit count different things. `RLIMIT_AS` counts
+the virtual address space that one preview process reserves, including memory it never touches.
+The cgroup limit counts the memory that every process in the container actually uses, plus page
+cache and kernel memory charged to the container. Neither limit is guaranteed to trigger first.
+A preview can reach `RLIMIT_AS` through address space it reserves but never touches while the
+container still has room, or the container can run short first because other processes use
+memory at the same time. When the container reaches its limit, the kernel first tries to reclaim
+memory, such as page cache. Only if that fails does it kill a process with `SIGKILL`, usually the
+preview when its score was raised. The API cannot tell that kill from a kill sent by an operator, so it logs the `killed`
+preview failure and answers with the retryable HTTP 503 and `Retry-After`. A preview stopped by a
+temporary memory peak may succeed on retry.
+
+To make the configured cap the more likely limit, keep it below the memory the container has left
+for previews. Reserve memory for the API process, and in the standalone profile for the embedded
+worker and the document engines, plus `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PROCESSES` times the
+cap. `compose.yaml` limits the standalone container to 1 GiB, which the default 1 GiB cap leaves
+no room under: under load, the container limit can be reached before the cap. About 640 MiB
+(`671088640`) for one preview process in a 1 GiB container is an example, not a measured
+recommendation: validate it under your own peak load, with the worker, the engines, and any
+concurrent previews running, before you rely on it, or raise the container limit instead. In the distributed profile, keep
+the cap, times the process count, below each API replica's memory limit minus the API's own use.
+If the runtime sets cgroup v2 `memory.oom.group`, as Kubernetes 1.28 and later do by default, an
+out-of-memory kill stops the whole container, whatever the preview's score, so leave this margin
+there as well.
 
 These limits apply per API process. With several API replicas, multiply them by the number of
 replicas when you size CPU and memory.

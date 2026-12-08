@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
@@ -14,15 +15,19 @@ from markdown_it.parser_block import ParserBlock
 from markdown_it.rules_block import StateBlock, blockquote
 from markdown_it.token import Token
 from markdown_it.utils import EnvType
+from pydantic import ValidationError
 
+from markweave.conversion.blockquote_settings import (
+    DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
+    DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
+    BlockquoteSettings,
+)
 from markweave.conversion.errors import (
     ConversionError,
     ConversionErrorDetail,
     validation_error,
 )
 
-DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS = 256
-DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS = 3.0
 _MAX_SCAN_FACTOR = 32
 _MIN_SCAN_BUDGET = 4_000_000
 _MIN_LINE_COST = 16
@@ -73,6 +78,48 @@ def blockquote_limits(
     # A generator-based context manager would try to rewrite the traceback of
     # a frozen CliError raised while preparing or publishing a document.
     return _BlockquoteLimits(line_visits, timeout_seconds)
+
+
+def configured_blockquote_limits() -> AbstractContextManager[None]:
+    """Load CLI limits without requiring the server extra, or reuse an active budget."""
+    if _blockquote_time_budget.get() is not None:
+        return nullcontext()
+
+    values = {
+        field: value
+        for field in BlockquoteSettings.model_fields
+        if (value := _cli_setting(field)) is not None
+    }
+    try:
+        settings = BlockquoteSettings.model_validate(values)
+    except ValidationError as error:
+        field = error.errors(include_input=False)[0]["loc"][0]
+        raise _invalid_cli_setting(f"MARKWEAVE_{field}".upper()) from None
+    return blockquote_limits(
+        settings.conversion_blockquote_max_line_visits,
+        settings.conversion_blockquote_timeout_seconds,
+    )
+
+
+def _cli_setting(field: str) -> str | None:
+    name = f"markweave_{field}"
+    legacy = f"md_converter_{field}"
+    if any(key.casefold() == legacy for key in os.environ):
+        raise validation_error(
+            f"Legacy configuration variable {legacy.upper()} was removed. Use {name.upper()}.",
+            category="configuration_invalid",
+        )
+    values = {value for key, value in os.environ.items() if key.casefold() == name}
+    if len(values) > 1:
+        raise _invalid_cli_setting(name.upper())
+    return next(iter(values), None)
+
+
+def _invalid_cli_setting(name: str) -> ConversionError:
+    return validation_error(
+        f"Invalid blockquote configuration: {name}.",
+        category="configuration_invalid",
+    )
 
 
 @contextmanager

@@ -273,7 +273,7 @@ def test_worker_blocks_invalid_reference_before_reading_source(mocker) -> None:
         "markweave.conversion.processor.validate_template",
         side_effect=TemplateValidationError(
             TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
-            "Word template contains an external relationship.",
+            "Template contains an external relationship.",
         ),
     )
     limits = mocker.Mock(spec=TemplateLimits)

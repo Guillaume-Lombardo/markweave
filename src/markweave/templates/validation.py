@@ -634,7 +634,7 @@ def _allow_forward_relationship(
             return True
         _error(
             TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP,
-            "Word template contains an external relationship.",
+            "Template contains an external relationship.",
         )
     suffixes = (
         ("/frame", "/subdocument", "/subdoc") if forward else ("/attachedtemplate",)

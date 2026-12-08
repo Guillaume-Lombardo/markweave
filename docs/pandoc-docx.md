@@ -16,6 +16,8 @@ presentations alike. Close front matter with `---` or `...` at the start of a li
 YAML past an indented or longer delimiter, so validation refuses those too. Validation removes
 every leading byte-order mark (U+FEFF), so line 1 starts at the first visible character. Conversion
 warnings appear with the result in the browser, in the API `warnings` field, and in the CLI.
+An initial `---` followed by a blank line is a horizontal rule. Start a YAML metadata block
+with `---` followed immediately by its first YAML line.
 
 ## Accepted dialect and validation
 
@@ -37,6 +39,21 @@ code spans and code blocks. Markweave replaces remote HTTP(S) images with their 
 plus an HTTPS link when the destination passes validation. A valid surrounding link, such as a
 badge linking to a build report, keeps its destination. Attach local images as described in the
 [archive and image guide](archive-images.md). Other image schemes are rejected.
+
+An ATX heading, fenced code block, list item, or block quote can end a footnote definition
+without an intervening blank line. The validation scanner keeps a quote marker inside a
+quoted footnote region because it can continue that note. Other block syntax, such as a
+horizontal rule, may also leave the scanner's region open after Pandoc ends the footnote.
+Insert a blank line before an unindented horizontal rule to keep following references live.
+
+A line such as `    [^note]: text` or `2. [^note]: text` directly after a text line can
+continue that paragraph instead of starting a footnote definition: four columns of indentation
+cannot start a new block there, and only an ordered list that starts at 1 can interrupt a
+paragraph. Validation therefore treats its label as a reference: literal text inside a footnote,
+and a counted reference elsewhere. A `>` indented four or more columns is paragraph text too, so
+its line is not blank. Where Pandoc would still read a definition, as after a footnote's first
+line, the label becomes literal text with a `footnote_nested` warning. Leave a blank line before
+such a footnote definition, or indent it by fewer than four columns.
 
 Links can target an internal anchor, an absolute HTTP(S) URL, a single email address through
 `mailto:`, or a telephone number through `tel:`. Relative file links and Windows shares are
@@ -74,9 +91,11 @@ The default `MARKWEAVE_CONVERSION_HTML_POLICY=sanitize` accepts a limited HTML s
   marker, are read like markdown-it reads them, without the quote markers.
 - A tag that never closes, such as `<b onclick=x` at the end of a paragraph, is displayed
   literally with a warning instead of failing the conversion, even with an event handler or a
-  prohibited URI. A complete tag with such an attribute still fails validation. Unfinished
-  active elements (`script`, `style`, `iframe`, `svg`, `math`, and similar names), processing
-  instructions (`<?`), CDATA sections, and doctypes also still fail validation.
+  prohibited URI. Unfinished active tags such as `<script` and `</iframe`, processing
+  instructions (`<?`), CDATA sections, and doctypes also appear literally with an
+  `html_literal` warning. A closing delimiter within the same paragraph makes the construct
+  complete. Complete active constructs and complete tags with prohibited attributes fail
+  validation, including malformed active tags with a closing angle.
 - A no-break space (U+00A0) inside an unquoted attribute value, such as a link `title`, stays
   part of the value, as in markdown-it. Only ASCII spaces separate attributes.
 - Each paragraph or setext heading is read on its own: math, comments, and tags in one block do
@@ -86,7 +105,7 @@ The default `MARKWEAVE_CONVERSION_HTML_POLICY=sanitize` accepts a limited HTML s
 - An HTML comment inside a code span in math, such as ``$$`a<!-- x -->b`$$``, stays literal
   text: Pandoc reads it as math and markdown-it as code, so neither reads it as HTML.
 
-Active elements such as `script`, event handlers, prohibited URI schemes, and raw Pandoc
+Complete active elements such as `script`, event handlers, prohibited URI schemes, and raw Pandoc
 attributes fail validation. Set the policy to `reject` to reject raw HTML. Select **Fail on HTML
 warnings** in the browser, submit `strict=true` to the conversion API, or use `markweave convert
 --strict` to fail a job when the HTML policy would otherwise return a warning. Warnings use

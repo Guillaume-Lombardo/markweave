@@ -5,6 +5,9 @@ from pathlib import PurePosixPath
 from typing import cast
 
 import pytest
+from markdown_it import MarkdownIt
+from mdit_py_plugins.front_matter import front_matter_plugin
+from mdit_py_plugins.front_matter import index as front_matter_index
 from PIL import Image
 
 from markweave.conversion.archive import ApprovedDocument, ApprovedResource
@@ -478,6 +481,30 @@ def test_raw_attribute_text_remains_allowed_inside_real_code(literal: str) -> No
 )
 def test_escaped_html_and_safe_http_autolinks_are_accepted(literal: str) -> None:
     assert validate_markdown(literal).text == literal
+
+
+@pytest.mark.unit
+def test_wrapped_front_matter_rule_is_the_public_plugin_rule() -> None:
+    # image_references wraps this private rule of mdit-py-plugins (verified in
+    # 0.5.0 to 0.7.0). Fail here, not in a parser, if a release drops it or
+    # registers a different rule.
+    rule = getattr(front_matter_index, "_front_matter_rule", None)
+    assert rule is not None, "mdit-py-plugins no longer defines _front_matter_rule"
+    parser = MarkdownIt("commonmark").use(front_matter_plugin)
+    assert rule in parser.block.ruler.getRules(""), (
+        "front_matter_plugin no longer registers _front_matter_rule"
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("blank", ["", " \t "])
+def test_leading_thematic_break_is_not_parsed_as_yaml(blank: str) -> None:
+    source = f"---\n{blank}\nParagraph with <b>bold</b> text.\n\n---\n"
+    approved = validate_markdown("\ufeff\ufeff" + source.replace("\n", "\r\n"))
+    assert approved.text == source.replace(
+        "<b>bold</b>", "[bold]{.markweave-html-strong}"
+    )
+    assert approved.warnings == ()
 
 
 @pytest.mark.unit

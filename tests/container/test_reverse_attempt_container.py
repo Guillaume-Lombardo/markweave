@@ -369,8 +369,13 @@ def test_release_retains_and_attests_the_matched_three_image_set() -> None:
 
 @pytest.mark.integration
 @pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize(
+    ("token", "read_token"),
+    [("", ""), (" \t\n", ""), (" fixture-token\n", "fixture-token")],
+    ids=["empty", "blank", "padded"],
+)
 def test_recovery_attaches_only_the_source_selected_image_roles(
-    tmp_path: Path, legacy: bool
+    tmp_path: Path, legacy: bool, token: str, read_token: str
 ) -> None:
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/container-release.yml").read_text()
@@ -412,20 +417,46 @@ def test_recovery_attaches_only_the_source_selected_image_roles(
         (tmp_path / "artifacts/container" / name).write_text("fixture")
     binaries = tmp_path / "bin"
     binaries.mkdir()
+    read_response = binaries / "read-response"
+    read_response.write_text("""#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  *git/ref/tags*) printf '{"object":{"sha":"%s"}}\\n' "$SOURCE_SHA" ;;
+  *releases/tags*) printf '{"tag_name":"%s","target_commitish":"%s","draft":false,"prerelease":false}\\n' "$RELEASE_TAG" "$SOURCE_SHA" ;;
+  *) exit 1 ;;
+esac
+""")
+    read_response.chmod(0o700)
+    curl = binaries / "curl"
+    curl.write_text("""#!/usr/bin/env bash
+set -euo pipefail
+test -z "$EXPECTED_READ_TOKEN"
+test "$#" = 8
+[[ "$8" = https://api.github.com/repos/* ]]
+read-response "$8"
+""")
+    curl.chmod(0o700)
     gh = binaries / "gh"
     gh.write_text("""#!/usr/bin/env bash
 set -euo pipefail
 if [[ "$1" = api ]]; then
-  if [[ "$2" = *git/ref/tags* ]]; then printf '%s\\n' "$SOURCE_SHA";
-  else printf '%s\\t%s\\tfalse\\tfalse\\n' "$RELEASE_TAG" "$SOURCE_SHA"; fi
-else
-  printf '%s\\n' "$@" > "$UPLOAD_ARGUMENTS"
+  test -n "$EXPECTED_READ_TOKEN"
+  test "$GH_TOKEN" = "$EXPECTED_READ_TOKEN"
+  test "$#" = 2
+  read-response "$2"
+  exit
 fi
+test "$1" = release
+test "$2" = upload
+printf '%s\\n' "$@" > "$UPLOAD_ARGUMENTS"
 """)
     gh.chmod(0o700)
     env = {
         **os.environ,
         "PATH": f"{binaries}:{os.environ['PATH']}",
+        "GH_TOKEN": token,
+        "GITHUB_TOKEN": "",
+        "EXPECTED_READ_TOKEN": read_token,
         "SOURCE_SHA": "a" * 40,
         "RELEASE_TAG": "v0.7.1",
         "GITHUB_REPOSITORY": "fixture/repository",

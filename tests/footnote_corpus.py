@@ -4,6 +4,73 @@
 # times its 2,000,000-byte standard decompressed limit.
 E2E_FOOTNOTE_EXPANSION_MAX_BYTES = 8_000_000
 
+# Blocks that interrupt a note with no intervening blank line. The second
+# element is the sequence of top-level Pandoc blocks after the first paragraph.
+BLOCKS_AFTER_FOOTNOTE = {
+    "atx-heading": ("   ## Heading[^note]\n", ["Header"]),
+    "backtick-fence": (
+        "```text\nLiteral [^note]\n```\nAfter[^note]\n",
+        ["CodeBlock", "Para"],
+    ),
+    "tilde-fence": ("~~~\nLiteral [^note]\n~~~\nAfter[^note]\n", ["CodeBlock", "Para"]),
+    "bullet-list": ("- Item[^note]\n", ["BulletList"]),
+    "ordered-list": ("2) Item[^note]\n", ["OrderedList"]),
+    "blockquote": ("> Quote[^note]\n", ["BlockQuote"]),
+    # Boundaries: empty items, three-space indentation and longer fences.
+    "empty-bullet-item": ("-\n  Item[^note]\n", ["BulletList"]),
+    "empty-ordered-item": ("1.\n   Item[^note]\n", ["OrderedList"]),
+    "nine-digit-ordered-list": ("123456789. Item[^note]\n", ["OrderedList"]),
+    "indented-backtick-fence": (
+        "   ```\nLiteral [^note]\n```\nAfter[^note]\n",
+        ["CodeBlock", "Para"],
+    ),
+    "indented-tilde-fence": (
+        "   ~~~\nLiteral [^note]\n~~~\nAfter[^note]\n",
+        ["CodeBlock", "Para"],
+    ),
+    "long-backtick-fence": (
+        "````\nLiteral [^note]\n````\nAfter[^note]\n",
+        ["CodeBlock", "Para"],
+    ),
+    "long-tilde-fence": (
+        "~~~~\nLiteral [^note]\n~~~~\nAfter[^note]\n",
+        ["CodeBlock", "Para"],
+    ),
+    "indented-bullet-list": ("   - Item[^note]\n", ["BulletList"]),
+    "indented-ordered-list": ("   2) Item[^note]\n", ["OrderedList"]),
+    "indented-blockquote": ("   > Quote[^note]\n", ["BlockQuote"]),
+}
+
+# Lines that Pandoc keeps inside the open note. A reference at their end is
+# nested, so validation must escape it. Each entry is a definition prefix and
+# the continuation lines that follow the definition.
+BLOCKS_INSIDE_FOOTNOTE = {
+    "heading-lookalike": ("[^outer]:", "#Missing space"),
+    "long-heading-marker": ("[^outer]:", "####### Too many hashes"),
+    "invalid-backtick-fence": ("[^outer]:", "```bad`info"),
+    "tab-indentation": ("[^outer]:", "   \t- Indented item"),
+    "space-indentation": ("[^outer]:", "    > Indented quote"),
+    "quoted-continuation": ("> [^outer]:", ">     # Quoted heading"),
+    "list-continuation": ("- [^outer]:", "      ~~~\n      In code"),
+    # Boundaries: four columns of indentation and ten-digit ordered markers.
+    "four-space-heading": ("[^outer]:", "    ## Heading"),
+    "four-space-backtick-fence": ("[^outer]:", "    ```"),
+    "four-space-tilde-fence": ("[^outer]:", "    ~~~"),
+    "four-space-bullet-list": ("[^outer]:", "    - Item"),
+    "four-space-ordered-list": ("[^outer]:", "    2) Item"),
+    "ten-digit-ordered-marker": ("[^outer]:", "1234567890. Item"),
+    "ten-digit-paren-marker": ("[^outer]:", "1234567890) Item"),
+}
+
+
+def block_inside_footnote(definition: str, continuation: str) -> str:
+    """Return a note whose continuation ends with a nested ``[^other]``."""
+
+    return (
+        "Text[^outer].\n\n[^other]: Other note.\n\n"
+        f"{definition} Note.\n{continuation}[^other]\n"
+    )
+
 
 def repeated_long_note() -> str:
     """Return about 71 KB whose 100 references to one 70 KB note fit the E2E budget.
@@ -95,3 +162,132 @@ def indented_close_aliases(levels: int = 5) -> str:
 
     aliases = nested_metadata_aliases(levels).removeprefix("---\n")
     return INDENTED_CLOSE_PREFIX + aliases
+
+
+# T223 security review R1 reproducers. A definition-shaped line indented four
+# or more columns directly after a text line may continue that paragraph
+# lazily. Pandoc then reads its label as a live reference, and each form once
+# let a note reference itself. ``lazy_definition_document`` adds the reference.
+LAZY_DEFINITION_CYCLES = {
+    "after-quoted-note": "> [^a]: x\n    [^a]: y",
+    "tab-after-quoted-note": "> [^a]: x\n\t[^a]: y",
+    "after-quoted-continuation": "> [^a]: x\n> more\n    [^a]: y",
+    "after-nested-quote": "> > [^a]: x\n    [^a]: y",
+    "list-marker": "> [^a]: x\n    - [^a]: y",
+    "quote-marker": "> [^a]: x\n    > [^a]: y",
+    "empty-definition": "> [^a]: x\n    [^a]:",
+    "wide-ordered-item": "123456789. [^a]: x\n    [^a]: y",
+    "quote-inside-note": "[^a]: x\n\n    > q\n        [^a]: y",
+    "quoted-indented": "> [^a]: x\n>     [^a]: y",
+    "indented-after-note": "[^a]: x\n    [^a]: y",
+    # T223 security review R2: a ">" indented four or more columns is
+    # paragraph text, so the line holding it is not blank.
+    "indented-gt-line": "> [^a]: x\n    >\n    [^a]: y",
+    "tab-gt-line": "> [^a]: x\n\t>\n\t[^a]: y",
+    "indented-double-gt-line": "> [^a]: x\n    >>\n    [^a]: y",
+    "gt-line-after-nested-quote": "> > [^a]: x\n    >\n    [^a]: y",
+    "gt-line-in-wide-ordered-item": "123456789. [^a]: x\n    >\n    [^a]: y",
+}
+# Pandoc 3.10.2 reads the last line of these forms as a definition, not as
+# text. Escaping its label there is a deliberate, safe over-approximation.
+LAZY_DEFINITION_OVER_MATCHES = frozenset({"quoted-indented", "indented-after-note"})
+
+
+# Indented definitions that no text line can continue lazily. Pandoc reads
+# each "[^2]:" as a definition, and the scanner must keep it one.
+INDENTED_DEFINITIONS = {
+    "after-blank": "a[^2]\n\n[^1]: x\n\n    [^2]: b[^2]\n",
+    "after-quoted-blank": "a[^2]\n\n> - x\n>\n>     [^2]: b[^2]\n",
+    "three-columns": "a[^2]\n\nx\n  [^2]: b[^2]\n",
+    # An ordered list starting at 1 interrupts the paragraph, even as "01.".
+    "ordered-one-after-text": "a[^2]\n\nx\n01. [^2]: b[^2]\n",
+}
+
+
+def lazy_definition_document(form: str, label: str = "a") -> str:
+    """Return a top-level reference to ``[^a]`` and a lazy-definition form.
+
+    With ``label`` other than ``a``, the lazy line names that label instead,
+    which removes the cycle so Pandoc can show how it reads the line.
+    """
+
+    references = "[^a]" if label == "a" else f"[^a] [^{label}]"
+    head, _, tail = form.rpartition("[^a]")
+    return f"Text {references}\n\n{head}[^{label}]{tail}\n"
+
+
+# T223 security review R2: an indented ">" line inside a quoted note is text,
+# so it cannot end the note before an unindented lazy line.
+QUOTED_REGION_CYCLES = {
+    "indented-gt-line": "> [^a]: Dad\n    >\nx [^a]\n",
+    "tab-gt-line": "> [^a]: Dad\n\t>\nx [^a]\n",
+    "five-space-gt-line": "> [^a]: Dad\n     >\nx [^a]\n",
+    "nbsp-then-lazy-definition": "> [^a]: Dad\n     >>\n\xa0   1.\n\t\t[^a]: y\n",
+}
+
+# T223 security review R3: Pandoc reads footnote labels of any length, while
+# the scanner once stopped at 999 characters and so saw no definition.
+LONG_LABEL_LENGTHS = (1_000, 50_000)
+
+
+def long_label_cycle(length: int = 1_000) -> str:
+    """Return a note whose long label references the note itself."""
+
+    label = "a" * length
+    return f"Text [^{label}]\n\n[^{label}]: Dad [^{label}]\n"
+
+
+def long_label_bomb(length: int = 1_000, references: int = 100) -> str:
+    """Return about 200 KB whose long-label references copy a 100 KB note.
+
+    The copies add about 10 MB, above the default 8 MiB budget.
+    """
+
+    label = "a" * length
+    note = "word " * 20_000
+    paragraphs = f"p [^{label}]\n\n" * references
+    return f"Start [^{label}]\n\n[^{label}]: {note}\n\n{paragraphs}"
+
+
+# Paragraphs whose last line Pandoc reads as text with a live "[^a]"
+# reference, although it looks like a definition.
+LAZY_REFERENCE_PARAGRAPHS = {
+    "indented": "p\n    [^a]: y",
+    "quoted-indented": "> p\n    [^a]: y",
+    # Review R2: an indented ">" line is text, not a blank line.
+    "indented-gt-line": "p\n    >\n    [^a]: y",
+    # Review R2: only an ordered list starting at 1 interrupts a paragraph.
+    "ordered-two": "p\n2. [^a]: y",
+    "ordered-zero": "p\n0. [^a]: y",
+    "ordered-ten-paren": "p\n10) [^a]: y",
+    "listed-ordered-two": "- p\n  2. [^a]: y",
+}
+
+
+def lazy_reference_bomb(
+    paragraph: str, references: int = 3_000, note_words: int = 4_000
+) -> str:
+    """Return a 20 KB note referenced lazily from ``references`` paragraphs.
+
+    Pandoc reads every lazy line as a live reference, copies the note for each
+    and exhausts its heap. The scanner once counted none of them.
+    """
+
+    note = "word " * note_words
+    return f"Start [^a]\n\n[^a]: {note}\n\n" + f"{paragraph}\n\n" * references
+
+
+def lazy_definition_bomb(quote: str = "", references: int = 3_000) -> str:
+    """Return about 65 KB of lazy references that once copied nothing (R1)."""
+
+    return lazy_reference_bomb(f"{quote}p\n    [^a]: y", references)
+
+
+# Quoted lazy lines open a quoted note region that the next quoted paragraph
+# continues, so the scanner escapes every later lazy reference instead of
+# counting it. Either way Pandoc copies no note.
+QUOTED_LAZY_REFERENCE_PARAGRAPHS = {
+    # Review R2: inside a quote, an indented ">" line is text as well.
+    "quoted-gt-line": "> p\n>     >\n>     [^a]: y",
+    "quoted-ordered-two": "> p\n> 2. [^a]: y",
+}

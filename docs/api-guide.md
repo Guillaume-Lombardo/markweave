@@ -104,8 +104,11 @@ preview process, not in the API process, and waits for one of
 `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PROCESSES` processes when all are busy. If a preview does not
 finish within `MARKWEAVE_PRESENTATION_PREVIEW_TIMEOUT_SECONDS`, or its process stops before it
 returns a plan, the request returns HTTP 503 with `PRESENTATION_PREVIEW_UNAVAILABLE` and
-`Retry-After`. Retry the same preview. A preview that needs more memory than
-`MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` returns HTTP 422. Each user may have
+`Retry-After`. Retry the same preview. Two outcomes return HTTP 422 `CONVERSION_VALIDATION`
+without `Retry-After`, because sending the same source again repeats the refusal: a preview that
+needs more memory than `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES`, and a plan larger than
+the outline bound described in the [configuration reference](configuration.md). Split or shrink
+the document instead of retrying. Each user may have
 `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PER_USER` previews in flight; another preview from that user
 returns HTTP 429 with `PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED` and `Retry-After`. Disconnecting
 stops the preview process.
@@ -564,13 +567,14 @@ HTTP 413 with `ARCHIVE_SIZE_CONFIRMATION_REQUIRED` indicates that confirmation c
 The job response can include `warnings` with original and final image dimensions.
 A footnote reference inside a footnote definition, such as `[^1]: See [^1].`, is kept as literal
 text with a `footnote_nested` warning that gives its source line and column; `strict=true` refuses
-it as a validation error. A document whose repeated references to long footnotes would make the
-engine copy more note text than the largest admitted source fails validation with the
-`footnote_expansion` category. Reference each long footnote once. A YAML metadata string whose
-footnote references another footnote fails validation with the `footnote_metadata` category; move
-the footnote into the document body. Front matter that uses YAML anchors or aliases fails
-validation with the `yaml_front_matter` category; repeat the value instead. So does front matter
-that does not close with `---` or `...` at the start of a line. Every leading
+it as a validation error. The same warning covers a definition label that validation keeps as text
+because the engine may read its line as a reference. A document whose repeated references to long
+footnotes would make the engine copy more note text than the largest admitted source fails
+validation with the `footnote_expansion` category. Reference each long footnote once. A YAML
+metadata string whose footnote references another footnote fails validation with the
+`footnote_metadata` category; move the footnote into the document body. Front matter that uses YAML
+anchors or aliases fails validation with the `yaml_front_matter` category; repeat the value instead.
+So does front matter that does not close with `---` or `...` at the start of a line. Every leading
 byte-order mark is removed before validation. None of these messages contains document text.
 
 ## Webhooks

@@ -13,7 +13,6 @@ from markdown_it import MarkdownIt
 from markdown_it.rules_block import StateBlock
 from markdown_it.rules_inline import StateInline, image
 from markdown_it.token import Token
-from mdit_py_plugins.front_matter import front_matter_plugin
 from mdit_py_plugins.utils import is_code_block
 from yaml.nodes import ScalarNode
 
@@ -28,12 +27,18 @@ from markweave.conversion.errors import (
     diagnostic,
     validation_error,
 )
-from markweave.conversion.html_policy import _STRUCTURE_SPAN, HtmlPolicy, sanitize_html
+from markweave.conversion.html_policy import (
+    _STRUCTURE_SPAN,
+    HtmlPolicy,
+    escape_literal_html_starts,
+    sanitize_html,
+)
 from markweave.conversion.image_references import (
     FRONT_MATTER_CLOSE_MESSAGE,
     front_matter_close_row,
     image_destinations,
     markdown_lines,
+    pandoc_front_matter_plugin,
     yaml_mapping,
 )
 from markweave.conversion.images import ImageLimits
@@ -58,7 +63,7 @@ _PARSER = (
     MarkdownIt("commonmark", {"html": True})
     .use(bounded_blockquote_plugin)
     .use(linear_html_plugin)
-    .use(front_matter_plugin)
+    .use(pandoc_front_matter_plugin)
 )
 
 
@@ -312,8 +317,15 @@ def _normalize_divs(
 
 
 def presentation_images(markdown: str, dialect: PresentationDialect) -> tuple[str, ...]:
-    """Return the image destinations a presentation of ``markdown`` reads."""
-    text, _, warnings, source_lines, _ = _apply_marp(markdown, dialect)
+    """Return the image destinations a presentation of ``markdown`` can read.
+
+    Discovery uses the sanitize policy to include images from supported HTML.
+    The packaged Markdown is preserved, and presentation planning applies the
+    configured HTML policy to that source before rendering.
+    """
+    text, _, warnings, source_lines, _ = _apply_marp(
+        markdown, dialect, allow_invalid_html=True
+    )
     html_edits: list[tuple[int, int, str]] = []
     with blockquote_error_locations(source_lines):
         try:
@@ -338,7 +350,7 @@ def presentation_images(markdown: str, dialect: PresentationDialect) -> tuple[st
 
 
 def _apply_marp(
-    markdown: str, dialect: PresentationDialect
+    markdown: str, dialect: PresentationDialect, *, allow_invalid_html: bool = False
 ) -> tuple[str, PresentationDialect, list[str], tuple[int, ...], MetadataLocations]:
     markdown = normalize_markdown_source(markdown)
     lines = markdown_lines(markdown)
@@ -350,16 +362,21 @@ def _apply_marp(
     )
     if dialect is PresentationDialect.AUTO:
         dialect = PresentationDialect.MARKDOWN
+    if dialect is PresentationDialect.MARP:
+        tokens = _marp_view_tokens(
+            markdown, tokens, allow_invalid_html=allow_invalid_html
+        )
     note_locations: dict[tuple[int, int], tuple[int, ...]] = {}
     for token in tokens:
         if token.type != "html_block" or token.map is None:
             continue
         comment = token.content.strip()
-        if dialect is not PresentationDialect.MARP or not (
-            comment.startswith("<!--") and comment.endswith("-->")
-        ):
+        if dialect is not PresentationDialect.MARP:
             continue
         start, end = token.map
+        if not (comment.startswith("<!--") and comment.endswith("-->")):
+            _warn_hidden_comment(token.content, start, lines, warnings)
+            continue
         body = comment[4:-3]
         note = body.lstrip()
         directive = _DIRECTIVE.match(note)
@@ -387,6 +404,50 @@ def _apply_marp(
     source_lines = list(range(1, len(lines) + 1))
     _apply_edits(lines, source_lines, edits, locations=note_locations)
     return "".join(lines), dialect, warnings, tuple(source_lines), metadata_locations
+
+
+def _marp_view_tokens(
+    markdown: str, tokens: list[Token], *, allow_invalid_html: bool
+) -> list[Token]:
+    """Parse Marp comments as they remain after D3's literal escapes."""
+    if not any(
+        token.type == "html_block" and not token.content.lstrip().startswith("<!--")
+        for token in tokens
+    ):
+        return tokens
+    try:
+        # An HTML block that D3 renders literally, such as an unfinished
+        # `<script`, a `<pre>` without a closing tag, or `<!ELEMENT`, can own
+        # the lines of a later note. Change only the parser's view. D3 still
+        # sees the submitted text and produces its warning or rejection at the
+        # original location.
+        visible = escape_literal_html_starts(markdown)
+    except ConversionError as error:
+        if (
+            not allow_invalid_html
+            or error.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+        ):
+            raise
+        return tokens
+    return tokens if visible == markdown else _PARSER.parse(visible)
+
+
+def _warn_hidden_comment(
+    content: str, start: int, lines: list[str], warnings: list[str]
+) -> None:
+    """Name a complete comment that another HTML block keeps from being a note."""
+    opening = content.find("<!--")
+    if opening < 0 or content.find("-->", opening + 4) < 0:
+        return
+    line = start + 1 + content.count("\n", 0, opening)
+    column = lines[line - 1].find("<!--") + 1 if line <= len(lines) else 0
+    warnings.append(
+        diagnostic(
+            "marp_note_dropped",
+            "HTML comment that shares an HTML block with other content is not used as a speaker note.",
+            (line, column or 1),
+        )
+    )
 
 
 def _metadata_edits(
