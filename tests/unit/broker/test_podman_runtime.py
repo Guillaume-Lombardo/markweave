@@ -31,6 +31,7 @@ from markweave.broker.operation_deadline import operation_budget
 from markweave.broker.podman_runtime import (
     BoundedCommandRunner,
     CgroupEmptinessWait,
+    PodmanCommandExitError,
     PodmanCommandLimits,
     PodmanIsolationRuntime,
     PodmanRuntimeError,
@@ -38,10 +39,13 @@ from markweave.broker.podman_runtime import (
     SystemdCgroupRemover,
 )
 from markweave.reversions.attempt_channel import (
+    MAX_METADATA_BYTES,
     encode_channel_state,
     encode_response_metadata,
 )
+from markweave.reversions.errors import ReverseErrorCategory
 from markweave.reversions.models import (
+    ReverseAttemptFailure,
     ReverseAttemptRequest,
     ReverseAttemptSuccess,
     ReverseContentLimits,
@@ -122,6 +126,7 @@ class PodmanDouble:
         self.mutate_after_cp = False
         self.mutate_after_cp_leaf: str | None = None
         self.cp_error = False
+        self.cp_failures: dict[str, PodmanRuntimeError] = {}
 
     def remove_cgroup(self, path: Path) -> None:
         self.cgroup_removals.append(path)
@@ -183,8 +188,10 @@ class PodmanDouble:
             return 0, b""
         if argv[0] == "cp" and argv[-1] == "-":
             if self.cp_error:
-                raise PodmanRuntimeError("content-free cp failure")
+                raise PodmanCommandExitError("content-free cp failure")
             leaf = argv[1].rsplit("/", 1)[-1]
+            if leaf in self.cp_failures:
+                raise self.cp_failures[leaf]
             output = _file_archive(leaf, self.workspace[leaf])
             if self.mutate_after_cp or self.mutate_after_cp_leaf == leaf:
                 self.overrides["Id"] = "6" * 64
@@ -570,6 +577,207 @@ def test_workspace_copy_errors_revalidate_the_exact_live_incarnation(
         backend.try_collect_response(runtime_unit, ATTEMPT_ID)
 
     assert [call[0][0] for call in command.calls].count("container") >= 4
+
+
+class _ReplacingCopier(PodmanDouble):
+    """Model ``podman cp`` sizing the TAR header before it opens the file.
+
+    The hook runs between the ``lstat`` and the open of the first marker copy,
+    which is where the attempt's atomic replacement can land in production.
+    """
+
+    def __init__(self, replace_between_stat_and_open: Callable[[], None]) -> None:
+        super().__init__()
+        self._replace: Callable[[], None] | None = replace_between_stat_and_open
+        self.state_copies = 0
+        self.failed_copies = 0
+
+    def __call__(
+        self,
+        arguments: Sequence[str],
+        *,
+        max_output_bytes: int | None = None,
+        input_bytes: bytes | None = None,
+        accepted_exit_codes: frozenset[int] = frozenset({0}),
+    ) -> tuple[int, bytes]:
+        argv = tuple(arguments)[3:]
+        if argv[:1] != ("cp",) or not argv[1].endswith(":/work/response.state"):
+            return super().__call__(
+                arguments,
+                max_output_bytes=max_output_bytes,
+                input_bytes=input_bytes,
+                accepted_exit_codes=accepted_exit_codes,
+            )
+        self.calls.append((argv, max_output_bytes, accepted_exit_codes))
+        self.state_copies += 1
+        header_size = len(self.workspace["response.state"])
+        if self._replace is not None:
+            replace_marker, self._replace = self._replace, None
+            replace_marker()
+        content = self.workspace["response.state"]
+        if len(content) != header_size:
+            # The embedded copier refuses to write past the announced size.
+            self.failed_copies += 1
+            raise PodmanCommandExitError("Podman command failed")
+        return 0, _file_archive("response.state", content)
+
+
+@pytest.mark.unit
+def test_collect_survives_the_marker_replacement_during_a_copy(
+    unit: ManagedUnit, policy: BrokerPolicy
+) -> None:
+    pending = encode_channel_state(ATTEMPT_ID, "pending")
+    complete = encode_channel_state(ATTEMPT_ID, "complete")
+    assert len(complete) == len(pending) + 1
+    failure = ReverseAttemptFailure(ATTEMPT_ID, ReverseErrorCategory.MALFORMED)
+
+    def publish_failure() -> None:
+        command.workspace["response.json"] = encode_response_metadata(failure)
+        command.workspace["response.state"] = complete
+
+    command = _ReplacingCopier(publish_failure)
+    backend = runtime(command)
+    runtime_unit = backend.create(unit, policy)
+    backend.stage_request(runtime_unit, _workspace_request())
+    assert command.workspace["response.state"] == pending
+
+    assert backend.try_collect_response(runtime_unit, ATTEMPT_ID) == failure
+    assert (command.state_copies, command.failed_copies) == (2, 1)
+
+
+@pytest.mark.unit
+def test_collect_copies_the_marker_at_most_twice(
+    unit: ManagedUnit, policy: BrokerPolicy
+) -> None:
+    command = PodmanDouble()
+    backend = runtime(command)
+    runtime_unit = backend.create(unit, policy)
+    command.workspace["response.state"] = encode_channel_state(ATTEMPT_ID, "pending")
+    command.cp_error = True
+    command.calls.clear()
+
+    with pytest.raises(PodmanRuntimeError, match="cp failure"):
+        backend.try_collect_response(runtime_unit, ATTEMPT_ID)
+
+    copies = [call[0] for call in command.calls if call[0][0] == "cp"]
+    assert len(copies) == 2
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "failure",
+    [
+        PodmanRuntimeError("Podman command exceeded its bounds"),
+        PodmanRuntimeError("Podman operation budget expired"),
+    ],
+    ids=["bounds", "budget"],
+)
+def test_collect_copies_the_marker_once_when_the_copy_hits_its_bounds(
+    unit: ManagedUnit, policy: BrokerPolicy, failure: PodmanRuntimeError
+) -> None:
+    command = PodmanDouble()
+    backend = runtime(command)
+    runtime_unit = backend.create(unit, policy)
+    command.workspace["response.state"] = encode_channel_state(ATTEMPT_ID, "pending")
+    command.cp_failures["response.state"] = failure
+    command.calls.clear()
+
+    with pytest.raises(PodmanRuntimeError) as raised:
+        backend.try_collect_response(runtime_unit, ATTEMPT_ID)
+
+    assert raised.value is failure
+    assert _copied_leaves(command) == ["response.state"]
+
+
+@pytest.mark.unit
+def test_collect_copies_a_rejected_marker_archive_once(
+    unit: ManagedUnit, policy: BrokerPolicy
+) -> None:
+    command = PodmanDouble()
+    backend = runtime(command)
+    runtime_unit = backend.create(unit, policy)
+    command.workspace["response.state"] = b"x" * (MAX_METADATA_BYTES + 1)
+    command.calls.clear()
+
+    with pytest.raises(PodmanRuntimeError, match="archive is invalid"):
+        backend.try_collect_response(runtime_unit, ATTEMPT_ID)
+
+    assert _copied_leaves(command) == ["response.state"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("failing", ["response.json", "result.bin"])
+def test_collect_copies_the_response_files_once(
+    unit: ManagedUnit, policy: BrokerPolicy, failing: str
+) -> None:
+    command = PodmanDouble()
+    backend = runtime(command)
+    runtime_unit = backend.create(unit, policy)
+    response = ReverseAttemptSuccess(
+        ATTEMPT_ID, ReverseOutputMode.MARKDOWN, b"converted"
+    )
+    command.workspace["result.bin"] = response.result
+    command.workspace["response.json"] = encode_response_metadata(response)
+    command.workspace["response.state"] = encode_channel_state(ATTEMPT_ID, "complete")
+    command.cp_failures[failing] = PodmanCommandExitError("Podman command failed")
+    command.calls.clear()
+
+    with pytest.raises(PodmanCommandExitError):
+        backend.try_collect_response(runtime_unit, ATTEMPT_ID)
+
+    # Only the marker is ever copied again; the response files never are.
+    expected = ["response.state", "response.json", "result.bin"]
+    assert _copied_leaves(command) == expected[: expected.index(failing) + 1]
+
+
+def _copied_leaves(command: PodmanDouble) -> list[str]:
+    return [
+        call[0][1].rsplit("/", 1)[-1]
+        for call in command.calls
+        if call[0][0] == "cp" and call[0][-1] == "-"
+    ]
+
+
+@pytest.mark.unit
+def test_collect_does_not_copy_again_from_a_replaced_incarnation(
+    unit: ManagedUnit, policy: BrokerPolicy
+) -> None:
+    def replace_unit_and_marker() -> None:
+        command.overrides["Id"] = "6" * 64
+        command.workspace["response.state"] = encode_channel_state(
+            ATTEMPT_ID, "complete"
+        )
+
+    command = _ReplacingCopier(replace_unit_and_marker)
+    backend = runtime(command)
+    runtime_unit = backend.create(unit, policy)
+    backend.stage_request(runtime_unit, _workspace_request())
+
+    with pytest.raises(PodmanRuntimeError, match="invalid"):
+        backend.try_collect_response(runtime_unit, ATTEMPT_ID)
+
+    assert (command.state_copies, command.failed_copies) == (1, 1)
+
+
+@pytest.mark.unit
+def test_collect_copies_the_marker_once_on_an_unexpected_error(
+    unit: ManagedUnit, policy: BrokerPolicy
+) -> None:
+    def interrupt() -> None:
+        command.calls.clear()
+        raise RuntimeError("interrupted copy")
+
+    command = _ReplacingCopier(interrupt)
+    backend = runtime(command)
+    runtime_unit = backend.create(unit, policy)
+    backend.stage_request(runtime_unit, _workspace_request())
+
+    with pytest.raises(RuntimeError, match="interrupted copy"):
+        backend.try_collect_response(runtime_unit, ATTEMPT_ID)
+
+    assert command.state_copies == 1
+    # The incarnation is still revalidated before the error propagates.
+    assert [call[0][0] for call in command.calls].count("container") >= 1
 
 
 @pytest.mark.unit
@@ -1747,8 +1955,24 @@ def test_command_runner_kills_timed_out_process_group(tmp_path: Path) -> None:
         executable, PodmanCommandLimits(0.05), environment={"PATH": "/usr/bin:/bin"}
     )
 
-    with pytest.raises(PodmanRuntimeError, match="bounds"):
+    with pytest.raises(PodmanRuntimeError, match="bounds") as raised:
         runner(("fixed",))
+
+    assert not isinstance(raised.value, PodmanCommandExitError)
+
+
+@pytest.mark.unit
+def test_command_runner_reports_a_refused_exit_status_apart(tmp_path: Path) -> None:
+    executable = tmp_path / "exits"
+    executable.write_text('#!/bin/sh\nexit "$1"\n', encoding="utf-8")
+    executable.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
+    runner = BoundedCommandRunner(
+        executable, PodmanCommandLimits(1), environment={"PATH": "/usr/bin:/bin"}
+    )
+
+    assert runner(("1",), accepted_exit_codes=frozenset({0, 1})) == (1, b"")
+    with pytest.raises(PodmanCommandExitError, match="failed"):
+        runner(("2",))
 
 
 @pytest.mark.unit
@@ -1769,6 +1993,7 @@ def test_command_runner_bounds_output_and_hides_stderr(tmp_path: Path) -> None:
         runner(("fixed",))
 
     assert "secret" not in str(raised.value)
+    assert not isinstance(raised.value, PodmanCommandExitError)
 
 
 @pytest.mark.unit
@@ -1809,6 +2034,7 @@ def test_command_runner_is_hermetic_and_reaps_after_unexpected_read_error(
         runner(("block",))
 
     assert "secret" not in str(raised.value)
+    assert not isinstance(raised.value, PodmanCommandExitError)
     assert spawned and spawned[0].poll() is not None
 
 
