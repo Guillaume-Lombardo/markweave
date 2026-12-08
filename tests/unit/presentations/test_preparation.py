@@ -485,3 +485,8 @@ def test_presentation_metadata_follows_document_validation(
     assert raised.value.category == "yaml_front_matter"
     assert raised.value.location == location
     assert message in str(raised.value)
+
+
+def test_leading_thematic_break_does_not_hide_the_first_slide() -> None:
+    prepared = plan("---\n\n## First slide\n\n---\n\n## Second slide\n")
+    assert prepared.titles == ("First slide", "Second slide")

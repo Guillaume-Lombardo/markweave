@@ -448,6 +448,24 @@ def test_final_image_accepts_a_large_quote_rich_document() -> None:
         assert b"Uses a cached connection" in document
 
 
+def test_final_image_keeps_footnotes_in_blocks_after_a_definition() -> None:
+    client = ServiceClient(os.environ["MARKWEAVE_E2E_CONVERSION_URL"])
+    client.login("e2e-admin", "e2e-admin-password")
+    source = (
+        b"---\n\nBody[^detail].\n\n[^detail]: Note text.\n"
+        b"## Section[^detail]\n- Item[^detail]\n\n---\n"
+    )
+    _, location = submit_conversion(client, None, "docx", source)
+    converted = wait_for_job(client, location, timeout_seconds=60)
+    assert converted["state"] == "succeeded", converted.get("error_message")
+    # The job resource omits ``warnings`` when there are none.
+    assert converted.get("warnings", []) == []
+    result = client.request("GET", location + "/result")
+    expect(result, 200, "download the DOCX with adjacent footnote references")
+    with zipfile.ZipFile(io.BytesIO(result.body)) as docx:
+        assert docx.read("word/document.xml").count(b"<w:footnoteReference ") == 3
+
+
 def test_final_image_neutralizes_nested_footnotes_and_bounds_pandoc_memory() -> None:
     client = ServiceClient(os.environ["MARKWEAVE_E2E_CONVERSION_URL"])
     client.login("e2e-admin", "e2e-admin-password")
@@ -458,8 +476,8 @@ def test_final_image_neutralizes_nested_footnotes_and_bounds_pandoc_memory() -> 
     converted = wait_for_job(client, location, timeout_seconds=60)
     assert converted["state"] == "succeeded", converted.get("error_message")
     assert converted["warnings"] == [
-        "[footnote_nested at 3:19] A footnote reference inside a footnote was kept "
-        "as text."
+        "[footnote_nested at 3:19] A footnote reference or definition inside a "
+        "footnote was kept as text."
     ]
     result = client.request("GET", location + "/result")
     expect(result, 200, "download the nested-footnote DOCX")

@@ -22,7 +22,6 @@ from markdown_it.utils import EnvType
 from mdit_py_plugins.dollarmath.index import math_inline_dollar
 from mdit_py_plugins.footnote import footnote_plugin
 from mdit_py_plugins.footnote.index import footnote_inline
-from mdit_py_plugins.front_matter import front_matter_plugin
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
 from markweave.conversion.errors import (
@@ -33,6 +32,7 @@ from markweave.conversion.errors import (
 from markweave.conversion.image_references import (
     MARKDOWN,
     decoded_destination_variants,
+    pandoc_front_matter_plugin,
     yaml_mapping,
 )
 from markweave.conversion.markdown_blockquote import bounded_blockquote_plugin
@@ -778,7 +778,7 @@ def _source_parser(*, metadata: bool) -> MarkdownIt:
     parser.use(bounded_blockquote_plugin, report_line=not metadata)
     parser.enable("table").use(footnote_plugin)
     if not metadata:
-        parser.use(front_matter_plugin)
+        parser.use(pandoc_front_matter_plugin)
     # A CommonMark type-7 block can swallow everything up to the next blank line.
     # Parse block structure without HTML so it cannot hide Markdown code or metadata.
     parser.disable("html_block")

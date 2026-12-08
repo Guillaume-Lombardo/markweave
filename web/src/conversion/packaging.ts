@@ -185,7 +185,7 @@ function resourceParser(): Parser {
   return parser;
 }
 
-/** The service's front-matter block rule (mdit-py-plugins), ported exactly. */
+/** The service's front-matter block rule with Pandoc's blank-line exception. */
 function frontMatter(parser: Parser): void {
   parser.block.ruler.before("table", "front_matter", frontMatterRule, {
     alt: ["paragraph", "reference", "blockquote", "list"],
@@ -202,6 +202,7 @@ function frontMatterRule(
   let start = state.bMarks[startLine]! + state.tShift[startLine]!;
   let maximum = state.eMarks[startLine]!;
   if (startLine !== 0 || state.src[0] !== marker) return false;
+  if (endLine > 1 && state.isEmpty(1)) return false;
   let position = start + 1;
   while (position <= maximum && position < state.src.length) {
     if (state.src[position] !== marker) break;

@@ -16,9 +16,10 @@ from urllib.parse import unquote, urlsplit
 
 import yaml
 from markdown_it import MarkdownIt
+from markdown_it.rules_block import StateBlock
 from markdown_it.token import Token
 from mdit_py_plugins.footnote import footnote_plugin
-from mdit_py_plugins.front_matter import front_matter_plugin
+from mdit_py_plugins.front_matter.index import _front_matter_rule
 from yaml.events import AliasEvent
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
@@ -48,11 +49,31 @@ class _ResourceParser(MarkdownIt):
         return True
 
 
+def _pandoc_front_matter_rule(
+    state: StateBlock, start: int, end: int, silent: bool
+) -> bool:
+    # Pandoc reads the initial delimiter as a thematic break if a blank line
+    # follows it, even when another delimiter occurs later in the document.
+    if start == 0 and end > 1 and state.isEmpty(1):
+        return False
+    return _front_matter_rule(state, start, end, silent)
+
+
+def pandoc_front_matter_plugin(parser: MarkdownIt) -> None:
+    """Keep the shared front matter rule with Pandoc's blank-line exception."""
+    parser.block.ruler.before(
+        "table",
+        "front_matter",
+        _pandoc_front_matter_rule,
+        {"alt": ["paragraph", "reference", "blockquote", "list"]},
+    )
+
+
 MARKDOWN = (
     _ResourceParser("commonmark", {"html": True})
     .use(bounded_blockquote_plugin)
     .use(linear_html_plugin)
-    .use(front_matter_plugin)
+    .use(pandoc_front_matter_plugin)
     .use(footnote_plugin)
 )
 METADATA_MARKDOWN = (

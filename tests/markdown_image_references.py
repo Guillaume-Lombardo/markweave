@@ -95,6 +95,11 @@ MARKDOWN_CASES = (
     '<p align="center"><img src="assets/logo.png" width=320></p>',
     '<div>\n<img src="assets/a&amp;b.png" alt="Logo">\n</div>',
     "---\nlogo: '<img src=\"cover.png\">'\n---\n\n# Title",
+    '--- \n \t \n<img src="after-rule.png">\n\n---\n',
+    "---\n\n![a](after-rule.png)\n\n---\n",
+    # Not blank for CommonMark, so the block stays YAML for both parsers.
+    '---\n\v\ntitle: <img src="meta.png">\n---\n\n![b](body.png)\n',
+    '---\n\xa0\ntitle: <img src="meta.png">\n---\n\n![b](body.png)\n',
     'A <img src="visible.png"> and `<img src="example.png">`.',
     '<!-- <img src="hidden.png"> -->\n\n<img src="visible.png">',
     "<script\n![Chart](chart.png)",
