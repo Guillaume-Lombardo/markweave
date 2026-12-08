@@ -13,6 +13,7 @@ import http.client
 import io
 import json
 import os
+import re
 import secrets
 import struct
 import subprocess
@@ -1230,12 +1231,18 @@ def exercise_unfinished_html_and_projected_math(
         or b"<w:hyperlink" not in document
         or b"https://example.com/no-break" not in relationships
         or b"title=" in document
-        or b"slanted" not in document
-        or b"<i>" in document
+        or b"&lt;i&gt;" in document
+        or _ITALIC_SLANTED_RUN.search(document) is None
     ):
         raise WorkflowFailure(
             "HTML policy: unfinished HTML or projected math rendered incorrectly"
         )
+
+
+# The translated <i> must reach Word as an italic run, not as escaped tag text.
+_ITALIC_SLANTED_RUN = re.compile(
+    rb"<w:r>(?:(?!</w:r>).)*?<w:i ?/>(?:(?!</w:r>).)*?slanted", re.DOTALL
+)
 
 
 def validate_docx(content: bytes, operation: str) -> None:
