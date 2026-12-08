@@ -33,6 +33,14 @@ title=Read only>no-break title</a> stays a link.
 
 After rule.
 
+Unfinished active tag <script
+
+Unfinished processing instruction <?xml
+
+Unfinished CDATA <![CDATA[
+
+Unfinished declaration <!DOCTYPE
+
 ## Figure
 
 <img src="figure.png" alt="Approved image" width="32" height="24">

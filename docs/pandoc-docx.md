@@ -74,9 +74,11 @@ The default `MARKWEAVE_CONVERSION_HTML_POLICY=sanitize` accepts a limited HTML s
   marker, are read like markdown-it reads them, without the quote markers.
 - A tag that never closes, such as `<b onclick=x` at the end of a paragraph, is displayed
   literally with a warning instead of failing the conversion, even with an event handler or a
-  prohibited URI. A complete tag with such an attribute still fails validation. Unfinished
-  active elements (`script`, `style`, `iframe`, `svg`, `math`, and similar names), processing
-  instructions (`<?`), CDATA sections, and doctypes also still fail validation.
+  prohibited URI. Unfinished active tags such as `<script` and `</iframe`, processing
+  instructions (`<?`), CDATA sections, and doctypes also appear literally with an
+  `html_literal` warning. A closing delimiter within the same paragraph makes the construct
+  complete. Complete active constructs and complete tags with prohibited attributes fail
+  validation, including malformed active tags with a closing angle.
 - A no-break space (U+00A0) inside an unquoted attribute value, such as a link `title`, stays
   part of the value, as in markdown-it. Only ASCII spaces separate attributes.
 - Each paragraph or setext heading is read on its own: math, comments, and tags in one block do
@@ -86,7 +88,7 @@ The default `MARKWEAVE_CONVERSION_HTML_POLICY=sanitize` accepts a limited HTML s
 - An HTML comment inside a code span in math, such as ``$$`a<!-- x -->b`$$``, stays literal
   text: Pandoc reads it as math and markdown-it as code, so neither reads it as HTML.
 
-Active elements such as `script`, event handlers, prohibited URI schemes, and raw Pandoc
+Complete active elements such as `script`, event handlers, prohibited URI schemes, and raw Pandoc
 attributes fail validation. Set the policy to `reject` to reject raw HTML. Select **Fail on HTML
 warnings** in the browser, submit `strict=true` to the conversion API, or use `markweave convert
 --strict` to fail a job when the HTML policy would otherwise return a warning. Warnings use

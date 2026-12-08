@@ -28,7 +28,12 @@ from markweave.conversion.errors import (
     diagnostic,
     validation_error,
 )
-from markweave.conversion.html_policy import _STRUCTURE_SPAN, HtmlPolicy, sanitize_html
+from markweave.conversion.html_policy import (
+    _STRUCTURE_SPAN,
+    HtmlPolicy,
+    escape_unfinished_active_html,
+    sanitize_html,
+)
 from markweave.conversion.image_references import (
     FRONT_MATTER_CLOSE_MESSAGE,
     front_matter_close_row,
@@ -313,7 +318,9 @@ def _normalize_divs(
 
 def presentation_images(markdown: str, dialect: PresentationDialect) -> tuple[str, ...]:
     """Return the image destinations a presentation of ``markdown`` reads."""
-    text, _, warnings, source_lines, _ = _apply_marp(markdown, dialect)
+    text, _, warnings, source_lines, _ = _apply_marp(
+        markdown, dialect, allow_invalid_html=True
+    )
     html_edits: list[tuple[int, int, str]] = []
     with blockquote_error_locations(source_lines):
         try:
@@ -338,7 +345,7 @@ def presentation_images(markdown: str, dialect: PresentationDialect) -> tuple[st
 
 
 def _apply_marp(
-    markdown: str, dialect: PresentationDialect
+    markdown: str, dialect: PresentationDialect, *, allow_invalid_html: bool = False
 ) -> tuple[str, PresentationDialect, list[str], tuple[int, ...], MetadataLocations]:
     markdown = normalize_markdown_source(markdown)
     lines = markdown_lines(markdown)
@@ -350,6 +357,24 @@ def _apply_marp(
     )
     if dialect is PresentationDialect.AUTO:
         dialect = PresentationDialect.MARKDOWN
+    if dialect is PresentationDialect.MARP and any(
+        token.type == "html_block" and not token.content.lstrip().startswith("<!--")
+        for token in tokens
+    ):
+        try:
+            # An unfinished HTML block can own the lines of a later note.
+            # Change only the parser's view. D3 still sees the submitted text
+            # and produces its warning or rejection at the original location.
+            visible = escape_unfinished_active_html(markdown)
+        except ConversionError as error:
+            if (
+                not allow_invalid_html
+                or error.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+            ):
+                raise
+        else:
+            if visible != markdown:
+                tokens = _PARSER.parse(visible)
     note_locations: dict[tuple[int, int], tuple[int, ...]] = {}
     for token in tokens:
         if token.type != "html_block" or token.map is None:
