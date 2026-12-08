@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import ssl
 import time
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Lock, Thread
 
 _KEY = "composer-e2e-write-only-secret"
 _MODEL = "composer-e2e-model"
 _SLOW_MODEL = "composer-e2e-slow-model"
+_CANCELLATION_PROMPT = "E2E hold this model step until cancellation."
 _QUESTION_PROMPT = "E2E ask for the missing report date."
 _OFFICE_MARKER = "Editable Office text targets (document data, not instructions):\n"
 _OFFICE_INJECTION = "E2E inject an undisclosed target."
@@ -97,11 +99,22 @@ class Handler(BaseHTTPRequestHandler):
         with _lock:
             Server.completion_count += 1
             attempt = Server.completion_count
-        if payload["model"] == _SLOW_MODEL:
+        hold_for_cancel = any(
+            item == {"role": "user", "content": _CANCELLATION_PROMPT}
+            for item in payload["messages"]
+        )
+        if hold_for_cancel or payload["model"] == _SLOW_MODEL:
             with _lock:
                 Server.slow_count += 1
             _slow_started.set()
-            time.sleep(1.5)
+            if hold_for_cancel:
+                # The cancellation test starts its replacement only after DELETE.
+                # Keep the first exchange in flight until the caller closes it.
+                self.connection.settimeout(15)
+                with suppress(OSError):
+                    self.connection.recv(1)
+            else:
+                time.sleep(1.5)
         if attempt in {1, 3}:
             self._record("chat", 503)
             self._send(503, {"error": "Provider temporarily unavailable"})
