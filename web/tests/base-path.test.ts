@@ -75,7 +75,9 @@ test("reserved segments cover every root application and public path", async () 
   for (const name of [...roots, "_frontend", "_next", "api", "health"])
     expect(RESERVED_BASE_PATH_SEGMENTS).toContain(name.toLowerCase());
   const python = await readFile("../src/markweave/public_base_path.py", "utf8");
-  const block = /RESERVED_SEGMENTS = frozenset\(\{([^}]*)\}\)/u.exec(python);
+  const block = /RESERVED_SEGMENTS = frozenset\(\s*\{([^}]*)\}\s*\)/u.exec(
+    python,
+  );
   expect(block).not.toBeNull();
   const pythonSegments = [...block![1]!.matchAll(/"([^"]+)"/gu)].map(
     (match) => match[1],
