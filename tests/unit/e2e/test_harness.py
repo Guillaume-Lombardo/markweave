@@ -1397,14 +1397,110 @@ def test_runner_invokes_next_administration_with_restored_policy_evidence(
 
 @pytest.mark.unit
 def test_reverse_lease_cap_is_verified_before_its_short_retention_can_expire() -> None:
-    runtime = _function(_runner_text(), "e2e_phase_browser_runtime")
+    runner = _runner_text()
+    runtime = _function(runner, "e2e_phase_browser_runtime")
     prepare = runtime.index("prepare-reverse-lease-recovery-cap")
-    restart = runtime.index("\nuse_browser_runtime\n", prepare)
-    verify = runtime.index("verify-reverse-lease-recovery-cap", restart)
+    restart = runtime.index(
+        "\nuse_browser_runtime verify_lease_recovery_caps "
+        '"$lease_cap_state" "$reverse_lease_cap_state"\n',
+        prepare,
+    )
     stability = runtime.index("wait_for_reverse_worker_broker", restart)
+    verifiers = _function(runner, "verify_lease_recovery_caps")
 
-    assert runtime.index("use_held_runtime") < prepare < restart < verify < stability
-    assert "--timeout-seconds 180" in runtime[verify:stability]
+    assert runtime.index("use_held_runtime") < prepare < restart < stability
+    assert "verify-lease-recovery-cap" not in runtime[restart:]
+    assert "verify-reverse-lease-recovery-cap" not in runtime[restart:]
+    assert "--timeout-seconds 180" in verifiers
+    assert '--base-url "$(application_base_url)"' in verifiers
+
+
+def _browser_runtime_with_lease_cap_verifiers(
+    tmp_path: Path, *, reverse_exit: int, profile: str
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run the real runtime switch with stubs and a router that is slow to become ready."""
+    runner = _runner_text()
+    log = tmp_path / "events.log"
+    script = "\n".join(
+        [
+            "set -euo pipefail",
+            f"log={log}",
+            "application_runtime=held router_name=router application_name=app",
+            f"profile={profile} temporary_directory={tmp_path}",
+            "worker_one_name=w1 worker_two_name=w2",
+            "created=()",
+            'podman() { [[ $1 == start ]] && echo workers >>"$log"; return 0; }',
+            "start_frontend_if_stopped() { :; }",
+            'start_application() { echo app >>"$log"; }',
+            "application_base_url() { echo http://127.0.0.1:1; }",
+            'wait_for_url() { echo api-ready >>"$log"; }',
+            # The router readiness probe is slow; verifiers must be done before it.
+            'start_production_router() { echo router-start >>"$log"; sleep 0.2; '
+            'echo router-ready >>"$log"; }',
+            "uv() {",
+            "  sleep 0.1",
+            '  echo "$5 ${11}" >>"$log"',
+            f"  [[ $5 == verify-reverse-lease-recovery-cap ]] && return {reverse_exit}",
+            "  return 0",
+            "}",
+            "use_browser_runtime() {",
+            _function(runner, "use_browser_runtime"),
+            "}",
+            "verify_lease_recovery_caps() {",
+            _function(runner, "verify_lease_recovery_caps"),
+            "}",
+            "use_browser_runtime verify_lease_recovery_caps forward.json reverse.json",
+            'echo "runtime=$application_runtime" >>"$log"',
+        ]
+    )
+    result = subprocess.run(
+        ["bash", "-c", script],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return result, log.read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("profile", ["standalone", "distributed"])
+@pytest.mark.container_runtime_guard_exempt(
+    reason="defines a shell function named podman as a stub; no container runs"
+)
+def test_lease_cap_verifiers_read_the_direct_api_before_router_readiness(
+    tmp_path: Path, profile: str
+) -> None:
+    result, events = _browser_runtime_with_lease_cap_verifiers(
+        tmp_path, reverse_exit=0, profile=profile
+    )
+
+    assert result.returncode == 0, result.stderr
+    api_ready = events.index("api-ready")
+    forward = events.index("verify-lease-recovery-cap forward.json")
+    reverse = events.index("verify-reverse-lease-recovery-cap reverse.json")
+    router = events.index("router-start")
+    assert events.index("app") < api_ready < min(forward, reverse)
+    assert max(forward, reverse) < router < events.index("router-ready")
+    assert events[-1] == "runtime=browser"
+    assert ("workers" in events) is (profile == "distributed")
+
+
+@pytest.mark.unit
+@pytest.mark.container_runtime_guard_exempt(
+    reason="defines a shell function named podman as a stub; no container runs"
+)
+def test_reverse_lease_cap_failure_stops_the_runtime_switch_before_the_router(
+    tmp_path: Path,
+) -> None:
+    result, events = _browser_runtime_with_lease_cap_verifiers(
+        tmp_path, reverse_exit=1, profile="standalone"
+    )
+
+    assert result.returncode != 0
+    assert "verify-reverse-lease-recovery-cap reverse.json" in events
+    assert "router-start" not in events
+    assert not any(event.startswith("runtime=") for event in events)
 
 
 @pytest.mark.unit
@@ -1441,7 +1537,7 @@ def test_next_conversion_admission_phase_holds_workers_and_restores_runtime() ->
             'restart_backend_and_router "$application_name"', admission_index
         )
     ]
-    assert "\nuse_browser_runtime\n" in restore
+    assert "\nuse_browser_runtime verify_lease_recovery_caps " in restore
     browser_runtime = _function(runner, "use_browser_runtime")
     assert 'podman start "$worker_one_name" "$worker_two_name"' in browser_runtime
     assert browser_runtime.count("start_application") == 1

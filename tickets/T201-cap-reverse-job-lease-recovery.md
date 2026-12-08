@@ -64,6 +64,11 @@ Source: G1L-957 (T186) "Separate follow-up" note and the 2026-12-07 follow-up li
 - 2026-12-08: Applied round-2 review feedback. The final-image harness now polls the reverse
   failure right after the restart, within 180 seconds, before the 60-second retention can expire
   it. The broker stability check runs only afterwards.
+- 2026-12-08: Applied round-3 review feedback. The 60-second E2E retention stays, because the
+  reverse expiry scenario relies on it and distributed workers keep the settings they were created
+  with. Both lease-cap verifiers now read the direct API as soon as it is ready, concurrently and
+  before the router readiness probe. A stubbed harness test covers a slow router and failure
+  propagation.
 
 ## Synchronization
 
