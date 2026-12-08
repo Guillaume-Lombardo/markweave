@@ -41,6 +41,15 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 - The web client matches raw HTML opening tags in linear time when it packages a selected
   Markdown file with its local images, which bounds HTML tag matching time in the browser tab.
+- Presentation previews parse Markdown in a short-lived process outside the API process, so large
+  or concurrent previews no longer slow down other API requests.
+  `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PROCESSES` (default 1) bounds how many run at once, and
+  `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PER_USER` (default 1) refuses further previews from the same
+  user with HTTP 429 `PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED`.
+  `MARKWEAVE_PRESENTATION_PREVIEW_TIMEOUT_SECONDS` (default 120) bounds the wait and the preview,
+  and `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` (default 1 GiB) caps each process. A
+  preview that times out, stops early, or whose client disconnects has its process killed; the
+  first two return HTTP 503 `PRESENTATION_PREVIEW_UNAVAILABLE` with `Retry-After`.
 
 <a id="release-0-10-0"></a>
 

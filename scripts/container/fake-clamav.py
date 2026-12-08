@@ -12,7 +12,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from types import FrameType
 
-MAX_STREAM_BYTES = 2_000_000
+# Bounded like clamd's StreamMaxLength, and above every upload the E2E settings
+# admit: the confirmed hard ceiling is four times the 1 MB standard upload limit.
+MAX_STREAM_BYTES = 16_000_000
 EICAR_TEST_MARKER = (
     rb"X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
 )

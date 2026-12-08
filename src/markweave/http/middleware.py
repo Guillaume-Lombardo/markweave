@@ -7,6 +7,8 @@ from fastapi import status
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 CONVERSION_UPLOAD_LIFETIME = "markweave_conversion_upload_lifetime"
+# The unwrapped ASGI receive, for watching a client disconnect after the body.
+CONVERSION_UPLOAD_RECEIVE = "markweave_conversion_upload_receive"
 
 
 class ConversionUploadLifetime:

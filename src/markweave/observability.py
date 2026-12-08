@@ -50,6 +50,7 @@ _LOG_EVENTS = frozenset(
         "job_recovery_completed",
         "insecure_evaluation_mode_enabled",
         "malware_scanning_delegated_to_trusted_upstream",
+        "presentation_preview_failed",
         "readiness_failed",
         "reversion_job_expiration_completed",
         "reversion_job_processing_failed",
@@ -199,8 +200,26 @@ _SAFE_LOG_FIELDS = frozenset(
         "version_id",
         "worker_id",
         "runtime_state",
+        "preview_failure",
+        "exit_code",
+        "exception_type",
+        "stderr_bytes",
     }
 )
+_PREVIEW_FAILURES = frozenset(
+    {
+        "start_failed",
+        "timed_out",
+        "broken_pipe",
+        "exited",
+        "output_too_large",
+        "malformed_output",
+        "disconnected",
+    }
+)
+_EXCEPTION_TYPE_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,127}\Z")
+_MAX_EXIT_CODE = 255
+_MAX_LOG_BYTE_COUNT = 1 << 40
 
 
 def normalize_correlation_id(value: str | None) -> str:
@@ -810,11 +829,11 @@ def _validate_log_field(name: str, value: object) -> object:
         if not isinstance(value, str):
             raise ValueError("Log worker identifier is invalid")
         return require_worker_id(value)
-    if name == "runtime_state":
-        if not isinstance(value, str) or value not in _REVERSION_RUNTIME_STATES:
-            raise ValueError("Reverse runtime state is invalid")
-        return value
+    if name in {"exception_type", "exit_code", "stderr_bytes"}:
+        return _validate_preview_log_value(name, value)
     fixed_values = {
+        "preview_failure": _PREVIEW_FAILURES,
+        "runtime_state": _REVERSION_RUNTIME_STATES,
         "method": _LOG_METHODS,
         "operation": _LOG_OPERATIONS,
         "state": _LOG_STATES,
@@ -828,6 +847,21 @@ def _validate_log_field(name: str, value: object) -> object:
     if name in {"status_code", "duration_seconds"}:
         return _validate_numeric_log_value(name, value)
     raise ValueError("Unsupported structured log field")
+
+
+def _validate_preview_log_value(name: str, value: object) -> object:
+    if name == "exception_type":
+        if not isinstance(value, str) or not _EXCEPTION_TYPE_PATTERN.match(value):
+            raise ValueError("Log exception type is invalid")
+        return value
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("Log count is invalid")
+    if name == "exit_code":
+        if not -_MAX_EXIT_CODE <= value <= _MAX_EXIT_CODE:
+            raise ValueError("Log exit code is invalid")
+    elif not 0 <= value <= _MAX_LOG_BYTE_COUNT:
+        raise ValueError("Log byte count is invalid")
+    return value
 
 
 def _validate_uuid_log_value(value: object) -> str:
