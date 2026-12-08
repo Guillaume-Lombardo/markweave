@@ -46,6 +46,8 @@ T122 (Done), round-8 UX decisions.
 
 - 2026-12-08: Implemented H11-1 through H11-8. Five Playwright scenarios passed on the production frontend image with the published standalone backend. The round-12 review bundle contains 44 captures. The independent design review is pending.
 
+- 2026-12-08 — Implemented I12-1 through I12-7. The production frontend and published standalone backend passed the Composer, revision pairing, and document output browser scenarios. The round-13 review bundle contains 46 captures. Independent design review and distributed CI are pending.
+
 ## Synchronization
 
 Keep status, scope, acceptance criteria, dependencies, and progress aligned with G1L-978.

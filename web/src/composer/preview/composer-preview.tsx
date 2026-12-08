@@ -37,6 +37,13 @@ type OfficeFrame = {
   previewSha256?: string;
 };
 
+type PreviewFailure = {
+  draftId: string;
+  revisionNumber: number;
+  reason: string;
+};
+const unsafePreview = "document cannot be shown safely in the native preview.";
+
 export interface ComposerPreviewProps {
   draftId: string;
   revisionId: string;
@@ -75,7 +82,7 @@ export function ComposerPreview({
 }: ComposerPreviewProps) {
   const [frames, setFrames] = useState<OfficeFrame[]>([]);
   const [activeToken, setActiveToken] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<PreviewFailure | null>(null);
   const [loading, setLoading] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [activeArtifact, setActiveArtifact] = useState<PreviewArtifact | null>(
@@ -138,7 +145,7 @@ export function ComposerPreview({
       revisionArtifactPath(draftId, revisionId, "download"),
     );
   } catch (caught) {
-    pathError = caught instanceof Error ? caught.message : "Invalid revision.";
+    pathError = caught instanceof Error ? caught.message : "invalid revision.";
   }
 
   const requestKey = `${draftId}:${revisionId}:${format}:${expectedPreview}:${expectedDownload}:${previewSha256 ?? ""}:${maxSerializedMarkupBytes ?? "default"}`;
@@ -266,9 +273,12 @@ export function ComposerPreview({
             )
               return;
             setLoading(false);
-            setError(
-              caught instanceof Error ? caught.message : "The preview failed.",
-            );
+            setError({
+              draftId: pending.draftId,
+              revisionNumber: pending.revisionNumber,
+              reason:
+                caught instanceof Error ? caught.message : "preview failed.",
+            });
             setFrames((current) =>
               current.filter((item) => item.token !== pending.token),
             );
@@ -300,7 +310,11 @@ export function ComposerPreview({
         data.type === "composer-preview-runtime-error" &&
         matching.token === activeRef.current
       ) {
-        setError("This document cannot be shown safely in the native preview.");
+        setError({
+          draftId: matching.draftId,
+          revisionNumber: matching.revisionNumber,
+          reason: unsafePreview,
+        });
         return;
       }
       if (
@@ -331,7 +345,11 @@ export function ComposerPreview({
         setFrames((current) =>
           current.filter((item) => item.token !== matching.token),
         );
-        setError("This document cannot be shown safely in the native preview.");
+        setError({
+          draftId: matching.draftId,
+          revisionNumber: matching.revisionNumber,
+          reason: unsafePreview,
+        });
       }
     };
     window.addEventListener("message", onMessage);
@@ -378,10 +396,10 @@ export function ComposerPreview({
     setError(null);
   };
 
-  const onPdfError = (key: string, message: string) => {
-    if (format !== "pdf" || pathError || key !== requestKey) return;
+  const onPdfError = (key: string, reason: string) => {
+    if (format !== "pdf" || pathError || key !== requestKeyRef.current) return;
     setLoading(false);
-    setError(message);
+    setError({ draftId, revisionNumber, reason });
   };
 
   const onPdfUnauthorized = (key: string) => {
@@ -390,16 +408,23 @@ export function ComposerPreview({
     unauthorizedRef.current?.();
   };
 
+  const failure = pathError
+    ? { revisionNumber, reason: pathError }
+    : error?.draftId === draftId
+      ? error
+      : null;
+
   return (
     <section className={className} aria-label="Revision preview">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
-        <div className="flex items-center gap-2">
-          <strong className="text-sm">
-            {displayFormat.toUpperCase()} preview
-          </strong>
-          {loading && <span role="status">Preparing revision…</span>}
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div
+        role="group"
+        aria-label="Preview controls"
+        className="flex flex-wrap items-center justify-between gap-2 pb-3 sm:flex-nowrap"
+      >
+        <strong className="shrink-0 text-sm">
+          {displayFormat.toUpperCase()} preview
+        </strong>
+        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
           <Button
             size="sm"
             type="button"
@@ -439,12 +464,16 @@ export function ComposerPreview({
             ))}
         </div>
       </div>
-      {(pathError || error) && (
+      {failure ? (
         <p role="alert" className="mb-2 text-sm text-danger">
-          Revision {revisionNumber} can&apos;t be previewed:{" "}
-          {pathError || error}
+          Revision {failure.revisionNumber} can&apos;t be previewed:{" "}
+          {failure.reason}
         </p>
-      )}
+      ) : loading ? (
+        <p role="status" className="mb-2 text-sm text-muted">
+          Preparing revision {revisionNumber}…
+        </p>
+      ) : null}
       {!pathError &&
         !activeForDraft &&
         (onDownload ? (

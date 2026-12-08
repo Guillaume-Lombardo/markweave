@@ -435,14 +435,14 @@ test("PDF canvas failure reports the exact revision without announcing a usable 
       onError={onError}
     />,
   );
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Canvas is unavailable.",
+  await waitFor(() =>
+    expect(onError).toHaveBeenCalledWith(
+      "canvas-broken",
+      "Canvas is unavailable.",
+    ),
   );
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(onReady).not.toHaveBeenCalled();
-  expect(onError).toHaveBeenCalledWith(
-    "canvas-broken",
-    "Canvas is unavailable.",
-  );
   expect(screen.queryByLabelText("PDF page 1")).toBeNull();
   view.unmount();
   expect(task.destroy).toHaveBeenCalled();

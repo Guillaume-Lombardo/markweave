@@ -996,14 +996,20 @@ export function nextPollDelay(currentMilliseconds: number): number {
   return Math.min(Math.ceil(currentMilliseconds * 1.6), POLL_MAX_MS);
 }
 
+export function conversionFailure(job: ConversionResponse) {
+  const { text, guidance } = formatDiagnostic(
+    job.error_code === "source_integrity"
+      ? "Couldn't verify the uploaded file. Choose it again and retry."
+      : (job.error_message ?? ""),
+    job.error_code,
+  );
+  return { message: text || "The conversion failed.", guidance };
+}
+
 export function statusPresentation(job: ConversionResponse): string {
   if (job.state === "failed") {
-    if (job.error_code === "source_integrity") {
-      return "Couldn't verify the uploaded file. Choose it again and retry.";
-    }
-    return (
-      formatDiagnostic(job.error_message ?? "").text || "The conversion failed."
-    );
+    const { message, guidance } = conversionFailure(job);
+    return guidance ? `${message} ${guidance}` : message;
   }
   if (job.state === "cancelled") return "The conversion was cancelled.";
   if (job.state === "expired")

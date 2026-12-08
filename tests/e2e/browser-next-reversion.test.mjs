@@ -128,7 +128,7 @@ async function exerciseStructuredPptx(page) {
   await page.getByRole("heading", { name: "Composer", exact: true }).waitFor();
   await page.getByRole("button", { name: "Capture source revision" }).click();
   await page.getByText(/Original source captured/).waitFor();
-  await page.getByText("PPTX revision preview", { exact: true }).waitFor();
+  await page.getByText("PPTX preview", { exact: true }).waitFor();
   const capturedRevision = await page.getByRole("combobox", { name: "Revision history" }).inputValue();
   assert.ok(capturedRevision);
   const nativePreview = page.frameLocator(

@@ -2,9 +2,13 @@ import { Alert } from "../../components/primitives";
 
 export const slideLayoutHint = "Check slide overflow before presenting.";
 
-export function formatDiagnostic(message: string): {
+export function formatDiagnostic(
+  message: string,
+  errorCode?: string | null,
+): {
   text: string;
   code?: string;
+  guidance?: string;
   line?: number;
   column?: number;
 } {
@@ -12,32 +16,52 @@ export function formatDiagnostic(message: string): {
   const summary = message.slice(leading?.[0].length ?? 0);
   const trailing = /\[([a-z0-9_]+)(?: at (\d+)(?::(\d+))?)?\]$/.exec(summary);
   const code = trailing?.[1] ?? leading?.[1];
-  const text = summary.slice(0, trailing?.index).trimEnd();
+  const { message: reason, guidance } = splitFailureGuidance(
+    summary.slice(0, trailing?.index).trimEnd(),
+    errorCode,
+    code,
+  );
   const location = trailing?.[2] ? trailing : leading;
-  if (!location?.[2]) return { text, code };
+  if (!location?.[2]) return { text: reason, code, guidance };
 
   const line = Number(location[2]);
-  const summaryAtLine = `${text.replace(/[.!?]$/, "")} at line ${line}`;
-  if (!location[3]) return { text: `${summaryAtLine}.`, code, line };
-
-  const column = Number(location[3]);
-  return { text: `${summaryAtLine}, column ${column}.`, code, line, column };
+  const column = location[3] ? Number(location[3]) : undefined;
+  const punctuation = /[.!?](?=\s|$)/.exec(reason);
+  const end = punctuation?.index ?? reason.length;
+  const details = reason.slice(end + 1);
+  const position =
+    column === undefined ? `line ${line}` : `line ${line}, column ${column}`;
+  return {
+    text: `${reason.slice(0, end)} at ${position}${punctuation?.[0] ?? "."}${details}`,
+    code,
+    guidance,
+    line,
+    column,
+  };
 }
 
-export function splitFailureGuidance(
+const failureHints = new Map([
+  [
+    "template_integrity",
+    [
+      "Choose another template or ask its owner to update it.",
+      "Retry later.",
+      "Retry later or choose another template.",
+    ],
+  ],
+  ["source_integrity", ["Choose it again and retry."]],
+  ["markdown_image", ["Attach the folder or a ZIP containing the image."]],
+]);
+
+function splitFailureGuidance(
   text: string,
-  code: string | null | undefined,
+  errorCode: string | null | undefined,
+  diagnosticCode: string | undefined,
 ) {
   const hints =
-    code === "template_integrity"
-      ? [
-          "Choose another template or ask its owner to update it.",
-          "Retry later.",
-          "Retry later or choose another template.",
-        ]
-      : code === "source_integrity"
-        ? ["Choose it again and retry."]
-        : [];
+    failureHints.get(errorCode ?? "") ??
+    failureHints.get(diagnosticCode ?? "") ??
+    [];
   const guidance = hints.find((hint) => text.endsWith(` ${hint}`));
   return {
     message: guidance ? text.slice(0, -guidance.length).trimEnd() : text,

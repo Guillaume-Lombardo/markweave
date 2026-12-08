@@ -27,15 +27,15 @@ export async function readBoundedResponse(
   maximumBytes: number,
   expectedType: string,
 ): Promise<ArrayBuffer> {
-  if (!response.ok) throw new Error("The preview is unavailable.");
+  if (!response.ok) throw new Error("file is unavailable.");
   if (
     response.headers.get("content-type")?.split(";")[0]?.trim() !== expectedType
   )
     throw new Error("unexpected file type.");
   const declared = Number(response.headers.get("content-length"));
   if (declared > maximumBytes)
-    throw new Error("The preview exceeds the configured size limit.");
-  if (!response.body) throw new Error("The preview response is empty.");
+    throw new Error("file exceeds the configured size limit.");
+  if (!response.body) throw new Error("response is empty.");
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
@@ -45,7 +45,7 @@ export async function readBoundedResponse(
       if (done) break;
       length += value.byteLength;
       if (length > maximumBytes)
-        throw new Error("The preview exceeds the configured size limit.");
+        throw new Error("file exceeds the configured size limit.");
       chunks.push(value);
     }
   } catch (error) {
@@ -67,11 +67,11 @@ export async function verifySha256(
 ): Promise<void> {
   if (!expected) return;
   if (!/^[0-9a-f]{64}$/i.test(expected))
-    throw new Error("Invalid preview digest.");
+    throw new Error("invalid preview digest.");
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   const actual = Array.from(digest, (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
   if (actual.toLowerCase() !== expected.toLowerCase())
-    throw new Error("The preview does not match the selected revision.");
+    throw new Error("file does not match the selected revision.");
 }

@@ -236,12 +236,16 @@ test(
       });
       await output.getByText("DOCX", { exact: true }).click();
       await page.getByRole("button", { name: "Convert", exact: true }).click();
-      const imageFailure = page.getByRole("alert").filter({
-        hasText:
-          /Markdown image is missing or unapproved\..* at line 1, column 1\./,
-      });
-      await imageFailure.waitFor({ timeout: 90_000 });
-      assert.doesNotMatch(await imageFailure.innerText(), /markdown_image/);
+      const message =
+        "Markdown image is missing or unapproved at line 1, column 1. Reference: 'absent.png'.";
+      const guidance = "Attach the folder or a ZIP containing the image.";
+      const imageFailure = page.getByRole("alert").filter({ hasText: message });
+      const reason = imageFailure.locator("p.font-medium.text-danger");
+      const action = imageFailure.locator("p.text-ink");
+      await reason.waitFor({ timeout: 90_000 });
+      assert.equal(await reason.textContent(), message);
+      assert.equal(await action.textContent(), guidance);
+      assert.equal(await imageFailure.locator("p").count(), 2);
 
       await page.goto("/users");
       const reset = page.getByRole("button", {

@@ -6,12 +6,9 @@ import {
   Progress,
 } from "../../components/primitives";
 import type { ConversionResponse } from "../api/generated/types.gen";
+import { ConversionWarnings, FailureAlert } from "./warnings";
 import {
-  ConversionWarnings,
-  FailureAlert,
-  splitFailureGuidance,
-} from "./warnings";
-import {
+  conversionFailure,
   isCancellable,
   statusPresentation,
   type ConversionState,
@@ -115,12 +112,7 @@ export function JobCard({
             </div>
             {failed &&
               (job.state === "failed" ? (
-                <FailureAlert
-                  {...splitFailureGuidance(
-                    statusPresentation(job),
-                    job.error_code,
-                  )}
-                />
+                <FailureAlert {...conversionFailure(job)} />
               ) : (
                 <Alert>{statusPresentation(job)}</Alert>
               ))}

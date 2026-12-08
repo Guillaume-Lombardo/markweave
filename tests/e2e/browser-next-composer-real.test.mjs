@@ -1413,7 +1413,7 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
       .getByRole("button", { name: "Capture source revision" })
       .click();
     await adminPage.getByText(/Original source captured/).waitFor();
-    await adminPage.getByText("PDF revision preview").waitFor();
+    await adminPage.getByText("PDF preview", { exact: true }).waitFor();
     await adminPage.getByLabel("PDF page 1", { exact: true }).waitFor();
     await writeFile(
       statePath,

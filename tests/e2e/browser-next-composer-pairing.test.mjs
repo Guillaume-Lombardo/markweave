@@ -304,6 +304,54 @@ async function holdArtifact(page, path, fail = false) {
   };
 }
 
+async function assertFailedReplacement(page, draftId, selected, retained) {
+  const toolbar = page.getByRole("group", { name: "Preview controls" });
+  const preview = toolbar.locator("..");
+  const status = preview.getByRole("status");
+  const alert = preview.getByRole("alert");
+  const revision = await revisionNumber(page, selected);
+  const held = await holdArtifact(
+    page,
+    artifact(draftId, selected, "preview"),
+    true,
+  );
+  await page
+    .getByRole("combobox", { name: "Revision history" })
+    .selectOption(selected);
+  await held.started;
+  await status.waitFor();
+  assert.equal(await status.textContent(), `Preparing revision ${revision}…`);
+  await assertDisplayed(page, draftId, selected, retained, "docx");
+  const paragraph = page
+    .getByTestId(`preview-${retained}`)
+    .and(page.locator('iframe[aria-hidden="false"]'))
+    .contentFrame()
+    .getByText("One stable paragraph.", { exact: true });
+  await paragraph.waitFor();
+  const preparingBox = await toolbar.boundingBox();
+  assert.ok(preparingBox);
+  const titleBox = await toolbar.getByText("DOCX preview").boundingBox();
+  const downloadBox = await toolbar
+    .getByRole("button", { name: /Download revision/ })
+    .boundingBox();
+  assert.ok(titleBox && downloadBox);
+  const titleCenter = titleBox.y + titleBox.height / 2;
+  const downloadCenter = downloadBox.y + downloadBox.height / 2;
+  assert.ok(Math.abs(titleCenter - downloadCenter) <= 1);
+  held.release();
+  await alert.waitFor();
+  assert.equal(await alert.count(), 1);
+  assert.equal(
+    await alert.textContent(),
+    `Revision ${revision} can't be previewed: unexpected file type.`,
+  );
+  assert.equal(await status.count(), 0);
+  assert.deepEqual(await toolbar.boundingBox(), preparingBox);
+  await paragraph.waitFor();
+  await assertDisplayed(page, draftId, selected, retained, "docx");
+  await held.remove();
+}
+
 test(
   "whole Composer workspace keeps selected and displayed revisions paired across formats and failures",
   { timeout: 600_000 },
@@ -331,6 +379,20 @@ test(
     });
     try {
       await login(page);
+      await page.goto(`${baseURL}/composer`);
+      const source = page.getByLabel("Markdown or Office source");
+      await source.setInputFiles({
+        name: "paired-source.md",
+        mimeType: "text/markdown",
+        buffer: Buffer.from("# Paired preview"),
+      });
+      const sourceRow = page
+        .getByText("paired-source.md", { exact: true })
+        .locator("..");
+      await sourceRow
+        .getByText("Choose source file", { exact: true, selector: "label" })
+        .waitFor();
+      await sourceRow.getByRole("button", { name: "Create draft" }).waitFor();
       const { draftId, generated } = await createGeneratedRevisions(page);
       const [docxA, docxB] = generated.docx;
       const [pdf] = generated.pdf;
@@ -342,21 +404,42 @@ test(
 
       await assertFidelityContrast(page, /^Native Word preview/);
       const wordFrame = page.getByTestId(`preview-${docxA}`).contentFrame();
-      assert.deepEqual(
-        await wordFrame.locator(".docx-wrapper").evaluate((wrapper) => ({
-          paper: getComputedStyle(document.body).backgroundColor,
-          background: getComputedStyle(wrapper).backgroundColor,
-          padding: getComputedStyle(wrapper).padding,
-          page: getComputedStyle(wrapper.querySelector("section.docx"))
-            .backgroundColor,
-        })),
-        {
-          paper: "rgb(246, 245, 241)",
-          background: "rgb(239, 237, 231)",
-          padding: "16px",
-          page: "rgb(255, 255, 255)",
+      const wordLayout = await wordFrame.locator(".docx-wrapper").evaluate(
+        (wrapper) => {
+          const page = getComputedStyle(wrapper.querySelector("section.docx"));
+          return {
+            body: getComputedStyle(document.body).backgroundColor,
+            wrapper: getComputedStyle(wrapper).backgroundColor,
+            wrapperPadding: getComputedStyle(wrapper).padding,
+            documentPadding: getComputedStyle(wrapper.parentElement).padding,
+            page: page.backgroundColor,
+            pagePaddingLeft: Number.parseFloat(page.paddingLeft),
+          };
         },
       );
+      const { pagePaddingLeft, ...canvas } = wordLayout;
+      assert.deepEqual(canvas, {
+        body: "rgb(239, 237, 231)",
+        wrapper: "rgba(0, 0, 0, 0)",
+        wrapperPadding: "16px",
+        documentPadding: "0px",
+        page: "rgb(255, 255, 255)",
+      });
+      assert.ok(
+        pagePaddingLeft > 0,
+        `DOCX page padding-left is ${pagePaddingLeft}px`,
+      );
+
+      const desktop = page.viewportSize();
+      assert.ok(desktop);
+      await page.setViewportSize({ width: 640, height: desktop.height });
+      await assertFailedReplacement(page, draftId, docxB, docxA);
+      await history.selectOption(docxA);
+      await assertDisplayed(page, draftId, docxA, docxA, "docx");
+      await page.setViewportSize(desktop);
+      await assertFailedReplacement(page, draftId, pdf, docxA);
+      await history.selectOption(docxA);
+      await assertDisplayed(page, draftId, docxA, docxA, "docx");
 
       const sameFormat = await holdArtifact(
         page,

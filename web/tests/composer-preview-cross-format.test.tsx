@@ -418,3 +418,59 @@ test("failed and stale replacement results cannot displace the committed revisio
   );
   expectActive(lastRevision, "pptx");
 });
+
+test("a retained frame error identifies the displayed revision during replacement", async () => {
+  const onActiveRevisionChange = vi.fn<(value: Active | null) => void>();
+  const { rerender } = render(
+    preview(firstRevision, "docx", onActiveRevisionChange),
+  );
+  const { frame, frameWindow, request } = await readyOffice(
+    firstRevision,
+    "docx",
+  );
+  rerender(preview(nextRevision, "docx", onActiveRevisionChange));
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Preparing revision 2…",
+  );
+  fireEvent(
+    window,
+    new MessageEvent("message", {
+      origin: "null",
+      source: frameWindow,
+      data: { ...request, type: "composer-preview-runtime-error" },
+    }),
+  );
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Revision 1 can't be previewed: document cannot be shown safely in the native preview.",
+  );
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(frame).toHaveAttribute("aria-hidden", "false");
+});
+
+test("a failed PDF replacement reports only the requested revision and keeps the previous page", async () => {
+  const onActiveRevisionChange = vi.fn<(value: Active | null) => void>();
+  const fetchMock = vi.mocked(fetch);
+  fetchMock.mockResolvedValueOnce(
+    new Response(new Uint8Array([37, 80, 68, 70]), {
+      headers: { "Content-Type": mime.pdf },
+    }),
+  );
+  const { rerender } = render(
+    preview(firstRevision, "pdf", onActiveRevisionChange),
+  );
+  await screen.findByRole("link", { name: "Download revision 1" });
+  await waitFor(() =>
+    expect(onActiveRevisionChange).toHaveBeenLastCalledWith(
+      active(firstRevision, "pdf"),
+    ),
+  );
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  rerender(preview(nextRevision, "pdf", onActiveRevisionChange));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Revision 2 can't be previewed: file is unavailable.",
+  );
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByLabelText("PDF page 1")).toBeVisible();
+  expectActive(firstRevision, "pdf");
+});

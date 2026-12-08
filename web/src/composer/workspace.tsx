@@ -11,11 +11,7 @@ import {
 import { Button, AppShell, Alert, FilePick } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import { useAuth } from "../auth/context";
-import {
-  FailureAlert,
-  formatDiagnostic,
-  splitFailureGuidance,
-} from "../conversion/warnings";
+import { FailureAlert, formatDiagnostic } from "../conversion/warnings";
 import { type ComposerCapabilities, type ComposerConnection } from "./api";
 import { AuthorDirectoryApi, type AuthorEntry } from "./author-directory-api";
 import { ComposerFillPanel } from "./fill-panel";
@@ -67,13 +63,12 @@ export function revisionLabel(operation: string): string | undefined {
 }
 
 function generationFailure(generation: ComposerGeneration) {
-  const { text, code } = formatDiagnostic(generation.error_message ?? "");
-  const { message, guidance } = splitFailureGuidance(
-    text,
+  const { text, code, guidance } = formatDiagnostic(
+    generation.error_message ?? "",
     generation.error_code,
   );
   return {
-    message: message || "Generation failed.",
+    message: text || "Generation failed.",
     code,
     guidance:
       generation.error_code === "validation"
@@ -1742,20 +1737,20 @@ function ComposerWorkspaceInner({
             ) : file ? (
               <span className="wrap-anywhere">{file.name}</span>
             ) : null}
+            <Button
+              type="button"
+              disabled={
+                !file ||
+                busy ||
+                capabilities?.status !== "ready" ||
+                readyConnections.length === 0
+              }
+              onClick={() => void createDraft()}
+            >
+              Create draft
+            </Button>
           </div>
         </div>
-        <Button
-          type="button"
-          disabled={
-            !file ||
-            busy ||
-            capabilities?.status !== "ready" ||
-            readyConnections.length === 0
-          }
-          onClick={() => void createDraft()}
-        >
-          Create draft
-        </Button>
       </section>
       {draft && (
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">

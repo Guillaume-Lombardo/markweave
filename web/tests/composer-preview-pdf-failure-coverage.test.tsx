@@ -217,13 +217,10 @@ test("a non-Error PDF fetch failure reports a safe message, then a later revisio
   const onReady = vi.fn();
   const onError = vi.fn();
   const view = render(preview("A", { onReady, onError }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "The PDF preview failed.",
+  await waitFor(() =>
+    expect(onError).toHaveBeenCalledExactlyOnceWith("A", "PDF preview failed."),
   );
-  expect(onError).toHaveBeenCalledExactlyOnceWith(
-    "A",
-    "The PDF preview failed.",
-  );
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(pdf.getDocument).not.toHaveBeenCalled();
 
   view.rerender(preview("B", { onReady, onError }));
@@ -339,9 +336,7 @@ test("malformed Office frame messages cannot start a fetch, and a failed render 
   send(first, 42);
   expect(fetchMock).not.toHaveBeenCalled();
   send(first, { type: "composer-preview-ready" });
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "The preview failed.",
-  );
+  expect(await screen.findByRole("alert")).toHaveTextContent("preview failed.");
   expect(screen.queryByTestId(`preview-${firstRevision}`)).toBeNull();
 
   view.rerender(

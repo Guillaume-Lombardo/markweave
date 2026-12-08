@@ -84,27 +84,46 @@ test.each(["docx", "pptx"] as const)(
   },
 );
 
-test("a template failure separates its guidance from the diagnostic", () => {
-  const guidance = "Choose another template or ask its owner to update it.";
-  render(
-    <JobCard
-      job={
-        {
-          output: "docx",
-          state: "failed",
-          error_code: "template_integrity",
-          error_message: `[limit_exceeded] Template exceeds configured limits. ${guidance}`,
-        } as ConversionResponse
-      }
-      cancelling={false}
-      onCancel={() => {}}
-      onDownload={() => {}}
-    />,
-  );
-  const alert = within(screen.getByRole("alert"));
-  expect(alert.getByText("Template exceeds configured limits.")).toHaveClass(
-    "font-medium",
-    "text-danger",
-  );
-  expect(alert.getByText(guidance)).toHaveClass("text-ink");
-});
+test.each([
+  {
+    code: "template_integrity",
+    error: "[limit_exceeded at 2] Template exceeds configured limits.",
+    message: "Template exceeds configured limits at line 2.",
+    guidance: "Choose another template or ask its owner to update it.",
+  },
+  {
+    code: "validation",
+    error: "Markdown image is missing or unapproved. Reference: 'absent.png'.",
+    location: " [markdown_image at 1:1]",
+    message:
+      "Markdown image is missing or unapproved at line 1, column 1. Reference: 'absent.png'.",
+    guidance: "Attach the folder or a ZIP containing the image.",
+  },
+])(
+  "a $code failure separates its guidance from the located diagnostic",
+  ({ code, error, location = "", message, guidance }) => {
+    render(
+      <JobCard
+        job={
+          {
+            output: "docx",
+            state: "failed",
+            error_code: code,
+            error_message: `${error} ${guidance}${location}`,
+          } as ConversionResponse
+        }
+        cancelling={false}
+        onCancel={() => {}}
+        onDownload={() => {}}
+      />,
+    );
+    const alert = within(screen.getByRole("alert"));
+    expect(alert.getByText(message, { selector: "p" })).toHaveClass(
+      "font-medium",
+      "text-danger",
+    );
+    expect(alert.getByText(guidance, { selector: "p" })).toHaveClass(
+      "text-ink",
+    );
+  },
+);
