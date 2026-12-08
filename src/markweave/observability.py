@@ -215,6 +215,7 @@ _PREVIEW_FAILURES = frozenset(
         "output_too_large",
         "malformed_output",
         "disconnected",
+        "killed",
     }
 )
 _EXCEPTION_TYPE_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,127}\Z")

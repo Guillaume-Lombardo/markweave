@@ -226,7 +226,9 @@ jobs:
       - name: Retain shard coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: light-coverage-${{ github.run_attempt }}-${{ matrix.shard }}
+          # A job rerun replaces its own report. Untouched jobs keep theirs in this run.
+          name: light-coverage-${{ matrix.shard }}
+          overwrite: true
           path: .coverage
           include-hidden-files: true
           if-no-files-found: error
@@ -303,7 +305,8 @@ jobs:
       - name: Retain distributed coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: distributed-coverage-${{ github.run_attempt }}
+          name: distributed-coverage
+          overwrite: true
           path: .coverage
           include-hidden-files: true
           if-no-files-found: error
@@ -335,28 +338,32 @@ jobs:
           save-cache: false
       - name: Synchronize locked dependencies
         run: uv sync --locked --all-groups
+      # Use the current run's artifact scope. GitHub reruns keep the original commit.
       - name: Download first shard coverage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: light-coverage-${{ github.run_attempt }}-0
+          name: light-coverage-0
           path: artifacts/light-coverage/0
       - name: Download second shard coverage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: light-coverage-${{ github.run_attempt }}-1
+          name: light-coverage-1
           path: artifacts/light-coverage/1
       - name: Download distributed coverage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: distributed-coverage-${{ github.run_attempt }}
+          name: distributed-coverage
           path: artifacts/distributed-coverage
+      # Coverage.py warns and skips unreadable reports by default.
       - name: Combine complete Python coverage
         run: |
           set -euo pipefail
-          test -s artifacts/light-coverage/0/.coverage
-          test -s artifacts/light-coverage/1/.coverage
-          test -s artifacts/distributed-coverage/.coverage
-          uv run coverage combine artifacts/light-coverage/0/.coverage artifacts/light-coverage/1/.coverage artifacts/distributed-coverage/.coverage
+          reports=(
+            artifacts/light-coverage/0/.coverage
+            artifacts/light-coverage/1/.coverage
+            artifacts/distributed-coverage/.coverage
+          )
+          uv run python -W error -m scripts.ci.combine_coverage "${reports[@]}"
           uv run coverage json -o coverage.json --fail-under=90
       - name: Enforce application branch-only coverage
         run: >-

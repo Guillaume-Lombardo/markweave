@@ -360,8 +360,12 @@ test("deleting directly from the row menu returns focus to template search", asy
   );
   await screen.findByText("Template deleted.");
   expect(remove).toHaveBeenCalledOnce();
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.getByRole("searchbox", { name: /Search name/ })).toHaveFocus();
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      screen.getByRole("searchbox", { name: /Search name/ }),
+    ).toHaveFocus();
+  });
 });
 
 test("Escape cannot leave a template write or its catalog refresh halfway through", async () => {

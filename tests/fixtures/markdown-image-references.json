@@ -340,6 +340,32 @@
       ]
     },
     {
+      "markdown": "--- \n \t \n<img src=\"after-rule.png\">\n\n---\n",
+      "destinations": [
+        "after-rule.png"
+      ]
+    },
+    {
+      "markdown": "---\n\n![a](after-rule.png)\n\n---\n",
+      "destinations": [
+        "after-rule.png"
+      ]
+    },
+    {
+      "markdown": "---\n\u000b\ntitle: <img src=\"meta.png\">\n---\n\n![b](body.png)\n",
+      "error": "[yaml_front_matter at 1:1] Markdown input contains invalid YAML metadata. Check indentation, quotes, and key: value syntax between the front matter delimiters.",
+      "body_destinations": [
+        "body.png"
+      ]
+    },
+    {
+      "markdown": "---\n \ntitle: <img src=\"meta.png\">\n---\n\n![b](body.png)\n",
+      "error": "[yaml_front_matter at 3:6] Markdown input contains invalid YAML metadata. Check indentation, quotes, and key: value syntax between the front matter delimiters.",
+      "body_destinations": [
+        "body.png"
+      ]
+    },
+    {
       "markdown": "A <img src=\"visible.png\"> and `<img src=\"example.png\">`.",
       "destinations": [
         "visible.png"
@@ -349,6 +375,85 @@
       "markdown": "<!-- <img src=\"hidden.png\"> -->\n\n<img src=\"visible.png\">",
       "destinations": [
         "visible.png"
+      ]
+    },
+    {
+      "markdown": "<script\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "<script>sample</script>\n\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "<?php\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "<!DOCTYPE\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "<![CDATA[\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "<?xml?>\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "[a](<script ![](img.png?v=1)",
+      "destinations": [
+        "img.png?v=1"
+      ]
+    },
+    {
+      "markdown": "[a](<!DOCTYPE ![](img.png?v=1)",
+      "destinations": [
+        "img.png?v=1"
+      ]
+    },
+    {
+      "markdown": "> <!DOCTYPE\n> ![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "- <iframe\n  ![Chart](chart.png) <img src=\"local.png\">",
+      "destinations": [
+        "chart.png",
+        "local.png"
+      ]
+    },
+    {
+      "markdown": "Text\n<script\n\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "Text `literal\n<script\ncontinued`\n\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "Text `literal\n<?xml\ncontinued`\n===\n\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
       ]
     },
     {

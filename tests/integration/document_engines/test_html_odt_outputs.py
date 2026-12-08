@@ -22,6 +22,7 @@ from markweave.conversion.errors import ConversionError, ConversionErrorCode
 from markweave.conversion.html_output import (
     HTML_ATTRIBUTES_WARNING,
     PandocHtmlConverter,
+    validate_html_output,
 )
 from markweave.conversion.images import normalize_image
 from markweave.conversion.mermaid import MermaidPreprocessingConverter
@@ -36,6 +37,7 @@ from tests.golden.html_odt import (
     odt_table_of_contents_entries,
     odt_text,
 )
+from tests.golden.html_policy import UNFINISHED_ACTIVE_TEXT
 from tests.integration.document_engines.test_libreoffice_pdf import (
     _converter,
     _workspace,
@@ -112,6 +114,43 @@ def test_real_pandoc_html_is_self_contained_and_neutralizes_attributes(
     text = " ".join(" ".join(inventory.text).split())
     assert "1 Overview" in text
     assert "Footnote text." in text
+
+
+@pytest.mark.requires_pandoc
+def test_unfinished_active_html_renders_as_text_in_body_and_title(
+    tmp_path: Path,
+) -> None:
+    title = " / ".join(UNFINISHED_ACTIVE_TEXT)
+    body = "\n\n".join(UNFINISHED_ACTIVE_TEXT)
+    warnings: list[str] = []
+    content = DocxConversionService(_html_converter(_workspace(tmp_path))).convert(
+        f"---\ntitle: '{title}'\n---\n\n{body}\n\n`<script>`\n",
+        None,
+        warnings=warnings,
+    )
+
+    validate_html_output(content)
+    inventory = assert_self_contained_html(content)
+    escaped = [
+        fragment.replace("<", "&lt;").encode() for fragment in UNFINISHED_ACTIVE_TEXT
+    ]
+    assert b"<title>" + b" / ".join(escaped) + b"</title>" in content
+    assert all(b"<p>" + fragment + b"</p>" in content for fragment in escaped)
+    assert b"<code>&lt;script&gt;</code>" in content
+    assert "script" not in inventory.tags
+    assert len(warnings) == 1 and warnings[0].startswith("html_literal")
+
+
+@pytest.mark.requires_libreoffice
+@pytest.mark.requires_pandoc
+def test_unfinished_active_html_renders_as_text_in_odt(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+    docx = DocxConversionService(
+        PandocDocxConverter(PandocConfig("pandoc", 30.0, 2.0, workspace), os.environ)
+    ).convert("\n\n".join(UNFINISHED_ACTIVE_TEXT), None)
+    text = odt_text(odt_parts(_converter(workspace).convert_odt(docx)))
+
+    assert all(fragment in text for fragment in UNFINISHED_ACTIVE_TEXT)
 
 
 @pytest.mark.requires_pandoc

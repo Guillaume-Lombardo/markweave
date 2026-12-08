@@ -22,7 +22,6 @@ from typing import Literal, Protocol
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from mdit_py_plugins.footnote import footnote_plugin
-from mdit_py_plugins.front_matter import front_matter_plugin
 from PIL import Image, UnidentifiedImageError
 from yaml.nodes import ScalarNode
 
@@ -37,7 +36,11 @@ from markweave.conversion.errors import (
     diagnostic,
     validation_error,
 )
-from markweave.conversion.image_references import markdown_lines, yaml_mapping
+from markweave.conversion.image_references import (
+    markdown_lines,
+    pandoc_front_matter_plugin,
+    yaml_mapping,
+)
 from markweave.conversion.images import (
     ImageLimits,
     NormalizedImage,
@@ -57,7 +60,7 @@ _MARKDOWN = (
     MarkdownIt("commonmark")
     .use(bounded_blockquote_plugin)
     .use(linear_html_plugin)
-    .use(front_matter_plugin)
+    .use(pandoc_front_matter_plugin)
     .use(footnote_plugin)
 )
 _CONFIGURATION_DIRECTIVE = re.compile(r"%%\s*\{")
