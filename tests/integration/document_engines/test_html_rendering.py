@@ -101,27 +101,6 @@ def test_blockquote_budget_and_pandoc_conversion(tmp_path: Path, mocker) -> None
     }
 
 
-def test_raised_blockquote_work_allowance_reaches_pandoc(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    service = _service(tmp_path)
-    source = "> > <strong>Quoted example</strong>\n"
-    # Calibrate the work allowance for an ordinary nested quotation.
-    monkeypatch.setattr(markdown_blockquote, "_MAX_SCAN_FACTOR", 1)
-    monkeypatch.setattr(markdown_blockquote, "_MIN_SCAN_BUDGET", 0)
-    started = perf_counter()
-    with pytest.raises(ConversionError) as raised:
-        service.convert(source, None)
-    assert perf_counter() - started < DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS
-    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
-    assert not list(tmp_path.iterdir())
-
-    with blockquote_limits(512, DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS):
-        result = service.convert(source, None)
-    with zipfile.ZipFile(io.BytesIO(result)) as docx:
-        assert b"Quoted example" in docx.read("word/document.xml")
-
-
 def test_blockquote_visit_settings_with_a_real_clock_and_pandoc(tmp_path: Path) -> None:
     service = _service(tmp_path)
     started = thread_time()

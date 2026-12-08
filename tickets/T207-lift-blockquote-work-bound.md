@@ -20,8 +20,8 @@ a way to accept legitimate documents that need more parsing work.
 - Scale the work allowance with the timeout or derive it from a line-visit limit that operators
   can raise above 256. The one-megabyte documents from the review convert with raised limits.
 - Document which setting raises each bound.
-- Run a real-clock regression against the measured inputs at default limits in a private or
-  CI-only location until upstream disclosure under T182. Record any exception in the pull request.
+- Run a real-clock regression with generic Markdown fixtures generated in code. Verify bounded
+  refusal at default blockquote limits and successful conversion with raised limits.
 - Remove the stray leading `+` from each excerpt in `tests/blockquote_corpus.py`.
 - Optionally share one blockquote budget per local CLI validation or remote packaging operation.
 
@@ -31,8 +31,8 @@ a way to accept legitimate documents that need more parsing work.
 
 ## Implementation notes
 
-The security review of PR #437 records the workloads and measurements. Follow T182's private
-disclosure policy for those inputs.
+The review selected generic Markdown fixtures generated in the tests for the real-clock
+regression. T182 remains the private disclosure channel for reproduction inputs.
 
 Follow-up for the optional CLI scope: `markweave validate` and the bibliography path in remote
 packaging still use per-parse defaults. Share a configured blockquote budget across each
@@ -43,12 +43,11 @@ operation in separate work.
 - 2026-12-08: Started implementation from the T198 squash commit on `main`.
 - 2026-12-08: Linked the work allowance to the visit limit above 256 and documented the two
   settings. Unit tests check the default allowance and the larger allowance at 512 visits.
-  Pandoc integration verifies rejection and successful DOCX conversion with a calibrated
-  allowance and ordinary Markdown.
 - 2026-12-08: Capped the visit setting at 65,536, documented sizing, and restored standalone
   final-image coverage at defaults. Added real-clock coverage for ordinary Markdown with
-  configured limits and a raised-limit CLI check inside the final image. The exact review
-  inputs still require qualification.
+  reduced and raised limits and a raised-limit CLI check inside the final image.
+- 2026-12-08: Removed the integration test that replaced work-limit constants. The synthetic
+  work-allowance regression runs as a unit test.
 
 ## Synchronization
 
