@@ -31,8 +31,10 @@ a way to accept legitimate documents that need more parsing work.
 
 ## Implementation notes
 
-The review selected generic Markdown fixtures generated in the tests for the real-clock
-regression. T182 remains the private disclosure channel for reproduction inputs.
+Decision: the real-clock regressions use generic Markdown shapes generated in code instead of
+the private review inputs. `alternating_fence_quotes` in `tests/blockquote_corpus.py` repeats
+runs of `` > ``` `` and `x` lines. T182 remains the private disclosure channel for reproduction
+inputs, which never enter the repository.
 
 Follow-up for the optional CLI scope: `markweave validate` and the bibliography path in remote
 packaging still use per-parse defaults. Share a configured blockquote budget across each
@@ -48,6 +50,12 @@ operation in separate work.
   reduced and raised limits and a raised-limit CLI check inside the final image.
 - 2026-12-08: Removed the integration test that replaced work-limit constants. The synthetic
   work-allowance regression runs as a unit test.
+- 2026-12-08: Added real-clock regressions with the generated shape. At default limits, the
+  Pandoc integration refuses one-megabyte inputs with 100-line and 200-line runs within a 6 s
+  CPU bound (3.3–3.6 s measured). It also refuses a 100 KB input with 100-line runs and converts
+  it to DOCX at 1,024 visits and 20 s. The final-image CLI refuses that input at defaults in
+  under 10 s and converts it with raised limits. The standalone API preview refuses it at
+  defaults.
 
 ## Synchronization
 
