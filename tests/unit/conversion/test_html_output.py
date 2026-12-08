@@ -190,8 +190,9 @@ def test_html_adapter_uses_inert_template_and_final_attribute_filter(
             [
                 "pandoc",
                 "+RTS",
-                "-M640m",
+                "-M384m",
                 "-RTS",
+                "--RTS",
                 "--from=json",
                 "--to=html5",
                 f"--resource-path={workspace / 'package'}",

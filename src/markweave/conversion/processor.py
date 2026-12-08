@@ -45,17 +45,19 @@ from markweave.conversion.mermaid import (
     MermaidPreprocessingConverter,
 )
 from markweave.conversion.pandoc import (
-    LOCAL_PANDOC_READER_HEAP_BYTES,
-    LOCAL_PANDOC_WRITER_HEAP_BYTES,
-    MIB,
     PANDOC_AST_VALIDATION_CAP,
     PANDOC_CITATION_AST_CAP,
+    PandocConfig,
+    PandocDocxConverter,
+)
+from markweave.conversion.pandoc_heap import (
+    LOCAL_PANDOC_READER_HEAP_BYTES,
+    LOCAL_PANDOC_WRITER_HEAP_BYTES,
     PANDOC_PROBE_HEAP_BYTES,
     PANDOC_READER_HEAP_BYTES,
     PANDOC_WORKER_HEAP_RESERVE_BYTES,
-    PANDOC_WRITER_HEAP_BYTES,
-    PandocConfig,
-    PandocDocxConverter,
+    PANDOC_WRITER_HEAP_CEILING_BYTES,
+    PANDOC_WRITER_HEAP_FLOOR_BYTES,
 )
 from markweave.conversion.runtime_manifest import COMPONENT_VERSIONS
 from markweave.conversion.service import DocxConversionService
@@ -589,17 +591,28 @@ class DocumentEngines:
 
 
 def pandoc_heap_caps(settings: Settings | LocalConversionSettings) -> dict[str, int]:
-    """Derive every Pandoc heap cap from the configured writer cap."""
+    """Return the Pandoc writer cap and the fixed reader cap lowered to it.
+
+    The service writer cap is half the worker memory budget, clamped between
+    256 and 640 MiB. A configured value is clamped to the budget less 256 MiB,
+    so the GHC runtime overhead, the worker and its memory-backed storage still
+    fit under a container limit equal to the budget. The local CLI runs without
+    a container limit.
+    """
 
     configured = settings.conversion_pandoc_heap_max_bytes
     if isinstance(settings, Settings):
         budget = settings.worker_memory_budget_bytes
-        writer = configured or max(
-            min(PANDOC_WRITER_HEAP_BYTES, budget - PANDOC_WORKER_HEAP_RESERVE_BYTES),
-            PANDOC_PROBE_HEAP_BYTES,
-        )
-        # The worker's own cgroup limit equals its budget: never exceed it.
-        writer = max(min(writer, budget), MIB)
+        if configured is None:
+            writer = min(
+                max(budget // 2, PANDOC_WRITER_HEAP_FLOOR_BYTES),
+                PANDOC_WRITER_HEAP_CEILING_BYTES,
+            )
+        else:
+            writer = min(
+                configured,
+                max(budget - PANDOC_WORKER_HEAP_RESERVE_BYTES, PANDOC_PROBE_HEAP_BYTES),
+            )
         reader = PANDOC_READER_HEAP_BYTES
     else:
         writer = configured or LOCAL_PANDOC_WRITER_HEAP_BYTES

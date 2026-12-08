@@ -130,10 +130,11 @@ def test_citeproc_receives_only_local_inputs_and_writer_rechecks_its_ast(
     def start(arguments, **options):
         workspace = options["cwd"]
         if "--to=csljson" in arguments:
-            assert arguments[-7:] == [
+            assert arguments[-8:] == [
                 "+RTS",
                 "-M128m",
                 "-RTS",
+                "--RTS",
                 "--from=bibtex",
                 "--to=csljson",
                 "--sandbox",
@@ -234,6 +235,7 @@ def test_adapter_uses_fixed_arguments_isolated_workspace_and_allowlisted_environ
                     "+RTS",
                     "-M384m",
                     "-RTS",
+                    "--RTS",
                     f"--from={PANDOC_READER}",
                     "--to=json",
                     "--sandbox",
@@ -246,8 +248,9 @@ def test_adapter_uses_fixed_arguments_isolated_workspace_and_allowlisted_environ
             [
                 "pandoc",
                 "+RTS",
-                "-M640m",
+                "-M384m",
                 "-RTS",
+                "--RTS",
                 "--from=json",
                 "--to=docx",
                 f"--reference-doc={workspace / 'reference.docx'}",
@@ -585,11 +588,12 @@ def test_nonzero_exit_has_stable_error(tmp_path: Path, mocker) -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("status", [251, 252])
 @pytest.mark.parametrize("stage", ["reader", "writer", "bibtex"])
 def test_heap_exhaustion_is_a_terminal_content_free_memory_limit(
-    tmp_path: Path, mocker, status: int, stage: str
+    tmp_path: Path, mocker, stage: str
 ) -> None:
+    status = 251
+
     def exit_status(arguments: list[str]) -> int:
         failing = {
             "reader": f"--from={PANDOC_READER}",
@@ -674,15 +678,18 @@ def test_every_adapter_call_carries_its_heap_cap(tmp_path: Path, mocker) -> None
     )
     caps = {
         next(argument for argument in arguments if argument.startswith("--from")): (
-            arguments[arguments.index("+RTS") : arguments.index("-RTS") + 1]
+            arguments[arguments.index("+RTS") : arguments.index("--RTS") + 1]
         )
         for arguments in calls
     }
     assert caps == {
-        f"--from={PANDOC_READER}": ["+RTS", f"-M{200 * MIB + 1}", "-RTS"],
-        "--from=bibtex": ["+RTS", "-M128m", "-RTS"],
-        "--from=json": ["+RTS", "-M300m", "-RTS"],
+        f"--from={PANDOC_READER}": ["+RTS", f"-M{200 * MIB + 1}", "-RTS", "--RTS"],
+        "--from=bibtex": ["+RTS", "-M128m", "-RTS", "--RTS"],
+        "--from=json": ["+RTS", "-M300m", "-RTS", "--RTS"],
     }
+    for arguments in calls:
+        # GHC would reopen runtime option parsing at a later bare ``+RTS``.
+        assert "+RTS" not in arguments[arguments.index("--RTS") + 1 :]
     assert sum("--citeproc" in arguments for arguments in calls) == 1
     citeproc = next(arguments for arguments in calls if "--citeproc" in arguments)
     assert f"-M{200 * MIB + 1}" in citeproc
@@ -690,8 +697,13 @@ def test_every_adapter_call_carries_its_heap_cap(tmp_path: Path, mocker) -> None
 
 @pytest.mark.unit
 def test_heap_arguments_use_mebibytes_when_exact() -> None:
-    assert pandoc_heap_arguments(640 * MIB) == ["+RTS", "-M640m", "-RTS"]
-    assert pandoc_heap_arguments(MIB + 1) == ["+RTS", f"-M{MIB + 1}", "-RTS"]
+    assert pandoc_heap_arguments(640 * MIB) == ["+RTS", "-M640m", "-RTS", "--RTS"]
+    assert pandoc_heap_arguments(MIB + 1) == [
+        "+RTS",
+        f"-M{MIB + 1}",
+        "-RTS",
+        "--RTS",
+    ]
 
 
 @pytest.mark.unit

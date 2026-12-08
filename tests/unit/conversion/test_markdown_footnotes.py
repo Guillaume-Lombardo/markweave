@@ -94,19 +94,52 @@ def test_nested_references_become_literal_text(source: str, expected: str) -> No
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param(
+            "a[^1]\n\n[^1]: b `[^1]` c\n",
+            "a[^1]\n\n[^1]: b `\\[^1]` c\n",
+            id="code-span",
+        ),
+        pytest.param(
+            "a[^1]\n\n[^1]: b ``x ` [^1]`` c\n",
+            "a[^1]\n\n[^1]: b ``x ` \\[^1]`` c\n",
+            id="double-code-span",
+        ),
+        pytest.param(
+            "a[^1]\n\n[^1]: b\n\n    ```\n    [^1]\n    ```\n",
+            "a[^1]\n\n[^1]: b\n\n    ```\n    \\[^1]\n    ```\n",
+            id="fence",
+        ),
+        pytest.param(
+            "a[^1]\n\n```\n[^1]: b[^1]\n```\n",
+            "a[^1]\n\n```\n[^1]: b\\[^1]\n```\n",
+            id="top-level-fence",
+        ),
+        pytest.param(
+            "a[^1]\n\n```\n[^1]: b[^1]\n",
+            "a[^1]\n\n```\n[^1]: b\\[^1]\n",
+            id="unclosed-fence",
+        ),
+    ],
+)
+def test_code_is_over_matched_on_purpose(source: str, expected: str) -> None:
+    # Code spans and fences do not protect a reference: Pandoc ends them at
+    # block boundaries the line scanner cannot see, so a visible backslash in
+    # rare code is the safe direction.
+    assert neutralized(source) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
     "source",
     [
-        pytest.param("a[^1]\n\n[^1]: b `[^1]` c\n", id="code-span"),
-        pytest.param("a[^1]\n\n[^1]: b ``x ` [^1]`` c\n", id="double-code-span"),
-        pytest.param("a[^1]\n\n[^1]: b\n\n    ```\n    [^1]\n    ```\n", id="fence"),
-        pytest.param("a[^1]\n\n[^1]: b\n\n    ~~~~\n    [^1]\n    ~~~~~\n", id="tilde"),
-        pytest.param("a[^1]\n\n```\n[^1]: b[^1]\n```\n", id="top-level-fence"),
         pytest.param("a[^1]\n\n[^1]: b[^2]\n", id="undefined-label"),
         pytest.param("a[^1]\n\n[^1]: b\n\nbody[^1]\n", id="outside-note"),
         pytest.param("plain text without notes\n", id="no-footnotes"),
     ],
 )
-def test_code_and_top_level_references_are_unchanged(source: str) -> None:
+def test_top_level_references_are_unchanged(source: str) -> None:
     assert neutralized(source) == source
 
 
@@ -150,12 +183,6 @@ def test_scanner_constructs_cannot_hide_a_cycle(source: str) -> None:
     (edit,) = result.edits
     assert source[edit[0] : edit[0] + 2] == "[^"
     assert source.rfind("[^") == edit[0]
-
-
-@pytest.mark.unit
-def test_unclosed_top_level_fence_keeps_the_rest_as_code() -> None:
-    source = "a[^1]\n\n```\n[^1]: b[^1]\n"
-    assert neutralized(source) == source
 
 
 @pytest.mark.unit
@@ -245,6 +272,27 @@ def test_expansion_limit_context_is_validated_and_restored() -> None:
 
 
 @pytest.mark.unit
+def test_metadata_note_copies_count_toward_the_expansion_budget() -> None:
+    note = "[^1]: " + "z" * 100
+    source = f'---\nabstract: "x[^1] y[^1]\\n\\n{note}"\n---\n\nBody\n'
+    limit = len(source) + len(note)
+    with footnote_expansion_limit(limit):
+        assert validate_markdown(source).warnings == ()
+    with (
+        footnote_expansion_limit(limit - 1),
+        pytest.raises(ConversionError) as raised,
+    ):
+        validate_markdown(source)
+    assert raised.value.category == FOOTNOTE_EXPANSION_CATEGORY
+
+
+@pytest.mark.unit
+def test_metadata_without_nested_references_is_accepted() -> None:
+    source = '---\nabstract: "x[^1]\\n\\n[^1]: plain"\ntitle: T\n---\n\nBody\n'
+    assert validate_markdown(source).warnings == ()
+
+
+@pytest.mark.unit
 def test_validation_warns_with_the_original_source_location() -> None:
     approved = validate_markdown(
         "Intro <b>bold</b>\r\n\r\na[^1]\r\n\r\n[^1]: b <i>x</i> c[^1]\r\n"
@@ -318,6 +366,14 @@ def _scaled(builder: Callable[[int], str]) -> tuple[float, float]:
         pytest.param(
             lambda count: "".join("[^1]: x\n\n    ```\n" for _ in range(count // 4)),
             id="fences",
+        ),
+        pytest.param(
+            lambda count: "a[^1]\n\n[^1]: x\n" + "  [^2]: y\n" * (count // 4),
+            id="nested-definitions",
+        ),
+        pytest.param(
+            lambda count: "[^1]: x\n\n" + "- `[^1]`\n" * (count // 8),
+            id="defined-references",
         ),
     ],
 )

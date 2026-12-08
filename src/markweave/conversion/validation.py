@@ -44,9 +44,12 @@ from markweave.conversion.images import (
 from markweave.conversion.link_policy import link_action
 from markweave.conversion.markdown_blockquote import blockquote_error_locations
 from markweave.conversion.markdown_footnotes import (
+    check_footnote_expansion,
+    metadata_footnote_error,
     nested_footnote_error,
     nested_footnote_warning,
     neutralize_nested_footnotes,
+    scan_footnotes,
 )
 from markweave.conversion.markdown_html import html_inline_linear
 from markweave.conversion.markdown_resources import (
@@ -448,17 +451,31 @@ def _validate_text(
             original.source_lines,
             sanitize_scalars=True,
         )
-    _validate_metadata(tokens, entrypoint, approved_paths, source_lines)
+    metadata_copies = _validate_metadata(
+        tokens, entrypoint, approved_paths, source_lines, footnotes=True
+    )
+    if metadata_copies:
+        # Pandoc reads each metadata scalar as its own document, so its copies
+        # add to those of the body under one budget.
+        check_footnote_expansion(
+            len(markdown.encode("utf-8")),
+            scan_footnotes(normalize_markdown_source(markdown)).copied_bytes
+            + metadata_copies,
+        )
 
 
-def _validate_metadata(
+def _validate_metadata(  # noqa: PLR0913 - explicit metadata validation passes
     tokens: list[Token],
     entrypoint: PurePosixPath,
     approved_paths: frozenset[PurePosixPath] | None,
     source_lines: tuple[int, ...],
     *,
     sanitize_scalars: bool = False,
-) -> None:
+    footnotes: bool = False,
+) -> int:
+    """Validate metadata scalars and return the footnote bytes Pandoc copies."""
+
+    copied = 0
     for token in tokens:
         if token.type != "front_matter" or token.map is None:
             continue
@@ -469,14 +486,25 @@ def _validate_metadata(
             if sanitize_scalars:
                 value, _ = sanitize_html(value, metadata=True)
                 value, _ = rewrite_destinations(value, metadata=True)
+            location = (
+                (opening_line + 1 + mark.line, mark.column + 1)
+                if mark is not None
+                else (opening_line, 1)
+            )
+            if footnotes:
+                # Escaping inside YAML would need re-encoding the scalar, so a
+                # nested reference in metadata is refused rather than kept.
+                footnote_scan = scan_footnotes(normalize_markdown_source(value))
+                if footnote_scan.edits:
+                    raise metadata_footnote_error(location)
+                copied += footnote_scan.copied_bytes
             _validate_tokens(
                 _METADATA_MARKDOWN.parse(value),
                 entrypoint=entrypoint,
                 approved_paths=approved_paths,
-                metadata_location=(opening_line + 1 + mark.line, mark.column + 1)
-                if mark is not None
-                else (opening_line, 1),
+                metadata_location=location,
             )
+    return copied
 
 
 _HTML_LOCATION = re.compile(r" at (\d+):(\d+)")

@@ -554,8 +554,9 @@ A footnote reference inside a footnote definition, such as `[^1]: See [^1].`, is
 text with a `footnote_nested` warning that gives its source line and column; `strict=true` refuses
 it as a validation error. A document whose repeated references to long footnotes would make the
 engine copy more note text than the largest admitted source fails validation with the
-`footnote_expansion` category. Reference each long footnote once. Neither message contains
-document text.
+`footnote_expansion` category. Reference each long footnote once. A YAML metadata string whose
+footnote references another footnote fails validation with the `footnote_metadata` category; move
+the footnote into the document body. None of these messages contains document text.
 
 ## Webhooks
 

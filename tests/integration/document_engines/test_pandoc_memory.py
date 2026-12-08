@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import time
@@ -18,9 +19,14 @@ from markweave.conversion.errors import (
 from markweave.conversion.markdown_footnotes import footnote_expansion_limit
 from markweave.conversion.pandoc import MIB, PandocConfig, PandocDocxConverter
 from markweave.conversion.service import DocxConversionService
-from markweave.conversion.validation import ApprovedMarkdown, validate_markdown
+from markweave.conversion.validation import (
+    PANDOC_READER,
+    ApprovedMarkdown,
+    validate_markdown,
+)
 from tests.footnote_corpus import (
     E2E_FOOTNOTE_EXPANSION_MAX_BYTES,
+    NESTED_REFERENCE_BYPASSES,
     repeated_long_note,
 )
 from tests.golden.limits import ArchiveLimits
@@ -133,3 +139,59 @@ def test_pinned_pandoc_reports_heap_exhaustion_with_status_251(tmp_path: Path) -
         timeout=60,
     )
     assert completed.returncode in pandoc_module.GHC_HEAP_EXHAUSTED_STATUSES
+
+
+def _contains_note(node: object) -> bool:
+    if isinstance(node, dict):
+        return node.get("t") == "Note" or any(map(_contains_note, node.values()))
+    if isinstance(node, list):
+        return any(map(_contains_note, node))
+    return False
+
+
+def _nested_notes(node: object) -> int:
+    if isinstance(node, dict):
+        if node.get("t") == "Note":
+            return int(_contains_note(node.get("c"))) + _nested_notes(node.get("c"))
+        return sum(map(_nested_notes, node.values()))
+    if isinstance(node, list):
+        return sum(map(_nested_notes, node))
+    return 0
+
+
+def test_nested_note_detector_sees_a_raw_note_inside_a_note() -> None:
+    note = {"t": "Note", "c": [{"t": "Para", "c": [{"t": "Note", "c": []}]}]}
+    assert _nested_notes({"blocks": [{"t": "Para", "c": [note]}]}) == 1
+    assert _nested_notes({"blocks": [{"t": "Note", "c": []}]}) == 0
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        *NESTED_REFERENCE_BYPASSES.values(),
+        "---\nabstract: |\n  a[^1]\n\n  [^1]: b[^1]\n---\n\nBody\n",
+    ],
+    ids=[*NESTED_REFERENCE_BYPASSES, "metadata-block-scalar"],
+)
+def test_neutralized_bypasses_read_without_a_nested_note(
+    tmp_path: Path, source: str
+) -> None:
+    approved = validate_markdown(source)
+    path = tmp_path / "approved.md"
+    path.write_text(approved.text, encoding="utf-8")
+    completed = subprocess.run(
+        [
+            "pandoc",
+            *pandoc_module.pandoc_heap_arguments(SAFE_HEAP),
+            f"--from={PANDOC_READER}",
+            "--to=json",
+            str(path),
+        ],
+        check=False,
+        capture_output=True,
+        timeout=60,
+    )
+    assert completed.returncode == 0, completed.returncode
+    # Pandoc may read some inputs without any note, for example once the
+    # unwrapped <div> leaves an unclosed fence; it never reads a nested one.
+    assert _nested_notes(json.loads(completed.stdout)) == 0

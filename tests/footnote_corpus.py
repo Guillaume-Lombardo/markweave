@@ -15,3 +15,35 @@ def repeated_long_note() -> str:
     words = " ".join(f"word{index % 97}" for index in range(10_000))
     references = "".join(f"Paragraph {index}[^long].\n\n" for index in range(100))
     return f"# Repeated notes\n\n{references}[^long]: {words}\n"
+
+
+# Review R1 reproducers. Each hid a nested reference from the first scanner,
+# which then let Pandoc exhaust its heap. Validation must neutralize each one.
+NESTED_REFERENCE_BYPASSES = {
+    "list-items": "a[^1]\n\n[^1]: - `\n    - b[^1] `\n",
+    "heading-then-paragraph": "a[^1]\n\n[^1]: # x `\n    b[^1] `\n",
+    "setext-heading": "a[^1]\n\n[^1]: x `\n    ===\n    b[^1] `\n",
+    "indented-code-then-paragraph": (
+        "a[^1]\n\n[^1]: x\n\n            code `\n    b[^1] `\n"
+    ),
+    "pipe-table-cells": (
+        "a[^1]\n\n[^1]: x\n\n    | `a | [^1] | b` |\n    |---|---|---|\n"
+        "    | 1 | 2 | 3 |\n"
+    ),
+    "autolink": "a[^1]\n\n[^1]: <http://x/`> b[^1] `\n",
+    "html-tag": 'a[^1]\n\n[^1]: <span title="`"> b[^1] `\n',
+    "fence-in-html-block": "a[^1]\n\n<div>\n```\n</div>\n\n[^1]: b[^1]\n",
+}
+
+# YAML metadata scalars are parsed as Markdown with their own footnote scope.
+METADATA_CYCLES = {
+    "quoted-scalar": '---\nabstract: "a[^1]\\n\\n[^1]: b[^1]"\n---\n\nBody\n',
+    "flow-sequence": '---\nabstract: [ "a[^1]\\n\\n[^1]: b[^1]" ]\n---\n\nBody\n',
+}
+
+
+def code_span_reference_bomb(references: int = 20_000) -> str:
+    """Return list items whose backticks once hid every reference from the budget."""
+
+    note = "Repeated note text. " * 500
+    return "- `\n" + "- [^1]\n" * references + f"- `\n\n[^1]: {note}\n"

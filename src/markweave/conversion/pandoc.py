@@ -52,6 +52,14 @@ from markweave.conversion.errors import (
 )
 from markweave.conversion.image_references import resolve_local_image_path
 from markweave.conversion.markdown_resources import rewrite_destinations
+from markweave.conversion.pandoc_heap import (
+    GHC_HEAP_EXHAUSTED_STATUSES,
+    MIB,
+    PANDOC_PROBE_HEAP_BYTES,
+    PANDOC_READER_HEAP_BYTES,
+    PANDOC_WRITER_HEAP_BYTES,
+    pandoc_heap_arguments,
+)
 from markweave.conversion.validation import (
     PANDOC_READER,
     ApprovedMarkdown,
@@ -65,17 +73,6 @@ _HTML_FORMATTING_FILTER = Path(__file__).resolve().with_name("html_formatting.lu
 PANDOC_AST_VALIDATION_CAP = 64 * 1024 * 1024
 # Citeproc preparation materializes the AST instead of just streaming it.
 PANDOC_CITATION_AST_CAP = 32 * 1024 * 1024
-MIB = 1024 * 1024
-# Pandoc's GHC heap caps. Writers get the worker budget less room for the
-# worker itself; the AST read and citeproc need far less. See docs/configuration.md.
-PANDOC_WRITER_HEAP_BYTES = 640 * MIB
-PANDOC_READER_HEAP_BYTES = 384 * MIB
-LOCAL_PANDOC_WRITER_HEAP_BYTES = 1024 * MIB
-LOCAL_PANDOC_READER_HEAP_BYTES = 512 * MIB
-PANDOC_PROBE_HEAP_BYTES = 128 * MIB
-PANDOC_WORKER_HEAP_RESERVE_BYTES = 128 * MIB
-# GHC's runtime exits with these statuses on heap and stack exhaustion.
-GHC_HEAP_EXHAUSTED_STATUSES = frozenset({251, 252})
 _PANDOC_PARSE_ERROR_STATUS = 64
 _MISSING_CITATION_WARNING = (
     "[citations_missing] Some citation keys were absent from the bibliography."
@@ -130,13 +127,6 @@ class PandocConfig:
         for heap in (self.writer_heap_bytes, self.reader_heap_bytes):
             if type(heap) is not int or heap < MIB:
                 raise ValueError("Pandoc heap caps must be at least one MiB")
-
-
-def pandoc_heap_arguments(heap_bytes: int) -> list[str]:
-    """Return the GHC runtime options that cap Pandoc's heap."""
-
-    size = f"{heap_bytes // MIB}m" if heap_bytes % MIB == 0 else str(heap_bytes)
-    return ["+RTS", f"-M{size}", "-RTS"]
 
 
 def pandoc_memory_limit() -> ConversionError:

@@ -51,6 +51,14 @@ with `+RTS -M`, and to map GHC heap exhaustion to `pandoc_failure` with the `mem
   call carries a heap cap derived from the worker memory budget or set by
   `MARKWEAVE_CONVERSION_PANDOC_HEAP_MAX_BYTES`; heap exhaustion is a terminal `memory_limit`
   failure.
+- 2026-12-08: Addressed security review R1 of PR #448:
+  - The default writer cap is half the worker budget, clamped between 256 and 640 MiB (384 MiB
+    at 768 MiB). A configured cap keeps 256 MiB of the budget free.
+  - The final-image E2E tests now run the shipped default.
+  - The scanner no longer protects code spans or fences, so block boundaries cannot hide a
+    nested reference. Every reference to a defined note counts toward the expansion budget.
+  - YAML metadata strings whose footnotes nest are refused with `footnote_metadata`.
+  - Only GHC status 251 maps to `memory_limit`, and every runtime option block ends with `--RTS`.
 
 ## Synchronization
 

@@ -7,6 +7,10 @@ from pathlib import Path
 from markweave.config import Settings
 from markweave.conversion.archive import ArchiveLimits
 from markweave.conversion.images import ImageLimits
+from markweave.conversion.pandoc_heap import (
+    PANDOC_PROBE_HEAP_BYTES,
+    pandoc_heap_arguments,
+)
 from markweave.templates.engines import (
     TemplateEngineConfig,
     _bounded_regular_file,
@@ -53,9 +57,7 @@ def default_reference(settings: Settings) -> bytes:
             _run(
                 (
                     config.pandoc_executable,
-                    "+RTS",
-                    "-M128m",
-                    "-RTS",
+                    *pandoc_heap_arguments(PANDOC_PROBE_HEAP_BYTES),
                     "--print-default-data-file=reference.pptx",
                 ),
                 workspace,

@@ -88,7 +88,8 @@ class ConversionLimitSettings(BaseSettings):
     conversion_html_policy: Literal["sanitize", "reject"] = "sanitize"
     conversion_image_decode_max_pixels: int = Field(default=32_000_000, gt=0)
     conversion_html_max_bytes: int | None = Field(default=None, gt=0)
-    # Pandoc writer heap cap; the AST read and citeproc caps derive from it.
+    # Pandoc writer heap cap. The fixed AST read and citeproc caps are only
+    # lowered to it, never raised.
     conversion_pandoc_heap_max_bytes: int | None = Field(
         default=None, ge=128 * 1024 * 1024
     )

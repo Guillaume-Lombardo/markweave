@@ -20,6 +20,10 @@ from markweave.conversion.engine_launcher import (
     ENGINE_UNAVAILABLE_EXIT_STATUS,
     isolated_engine_command,
 )
+from markweave.conversion.pandoc_heap import (
+    PANDOC_PROBE_HEAP_BYTES,
+    pandoc_heap_arguments,
+)
 from markweave.conversion.validation import PANDOC_READER
 from markweave.templates.csl import validate_csl_style
 from markweave.templates.errors import (
@@ -288,9 +292,7 @@ def validate_csl_for_activation(
             _run(
                 (
                     config.pandoc_executable,
-                    "+RTS",
-                    "-M128m",
-                    "-RTS",
+                    *pandoc_heap_arguments(PANDOC_PROBE_HEAP_BYTES),
                     "--from=markdown_strict+citations",
                     "--to=json",
                     "--sandbox",
@@ -355,9 +357,7 @@ def validate_template_for_activation(
         _run(
             (
                 config.pandoc_executable,
-                "+RTS",
-                "-M128m",
-                "-RTS",
+                *pandoc_heap_arguments(PANDOC_PROBE_HEAP_BYTES),
                 f"--from={PANDOC_READER}",
                 f"--to={extension}",
                 f"--reference-doc={reference}",

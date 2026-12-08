@@ -338,13 +338,17 @@ MIB = 1024 * 1024
 @pytest.mark.parametrize(
     ("budget", "configured", "writer", "reader"),
     [
-        (768 * MIB, "", 640 * MIB, 384 * MIB),
-        (512 * MIB, None, 384 * MIB, 384 * MIB),
+        # Half the budget, clamped between 256 and 640 MiB.
+        (768 * MIB, "", 384 * MIB, 384 * MIB),
+        (1024 * MIB, None, 512 * MIB, 384 * MIB),
+        (512 * MIB, None, 256 * MIB, 256 * MIB),
+        (200 * MIB, None, 256 * MIB, 256 * MIB),
         (4096 * MIB, None, 640 * MIB, 384 * MIB),
-        (200 * MIB, None, 128 * MIB, 128 * MIB),
-        (768 * MIB, 2048 * MIB, 768 * MIB, 384 * MIB),
+        # A configured value keeps 256 MiB of the budget free.
+        (768 * MIB, 2048 * MIB, 512 * MIB, 384 * MIB),
         (4096 * MIB, 2048 * MIB, 2048 * MIB, 384 * MIB),
         (768 * MIB, 256 * MIB, 256 * MIB, 256 * MIB),
+        (300 * MIB, 1024 * MIB, 128 * MIB, 128 * MIB),
     ],
 )
 def test_pandoc_heap_caps_derive_from_the_worker_budget(

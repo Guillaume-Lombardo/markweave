@@ -474,9 +474,10 @@ def test_final_image_neutralizes_nested_footnotes_and_bounds_pandoc_memory() -> 
     assert "Private" not in refused["error_message"]
 
     # These copies fit the expansion budget, but the DOCX writer needs about
-    # 1.1 GiB of Pandoc heap, above both the default 640 MiB writer cap and the
-    # 384 MiB cap of the E2E containers. The job fails once with a content-free
-    # detail instead of exhausting the worker's memory and being replayed.
+    # 1.1 GiB of Pandoc heap, above the shipped writer cap (384 MiB at the
+    # 768 MiB E2E worker budget, the 640 MiB ceiling at larger budgets). The job
+    # fails once with a content-free detail instead of exhausting the worker's
+    # memory and being replayed.
     heavy = repeated_long_note().encode("utf-8")
     _, location = submit_conversion(client, None, "docx", heavy)
     started = monotonic()
