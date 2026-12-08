@@ -113,6 +113,7 @@ def _definition_list_indent(
     # up to four spaces after the marker, then treats extra padding as code.
     padding = state.sCount[start] - state.blkIndent
     if 0 < padding < _MAX_LIST_PADDING:
+        # Leave the body to the following rules. The deflist plugin restores both indents.
         state.ddIndent = state.blkIndent = state.sCount[start]
     return False
 

@@ -60,6 +60,9 @@ cases and when a multiline code span keeps its list or quote prefixes.
 - 2026-12-08: Aligned the sanitizer on the corpus shapes. The Markdown reparse and Pandoc AST
   guards still reject raw HTML. Added located security cases, scaling tests, DOCX OpenXML
   assertions and a rootless service workflow.
+- 2026-12-08: Review round 1 added coverage for non-ASCII ordered markers and consecutive
+  definitions with different indentation. [T231](T231-align-browser-images-and-late-ast-rejections.md)
+  tracks browser image discovery and remaining late AST rejections.
 
 ## Synchronization
 

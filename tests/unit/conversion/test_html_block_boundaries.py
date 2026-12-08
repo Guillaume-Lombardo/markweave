@@ -69,6 +69,25 @@ def test_unambiguous_code_keeps_its_literal_html(source: str) -> None:
     assert validate_markdown(source, strict=True).text == source
 
 
+def test_definition_list_restores_indentation_between_bodies_and_after_list() -> None:
+    source = (
+        "Term\n:   Wide definition\n\n"
+        "      <b>Wide continuation</b>\n\n"
+        ": Narrow definition\n\n"
+        "    <b>Narrow continuation</b>\n\n"
+        "      <b>Literal code in the narrow definition</b>\n\n"
+        "# After the list\n\n"
+        "    <b>Literal code after the list</b>\n"
+    )
+    expected = source.replace(
+        "<b>Wide continuation</b>", "[Wide continuation]{.markweave-html-strong}"
+    ).replace(
+        "<b>Narrow continuation</b>", "[Narrow continuation]{.markweave-html-strong}"
+    )
+
+    assert validate_markdown(source, strict=True).text == expected
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("case", BOUNDARY_CASES, ids=lambda case: case.name)
 def test_block_boundary_rewrites_scale_linearly(case: BoundaryCase) -> None:

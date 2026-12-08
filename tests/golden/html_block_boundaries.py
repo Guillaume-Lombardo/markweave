@@ -114,6 +114,13 @@ BOUNDARY_CASES = (
         ("Parenthesized list continuation",),
     ),
     BoundaryCase(
+        "unicode-list",
+        "code_block",
+        "OrderedList",
+        "RawInline",
+        ("Greek marker continuation", "Accented marker continuation"),
+    ),
+    BoundaryCase(
         "definition-list",
         "code_block",
         "DefinitionList",
