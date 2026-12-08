@@ -194,6 +194,14 @@ class Settings(ConversionLimitSettings):
     insecure_evaluation_mode: bool = False
     conversion_request_max_bytes: int = Field(gt=0)
     conversion_upload_max_in_flight: int = Field(default=4, gt=0)
+    presentation_preview_max_processes: int = Field(default=1, gt=0, le=64)
+    presentation_preview_max_per_user: int = Field(default=1, gt=0)
+    presentation_preview_timeout_seconds: float = Field(
+        default=120, gt=0, allow_inf_nan=False
+    )
+    presentation_preview_memory_limit_bytes: int = Field(
+        default=1_073_741_824, ge=268_435_456
+    )
     conversion_upload_body_timeout_seconds: float = Field(
         default=120, gt=0, allow_inf_nan=False
     )

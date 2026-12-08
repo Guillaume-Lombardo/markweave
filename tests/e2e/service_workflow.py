@@ -150,6 +150,7 @@ class ServiceClient:
         content_type: str | None = None,
         mutate: bool = False,
         headers: dict[str, str] | None = None,
+        timeout: float = 30,
     ) -> HttpResult:
         request_headers = dict(headers or {})
         if self._cookie:
@@ -163,7 +164,7 @@ class ServiceClient:
             if self._scheme == "https"
             else http.client.HTTPConnection
         )
-        connection = connection_type(self._host, self._port, timeout=30)
+        connection = connection_type(self._host, self._port, timeout=timeout)
         try:
             connection.request(
                 method, f"{self._prefix}{path}", body=body, headers=request_headers

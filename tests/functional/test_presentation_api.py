@@ -12,12 +12,14 @@ from time import perf_counter
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.concurrency import run_in_threadpool
 
 from markweave.app import create_app
 from markweave.config import Settings
 from markweave.conversion import markdown_blockquote
 from markweave.conversion.processor import build_production_processor
 from markweave.malware import TrustingUploadScanner
+from markweave.presentations.preview import PreviewProcesses, plan_preview
 from tests.blockquote_corpus import quoted_document
 from tests.http_client import fastapi_app
 from tests.settings import template_settings
@@ -48,6 +50,16 @@ def client_for(tmp_path: Path, *, pandoc: str = "/bin/true") -> TestClient:
         ),
         base_url="https://testserver",
     )
+
+
+@pytest.fixture
+def previews_in_api_threads(mocker):
+    """Plan previews on API threads so a test can observe patched internals."""
+
+    async def plan(_self, request, *, disconnected=None):
+        return await run_in_threadpool(plan_preview, request)
+
+    mocker.patch.object(PreviewProcesses, "plan", plan)
 
 
 def authenticate(client):
@@ -253,7 +265,17 @@ def test_concurrent_quote_rich_previews_succeed_at_default_capacity(tmp_path) ->
     count = 4
     ready = Barrier(count, timeout=10)
     source = quoted_document("technical", 150_000)
-    with client_for(tmp_path) as client, ThreadPoolExecutor(max_workers=count) as pool:
+    # One user sends every preview here, so only the per-user cap is raised.
+    settings = settings_for(tmp_path).model_copy(
+        update={"presentation_preview_max_per_user": count}
+    )
+    with (
+        TestClient(
+            create_app(settings, scanner=TrustingUploadScanner()),
+            base_url="https://testserver",
+        ) as client,
+        ThreadPoolExecutor(max_workers=count) as pool,
+    ):
         headers = authenticate(client)
 
         def preview(_: int) -> int:
@@ -270,6 +292,7 @@ def test_concurrent_quote_rich_previews_succeed_at_default_capacity(tmp_path) ->
 
 @pytest.mark.parametrize("format_name", ["GIF", "WEBP"])
 @pytest.mark.parametrize("ceiling", ["width", "decode_pixels"])
+@pytest.mark.usefixtures("previews_in_api_threads")
 def test_plan_rejects_oversized_raster_before_pillow_open(
     tmp_path, mocker, format_name, ceiling
 ):
@@ -307,6 +330,7 @@ def test_plan_rejects_oversized_raster_before_pillow_open(
         open_image.assert_not_called()
 
 
+@pytest.mark.usefixtures("previews_in_api_threads")
 def test_plan_bounds_entry_count_before_zipfile(tmp_path, mocker):
     source = io.BytesIO()
     with zipfile.ZipFile(source, "w") as archive:
@@ -369,6 +393,7 @@ def test_presentation_plan_uses_upload_confirmation_and_safe_reason(tmp_path):
 
 
 @pytest.mark.parametrize("limit", ["line_visits", "timeout"])
+@pytest.mark.usefixtures("previews_in_api_threads")
 def test_blockquote_limit_reaches_admission_and_preview_threads(
     tmp_path, mocker, limit
 ):

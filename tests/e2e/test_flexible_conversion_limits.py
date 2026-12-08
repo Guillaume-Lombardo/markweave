@@ -6,8 +6,9 @@ import json
 import os
 import subprocess
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from time import monotonic
+from time import monotonic, sleep
 from urllib.parse import urlsplit
 
 import pytest
@@ -492,3 +493,93 @@ def test_final_image_neutralizes_nested_footnotes_and_bounds_pandoc_memory() -> 
     again = decode_object(client.request("GET", location), "poll the failed job")
     assert again["state"] == "failed"
     assert again["attempt"] == 1
+
+
+def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
+    base_url = os.environ["MARKWEAVE_E2E_CONVERSION_URL"]
+    previewer = ServiceClient(base_url)
+    previewer.login("e2e-admin", "e2e-admin-password")
+    prober = ServiceClient(base_url)
+    prober.login("e2e-admin", "e2e-admin-password")
+    source = quoted_document("mixed", 4_000_000)
+    body, media_type = multipart(
+        [("allow_large_archive", "true")], [("source", "handover.md", source)]
+    )
+    small_body, small_media_type = multipart([], [("source", "slides.md", b"# One\n")])
+
+    latencies = []
+    child_seen = False
+    second_preview = None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        # A 4 MB preview can exceed the default 30-second read timeout.
+        preview = pool.submit(
+            previewer.request,
+            "POST",
+            "/api/v1/presentation-plan",
+            body=body,
+            content_type=media_type,
+            mutate=True,
+            timeout=180,
+        )
+        while not preview.done():
+            started = monotonic()
+            expect(prober.request("GET", "/api/v1/session"), 200, "read session")
+            latencies.append(monotonic() - started)
+            if not child_seen and _preview_process_running():
+                child_seen = True
+                # The same user may not start a second preview meanwhile.
+                second_preview = previewer.request(
+                    "POST",
+                    "/api/v1/presentation-plan",
+                    body=small_body,
+                    content_type=small_media_type,
+                    mutate=True,
+                )
+            sleep(0.2)
+        planned = preview.result()
+
+    expect(planned, 200, "plan a 4 MB document")
+    assert decode_object(planned, "read the 4 MB presentation plan")["titles"] == [
+        "Handover"
+    ]
+    # Parsing ran in a separate process inside the container.
+    assert child_seen
+    assert second_preview is not None
+    expect(second_preview, 429, "refuse a second preview from the same user")
+    assert second_preview.headers["retry-after"] == "1"
+    assert (
+        decode_object(second_preview, "read the refused preview")["error"]["code"]
+        == "PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED"
+    )
+    # One 4 MB preview alone delays no request by much; this bound guards the
+    # documented limit while the preview runs.
+    assert latencies
+    assert max(latencies) < 2.0, latencies
+    expect(
+        previewer.request(
+            "POST",
+            "/api/v1/presentation-plan",
+            body=small_body,
+            content_type=small_media_type,
+            mutate=True,
+        ),
+        200,
+        "preview again once the first preview finished",
+    )
+
+
+def _preview_process_running() -> bool:
+    listed = subprocess.run(
+        [
+            "podman",
+            "top",
+            os.environ["MARKWEAVE_E2E_CONVERSION_CONTAINER"],
+            "pid",
+            "args",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return "markweave.presentations.preview_process" in listed.stdout
