@@ -192,6 +192,23 @@ def test_local_conversion_shares_the_configured_budget_across_parses(
     assert converter.convert(request(b"# Local\n")).outputs
 
 
+def test_local_conversion_bounds_repeated_footnote_copies(pipeline) -> None:
+    docx, _, _ = pipeline
+    settings = local_conversion_settings(
+        conversion_upload_max_bytes=2_000,
+        conversion_max_decompressed_bytes=2_000,
+        conversion_large_archive_override=False,
+    )
+    converter = LocalConverter(settings, {}, probe=FakeProbe())
+    source = b"a" + b"[^1]" * 20 + b"\n\n[^1]: " + b"x" * 100 + b"\n"
+
+    with pytest.raises(ConversionError) as raised:
+        converter.convert(request(source))
+
+    assert raised.value.category == "footnote_expansion"
+    assert docx.calls == []
+
+
 def test_docx_conversion_probes_only_pandoc_and_writes_content_free_manifest(
     pipeline,
 ) -> None:
@@ -545,3 +562,12 @@ def test_default_probe_uses_the_configured_engine_bounds(mocker) -> None:
 def test_requests_require_supported_outputs() -> None:
     with pytest.raises(ValueError, match="At least one"):
         LocalConversionRequest(b"# x", SourceKind.MARKDOWN, frozenset())
+
+
+def test_utf16_markdown_reaches_the_service_decoded(pipeline) -> None:
+    docx, _, _ = pipeline
+    source = "﻿# Local UTF-16\n".encode("utf-16")
+    LocalConverter(local_conversion_settings(), {}, probe=FakeProbe()).convert(
+        request(source)
+    )
+    assert docx.calls[0][:2] == ("markdown", "# Local UTF-16\n")

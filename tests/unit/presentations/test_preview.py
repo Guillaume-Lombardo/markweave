@@ -43,6 +43,7 @@ REQUEST = PreviewRequest(
     html_policy="sanitize",
     blockquote_max_line_visits=256,
     blockquote_timeout_seconds=3.0,
+    footnote_expansion_max_bytes=4_000_000,
 )
 
 

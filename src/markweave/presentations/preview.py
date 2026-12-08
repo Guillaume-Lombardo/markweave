@@ -38,6 +38,7 @@ from markweave.conversion.errors import ConversionError
 from markweave.conversion.html_policy import HtmlPolicy
 from markweave.conversion.images import ImageLimits
 from markweave.conversion.markdown_blockquote import blockquote_limits
+from markweave.conversion.markdown_footnotes import footnote_expansion_limit
 from markweave.observability import log_event
 from markweave.presentations.models import PresentationDialect, PresentationOptions
 from markweave.presentations.preparation import plan_presentation, prepare_source
@@ -120,6 +121,7 @@ class PreviewRequest:
     html_policy: HtmlPolicy
     blockquote_max_line_visits: int
     blockquote_timeout_seconds: float
+    footnote_expansion_max_bytes: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,13 +172,16 @@ class PreviewOutcome:
 
 
 def plan_preview(request: PreviewRequest) -> PreviewOutcome:
-    """Prepare and plan one source under the request's blockquote budget.
+    """Prepare and plan one source under the request's blockquote and footnote budgets.
 
     Conversion errors cross the process boundary as their safe message only.
     """
     try:
-        with blockquote_limits(
-            request.blockquote_max_line_visits, request.blockquote_timeout_seconds
+        with (
+            blockquote_limits(
+                request.blockquote_max_line_visits, request.blockquote_timeout_seconds
+            ),
+            footnote_expansion_limit(request.footnote_expansion_max_bytes),
         ):
             document = prepare_source(
                 request.content,

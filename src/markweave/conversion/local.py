@@ -38,6 +38,7 @@ from markweave.conversion.image_references import image_destinations
 from markweave.conversion.libreoffice import PdfTraceabilityContext
 from markweave.conversion.local_settings import LocalConversionSettings
 from markweave.conversion.markdown_blockquote import blockquote_limits
+from markweave.conversion.markdown_footnotes import footnote_expansion_limit
 from markweave.conversion.mermaid import contains_mermaid
 from markweave.conversion.processor import (
     CONVERSION_CONTRACT_VERSION,
@@ -186,10 +187,13 @@ class LocalConverter:
         """Validate, probe required engines, convert, and build the manifest."""
 
         cancelled = cancellation_requested or (lambda: False)
-        with blockquote_limits(
-            self._settings.conversion_blockquote_max_line_visits,
-            self._settings.conversion_blockquote_timeout_seconds,
-            reuse_existing=True,
+        with (
+            blockquote_limits(
+                self._settings.conversion_blockquote_max_line_visits,
+                self._settings.conversion_blockquote_timeout_seconds,
+                reuse_existing=True,
+            ),
+            footnote_expansion_limit(self._settings.footnote_expansion_max_bytes),
         ):
             return self._convert(
                 request, deadline_monotonic=deadline_monotonic, cancelled=cancelled
@@ -594,7 +598,7 @@ def _convert_document(  # noqa: PLR0913 - one explicit pipeline call
 ) -> bytes:
     if document is None:
         return service.convert(
-            request.source.decode("utf-8"),
+            decode_markdown(request.source),
             reference,
             **options,
             deadline_monotonic=deadline_monotonic,

@@ -43,6 +43,14 @@ from markweave.conversion.images import (
 )
 from markweave.conversion.link_policy import link_action
 from markweave.conversion.markdown_blockquote import blockquote_error_locations
+from markweave.conversion.markdown_footnotes import (
+    check_footnote_expansion,
+    metadata_footnote_error,
+    nested_footnote_error,
+    nested_footnote_warning,
+    neutralize_nested_footnotes,
+    scan_footnotes,
+)
 from markweave.conversion.markdown_html import html_inline_linear
 from markweave.conversion.markdown_resources import (
     ResourceWarning,
@@ -51,6 +59,7 @@ from markweave.conversion.markdown_resources import (
 from markweave.conversion.source_format import (
     MARKDOWN_SUFFIXES,
     normalize_markdown_source,
+    strip_byte_order_marks,
 )
 
 # ``-raw_html`` does not stop Pandoc 3.10 from reading inline and block HTML
@@ -422,11 +431,13 @@ def _validate_text(
 ) -> None:
     with blockquote_error_locations(source_lines):
         tokens = _MARKDOWN.parse(markdown)
+    lines = _references.markdown_lines(markdown)
+    _check_front_matter_close(tokens, lines, source_lines)
     _validate_tokens(
         tokens,
         entrypoint=entrypoint,
         approved_paths=approved_paths,
-        lines=_references.markdown_lines(markdown),
+        lines=lines,
         source_lines=source_lines,
         positions=positions,
     )
@@ -443,35 +454,83 @@ def _validate_text(
             original.source_lines,
             sanitize_scalars=True,
         )
-    _validate_metadata(tokens, entrypoint, approved_paths, source_lines)
+    metadata_copies = _validate_metadata(
+        tokens, entrypoint, approved_paths, source_lines, footnotes=True
+    )
+    if metadata_copies:
+        # Pandoc reads each metadata scalar as its own document, so its copies
+        # add to those of the body under one budget.
+        check_footnote_expansion(
+            len(markdown.encode("utf-8")),
+            scan_footnotes(normalize_markdown_source(markdown)).copied_bytes
+            + metadata_copies,
+        )
 
 
-def _validate_metadata(
+def _check_front_matter_close(
+    tokens: list[Token], lines: list[str], source_lines: tuple[int, ...]
+) -> None:
+    """Refuse front matter whose end Pandoc would not see at the same line."""
+
+    for token in tokens:
+        if token.type != "front_matter":
+            continue
+        row = _references.front_matter_close_row(lines, token)
+        if row is not None:
+            raise validation_error(
+                _references.FRONT_MATTER_CLOSE_MESSAGE,
+                category="yaml_front_matter",
+                location=(
+                    source_lines[row] if row < len(source_lines) else row + 1,
+                    1,
+                ),
+            )
+
+
+def _validate_metadata(  # noqa: PLR0913 - explicit metadata validation passes
     tokens: list[Token],
     entrypoint: PurePosixPath,
     approved_paths: frozenset[PurePosixPath] | None,
     source_lines: tuple[int, ...],
     *,
     sanitize_scalars: bool = False,
-) -> None:
+    footnotes: bool = False,
+) -> int:
+    """Validate metadata scalars and return the footnote bytes Pandoc copies."""
+
+    copied = 0
     for token in tokens:
         if token.type != "front_matter" or token.map is None:
             continue
         opening_line = source_lines[token.map[0]] if source_lines else token.map[0] + 1
-        for scalar in _metadata_scalars(token.content, opening_line):
+        # Pandoc reads every alias occurrence as its own Markdown document.
+        for scalar in _metadata_scalars(
+            token.content, opening_line, allow_aliases=False
+        ):
             mark = scalar.start_mark
             value = scalar.value
             if sanitize_scalars:
                 value, _ = sanitize_html(value, metadata=True)
                 value, _ = rewrite_destinations(value, metadata=True)
+            location = (
+                (opening_line + 1 + mark.line, mark.column + 1)
+                if mark is not None
+                else (opening_line, 1)
+            )
+            if footnotes:
+                # Escaping inside YAML would need re-encoding the scalar, so a
+                # nested reference in metadata is refused rather than kept.
+                footnote_scan = scan_footnotes(normalize_markdown_source(value))
+                if footnote_scan.edits:
+                    raise metadata_footnote_error(location)
+                copied += footnote_scan.copied_bytes
             _validate_tokens(
                 _METADATA_MARKDOWN.parse(value),
                 entrypoint=entrypoint,
                 approved_paths=approved_paths,
-                metadata_location=(opening_line + 1 + mark.line, mark.column + 1)
-                if mark is not None
-                else (opening_line, 1),
+                metadata_location=location,
             )
+    return copied
 
 
 _HTML_LOCATION = re.compile(r" at (\d+):(\d+)")
@@ -499,7 +558,15 @@ def _prepare_source(  # noqa: PLR0913 - explicit policy and source location inpu
     source_lines: tuple[int, ...] = (),
     metadata_locations: MetadataLocations | None = None,
 ) -> tuple[str, tuple[str, ...], tuple[int, ...], _SourcePositions | None]:
-    if not isinstance(markdown, str) or (not allow_empty and not markdown.strip()):
+    if not isinstance(markdown, str):
+        raise validation_error("Markdown input must not be empty.")
+    # Every parser and Pandoc must agree on where the first line starts.
+    markdown = strip_byte_order_marks(markdown)
+    # markdown-it breaks lines on a lone carriage return, but Pandoc deletes it
+    # and joins the lines. Pandoc reads the validated text, so normalizing every
+    # line ending here keeps both on the same lines; the line count is unchanged.
+    markdown = markdown.replace("\r\n", "\n").replace("\r", "\n")
+    if not allow_empty and not markdown.strip():
         raise validation_error("Markdown input must not be empty.")
     edits: list[tuple[int, int, str]] = []
     try:
@@ -550,12 +617,91 @@ def _prepare_source(  # noqa: PLR0913 - explicit policy and source location inpu
         positions = _SourcePositions.from_edits(
             text, rewritten, resource_edits, source_lines, previous=positions
         )
+    rewritten, positions, footnote_warnings = _neutralize_footnotes(
+        rewritten, positions, source_lines, strict=strict
+    )
+    warnings += footnote_warnings
     if positions is not None:
         source_lines = tuple(
             positions.locate(index, 1)[0]
             for index in range(len(_references.markdown_lines(rewritten)))
         )
     return rewritten, warnings, source_lines, positions
+
+
+def _refuse_metadata_footnotes(
+    normalized: str, positions: _SourcePositions | None, source_lines: tuple[int, ...]
+) -> None:
+    """Refuse a nested metadata reference before escaping breaks its YAML quoting.
+
+    The body pass escapes a reference with ``\\[``, which stays valid inside
+    block, single-quoted and plain scalars but is an invalid escape inside a
+    double-quoted scalar, so only those are refused here.
+    """
+
+    if positions is not None:
+        # HTML translation may re-emit the whole front matter as one edit, so
+        # scan the original text, which also gives exact original locations.
+        while positions.previous is not None:
+            positions = positions.previous
+        normalized, source_lines = positions.original, positions.source_lines
+    if not normalized.startswith("---"):
+        return
+    with blockquote_error_locations(source_lines):
+        tokens = _MARKDOWN.parse(normalized)
+    for token in tokens:
+        if token.type != "front_matter" or token.map is None:
+            continue
+        for scalar in _metadata_scalars(
+            token.content, token.map[0] + 1, allow_aliases=False
+        ):
+            if (
+                scalar.style != '"'
+                or not scan_footnotes(normalize_markdown_source(scalar.value)).edits
+            ):
+                continue
+            mark = scalar.start_mark
+            line, column = (mark.line, mark.column + 1) if mark else (0, 1)
+            row = token.map[0] + 1 + line
+            raise metadata_footnote_error(
+                (source_lines[row] if row < len(source_lines) else row + 1, column)
+            )
+
+
+def _neutralize_footnotes(
+    text: str,
+    positions: _SourcePositions | None,
+    source_lines: tuple[int, ...],
+    *,
+    strict: bool,
+) -> tuple[str, _SourcePositions | None, tuple[str, ...]]:
+    """Keep nested footnote references as text before Pandoc expands them."""
+
+    normalized = normalize_markdown_source(text)
+    neutralized = neutralize_nested_footnotes(normalized)
+    offset = neutralized.first_offset
+    if offset is None:
+        return text, positions, ()
+    _refuse_metadata_footnotes(normalized, positions, source_lines)
+    row = normalized.count("\n", 0, offset)
+    column = offset - (normalized.rfind("\n", 0, offset) + 1) + 1
+    if positions is not None:
+        location = positions.locate(row, column)
+    else:
+        location = (source_lines[row] if row < len(source_lines) else row + 1, column)
+    if strict:
+        raise nested_footnote_error(location)
+    return (
+        neutralized.text,
+        _SourcePositions.from_edits(
+            normalized,
+            neutralized.text,
+            list(neutralized.edits),
+            source_lines,
+            previous=positions,
+        ),
+        (nested_footnote_warning(location),),
+    )
 
 
 def _locate_resource_warning(

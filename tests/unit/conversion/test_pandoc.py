@@ -27,7 +27,14 @@ from markweave.conversion.errors import (
     ConversionErrorDetail,
 )
 from markweave.conversion.images import ImageLimits, normalize_image
-from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter, _AstBounds
+from markweave.conversion.pandoc import (
+    GHC_HEAP_EXHAUSTED_STATUSES,
+    MIB,
+    PandocConfig,
+    PandocDocxConverter,
+    _AstBounds,
+    pandoc_heap_arguments,
+)
 from markweave.conversion.validation import PANDOC_READER, ApprovedMarkdown
 from tests.golden.citations import LINKS_WARNING, MISSING_WARNING
 
@@ -124,10 +131,11 @@ def test_citeproc_receives_only_local_inputs_and_writer_rechecks_its_ast(
     def start(arguments, **options):
         workspace = options["cwd"]
         if "--to=csljson" in arguments:
-            assert arguments[-7:] == [
+            assert arguments[-8:] == [
                 "+RTS",
                 "-M128m",
                 "-RTS",
+                "--RTS",
                 "--from=bibtex",
                 "--to=csljson",
                 "--sandbox",
@@ -225,6 +233,10 @@ def test_adapter_uses_fixed_arguments_isolated_workspace_and_allowlisted_environ
             assert arguments == isolated_engine_command(
                 [
                     "pandoc",
+                    "+RTS",
+                    "-M384m",
+                    "-RTS",
+                    "--RTS",
                     f"--from={PANDOC_READER}",
                     "--to=json",
                     "--sandbox",
@@ -236,6 +248,10 @@ def test_adapter_uses_fixed_arguments_isolated_workspace_and_allowlisted_environ
         assert arguments == isolated_engine_command(
             [
                 "pandoc",
+                "+RTS",
+                "-M384m",
+                "-RTS",
+                "--RTS",
                 "--from=json",
                 "--to=docx",
                 f"--reference-doc={workspace / 'reference.docx'}",
@@ -570,6 +586,150 @@ def test_nonzero_exit_has_stable_error(tmp_path: Path, mocker) -> None:
         converter(tmp_path).convert(ApprovedMarkdown("# Safe"), minimal_docx())
     assert captured.value.code is ConversionErrorCode.PANDOC_FAILURE
     assert str(captured.value) == "Pandoc conversion failed."
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("stage", ["reader", "writer", "bibtex"])
+def test_heap_exhaustion_is_a_terminal_content_free_memory_limit(
+    tmp_path: Path, mocker, stage: str
+) -> None:
+    status = 251
+
+    def exit_status(arguments: list[str]) -> int:
+        failing = {
+            "reader": f"--from={PANDOC_READER}",
+            "writer": "--to=docx",
+            "bibtex": "--from=bibtex",
+        }[stage]
+        return status if failing in arguments else 0
+
+    def start(arguments, **_options):
+        process = mocker.Mock()
+        process.wait.return_value = exit_status(arguments)
+        return process
+
+    def ast(arguments: list[str]) -> bytes:
+        if exit_status(arguments):
+            # A process killed by its heap cap leaves a truncated document.
+            return b'{"pandoc-api-version":[1,23,'
+        if "--to=csljson" in arguments:
+            return b"[]"
+        return EMPTY_PANDOC_AST
+
+    _mock_pandoc(mocker, start, ast=ast)
+    citations = (
+        CitationInputs(b"@book{secret,title={Secret}}", True, b"style")
+        if stage == "bibtex"
+        else None
+    )
+    with pytest.raises(ConversionError) as captured:
+        converter(tmp_path).convert(
+            ApprovedMarkdown("secret document", citations=citations), None
+        )
+    assert captured.value.code is ConversionErrorCode.PANDOC_FAILURE
+    assert captured.value.detail is ConversionErrorDetail.MEMORY_LIMIT
+    assert str(captured.value) == (
+        "The document needs more memory than this server allows. "
+        "Split it or reduce repeated content."
+    )
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.unit
+def test_interrupted_pandoc_is_not_a_memory_limit(tmp_path: Path, mocker) -> None:
+    # GHC exits with 252 when interrupted, which says nothing about memory.
+    def start(arguments, **_options):
+        process = mocker.Mock()
+        process.wait.return_value = 252 if "--to=docx" in arguments else 0
+        return process
+
+    _mock_pandoc(mocker, start)
+    with pytest.raises(ConversionError) as captured:
+        converter(tmp_path).convert(ApprovedMarkdown("secret document"), None)
+    assert captured.value.code is ConversionErrorCode.PANDOC_FAILURE
+    assert captured.value.detail is not ConversionErrorDetail.MEMORY_LIMIT
+    assert frozenset({251}) == GHC_HEAP_EXHAUSTED_STATUSES
+
+
+@pytest.mark.unit
+def test_every_adapter_call_carries_its_heap_cap(tmp_path: Path, mocker) -> None:
+    calls: list[list[str]] = []
+    process = mocker.Mock()
+    process.wait.return_value = 0
+
+    def start(arguments, **options):
+        calls.append(arguments)
+        if "--to=docx" in arguments:
+            (options["cwd"] / "output.docx").write_bytes(minimal_docx())
+        return process
+
+    _mock_pandoc(
+        mocker,
+        start,
+        ast=lambda arguments: (
+            b"[]" if "--to=csljson" in arguments else EMPTY_PANDOC_AST
+        ),
+    )
+    mocker.patch(
+        "markweave.conversion.pandoc.read_bibliography",
+        return_value=mocker.Mock(
+            records=[], removed_links=False, csl_json=lambda: b"[]"
+        ),
+    )
+    adapter = PandocDocxConverter(
+        PandocConfig(
+            "pandoc",
+            5.0,
+            0.5,
+            tmp_path,
+            writer_heap_bytes=300 * MIB,
+            reader_heap_bytes=200 * MIB + 1,
+        ),
+        {},
+    )
+    adapter.convert(
+        ApprovedMarkdown(
+            "Text.", citations=CitationInputs(b"@book{a,title={A}}", True, b"style")
+        ),
+        None,
+    )
+    caps = {
+        next(argument for argument in arguments if argument.startswith("--from")): (
+            arguments[arguments.index("+RTS") : arguments.index("--RTS") + 1]
+        )
+        for arguments in calls
+    }
+    assert caps == {
+        f"--from={PANDOC_READER}": ["+RTS", f"-M{200 * MIB + 1}", "-RTS", "--RTS"],
+        "--from=bibtex": ["+RTS", "-M128m", "-RTS", "--RTS"],
+        "--from=json": ["+RTS", "-M300m", "-RTS", "--RTS"],
+    }
+    for arguments in calls:
+        # GHC would reopen runtime option parsing at a later bare ``+RTS``.
+        assert "+RTS" not in arguments[arguments.index("--RTS") + 1 :]
+    assert sum("--citeproc" in arguments for arguments in calls) == 1
+    citeproc = next(arguments for arguments in calls if "--citeproc" in arguments)
+    assert f"-M{200 * MIB + 1}" in citeproc
+
+
+@pytest.mark.unit
+def test_heap_arguments_use_mebibytes_when_exact() -> None:
+    assert pandoc_heap_arguments(640 * MIB) == ["+RTS", "-M640m", "-RTS", "--RTS"]
+    assert pandoc_heap_arguments(MIB + 1) == [
+        "+RTS",
+        f"-M{MIB + 1}",
+        "-RTS",
+        "--RTS",
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "heap", [{"writer_heap_bytes": MIB - 1}, {"reader_heap_bytes": 384.0 * MIB}]
+)
+def test_heap_caps_fail_closed(heap: dict) -> None:
+    with pytest.raises(ValueError, match="heap caps"):
+        PandocConfig("pandoc", 1.0, 1.0, **heap)
 
 
 @pytest.mark.unit

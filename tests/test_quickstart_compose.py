@@ -209,7 +209,7 @@ def test_application_has_disk_workspace_and_memory_headroom() -> None:
 def test_published_compose_uses_only_canonical_environment_names() -> None:
     environment = _compose()["services"]["markweave"]["environment"]
 
-    assert len(environment) == 87
+    assert len(environment) == 88
     assert environment["MARKWEAVE_PUBLIC_BASE_PATH"] == (
         "${MARKWEAVE_PUBLIC_BASE_PATH:-}"
     )
@@ -225,6 +225,9 @@ def test_published_compose_uses_only_canonical_environment_names() -> None:
     )
     assert environment["MARKWEAVE_CONVERSION_CITATION_AST_MAX_BYTES"] == (
         "${MARKWEAVE_CONVERSION_CITATION_AST_MAX_BYTES:-}"
+    )
+    assert environment["MARKWEAVE_CONVERSION_PANDOC_HEAP_MAX_BYTES"] == (
+        "${MARKWEAVE_CONVERSION_PANDOC_HEAP_MAX_BYTES:-}"
     )
     assert environment["MARKWEAVE_CONVERSION_HTML_MAX_BYTES"] == (
         "${MARKWEAVE_CONVERSION_HTML_MAX_BYTES:-}"

@@ -46,6 +46,32 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Security
 
+- Every Pandoc process runs with a heap cap. A document that reaches it fails at once with
+  `pandoc_failure` and the new `memory_limit` error detail instead of exhausting the worker's
+  memory and being retried. The writer cap defaults to half the worker memory budget, clamped
+  between 256 MiB and 640 MiB (384 MiB at the default 768 MiB budget), and 1 GiB locally.
+  `MARKWEAVE_CONVERSION_PANDOC_HEAP_MAX_BYTES` overrides it, but never above the budget minus
+  256 MiB.
+- A footnote reference inside a footnote definition no longer makes Pandoc grow without bound. It
+  is kept as literal text with a located `footnote_nested` warning, and strict mode refuses it.
+  Repeated references to long footnotes that would copy more note text than the largest admitted
+  source fail validation with the content-free `footnote_expansion` category. Every reference to
+  a defined footnote counts, including one in inline code or a code block.
+- A YAML metadata string whose footnote references another footnote fails validation with the
+  content-free `footnote_metadata` category.
+- Validation removes every leading byte-order mark, as Pandoc removes one, so extra marks can no
+  longer hide the first footnote definition or the front matter from validation.
+- Validation converts every carriage return to a line feed before parsing. A lone carriage return
+  split a line for validation, but Pandoc deleted it and joined the lines, so it could hide front
+  matter or a nested footnote reference from validation.
+- YAML front matter that uses anchors or aliases fails validation with the `yaml_front_matter`
+  category. Pandoc parsed every alias as a separate copy, so nested aliases could multiply
+  metadata and footnote copies past the validation budget. Presentations follow the same rule.
+- YAML front matter must close with `---` or `...` at the start of a line. Validation stopped at an
+  indented delimiter, while Pandoc kept reading the following lines as metadata, so those lines
+  escaped every metadata check; such front matter now fails with `yaml_front_matter`.
+- The local CLI converts UTF-16 Markdown files with a byte-order mark instead of failing after
+  validation.
 - The web client matches raw HTML opening tags in linear time when it packages a selected
   Markdown file with its local images, which bounds HTML tag matching time in the browser tab.
 - Presentation previews parse Markdown in a short-lived process outside the API process, so large

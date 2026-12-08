@@ -106,6 +106,7 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS` | Positive finite number, defaults to 3 | Cumulative CPU time allowed for blockquote lookahead per forward submission, presentation preview, worker job, or local conversion |
 | `MARKWEAVE_CONVERSION_MAX_DECOMPRESSED_BYTES` | Required positive integer | Standard uncompressed archive total and absolute limit for each ZIP member |
 | `MARKWEAVE_CONVERSION_HARD_MAX_DECOMPRESSED_BYTES` | Optional, defaults to four times the standard total | Absolute uncompressed archive total, at least the standard limit |
+| `MARKWEAVE_CONVERSION_PANDOC_HEAP_MAX_BYTES` | Optional integer, at least 128 MiB | Pandoc heap cap (`+RTS -M`) for document writers. Workers default to half the memory budget, clamped between 256 MiB and 640 MiB (384 MiB at the default 768 MiB budget). A configured value is lowered to the budget minus 256 MiB. Local conversion defaults to 1 GiB |
 | `MARKWEAVE_CONVERSION_CITATION_AST_MAX_BYTES` | Optional positive integer, defaults to 32 MiB | Pandoc JSON size for citation rendering. Values above 32 MiB are capped at 32 MiB. The general AST limit and, for workers, one forty-eighth of the memory budget also apply. The loaded Python AST can use about 16 times the JSON size |
 | `MARKWEAVE_CONVERSION_LARGE_ARCHIVE_OVERRIDE` | Boolean, defaults to `true` | Set to `false` to use the standard limits as the hard ceilings |
 | `MARKWEAVE_CONVERSION_MAX_FILES` | Required positive integer | Both |
@@ -158,6 +159,49 @@ Other callers use the defaults per parse. Exhausting either budget returns a
 `markdown_blockquote_complexity` diagnostic. Split the surrounding quotation into
 separate blocks or simplify its nesting. These limits also apply to confirmed large
 archives. Set the same values in the API and workers when deploying the distributed profile.
+
+Every Pandoc process runs with a GHC heap cap (`+RTS -M… -RTS --RTS`). Document writers (DOCX,
+HTML, ODT, and PPTX) use the writer cap:
+
+- By default, workers use half of `MARKWEAVE_WORKER_MEMORY_BUDGET_BYTES`, clamped between 256 MiB
+  and 640 MiB: 384 MiB at the default 768 MiB budget.
+- `MARKWEAVE_CONVERSION_PANDOC_HEAP_MAX_BYTES` sets the writer cap explicitly. It is lowered to
+  the budget minus 256 MiB (at least 128 MiB), so the Python processes keep room inside a
+  container whose memory limit equals the budget.
+- Local conversion uses 1 GiB unless the variable is set.
+
+The Markdown read and citation processing caps are fixed at 384 MiB in the service and 512 MiB
+locally. They are only lowered to the writer cap, never raised by it. Bibliography and template
+probes use 128 MiB. A process that reaches its cap stops at once, and the job fails with
+`pandoc_failure` and the `memory_limit` detail instead of being retried. To convert larger
+documents, raise the worker memory budget and the container memory limit together.
+
+The GHC runtime keeps some memory outside the capped heap: a capped Pandoc process uses 8 to 11
+percent more resident memory than its `-M` value. The 256 MiB reserve covers this overhead and the
+API or worker Python processes.
+
+With Pandoc 3.10.2, a dense 1 MB Markdown document (the default standard upload limit) needs
+at most about 160 MiB to read. Uncapped, its writers use about 330 MiB (DOCX) to 470 MiB (ODT),
+but under the 384 MiB default cap the runtime collects more often and the ODT writer peaks at
+about 345 MiB, so it converts at the default caps. A dense 4 MiB document at the default hard
+ceiling reads within 384 MiB, but its DOCX or ODT writer needs about 1.4 GiB; it now fails with
+`memory_limit` instead of meeting the container memory limit.
+
+Validation also limits how much note text Pandoc copies for repeated footnote references. The
+source plus one extra copy of a note body for each additional reference to a defined footnote
+must fit within the larger of the effective hard upload and hard decompressed limits. Every
+reference counts, including one inside inline code or a code block, because the line-based
+scanner cannot see every block boundary Pandoc applies. A document over this budget fails
+validation with the `footnote_expansion` category. This budget stops reader-side expansion only:
+writers need far more memory than the expanded text (about 7 MB of copied note text needs more
+than 1 GiB to write as DOCX), so the heap cap is what bounds writer memory.
+
+Footnote references inside footnote definitions are kept as text with a `footnote_nested`
+warning, because Pandoc would otherwise expand them without bound. The scanner over-matches on
+purpose: a reference to a defined footnote inside inline code or a code block within a
+definition also gets a visible backslash. Pandoc parses YAML metadata strings as Markdown with
+their own footnotes, so a metadata string whose footnote references another footnote fails
+validation with the `footnote_metadata` category.
 
 For quote-heavy documents that hit the work bound, try 1,024 visits and test up to 4,096 for
 documents that need more work. Measure the presentation preview as well as document validation.
