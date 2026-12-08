@@ -29,6 +29,8 @@ T122 added HTML and ODT outputs to the API and CLI. Its acceptance criterion req
 - Each 2docx output label is at least 40 px high at 320, 375 and 390 px while the group is at most 44 px high. The template picker is described by the HTML hint when visible. Both segmented controls show a lighter selected chip in dark mode.
 - Composer names the displayed and selected revisions during preview replacement, and the download follows the displayed revision. Generation status is capitalized and shows a disclosure only when there is detail. Generation selects use the full mobile width, and download and restore use consistent buttons.
 - Failure alerts give the reason and guidance distinct text treatments. Recent row tooltips show filenames and format labels truncate.
+- Composer keeps one download control in the same toolbar position during the first preview load, first failure and ready state at 640 px.
+- DOCX pages fit the preview on first render at 390 and 1440 px, and later revisions keep a manually chosen zoom.
 - The design council scores every seat above 9.5.
 
 ## Dependencies
@@ -47,6 +49,10 @@ T122 (Done), round-8 UX decisions.
 - 2026-12-08: Implemented H11-1 through H11-8. Five Playwright scenarios passed on the production frontend image with the published standalone backend. The round-12 review bundle contains 44 captures. The independent design review is pending.
 
 - 2026-12-08 — Implemented I12-1 through I12-7. The production frontend and published standalone backend passed the Composer, revision pairing, and document output browser scenarios. The round-13 review bundle contains 46 captures. Independent design review and distributed CI are pending.
+
+- 2026-12-08 — Implemented J13-1 through J13-7. Playwright verified the first-preview toolbar at
+  640 px and fitted DOCX pages at 390 and 1440 px on the production frontend with the standalone
+  backend. The revised design still needs its independent council score.
 
 ## Synchronization
 

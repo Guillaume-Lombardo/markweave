@@ -71,11 +71,14 @@ function generationFailure(generation: ComposerGeneration) {
     message: text || "Generation failed.",
     code,
     guidance:
-      generation.error_code === "validation"
-        ? generation.error_detail === "raw_html"
-          ? "Remove the HTML or put literal angle-bracket text in a code span."
-          : "Review the Markdown and generate again."
-        : guidance,
+      code === "markdown_image" || generation.error_code === "markdown_image"
+        ? "Choose a ZIP containing the Markdown file and the image."
+        : (guidance ??
+          (generation.error_code === "validation"
+            ? generation.error_detail === "raw_html"
+              ? "Remove the HTML or put literal angle-bracket text in a code span."
+              : "Review the Markdown and generate again."
+            : undefined)),
   };
 }
 
@@ -2961,13 +2964,6 @@ function ComposerWorkspaceInner({
             )}
             {revision ? (
               <>
-                {displayedPreview && (
-                  <p role="status">
-                    {`Showing ${displayedPreview.format.toUpperCase()} revision ${displayedPreview.revisionNumber}.`}
-                    {previewMismatch &&
-                      ` Revision ${revision.number} is selected.`}
-                  </p>
-                )}
                 {format ? (
                   <ComposerPreview
                     draftId={draft.id}

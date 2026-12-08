@@ -6,7 +6,7 @@ export function revisionArtifactPath(
   kind: "preview" | "download",
 ): string {
   if (!/^[0-9a-f-]{36}$/i.test(draftId) || !/^[0-9a-f-]{36}$/i.test(revisionId))
-    throw new Error("Invalid revision identity.");
+    throw new Error("revision identity is invalid.");
   return `/api/v1/composer/drafts/${draftId}/revisions/${revisionId}/artifacts/${kind}`;
 }
 
@@ -18,7 +18,7 @@ export function assertRevisionUrl(url: string, expectedPath: string): string {
     parsed.search ||
     parsed.hash
   )
-    throw new Error("The artifact URL does not match this revision.");
+    throw new Error("file URL does not match the selected revision.");
   return parsed.pathname;
 }
 

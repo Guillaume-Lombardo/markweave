@@ -393,7 +393,9 @@ test("the selected native revision stays distinct from the usable preview and un
     name: "Commit native preview",
   });
   fireEvent.click(commit);
-  expect(await screen.findByText("Showing DOCX revision 1.")).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Restore as new revision" }),
+  ).toBeVisible();
 
   api.revision.mockImplementation(async (_draftId: string, id: string) =>
     id === secondNative.id ? secondNative : firstNative,
@@ -415,10 +417,9 @@ test("the selected native revision stays distinct from the usable preview and un
   ).toBeVisible();
   expect(screen.queryByRole("option", { name: /generate/ })).toBeNull();
   expect(
-    await screen.findByText("Showing DOCX revision 1. Revision 2 is selected."),
-  ).toBeVisible();
-  expect(
-    screen.getByRole("button", { name: "Restore revision 2 as new revision" }),
+    await screen.findByRole("button", {
+      name: "Restore revision 2 as new revision",
+    }),
   ).toBeVisible();
   expect(screen.getByText(`Revision ID: ${secondNative.id}`)).not.toBeVisible();
   fireEvent.click(screen.getByText("Changes and source details"));
@@ -437,7 +438,6 @@ test("the selected native revision stays distinct from the usable preview and un
   fireEvent.click(
     screen.getByRole("button", { name: "Commit native preview" }),
   );
-  expect(await screen.findByText("Showing DOCX revision 2.")).toBeVisible();
   expect(
     screen.getByRole("button", { name: "Restore as new revision" }),
   ).toBeVisible();

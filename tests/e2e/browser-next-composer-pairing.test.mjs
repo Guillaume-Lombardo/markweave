@@ -81,7 +81,7 @@ async function createGeneratedRevisions(page) {
   });
   const path = `/api/v1/composer/drafts/${draft.id}`;
   const generated = { docx: [], pdf: [], pptx: [] };
-  for (const output of ["docx", "docx", "pdf", "pptx"]) {
+  for (const output of ["docx", "pdf", "pptx", "docx"]) {
     const current = await request(page, "GET", path);
     const source = await request(page, "POST", `${path}/revisions/from-draft`, {
       etag: current.etag,
@@ -352,6 +352,85 @@ async function assertFailedReplacement(page, draftId, selected, retained) {
   await held.remove();
 }
 
+async function assertFirstToolbar(page, draftId, revisionId) {
+  const held = await holdArtifact(
+    page,
+    artifact(draftId, revisionId, "preview"),
+    true,
+  );
+  const toolbar = page.getByRole("group", { name: "Preview controls" });
+  const preview = toolbar.locator("..");
+  const download = toolbar.getByRole("button", { name: /Download revision/ });
+  const boxes = async () => {
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.evaluate(() => document.fonts.ready);
+    const toolbarBox = await toolbar.boundingBox();
+    const downloadBox = await download.boundingBox();
+    assert.ok(toolbarBox && downloadBox);
+    assert.equal(
+      await preview.getByRole("button", { name: /Download revision/ }).count(),
+      1,
+    );
+    return { toolbarBox, downloadBox };
+  };
+  const path = `${baseURL}/composer?draft=${draftId}`;
+  await page.goto(path);
+  await held.started;
+  const number = await revisionNumber(page, revisionId);
+  await preview
+    .getByText(`Preparing revision ${number}…`, { exact: true })
+    .waitFor();
+  const loading = await boxes();
+  await assertPairedDownload(page, draftId, revisionId, "docx");
+  held.release();
+  await preview
+    .getByText(`Revision ${number} can't be previewed: unexpected file type.`, {
+      exact: true,
+    })
+    .waitFor();
+  await page.evaluate(() => scrollTo(0, 0));
+  assert.deepEqual(await boxes(), loading);
+  await assertPairedDownload(page, draftId, revisionId, "docx");
+  await held.remove();
+  await page.goto(path);
+  await assertDisplayed(page, draftId, revisionId, revisionId, "docx");
+  assert.deepEqual(await boxes(), loading);
+}
+
+async function assertFittedDocx(page, draftId, revisionId, width) {
+  await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+  await page.goto(`${baseURL}/composer?draft=${draftId}`);
+  await assertDisplayed(page, draftId, revisionId, revisionId, "docx");
+  const iframe = page.getByTestId(`preview-${revisionId}`);
+  const bounds = await iframe
+    .contentFrame()
+    .locator("section.docx")
+    .first()
+    .evaluate((element) => {
+      const { left, right } = element.getBoundingClientRect();
+      return {
+        left,
+        right,
+        frameWidth: innerWidth,
+        fittedPercent: Math.round(
+          100 * Math.min(1, (innerWidth - 32) / element.offsetWidth),
+        ),
+        shadow: getComputedStyle(element).boxShadow,
+        spacing: getComputedStyle(element).marginBottom,
+      };
+    });
+  assert.ok(
+    bounds.left >= 0 && bounds.right <= bounds.frameWidth,
+    `${width}px: ${JSON.stringify(bounds)}`,
+  );
+  assert.match(bounds.shadow, /rgba\(27, 33, 37, 0\.12\)/);
+  assert.equal(bounds.spacing, "16px");
+  await page
+    .getByRole("group", { name: "Preview controls" })
+    .getByText(`${bounds.fittedPercent}%`, { exact: true })
+    .waitFor();
+}
+
 test(
   "whole Composer workspace keeps selected and displayed revisions paired across formats and failures",
   { timeout: 600_000 },
@@ -397,6 +476,11 @@ test(
       const [docxA, docxB] = generated.docx;
       const [pdf] = generated.pdf;
       const [pptx] = generated.pptx;
+      await page.setViewportSize({ width: 640, height: 900 });
+      await assertFirstToolbar(page, draftId, docxB);
+      for (const width of [390, 1440]) {
+        await assertFittedDocx(page, draftId, docxB, width);
+      }
       await page.goto(`${baseURL}/composer?draft=${draftId}`);
       const history = page.getByRole("combobox", { name: "Revision history" });
       await history.selectOption(docxA);

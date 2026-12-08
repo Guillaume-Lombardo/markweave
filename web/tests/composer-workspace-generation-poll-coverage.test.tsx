@@ -417,6 +417,22 @@ test.each<
     "html_active_markup",
   ],
   [
+    "validation",
+    null,
+    "[markdown_image at 1:1] Missing local image. Attach the folder or a ZIP containing the image.",
+    "Choose a ZIP containing the Markdown file and the image.",
+    "Missing local image at line 1, column 1.",
+    "markdown_image",
+  ],
+  [
+    "validation",
+    null,
+    "[source_integrity] The source could not be verified. Choose it again and retry.",
+    "Choose it again and retry.",
+    "The source could not be verified.",
+    "source_integrity",
+  ],
+  [
     "template_integrity",
     null,
     `[limit_exceeded] Template exceeds configured limits. ${templateGuidance}`,

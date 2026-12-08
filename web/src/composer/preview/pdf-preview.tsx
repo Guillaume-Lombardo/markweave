@@ -195,6 +195,7 @@ export function PdfPreview({
         rendering = task;
         await task.promise;
         if (stopped) return;
+        setError(null);
         for (const neighbour of [pageNumber - 1, pageNumber + 1]) {
           if (neighbour >= 1 && neighbour <= document.numPages)
             void document.getPage(neighbour);
@@ -202,7 +203,7 @@ export function PdfPreview({
       } catch (caught) {
         if (!stopped)
           setError(
-            caught instanceof Error ? caught.message : "The PDF page failed.",
+            `Page ${pageNumber} can't be shown: ${caught instanceof Error ? caught.message : "rendering failed."}`,
           );
       }
     })();
@@ -269,7 +270,11 @@ export function PdfPreview({
 
   return (
     <div className="rounded-card border border-line bg-surface p-3">
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="mb-2 text-sm text-danger">
+          {error}
+        </p>
+      )}
       {document && (
         <>
           <div className="mt-2 mb-3 flex flex-wrap items-end gap-2">

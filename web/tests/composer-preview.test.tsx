@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { ComposerPreview } from "../src/composer/preview/composer-preview";
 import {
   assertRevisionUrl,
@@ -6,6 +12,7 @@ import {
   revisionArtifactPath,
   verifySha256,
 } from "../src/composer/preview/bytes";
+import { docxFit } from "../src/composer/preview/docx-fit";
 
 const draftId = "11111111-1111-1111-1111-111111111111";
 const firstRevision = "22222222-2222-2222-2222-222222222222";
@@ -23,7 +30,9 @@ function officeResponse(bytes = new Uint8Array([1, 2, 3]), mime = contentType) {
 test("preview URLs must match the exact draft, revision, kind and origin", () => {
   const preview = revisionArtifactPath(draftId, firstRevision, "preview");
   expect(assertRevisionUrl(preview, preview)).toBe(preview);
-  expect(() => assertRevisionUrl(preview + "?other=1", preview)).toThrow();
+  expect(() => assertRevisionUrl(preview + "?other=1", preview)).toThrow(
+    "file URL does not match the selected revision.",
+  );
   expect(() =>
     assertRevisionUrl(
       revisionArtifactPath(draftId, nextRevision, "preview"),
@@ -33,6 +42,13 @@ test("preview URLs must match the exact draft, revision, kind and origin", () =>
   expect(() =>
     assertRevisionUrl("https://elsewhere.invalid/preview", preview),
   ).toThrow();
+});
+
+test("DOCX fit uses the measured page width, the default width, and the 100% ceiling", () => {
+  expect(docxFit(432, 800)).toBe(0.5);
+  expect(docxFit(440, undefined)).toBe(0.5);
+  expect(docxFit(440, Number.NaN)).toBe(0.5);
+  expect(docxFit(1000, 800)).toBe(1);
 });
 
 test("download reader enforces streamed size and media type", async () => {
@@ -226,7 +242,12 @@ test("invalid artifact paths never fetch or offer a download", () => {
       previewUrl="https://attacker.invalid/preview"
     />,
   );
-  expect(screen.getByRole("alert")).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "file URL does not match the selected revision.",
+  );
+  expect(
+    screen.getByRole("button", { name: "Download revision 3" }),
+  ).toBeDisabled();
   expect(screen.queryByTestId(`preview-${firstRevision}`)).toBeNull();
   expect(
     screen.queryByRole("link", { name: "Download revision 3" }),
@@ -361,11 +382,11 @@ test("download callback receives the displayed artifact while another revision l
       onDownload={onDownload}
     />,
   );
-  fireEvent.click(
-    screen.getByRole("button", {
-      name: "Download revision 3",
-    }),
-  );
+  const toolbar = screen.getByRole("group", { name: "Preview controls" });
+  const download = within(toolbar).getByRole("button", {
+    name: "Download revision 3",
+  });
+  fireEvent.click(download);
   expect(onDownload).toHaveBeenLastCalledWith(
     expect.objectContaining({
       draftId,
@@ -376,6 +397,7 @@ test("download callback receives the displayed artifact while another revision l
   const frame = (await screen.findByTestId(
     `preview-${firstRevision}`,
   )) as HTMLIFrameElement;
+  Object.defineProperty(frame, "clientWidth", { value: 432 });
   const post = vi.spyOn(frame.contentWindow!, "postMessage");
   fireEvent(
     window,
@@ -404,14 +426,16 @@ test("download callback receives the displayed artifact while another revision l
         ...renderMessage,
         type: "composer-preview-result",
         status: "ready",
+        pageWidthPx: 800,
       },
     }),
   );
-  await waitFor(() =>
-    expect(
-      screen.getByRole("button", { name: "Download revision 3" }),
-    ).toBeInTheDocument(),
-  );
+  expect(await within(toolbar).findByText("50%")).toBeVisible();
+  expect(
+    within(toolbar).getByRole("button", { name: "Download revision 3" }),
+  ).toBe(download);
+  fireEvent.click(within(toolbar).getByRole("button", { name: "Zoom in" }));
+  expect(within(toolbar).getByText("75%")).toBeVisible();
   rerender(
     <ComposerPreview
       draftId={draftId}
@@ -420,6 +444,14 @@ test("download callback receives the displayed artifact while another revision l
       format="docx"
       onDownload={onDownload}
     />,
+  );
+  const identity = await screen.findByText(
+    "Showing DOCX revision 3. Revision 7 is selected.",
+  );
+  expect(toolbar.nextElementSibling).toBe(identity);
+  expect(identity).toHaveClass("text-muted");
+  expect(identity.nextElementSibling).toHaveTextContent(
+    "Preparing revision 7…",
   );
   fireEvent.click(screen.getByRole("button", { name: "Download revision 3" }));
   expect(onDownload).toHaveBeenLastCalledWith(
@@ -434,6 +466,25 @@ test("download callback receives the displayed artifact while another revision l
       name: "Download revision 7",
     }),
   ).toBeNull();
+  const next = (await screen.findByTestId(
+    `preview-${nextRevision}`,
+  )) as HTMLIFrameElement;
+  const nextPost = vi.spyOn(next.contentWindow!, "postMessage");
+  fireEvent(
+    window,
+    new MessageEvent("message", {
+      origin: "null",
+      source: next.contentWindow,
+      data: { type: "composer-preview-ready" },
+    }),
+  );
+  await waitFor(() =>
+    expect(nextPost).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "composer-preview-render", zoom: 0.75 }),
+      "*",
+      expect.any(Array),
+    ),
+  );
   vi.unstubAllGlobals();
 });
 

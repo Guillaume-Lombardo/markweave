@@ -185,31 +185,37 @@ test("a broken thumbnail encoder does not hide pages or prevent nearby thumbnail
   view.unmount();
 });
 
-test("a later page render failure is local to navigation and leaves the committed PDF usable", async () => {
-  const loaded = documentTask();
-  let rejectSecondPage = false;
-  loaded.getPage.mockImplementation(async (number: number) => {
-    if (number === 2 && rejectSecondPage)
-      throw new Error("Page two cannot be rendered");
-    return loaded.page;
-  });
-  pdf.getDocument.mockReturnValue(loaded.task);
-  const onReady = vi.fn();
-  const onError = vi.fn();
-  const view = render(preview("A", { onReady, onError }));
-  await waitFor(() => expect(onReady).toHaveBeenCalledWith("A"));
-  rejectSecondPage = true;
-  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Page two cannot be rendered",
-  );
-  expect(onError).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
-  expect(await screen.findByText("Page 1 of 3")).toBeVisible();
-  expect(screen.getByLabelText("PDF page 1")).toBeVisible();
-  view.unmount();
-  expect(loaded.destroy).toHaveBeenCalledOnce();
-});
+test.each([
+  [new Error("Page two cannot be rendered"), "Page two cannot be rendered"],
+  ["unexpected rejection", "rendering failed."],
+])(
+  "a later page render failure (%s) leaves the committed PDF usable",
+  async (failure, reason) => {
+    const loaded = documentTask();
+    let rejectSecondPage = false;
+    loaded.getPage.mockImplementation(async (number: number) => {
+      if (number === 2 && rejectSecondPage) throw failure;
+      return loaded.page;
+    });
+    pdf.getDocument.mockReturnValue(loaded.task);
+    const onReady = vi.fn();
+    const onError = vi.fn();
+    const view = render(preview("A", { onReady, onError }));
+    await waitFor(() => expect(onReady).toHaveBeenCalledWith("A"));
+    rejectSecondPage = true;
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(`Page 2 can't be shown: ${reason}`);
+    expect(alert).toHaveClass("mb-2", "text-sm", "text-danger");
+    expect(onError).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+    expect(await screen.findByText("Page 1 of 3")).toBeVisible();
+    expect(screen.getByLabelText("PDF page 1")).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    view.unmount();
+    expect(loaded.destroy).toHaveBeenCalledOnce();
+  },
+);
 
 test("a non-Error PDF fetch failure reports a safe message, then a later revision becomes usable", async () => {
   const fetchMock = vi.mocked(fetch);
@@ -281,7 +287,7 @@ test("an invalid replacement identity keeps the committed PDF and its exact down
     />,
   );
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Invalid revision identity.",
+    "revision identity is invalid.",
   );
   expect(screen.getByLabelText("PDF page 1")).toBeVisible();
   expect(

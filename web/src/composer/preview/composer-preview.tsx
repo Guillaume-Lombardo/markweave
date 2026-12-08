@@ -11,6 +11,7 @@ import {
   verifySha256,
 } from "./bytes";
 import { PdfPreview } from "./pdf-preview";
+import { docxFit } from "./docx-fit";
 
 type PreviewFormat = "docx" | "pptx" | "pdf";
 export type ActivePreviewRevision = {
@@ -84,7 +85,8 @@ export function ComposerPreview({
   const [activeToken, setActiveToken] = useState<string | null>(null);
   const [error, setError] = useState<PreviewFailure | null>(null);
   const [loading, setLoading] = useState(false);
-  const [zoom, setZoom] = useState(1);
+  const [manualZoom, setManualZoom] = useState<number>();
+  const [fittedZoom, setFittedZoom] = useState(1);
   const [activeArtifact, setActiveArtifact] = useState<PreviewArtifact | null>(
     null,
   );
@@ -99,10 +101,7 @@ export function ComposerPreview({
   const unauthorizedRef = useRef(onUnauthorized);
   const reportedActiveRef = useRef<ActivePreviewRevision | null>(null);
   const position = useRef(0);
-  const zoomRef = useRef(zoom);
-  useEffect(() => {
-    zoomRef.current = zoom;
-  }, [zoom]);
+  const manualZoomRef = useRef<number | undefined>(undefined);
   useEffect(() => {
     activeChangeRef.current = onActiveRevisionChange;
   }, [onActiveRevisionChange]);
@@ -260,7 +259,7 @@ export function ComposerPreview({
                 format: pending.format,
                 bytes,
                 maxSerializedMarkupBytes,
-                zoom: zoomRef.current,
+                zoom: manualZoomRef.current,
                 position: position.current,
               },
               "*",
@@ -326,6 +325,14 @@ export function ComposerPreview({
       pendingRef.current = null;
       controllers.current.delete(matching.token);
       if (data.status === "ready") {
+        if (matching.format === "docx") {
+          setFittedZoom(
+            docxFit(
+              frameElements.current.get(matching.token)?.clientWidth ?? 0,
+              data.pageWidthPx,
+            ),
+          );
+        }
         activeRef.current = matching.token;
         setActiveToken(matching.token);
         setActiveArtifact({
@@ -356,9 +363,14 @@ export function ComposerPreview({
     return () => window.removeEventListener("message", onMessage);
   }, [frames, maxBytes, maxSerializedMarkupBytes, requestKey]);
 
+  const automaticZoom = activeForDraft?.format === "docx" ? fittedZoom : 1;
+  const zoom = manualZoom ?? automaticZoom;
   const changeZoom = (next: number) => {
-    const bounded = Math.min(2, Math.max(0.5, next));
-    setZoom(bounded);
+    const minimum = Math.min(0.5, automaticZoom, zoom);
+    const bounded = Math.min(2, Math.max(minimum, next));
+    if (bounded === zoom) return;
+    manualZoomRef.current = bounded;
+    setManualZoom(bounded);
     for (const frame of frames) {
       frameElements.current.get(frame.token)?.contentWindow?.postMessage(
         {
@@ -413,9 +425,13 @@ export function ComposerPreview({
     : error?.draftId === draftId
       ? error
       : null;
+  const downloadable = activeForDraft ?? (pathError ? null : requested);
 
   return (
-    <section className={className} aria-label="Revision preview">
+    <section
+      className={`relative ${className ?? ""}`}
+      aria-label="Revision preview"
+    >
       <div
         role="group"
         aria-label="Preview controls"
@@ -433,7 +449,10 @@ export function ComposerPreview({
           >
             −
           </Button>
-          <span aria-live="polite" className="self-center">
+          <span
+            aria-live="polite"
+            className="w-12 shrink-0 self-center text-center tabular-nums"
+          >
             {Math.round(zoom * 100)}%
           </span>
           <Button
@@ -444,26 +463,29 @@ export function ComposerPreview({
           >
             +
           </Button>
-          {activeForDraft &&
-            (onDownload ? (
-              <Button
-                size="sm"
-                type="button"
-                onClick={() => void onDownload(activeForDraft)}
-              >
-                Download revision {activeForDraft.revisionNumber}
-              </Button>
-            ) : (
-              <a
-                href={activeForDraft.downloadUrl}
-                download
-                className="underline"
-              >
-                Download revision {activeForDraft.revisionNumber}
-              </a>
-            ))}
+          {onDownload || !downloadable ? (
+            <Button
+              size="sm"
+              type="button"
+              disabled={!downloadable}
+              onClick={() => downloadable && void onDownload?.(downloadable)}
+            >
+              Download revision {downloadable?.revisionNumber ?? revisionNumber}
+            </Button>
+          ) : (
+            <a href={downloadable.downloadUrl} download className="underline">
+              Download revision {downloadable.revisionNumber}
+            </a>
+          )}
         </div>
       </div>
+      {activeForDraft && (
+        <p aria-live="polite" className="mb-2 text-sm text-muted">
+          {`Showing ${activeForDraft.format.toUpperCase()} revision ${activeForDraft.revisionNumber}.`}
+          {activeForDraft.revisionId !== revisionId &&
+            ` Revision ${revisionNumber} is selected.`}
+        </p>
+      )}
       {failure ? (
         <p role="alert" className="mb-2 text-sm text-danger">
           Revision {failure.revisionNumber} can&apos;t be previewed:{" "}
@@ -474,21 +496,6 @@ export function ComposerPreview({
           Preparing revision {revisionNumber}…
         </p>
       ) : null}
-      {!pathError &&
-        !activeForDraft &&
-        (onDownload ? (
-          <Button
-            size="sm"
-            type="button"
-            onClick={() => void onDownload(requested)}
-          >
-            Download revision {revisionNumber}
-          </Button>
-        ) : (
-          <a href={expectedDownload} download className="underline">
-            Download revision {revisionNumber}
-          </a>
-        ))}
       {pdfSource && (
         <div aria-hidden={!pdfVisible} className={pdfVisible ? "" : "hidden"}>
           <PdfPreview
@@ -497,19 +504,20 @@ export function ComposerPreview({
             maxBytes={pdfSource.maxBytes}
             revisionKey={pdfSource.requestKey}
             sha256={pdfSource.previewSha256}
-            zoom={zoom}
+            zoom={manualZoom ?? 1}
             onReady={onPdfReady}
             onError={onPdfError}
             onUnauthorized={onPdfUnauthorized}
           />
         </div>
       )}
+      {/* Keep the pending Office frame at the preview width behind a displayed PDF. */}
       <div
         aria-hidden={!officeVisible}
         className={
           officeVisible
             ? "relative min-h-[34rem] overflow-hidden rounded-card border border-line bg-subtle"
-            : "hidden"
+            : "pointer-events-none invisible absolute inset-x-0 top-0 border border-transparent"
         }
       >
         {frames
