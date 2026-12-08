@@ -11,9 +11,19 @@ of Pandoc 3.10.2:
 
 - a definition starts with ``[^label]:`` on any line, after optional
   blockquote and list markers, and its region extends through lazy
-  continuation lines and every indented line after a blank line;
-- labels match as Pandoc matches them: Unicode case folding with whitespace
-  collapsed;
+  continuation lines and indented lines after a blank line. A new ATX
+  heading, fence, list item or blockquote can close a note without a blank;
+- a definition-shaped line directly after a non-blank line may be a lazy
+  paragraph continuation, which Pandoc reads as text with a live reference:
+  when it is indented four or more columns, or when its prefix holds an
+  ordered marker other than 1, which cannot interrupt a paragraph. Its notes
+  are still sized, but its labels stay references: escaped inside an open
+  region and counted outside one;
+- a line holding only quote markers is blank only when every ``>`` is a real
+  quote marker, indented at most three columns. Pandoc reads ``    >`` as
+  paragraph text;
+- labels match as Pandoc matches them: any length on one line, Unicode case
+  folding with whitespace collapsed;
 - every reference inside a definition region whose label is defined becomes
   literal text (``\\[^label]``). Pandoc already renders such a reference as an
   empty string, so the only visible change is the restored literal text;
@@ -23,12 +33,9 @@ of Pandoc 3.10.2:
   inside a note, or in code that documents footnote syntax;
 - every reference to a defined label outside a definition region counts
   toward the expansion budget, whatever its context.
-- known limitation: a region closes only at an unindented line after a blank
-  line. A column-0 heading, list item, fence or blockquote line directly
-  after a note, with no blank line, therefore stays inside the region, and
-  its references are escaped with a ``footnote_nested`` warning, although
-  Pandoc ends the note there. This over-matches, so it is safe; a follow-up
-  ticket narrows it.
+- a quote marker may continue a quoted note, so the region stays open in
+  that case. Other block syntax, such as a thematic break, may also leave
+  the region open where Pandoc closes it.
 
 Treating too much text as a definition only turns a reference into literal
 text. The expansion budget bounds the copies Pandoc's reader makes; the Pandoc
@@ -44,12 +51,15 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import cast
 
 from markweave.conversion.errors import ConversionError, diagnostic, validation_error
 
 DEFAULT_FOOTNOTE_EXPANSION_MAX_BYTES = 8 * 1024 * 1024
 FOOTNOTE_NESTED_CATEGORY = "footnote_nested"
-FOOTNOTE_NESTED_MESSAGE = "A footnote reference inside a footnote was kept as text."
+FOOTNOTE_NESTED_MESSAGE = (
+    "A footnote reference or definition inside a footnote was kept as text."
+)
 FOOTNOTE_EXPANSION_CATEGORY = "footnote_expansion"
 FOOTNOTE_EXPANSION_MESSAGE = (
     "Repeated footnote references exceed the configured conversion limits. "
@@ -61,16 +71,34 @@ FOOTNOTE_METADATA_MESSAGE = (
     "Move the footnote into the document body."
 )
 
-_LABEL = r"\[\^(?P<label>(?:[^\[\]\\\n]|\\[^\n]){1,999})\]"
-_REFERENCE = re.compile(_LABEL)
+# Pandoc 3.10.2 bounds a footnote label only by its brackets and line, unlike
+# the 999 characters of a CommonMark link label.
+_LABEL_TEXT = r"(?:[^\[\]\\\n]|\\[^\n])"
+_LABEL = rf"\[\^(?P<label>{_LABEL_TEXT}+)\]"
+_LABEL_RUN = re.compile(f"{_LABEL_TEXT}*")
 _CONTAINER = r"(?P<prefix>(?:[ \t]*(?:>|[-+*](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*)"
 _DEFINITION = re.compile(_CONTAINER + _LABEL + ":")
 _NESTED_DEFINITION = re.compile(r"[ \t]*" + _LABEL + ":")
+# A continuation needs four columns after any container prefix. A tab before
+# the marker reaches at least column four. With less indentation, a valid
+# block start ends the note instead of joining its paragraph lazily.
+_INTERRUPTING_BLOCK = re.compile(
+    r" {0,3}(?:#{1,6}(?:[ \t]|$)|`{3,}[^`]*$|~{3}|"
+    r"(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$)|(?P<quote>>))"
+)
 _WHITESPACE = re.compile(r"\s+")
 # A definition whose container prefix holds at least this much whitespace may
 # sit inside the open note's content, such as its code, so the open note keeps
 # growing. Over-sizing a note only makes the expansion budget stricter.
 _NESTED_DEFINITION_INDENT = 2
+# Indented code needs this many columns and cannot interrupt a paragraph, so a
+# definition-shaped line indented this far after text may continue it lazily.
+_LAZY_CONTINUATION_INDENT = 4
+# Only an ordered list that starts at 1 can interrupt a paragraph.
+_ORDERED_MARKER = re.compile(r"([0-9]{1,9})[.)]")
+# Quote markers indented at most three columns, then only spaces and tabs. A
+# ">" indented further is paragraph text, so its line is not blank.
+_QUOTED_BLANK = re.compile(r"(?: {0,3}>)*[ \t]*")
 
 footnote_expansion_max_bytes = ContextVar(
     "footnote_expansion_max_bytes", default=DEFAULT_FOOTNOTE_EXPANSION_MAX_BYTES
@@ -110,6 +138,10 @@ class FootnoteScan:
 
     edits: tuple[tuple[int, int, str], ...]
     copied_bytes: int
+    # References to defined notes outside every note region.
+    counted_references: int = 0
+    # The largest size, in UTF-8 bytes, assumed for any one note.
+    largest_note_bytes: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,11 +169,10 @@ def scan_footnotes(text: str) -> FootnoteScan:
     references: dict[str, int] = {}
     edits: list[tuple[int, int, str]] = []
     region_index = 0
-    for match in _REFERENCE.finditer(text):
-        start = match.start()
+    for start, raw_label in _references(text):
         if start in scan.markers or _escaped(text, start):
             continue
-        label = footnote_label(match["label"])
+        label = footnote_label(raw_label)
         if label not in scan.note_bytes:
             continue
         region_index = _advance(scan.regions, region_index, start)
@@ -154,7 +185,37 @@ def scan_footnotes(text: str) -> FootnoteScan:
     copied = sum(
         (count - 1) * scan.note_bytes[label] for label, count in references.items()
     )
-    return FootnoteScan(tuple(edits), copied)
+    return FootnoteScan(
+        tuple(edits),
+        copied,
+        sum(references.values()),
+        max(scan.note_bytes.values(), default=0),
+    )
+
+
+def _references(text: str) -> Generator[tuple[int, str]]:
+    """Yield the offset and label of every ``[^label]``, in linear time.
+
+    This matches like ``re.finditer`` over ``_LABEL``. A regex search would
+    rescan the rest of the line from each ``[^`` in a run such as
+    ``[^\\[^\\[^``, which is quadratic. Label text starting after any ``[^``
+    in a run ends where the run ends: an unescaped ``[`` ends the run, so
+    every ``[`` inside it is escaped and the ``^`` after it is a whole token.
+    """
+
+    run_end = -1
+    start = text.find("[^")
+    while start >= 0:
+        label_start = start + 2
+        if label_start >= run_end:
+            # The pattern can match empty text, so it always matches.
+            run = cast("re.Match[str]", _LABEL_RUN.match(text, label_start))
+            run_end = run.end()
+        if run_end > label_start and text.startswith("]", run_end):
+            yield start, text[label_start:run_end]
+            start = text.find("[^", run_end + 1)
+        else:
+            start = text.find("[^", start + 1)
 
 
 def check_footnote_expansion(source_bytes: int, copied_bytes: int) -> None:
@@ -225,10 +286,28 @@ def _escaped(text: str, offset: int) -> bool:
     return backslashes % 2 == 1
 
 
+def _indent(prefix: str) -> int:
+    """Return the whitespace columns of a container prefix, tabs as four."""
+
+    return len(re.sub(r"[^ \t]", "", prefix).expandtabs(4))
+
+
 def _is_blank(line: str, *, quoted: bool) -> bool:
     # CommonMark counts only spaces and tabs as blank. Treating any other
     # character as blank could end a note region early and miss a reference.
-    return not line.strip(" \t>" if quoted else " \t")
+    if quoted:
+        return _QUOTED_BLANK.fullmatch(line) is not None
+    return not line.strip(" \t")
+
+
+def _may_continue_lazily(prefix: str) -> bool:
+    """Return whether a definition prefix cannot interrupt a paragraph."""
+
+    # Indented code cannot interrupt a paragraph, and neither can an ordered
+    # list that does not start at 1.
+    return _indent(prefix) >= _LAZY_CONTINUATION_INDENT or any(
+        int(number) != 1 for number in _ORDERED_MARKER.findall(prefix)
+    )
 
 
 @dataclass(slots=True)
@@ -243,6 +322,9 @@ class _LineScanner:
     # share the end of the note that contains them.
     notes: list[tuple[str, int]] = field(default_factory=list)
     line_bytes: int = 0
+    # Quote markers alone leave a line blank: a paragraph cannot continue
+    # across it.
+    previous_blank: bool = True
 
     def run(self) -> _Scan:
         text = self.scan.text
@@ -257,9 +339,16 @@ class _LineScanner:
         return self.scan
 
     def line(self, line: str, start: int) -> None:
+        previous_blank = self.previous_blank
+        self.previous_blank = _is_blank(line, quoted=True)
+        if self.region_start is not None:
+            block = _INTERRUPTING_BLOCK.match(line)
+            if block is not None and not (self.region_quoted and block["quote"]):
+                self.close_region(start)
         definition = _DEFINITION.match(line)
         if definition is not None:
-            self.definition(definition, line, start)
+            lazy = not previous_blank and _may_continue_lazily(definition["prefix"])
+            self.definition(definition, line, start, marker=not lazy)
             return
         if self.region_start is None:
             return
@@ -274,19 +363,38 @@ class _LineScanner:
             self.close_region(start)
         self.after_blank = False
 
-    def definition(self, match: re.Match[str], line: str, start: int) -> None:
-        indent = len(re.sub(r"[^ \t]", "", match["prefix"]).expandtabs(4))
-        if not (self.notes and indent >= _NESTED_DEFINITION_INDENT):
+    def definition(
+        self, match: re.Match[str], line: str, start: int, *, marker: bool
+    ) -> None:
+        """Open or extend a note region for a definition-shaped line.
+
+        Without ``marker``, the labels stay references: Pandoc may read the
+        line as text. They are still sized as notes in case it is a definition.
+        """
+
+        prefix = match["prefix"]
+        if not (self.notes and _indent(prefix) >= _NESTED_DEFINITION_INDENT):
             self.close_notes()
-        if self.region_start is None:
-            self.region_start = start
-        self.region_quoted = ">" in match["prefix"]
+        opens_region = self.region_start is None
+        # A new definition at column zero ends an enclosing quote. Keep
+        # protecting quoted continuations across ambiguous definition markers.
+        if not prefix and match["label"].strip(" \t"):
+            self.region_quoted = False
+        elif ">" in prefix:
+            self.region_quoted = True
         self.after_blank = False
         current: re.Match[str] | None = match
+        end = match.end()
         while current is not None:
-            self.scan.markers.add(start + current.start("label") - 2)
+            if marker:
+                self.scan.markers.add(start + current.start("label") - 2)
             self.notes.append((footnote_label(current["label"]), self.line_bytes))
-            current = _NESTED_DEFINITION.match(line, current.end())
+            end = current.end()
+            current = _NESTED_DEFINITION.match(line, end)
+        if opens_region:
+            # Outside an open note, a lazy line's references are top-level
+            # references, so they count toward the expansion budget.
+            self.region_start = start if marker else start + end
 
     def close_notes(self) -> None:
         """Size the open notes up to the start of the current line."""
@@ -302,3 +410,4 @@ class _LineScanner:
         if self.region_start is not None:
             self.scan.regions.append((self.region_start, end))
             self.region_start = None
+            self.region_quoted = False

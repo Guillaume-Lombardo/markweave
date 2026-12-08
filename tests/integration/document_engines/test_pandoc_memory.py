@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -16,7 +18,11 @@ from markweave.conversion.errors import (
     ConversionErrorCode,
     ConversionErrorDetail,
 )
-from markweave.conversion.markdown_footnotes import footnote_expansion_limit
+from markweave.conversion.markdown_footnotes import (
+    footnote_expansion_limit,
+    neutralize_nested_footnotes,
+    scan_footnotes,
+)
 from markweave.conversion.pandoc import MIB, PandocConfig, PandocDocxConverter
 from markweave.conversion.service import DocxConversionService
 from markweave.conversion.source_format import decode_markdown
@@ -26,14 +32,29 @@ from markweave.conversion.validation import (
     validate_markdown,
 )
 from tests.footnote_corpus import (
+    BLOCKS_AFTER_FOOTNOTE,
+    BLOCKS_INSIDE_FOOTNOTE,
     BOM_METADATA_CYCLE,
     BOM_NESTED_CYCLE,
     E2E_FOOTNOTE_EXPANSION_MAX_BYTES,
     INDENTED_CLOSE_CYCLE,
+    INDENTED_DEFINITIONS,
+    LAZY_DEFINITION_CYCLES,
+    LAZY_DEFINITION_OVER_MATCHES,
+    LAZY_REFERENCE_PARAGRAPHS,
+    LONG_LABEL_LENGTHS,
     NESTED_REFERENCE_BYPASSES,
+    QUOTED_LAZY_REFERENCE_PARAGRAPHS,
+    QUOTED_REGION_CYCLES,
     aliased_metadata_notes,
+    block_inside_footnote,
     bom_expansion_bomb,
     indented_close_aliases,
+    lazy_definition_bomb,
+    lazy_definition_document,
+    lazy_reference_bomb,
+    long_label_bomb,
+    long_label_cycle,
     nested_metadata_aliases,
     repeated_long_note,
 )
@@ -65,8 +86,8 @@ def _converter(tmp_path: Path, *, heap: int = SAFE_HEAP) -> PandocDocxConverter:
 def test_capped_cycle_converts_with_a_located_warning(tmp_path: Path) -> None:
     approved = validate_markdown(CYCLE)
     assert approved.warnings == (
-        "[footnote_nested at 3:16] A footnote reference inside a footnote was kept "
-        "as text.",
+        "[footnote_nested at 3:16] A footnote reference or definition inside a "
+        "footnote was kept as text.",
     )
     started = time.monotonic()
     docx = _converter(tmp_path).convert(approved, None)
@@ -157,6 +178,146 @@ def _contains_note(node: object) -> bool:
     return False
 
 
+def _read_pandoc_ast(source: str) -> dict[str, Any]:
+    completed = subprocess.run(
+        [
+            "pandoc",
+            *pandoc_module.pandoc_heap_arguments(SAFE_HEAP),
+            f"--from={PANDOC_READER}",
+            "--to=json",
+        ],
+        input=source,
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    return json.loads(completed.stdout)
+
+
+@pytest.mark.parametrize(
+    ("block", "block_types"),
+    list(BLOCKS_AFTER_FOOTNOTE.values()),
+    ids=list(BLOCKS_AFTER_FOOTNOTE),
+)
+def test_scanner_keeps_references_in_an_adjacent_pandoc_block(
+    block: str, block_types: list[str]
+) -> None:
+    source = f"Text[^note].\n\n[^note]: Note.\n{block}"
+    original = _read_pandoc_ast(source)
+    assert [node["t"] for node in original["blocks"]] == ["Para", *block_types]
+    assert _contains_note(original["blocks"][-1])
+    approved = validate_markdown(source, strict=True)
+    assert _read_pandoc_ast(approved.text) == original
+
+
+@pytest.mark.parametrize(
+    ("definition", "continuation"),
+    list(BLOCKS_INSIDE_FOOTNOTE.values()),
+    ids=list(BLOCKS_INSIDE_FOOTNOTE),
+)
+def test_pandoc_keeps_continuations_the_scanner_escapes_in_the_note(
+    definition: str, continuation: str
+) -> None:
+    source = block_inside_footnote(definition, continuation)
+    blocks = _read_pandoc_ast(source)["blocks"]
+    # Only the outer reference is live: the nested one stayed inside the note,
+    # where Pandoc drops it, so escaping it is the scanner's only change.
+    assert _top_level_notes(blocks[0]) == 1
+    assert not _contains_note(blocks[1:])
+    assert len(neutralize_nested_footnotes(source).edits) == 1
+
+
+def _top_level_notes(paragraph: dict[str, Any]) -> int:
+    return sum(inline.get("t") == "Note" for inline in paragraph["c"])
+
+
+@pytest.mark.parametrize(
+    "form", list(LAZY_DEFINITION_CYCLES), ids=list(LAZY_DEFINITION_CYCLES)
+)
+def test_scanner_and_pandoc_agree_on_lazy_definition_lines(form: str) -> None:
+    # Name another label on the lazy line so Pandoc reads it without a cycle:
+    # "[^b]" stays literal text unless Pandoc reads that line as a definition.
+    source = lazy_definition_document(LAZY_DEFINITION_CYCLES[form], "b")
+    paragraph = _read_pandoc_ast(source)["blocks"][0]
+    pandoc_defines = _top_level_notes(paragraph) == 2
+    assert pandoc_defines == (form in LAZY_DEFINITION_OVER_MATCHES)
+    # The scanner always treats the lazy label as a reference: escaped here
+    # because it lies in a note region. Where Pandoc reads a definition, the
+    # escape is a documented, safe over-approximation.
+    edits = neutralize_nested_footnotes(source).edits
+    assert [edit[0] for edit in edits] == [source.rfind("[^b]")]
+
+
+@pytest.mark.parametrize(
+    "paragraph",
+    [*LAZY_REFERENCE_PARAGRAPHS.values(), *QUOTED_LAZY_REFERENCE_PARAGRAPHS.values()],
+    ids=[*LAZY_REFERENCE_PARAGRAPHS, *QUOTED_LAZY_REFERENCE_PARAGRAPHS],
+)
+def test_scanner_and_pandoc_agree_on_lazy_references(paragraph: str) -> None:
+    head, _, tail = paragraph.rpartition("[^a]")
+    source = f"Text [^a] [^b]\n\n[^a]: Note.\n\n{head}[^b]{tail}\n"
+    # "[^b]" stays literal text: Pandoc reads its line as paragraph text.
+    assert _top_level_notes(_read_pandoc_ast(source)["blocks"][0]) == 1
+    # The scanner keeps "[^b]" a reference: the two top-level references and
+    # the lazy one are all counted.
+    assert scan_footnotes(source).counted_references == 3
+
+
+@pytest.mark.parametrize(
+    "source", list(INDENTED_DEFINITIONS.values()), ids=list(INDENTED_DEFINITIONS)
+)
+def test_scanner_and_pandoc_agree_on_indented_definitions(source: str) -> None:
+    # Pandoc reads the cycle-free variant: "a[^2]" references a defined note.
+    paragraph = _read_pandoc_ast(source.replace("b[^2]", "b"))["blocks"][0]
+    assert _top_level_notes(paragraph) == 1
+    assert neutralize_nested_footnotes(source).edits == (
+        (source.rfind("[^2]"), source.rfind("[^2]"), "\\"),
+    )
+
+
+def test_pandoc_reads_a_long_footnote_label() -> None:
+    # The scanner's labels have no length cap because Pandoc's have none.
+    label = "a" * 1_200
+    paragraph = _read_pandoc_ast(f"Text [^{label}]\n\n[^{label}]: Dad\n")["blocks"]
+    assert _top_level_notes(paragraph[0]) == 1
+    assert scan_footnotes(f"Text [^{label}]\n\n[^{label}]: Dad\n").edits == ()
+
+
+@pytest.mark.parametrize("line", ["\v", "\xa0"], ids=["vt", "nbsp"])
+def test_pandoc_reads_yaml_after_a_non_blank_whitespace_line(line: str) -> None:
+    # Validation keeps checking these blocks as YAML because Pandoc does too:
+    # it fails on them instead of reading a thematic break.
+    completed = subprocess.run(
+        [
+            "pandoc",
+            *pandoc_module.pandoc_heap_arguments(SAFE_HEAP),
+            f"--from={PANDOC_READER}",
+            "--to=json",
+        ],
+        input=f"---\n{line}\ntitle: T\n---\n\nBody\n",
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    assert completed.returncode != 0
+    assert "YAML metadata" in completed.stderr
+
+
+@pytest.mark.parametrize("blank", ["", " \t "])
+def test_scanner_keeps_pandocs_leading_thematic_break(blank: str) -> None:
+    source = f"---\n{blank}\nParagraph text.\n\n---\n"
+    original = _read_pandoc_ast(source)
+    assert original["meta"] == {}
+    assert [node["t"] for node in original["blocks"]] == [
+        "HorizontalRule",
+        "Para",
+        "HorizontalRule",
+    ]
+    assert _read_pandoc_ast(validate_markdown(source).text) == original
+
+
 def _nested_notes(node: object) -> int:
     if isinstance(node, dict):
         if node.get("t") == "Note":
@@ -178,8 +339,22 @@ def test_nested_note_detector_sees_a_raw_note_inside_a_note() -> None:
     [
         *NESTED_REFERENCE_BYPASSES.values(),
         "---\nabstract: |\n  a[^1]\n\n  [^1]: b[^1]\n---\n\nBody\n",
+        *map(lazy_definition_document, LAZY_DEFINITION_CYCLES.values()),
+        *QUOTED_REGION_CYCLES.values(),
+        long_label_cycle(),
+        *(
+            lazy_reference_bomb(paragraph, 20, 400)
+            for paragraph in QUOTED_LAZY_REFERENCE_PARAGRAPHS.values()
+        ),
     ],
-    ids=[*NESTED_REFERENCE_BYPASSES, "metadata-block-scalar"],
+    ids=[
+        *NESTED_REFERENCE_BYPASSES,
+        "metadata-block-scalar",
+        *(f"lazy-{form}" for form in LAZY_DEFINITION_CYCLES),
+        *(f"quoted-region-{form}" for form in QUOTED_REGION_CYCLES),
+        "long-label",
+        *(f"{form}-references" for form in QUOTED_LAZY_REFERENCE_PARAGRAPHS),
+    ],
 )
 def test_neutralized_bypasses_read_without_a_nested_note(
     tmp_path: Path, source: str
@@ -214,8 +389,8 @@ def test_double_bom_cycle_converts_with_a_warning(tmp_path: Path) -> None:
     )
     assert time.monotonic() - started < 30
     assert warnings == [
-        "[footnote_nested at 1:8] A footnote reference inside a footnote was kept "
-        "as text.",
+        "[footnote_nested at 1:8] A footnote reference or definition inside a "
+        "footnote was kept as text.",
     ]
     assert "b[^1]" in inspect_docx(docx, DOCX_LIMITS).xml_parts["word/footnotes.xml"]
 
@@ -230,6 +405,26 @@ def test_double_bom_cycle_converts_with_a_warning(tmp_path: Path) -> None:
         pytest.param(INDENTED_CLOSE_CYCLE, "yaml_front_matter", id="indented-close"),
         pytest.param(
             indented_close_aliases(), "yaml_front_matter", id="indented-aliases"
+        ),
+        pytest.param(lazy_definition_bomb(), "footnote_expansion", id="lazy-bomb"),
+        pytest.param(
+            lazy_definition_bomb("> "), "footnote_expansion", id="lazy-quoted-bomb"
+        ),
+        *(
+            pytest.param(
+                long_label_bomb(length),
+                "footnote_expansion",
+                id=f"long-label-{length}-bomb",
+            )
+            for length in LONG_LABEL_LENGTHS
+        ),
+        *(
+            pytest.param(
+                lazy_reference_bomb(LAZY_REFERENCE_PARAGRAPHS[form]),
+                "footnote_expansion",
+                id=f"lazy-{form}-bomb",
+            )
+            for form in ("indented-gt-line", "ordered-two")
         ),
     ],
 )
@@ -262,3 +457,101 @@ def test_pandoc_reads_metadata_past_an_indented_delimiter(tmp_path: Path) -> Non
     )
     assert completed.returncode == 0
     assert "b" in json.loads(completed.stdout)["meta"]
+
+
+# Differential fuzz in the grammar of the T223 security reviews: container
+# prefixes, indented quote markers and ordered markers around definitions.
+_FUZZ_PREFIXES = (
+    *("", "", "> ", "> > ", "- ", "1. ", "2. ", "0. ", "10) ", "01. "),
+    *("  ", "   ", "    ", "     ", "\t", " \t", "\t\t", ">     ", ">\t"),
+    *("-     ", "1.    ", "    > ", "  - ", "    - "),
+)
+_FUZZ_BODIES = ("p", "text", ">", "> >", ">>", "", "", "-", "1.", "# h", "```")
+_FUZZ_HEADS = ("[^a]: Dad", "> [^a]: Dad", "- [^a]: Dad", "[^a]:\n    Dad")
+# Review R3: labels longer than a CommonMark link label.
+_FUZZ_LABELS = ("a", "a", "a", "a" * 1_200)
+
+
+def _fuzz_document(rng: random.Random) -> str:
+    lines = [rng.choice(_FUZZ_HEADS)]
+    for _ in range(rng.randint(1, 5)):
+        body = "[^a]: y" if rng.random() < 0.35 else rng.choice(_FUZZ_BODIES)
+        lines.append(rng.choice(_FUZZ_PREFIXES) + body)
+    lines.append(rng.choice(_FUZZ_PREFIXES) + "[^a]: z")
+    top = "Top [^a]\n\n" if rng.random() < 0.5 else ""
+    source = top + "\n".join(lines) + "\n"
+    return source.replace("[^a]", f"[^{rng.choice(_FUZZ_LABELS)}]")
+
+
+def _text_bytes(node: object) -> int:
+    """Return the UTF-8 size of the text in a Pandoc AST node."""
+
+    if isinstance(node, dict):
+        kind = node.get("t")
+        if kind == "Str":
+            return len(node["c"].encode())
+        if kind in {"Space", "SoftBreak"}:
+            return 1
+        if kind in {"Code", "CodeBlock"}:
+            return len(node["c"][-1].encode())
+        node = list(node.values())
+    if isinstance(node, list):
+        return sum(map(_text_bytes, node))
+    return 0
+
+
+def _note_sizes(node: object) -> list[int]:
+    if isinstance(node, dict):
+        if node.get("t") == "Note":
+            return [_text_bytes(node["c"])]
+        node = list(node.values())
+    if isinstance(node, list):
+        return [size for child in node for size in _note_sizes(child)]
+    return []
+
+
+def _note_counts(node: object, *, inside: bool = False) -> tuple[int, int]:
+    """Return the top-level and nested notes of a Pandoc AST node."""
+
+    if isinstance(node, dict):
+        if node.get("t") == "Note":
+            top, nested = _note_counts(node.get("c"), inside=True)
+            return top + (not inside), nested + inside
+        node = list(node.values())
+    if isinstance(node, list):
+        counts = [_note_counts(child, inside=inside) for child in node]
+        return sum(top for top, _ in counts), sum(nested for _, nested in counts)
+    return 0, 0
+
+
+@pytest.mark.slow
+def test_seeded_lazy_continuation_fuzz_agrees_with_pandoc() -> None:
+    rng = random.Random(223)  # noqa: S311 - reproducible fuzz input
+    for _ in range(150):
+        source = _fuzz_document(rng)
+        approved = validate_markdown(source)
+        completed = subprocess.run(
+            [
+                "pandoc",
+                *pandoc_module.pandoc_heap_arguments(SAFE_HEAP),
+                f"--from={PANDOC_READER}",
+                "--to=json",
+            ],
+            input=approved.text,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        assert completed.returncode == 0, repr(source)
+        blocks = json.loads(completed.stdout)["blocks"]
+        top, nested = _note_counts(blocks)
+        scan = scan_footnotes(source)
+        # No live reference stays inside a note, every top-level copy of the
+        # note is one the expansion budget counted, and no note holds more
+        # text than the budget assumed for it.
+        assert nested == 0, repr(source)
+        assert top <= max(scan.counted_references, 1), repr(source)
+        assert max(_note_sizes(blocks), default=0) <= scan.largest_note_bytes, repr(
+            source
+        )

@@ -25,8 +25,8 @@ FAILURES = {
         "Markdown input contains raw HTML. [html_active_markup at 3:1]",
     ),
     "invalid_pandoc_ast": (
-        "validation",
-        "[pandoc_ast] Pandoc produced an invalid document structure.",
+        "pandoc_failure",
+        "Pandoc produced an invalid document structure.",
     ),
     "template_required_styles": (
         "template_integrity",
@@ -101,7 +101,7 @@ def _supply_malformed_pandoc_output(mocker: MockerFixture) -> None:
     )
 
 
-def assert_generation_validation_failure(
+def assert_generation_failure_detail(
     settings: Settings, detail: str, mocker: MockerFixture
 ) -> None:
     settings = settings.model_copy(
