@@ -100,6 +100,15 @@ class JobLeaseRepository(Protocol):
 
     def heartbeat(self, heartbeat: LeaseHeartbeat) -> bool: ...
 
+    def release(
+        self,
+        job_id: UUID,
+        worker_id: str,
+        lease_token: UUID,
+        now: datetime,
+        expires_at: datetime,
+    ) -> ConversionJob: ...
+
     def cancellation_requested(
         self, job_id: UUID, worker_id: str, lease_token: UUID
     ) -> bool: ...

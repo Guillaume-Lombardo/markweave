@@ -856,7 +856,7 @@ def test_distributed_smoke_covers_active_shutdown_and_lease_recovery() -> None:
         "blocking-mmdc.sh",
         "podman stop --time 8",
         "{{.State.Pid}}",
-        "--assert-running-job",
+        "--assert-released-job",
         "--recover-job",
     ):
         assert contract in smoke

@@ -75,6 +75,7 @@ class _JobClaimRepository(_SqlJobStore):
     def claim(
         self, worker_id: str, now: datetime, lease_expires_at: datetime
     ) -> ConversionJob | None:
+        lease_duration = lease_expires_at - now
         try:
             with DatabaseSession(self._engine) as database, database.begin():
                 serialize_sqlite_write(database, self._engine)
@@ -92,6 +93,7 @@ class _JobClaimRepository(_SqlJobStore):
                 row = database.scalar(statement)
                 if row is None:
                     return None
+                lease_now = self._lease_now(database)
                 lease_token = uuid4()
                 claim_update = (
                     update(ConversionJobRow)
@@ -103,12 +105,12 @@ class _JobClaimRepository(_SqlJobStore):
                     .values(
                         state=JobState.RUNNING.value,
                         step=JobStep.VALIDATING.value,
-                        updated_at=now,
+                        updated_at=lease_now,
                         attempt=ConversionJobRow.attempt + 1,
                         lease_owner=worker_id,
                         lease_token=str(lease_token),
-                        lease_expires_at=lease_expires_at,
-                        heartbeat_at=now,
+                        lease_expires_at=lease_now + lease_duration,
+                        heartbeat_at=lease_now,
                         cancel_requested=False,
                     )
                 )
@@ -135,26 +137,26 @@ class _JobClaimRepository(_SqlJobStore):
         try:
             with DatabaseSession(self._engine) as database, database.begin():
                 serialize_sqlite_write(database, self._engine)
+                owned = self._owned_lease(
+                    heartbeat.job_id, heartbeat.worker_id, heartbeat.lease_token
+                )
+                self._lock_owned_lease(database, owned)
+                lease_now = self._lease_now(database)
                 statement = (
                     update(ConversionJobRow)
                     .where(
-                        *self._owned_lease(
-                            heartbeat.job_id,
-                            heartbeat.worker_id,
-                            heartbeat.lease_token,
-                        )
-                    )
-                    .where(ConversionJobRow.lease_expires_at >= heartbeat.now)
-                    .where(
+                        *owned,
+                        ConversionJobRow.lease_expires_at >= lease_now,
                         or_(
                             ConversionJobRow.heartbeat_at.is_(None),
-                            ConversionJobRow.heartbeat_at <= heartbeat.now,
-                        )
+                            ConversionJobRow.heartbeat_at <= lease_now,
+                        ),
                     )
                     .values(
-                        heartbeat_at=heartbeat.now,
-                        lease_expires_at=heartbeat.lease_expires_at,
-                        updated_at=heartbeat.now,
+                        heartbeat_at=lease_now,
+                        lease_expires_at=lease_now
+                        + (heartbeat.lease_expires_at - heartbeat.now),
+                        updated_at=lease_now,
                         step=heartbeat.step.value,
                         progress=case(
                             (
@@ -196,15 +198,12 @@ class _JobClaimRepository(_SqlJobStore):
         *,
         max_lease_recoveries: int = DEFAULT_MAX_LEASE_RECOVERIES,
     ) -> LeaseRecoveryResult:
-        expired_lease = (
-            ConversionJobRow.state == JobState.RUNNING.value,
-            ConversionJobRow.lease_expires_at < now,
-        )
         cancelled = ConversionJobRow.cancel_requested.is_(True)
-        # The first claim has attempt=1. Each later claim followed a recovery.
+        # Attempt numbers remain unique even after an orderly hand-back.
         exhausted = and_(
             ConversionJobRow.cancel_requested.is_(False),
-            ConversionJobRow.attempt > max_lease_recoveries,
+            ConversionJobRow.attempt - ConversionJobRow.lease_releases
+            > max_lease_recoveries,
         )
         terminal = or_(cancelled, exhausted)
         recovered_state = case(
@@ -216,6 +215,10 @@ class _JobClaimRepository(_SqlJobStore):
         try:
             with DatabaseSession(self._engine) as database, database.begin():
                 serialize_sqlite_write(database, self._engine)
+                expired_lease = (
+                    ConversionJobRow.state == JobState.RUNNING.value,
+                    ConversionJobRow.lease_expires_at < self._lease_now(database),
+                )
                 recover_statement = (
                     update(ConversionJobRow)
                     .where(*expired_lease)

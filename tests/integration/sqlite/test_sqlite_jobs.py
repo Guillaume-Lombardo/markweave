@@ -55,8 +55,10 @@ from markweave.templates.validation import ValidatedTemplate
 from tests.job_repository_contracts import (
     TEMPLATE_ID,
     TEMPLATE_VERSION_ID,
+    exercise_graceful_release,
     exercise_job_repository_contract,
     exercise_lease_recovery_cap,
+    expire_processing_lease,
     submission,
 )
 from tests.sqlite_compatibility import (
@@ -326,11 +328,19 @@ class ObservedHeartbeatRepository(SqlJobRepository):
     """Signal only after a real heartbeat uses the requested logical time."""
 
     def __init__(
-        self, engine: Engine, observed: Event, minimum_observed_at: datetime
+        self,
+        engine: Engine,
+        observed: Event,
+        minimum_observed_at: datetime,
+        clock: ControlledClock,
     ) -> None:
         super().__init__(engine)
         self._observed = observed
         self._minimum_observed_at = minimum_observed_at
+        self._test_clock = clock
+
+    def _lease_now(self, database: DatabaseSession) -> datetime:
+        return self._test_clock()
 
     def heartbeat(self, heartbeat: LeaseHeartbeat) -> bool:
         renewed = super().heartbeat(heartbeat)
@@ -555,6 +565,7 @@ def test_periodic_heartbeat_prevents_long_sqlite_stage_recovery(tmp_path: Path) 
         engine,
         heartbeat_observed,
         initial_time + timedelta(seconds=0.06),
+        clock,
     )
     objects = FilesystemObjectStore(tmp_path)
     service = JobService(repository, objects, JobServicePolicy(60))
@@ -624,6 +635,7 @@ def test_heartbeat_covers_blocked_real_result_publication(tmp_path: Path) -> Non
         engine,
         heartbeat_observed,
         initial_time + timedelta(seconds=0.06),
+        clock,
     )
     files = FilesystemObjectStore(tmp_path)
     entered = Event()
@@ -723,6 +735,7 @@ def test_real_sqlite_worker_failures_are_durable_and_recoverable(
         publication_worker.run_once()
     running = repository.get(publication_job.id)
     assert running is not None and running.state is JobState.RUNNING
+    expire_processing_lease(engine, publication_job.id)
     recovered_at = now + timedelta(seconds=2)
     assert (
         repository.recover_expired_leases(recovered_at, recovered_at, now).progressed
@@ -740,6 +753,18 @@ def test_sqlite_and_filesystem_lease_recovery_cap(tmp_path: Path) -> None:
     owner = User(uuid4(), "Owner", "lease-recovery-owner", "hash:owner", Role.USER)
     SqlUserRepository(engine).create(owner)
     exercise_lease_recovery_cap(engine, FilesystemObjectStore(tmp_path), owner.id)
+
+
+@pytest.mark.integration
+def test_sqlite_graceful_release_uses_database_leases(tmp_path: Path) -> None:
+    engine = create_database_engine(standalone_database_url(tmp_path))
+    try:
+        upgrade_database(engine)
+        owner = User(uuid4(), "Owner", "graceful-owner", "hash:owner", Role.USER)
+        SqlUserRepository(engine).create(owner)
+        exercise_graceful_release(engine, FilesystemObjectStore(tmp_path), owner.id)
+    finally:
+        engine.dispose()
 
 
 @pytest.mark.integration

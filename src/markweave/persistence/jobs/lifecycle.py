@@ -174,6 +174,33 @@ class _JobTerminalRepository(_SqlJobStore):
             cancellation_wins=False,
         )
 
+    def release(
+        self,
+        job_id: UUID,
+        worker_id: str,
+        lease_token: UUID,
+        now: datetime,
+        expires_at: datetime,
+    ) -> ConversionJob:
+        """Hand back stopped work while preserving attempt identity and cancellation."""
+
+        return self._finish_owned(
+            job_id,
+            worker_id,
+            lease_token,
+            now,
+            expires_at,
+            {
+                "state": JobState.QUEUED.value,
+                "step": JobStep.QUEUED.value,
+                "progress": 0,
+                "updated_at": now,
+                "lease_releases": ConversionJobRow.lease_releases + 1,
+                **self._cleared_lease(),
+            },
+            cancellation_wins=True,
+        )
+
     def _finish_owned(  # noqa: PLR0913, PLR0917 - shared atomic transition
         self,
         job_id: UUID,
@@ -188,9 +215,11 @@ class _JobTerminalRepository(_SqlJobStore):
         try:
             with DatabaseSession(self._engine) as database, database.begin():
                 serialize_sqlite_write(database, self._engine)
+                owned = self._owned_lease(job_id, worker_id, lease_token)
+                self._lock_owned_lease(database, owned)
                 conditions = (
-                    *self._owned_lease(job_id, worker_id, lease_token),
-                    ConversionJobRow.lease_expires_at >= now,
+                    *owned,
+                    ConversionJobRow.lease_expires_at >= self._lease_now(database),
                 )
                 desired_conditions = conditions
                 if cancellation_wins:
