@@ -69,7 +69,7 @@ export function Wordmark({ version = false }: { version?: boolean }) {
         {version && (
           <sub
             aria-label={`Version ${process.env.NEXT_PUBLIC_MARKWEAVE_VERSION}`}
-            className="ml-0.5 font-mono text-[11px] font-normal text-muted max-[374px]:static max-[374px]:block max-[374px]:leading-3 sm:ml-1"
+            className="ml-0.5 font-mono text-[11px] font-normal text-muted max-[359px]:static max-[359px]:block max-[359px]:leading-3 sm:ml-1"
           >
             v{process.env.NEXT_PUBLIC_MARKWEAVE_VERSION}
           </sub>
@@ -170,7 +170,7 @@ export function AppShell({
         )}
         <nav
           aria-label="Primary"
-          className="relative z-30 mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-1.5 gap-y-1 bg-surface px-4 py-1.5 text-sm/5 min-[360px]:max-[390px]:px-2 lg:gap-x-5 lg:px-8 lg:py-0"
+          className="relative z-30 mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-1.5 gap-y-1 bg-surface px-4 py-1.5 text-sm/5 min-[360px]:max-[385px]:px-2 min-[360px]:max-[374px]:gap-x-1 lg:gap-x-5 lg:px-8 lg:py-0"
           onBlur={(event) => {
             if (
               mobileOpen &&

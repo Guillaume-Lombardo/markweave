@@ -6,7 +6,11 @@ import {
   Progress,
 } from "../../components/primitives";
 import type { ConversionResponse } from "../api/generated/types.gen";
-import { ConversionWarnings } from "./warnings";
+import {
+  ConversionWarnings,
+  FailureAlert,
+  splitFailureGuidance,
+} from "./warnings";
 import {
   isCancellable,
   statusPresentation,
@@ -109,11 +113,17 @@ export function JobCard({
               </span>
               <StatusPill state={job.state} />
             </div>
-            {failed && (
-              <Alert tone={job.state === "failed" ? "danger" : "info"}>
-                {statusPresentation(job)}
-              </Alert>
-            )}
+            {failed &&
+              (job.state === "failed" ? (
+                <FailureAlert
+                  {...splitFailureGuidance(
+                    statusPresentation(job),
+                    job.error_code,
+                  )}
+                />
+              ) : (
+                <Alert>{statusPresentation(job)}</Alert>
+              ))}
             {job.state === "succeeded" && (
               <p className="sr-only">{statusPresentation(job)}</p>
             )}

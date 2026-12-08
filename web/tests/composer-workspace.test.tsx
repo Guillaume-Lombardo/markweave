@@ -1159,7 +1159,7 @@ test("Generate submits the current approved Markdown revision without a model ca
   expect(
     screen.getByRole("button", { name: "Download revision 1" }),
   ).not.toHaveAttribute("href");
-  expect(await screen.findByText(/Generation · DOCX · queued/)).toBeVisible();
+  expect(await screen.findByText(/Generation · DOCX · Queued/)).toBeVisible();
 });
 
 test("Generate publishes a source snapshot before reserving an approved Markdown revision", async () => {
@@ -1188,7 +1188,7 @@ test("Generate publishes a source snapshot before reserving an approved Markdown
   );
   expect(api.startGeneration).toHaveBeenCalledOnce();
   expect(screen.queryByText("Unapproved source revision")).toBeNull();
-  expect(await screen.findByText(/Generation · DOCX · queued/)).toBeVisible();
+  expect(await screen.findByText(/Generation · DOCX · Queued/)).toBeVisible();
 });
 
 test("Generate publishes current content when the Markdown artifact lacks approval metadata", async () => {
@@ -1385,7 +1385,7 @@ test("a human edit made while conversion runs prevents automatic publication ove
   const generate = await screen.findByRole("button", { name: "Generate DOCX" });
   await waitFor(() => expect(generate).toBeEnabled());
   fireEvent.click(generate);
-  await screen.findByText(/Generation · DOCX · queued/);
+  await screen.findByText(/Generation · DOCX · Queued/);
   fireEvent.change(screen.getByRole("textbox", { name: "Editable Markdown" }), {
     target: { value: "# New human edit during conversion" },
   });
@@ -1396,7 +1396,7 @@ test("a human edit made while conversion runs prevents automatic publication ove
   });
   expect(
     await screen.findByText(
-      /Generation · DOCX · succeeded/,
+      /Generation · DOCX · Succeeded/,
       {},
       { timeout: 5000 },
     ),

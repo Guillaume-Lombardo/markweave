@@ -37,7 +37,7 @@ test(
       assert.equal(await radios.first().isChecked(), true);
       for (const colorScheme of ["light", "dark"]) {
         await page.emulateMedia({ colorScheme });
-        for (const width of [320, 375, 390]) {
+        for (const width of [320, 360, 375, 390]) {
           await page.setViewportSize({ width, height: 844 });
           await page.evaluate(() => document.fonts.ready);
           const layout = await segments.evaluate((element) => ({
@@ -47,18 +47,22 @@ test(
             tops: [...element.children].map(
               (child) => child.getBoundingClientRect().top,
             ),
+            labelHeights: [...element.children].map(
+              (child) => child.getBoundingClientRect().height,
+            ),
             pageWidth: document.documentElement.scrollWidth,
           }));
           const scenario = `${width}px, ${colorScheme}: ${JSON.stringify(layout)}`;
           assert.ok(layout.height <= 44, scenario);
           assert.ok(layout.contentWidth <= layout.width, scenario);
           assert.equal(new Set(layout.tops).size, 1, scenario);
+          assert.ok(layout.labelHeights.every((height) => height >= 40), scenario);
           assert.ok(layout.pageWidth <= width, scenario);
 
           const version = page
             .getByRole("navigation", { name: "Primary" })
             .locator("sub");
-          if (width >= 375) {
+          if (width >= 360) {
             const wordmark = await version.evaluate((element) => {
               const text = document.createRange();
               text.selectNode(element.parentElement.firstChild);
@@ -67,13 +71,46 @@ test(
               return {
                 inline: subTop >= top && subTop < bottom,
                 headerHeight: element.closest("header").offsetHeight,
+                rail: getComputedStyle(element.closest("nav")).paddingLeft,
               };
             });
             assert.ok(
-              wordmark.inline && wordmark.headerHeight <= 57,
+              wordmark.inline &&
+                wordmark.headerHeight <= 57 &&
+                wordmark.rail === (width === 390 ? "16px" : "8px"),
               JSON.stringify({ width, colorScheme, wordmark }),
             );
           }
+        }
+        const workspace = page.getByRole("group", { name: "Workspace" });
+        for (const chip of [
+          segments.locator("label:has(:checked)"),
+          workspace.locator('[data-active="true"]'),
+        ]) {
+          const appearance = await chip.evaluate((element) => {
+            const canvas = document.createElement("canvas");
+            const pixels = canvas.getContext("2d");
+            const luminance = (color) => {
+              pixels.fillStyle = color;
+              pixels.fillRect(0, 0, 1, 1);
+              const rgb = [...pixels.getImageData(0, 0, 1, 1).data].slice(0, 3);
+              return rgb.reduce((sum, channel, index) => {
+                const value = channel / 255;
+                const linear =
+                  value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+                return sum + linear * [0.2126, 0.7152, 0.0722][index];
+              }, 0);
+            };
+            const selected = getComputedStyle(element);
+            const track = getComputedStyle(element.parentElement);
+            return {
+              selected: luminance(selected.backgroundColor),
+              track: luminance(track.backgroundColor),
+              shadow: selected.boxShadow,
+            };
+          });
+          assert.ok(appearance.selected > appearance.track, JSON.stringify(appearance));
+          assert.match(appearance.shadow, /inset/);
         }
       }
 
@@ -105,7 +142,11 @@ test(
           page.getByRole("button", { name: "Convert", exact: true }).click(),
         ]);
         assert.equal(accepted.status(), 202);
-        assert.equal((await accepted.json()).output, format);
+        const job = await accepted.json();
+        assert.equal(job.output, format);
+        const recentRow = page.locator(`button[data-job-id="${job.id}"]`);
+        await recentRow.waitFor();
+        assert.equal(await recentRow.getAttribute("title"), `${source}.md`);
         const downloadButton = page.getByRole("button", {
           name: `Download .${format}`,
           exact: true,

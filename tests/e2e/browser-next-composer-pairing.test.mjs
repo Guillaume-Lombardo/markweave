@@ -154,16 +154,31 @@ function artifact(draftId, revisionId, kind) {
   return `/api/v1/composer/drafts/${draftId}/revisions/${revisionId}/artifacts/${kind}`;
 }
 
+async function revisionNumber(page, revisionId) {
+  const option = page
+    .getByRole("combobox", { name: "Revision history" })
+    .locator(`option[value="${revisionId}"]`);
+  const match = /^Revision (\d+)(?: · |$)/.exec(await option.textContent());
+  assert.ok(match, `Missing revision number for ${revisionId}`);
+  return match[1];
+}
+
 async function assertDisplayed(page, draftId, selectedId, visibleId, format) {
   const history = page.getByRole("combobox", { name: "Revision history" });
   await history.locator(`option[value="${selectedId}"]:checked`).waitFor({ state: "attached" });
+  const selectedNumber = await revisionNumber(page, selectedId);
+  const visibleNumber = await revisionNumber(page, visibleId);
+  const shown = `Showing ${format.toUpperCase()} revision ${visibleNumber}.`;
   const status = selectedId === visibleId
-    ? new RegExp(`^Displaying ${format.toUpperCase()} revision [0-9]+\\.$`)
-    : new RegExp(`^Displaying the previous ${format.toUpperCase()} preview while revision [0-9]+ is selected\\.$`);
-  await page.getByText(status).waitFor();
+    ? shown
+    : `${shown} Revision ${selectedNumber} is selected.`;
+  await page.getByText(status, { exact: true }).waitFor();
   await page.getByText(`${format.toUpperCase()} revision preview`, { exact: true }).waitFor();
   if (format !== "pdf") {
-    await page.getByTestId(`preview-${visibleId}`).waitFor();
+    await page
+      .getByTestId(`preview-${visibleId}`)
+      .and(page.locator('iframe[aria-hidden="false"]'))
+      .waitFor();
   }
   const visibleDownloads = page
     .locator("a:visible, button:visible")
@@ -175,7 +190,7 @@ async function assertDisplayed(page, draftId, selectedId, visibleId, format) {
   );
   assert.equal(
     (await visibleDownloads.first().textContent()).trim(),
-    "Download this revision",
+    `Download revision ${visibleNumber}`,
   );
   assert.equal(await visibleDownloads.first().getAttribute("href"), null);
   assert.equal(
@@ -188,6 +203,7 @@ async function assertDisplayed(page, draftId, selectedId, visibleId, format) {
 
 async function assertPairedDownload(page, draftId, revisionId, format) {
   const path = artifact(draftId, revisionId, "download");
+  const number = await revisionNumber(page, revisionId);
   const [response, browserDownload] = await Promise.all([
     page.waitForResponse(
       (candidate) =>
@@ -195,7 +211,7 @@ async function assertPairedDownload(page, draftId, revisionId, format) {
         candidate.request().method() === "GET",
     ),
     page.waitForEvent("download"),
-    page.getByRole("button", { name: "Download this revision" }).click(),
+    page.getByRole("button", { name: `Download revision ${number}` }).click(),
   ]);
   assert.equal(response.status(), 200);
   assert.equal(
@@ -326,6 +342,7 @@ test(
         .filter({ hasText: /file type/ })
         .waitFor();
       await assertDisplayed(page, draftId, pptx, docxA, "docx");
+      await assertPairedDownload(page, draftId, docxA, "docx");
       await brokenPptx.remove();
 
       await history.selectOption(docxA);
@@ -353,7 +370,7 @@ test(
             artifact(draftId, docxB, "download") && response.status() === 401,
       );
       await page
-        .getByRole("button", { name: "Download this revision" })
+        .getByRole("button", { name: `Download revision ${await revisionNumber(page, docxB)}` })
         .click();
       await unauthorizedDownload;
       await page.waitForURL("**/login");

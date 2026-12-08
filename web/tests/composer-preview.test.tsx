@@ -72,13 +72,14 @@ test("old preview stays visible and stale, forged or cross-frame results cannot 
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="docx"
     />,
   );
   const first = await screen.findByTestId(`preview-${firstRevision}`);
   expect(
     screen.getByRole("link", {
-      name: "Download requested revision",
+      name: "Download revision 3",
     }),
   ).toHaveAttribute(
     "href",
@@ -122,6 +123,7 @@ test("old preview stays visible and stale, forged or cross-frame results cannot 
     <ComposerPreview
       draftId={draftId}
       revisionId={nextRevision}
+      revisionNumber={7}
       format="docx"
     />,
   );
@@ -131,7 +133,7 @@ test("old preview stays visible and stale, forged or cross-frame results cannot 
   expect(first).toHaveAttribute("aria-hidden", "false");
   expect(second).toHaveAttribute("aria-hidden", "true");
   expect(
-    screen.getByRole("link", { name: "Download this revision" }),
+    screen.getByRole("link", { name: "Download revision 3" }),
   ).toHaveAttribute(
     "href",
     revisionArtifactPath(draftId, firstRevision, "download"),
@@ -199,7 +201,7 @@ test("old preview stays visible and stale, forged or cross-frame results cannot 
   );
   await waitFor(() => expect(second).toHaveAttribute("aria-hidden", "false"));
   expect(
-    screen.getByRole("link", { name: "Download this revision" }),
+    screen.getByRole("link", { name: "Download revision 7" }),
   ).toHaveAttribute(
     "href",
     revisionArtifactPath(draftId, nextRevision, "download"),
@@ -219,6 +221,7 @@ test("invalid artifact paths never fetch or offer a download", () => {
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="docx"
       previewUrl="https://attacker.invalid/preview"
     />,
@@ -226,7 +229,7 @@ test("invalid artifact paths never fetch or offer a download", () => {
   expect(screen.getByRole("alert")).toBeInTheDocument();
   expect(screen.queryByTestId(`preview-${firstRevision}`)).toBeNull();
   expect(
-    screen.queryByRole("link", { name: "Download this revision" }),
+    screen.queryByRole("link", { name: "Download revision 3" }),
   ).toBeNull();
   expect(screen.queryByRole("link")).toBeNull();
   expect(fetchMock).not.toHaveBeenCalled();
@@ -244,6 +247,7 @@ test("only the current Office preview fetch reports HTTP 401", async () => {
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="docx"
       onUnauthorized={onUnauthorized}
     />,
@@ -266,6 +270,7 @@ test("only the current Office preview fetch reports HTTP 401", async () => {
     <ComposerPreview
       draftId={draftId}
       revisionId={nextRevision}
+      revisionNumber={7}
       format="docx"
       onUnauthorized={onUnauthorized}
     />,
@@ -307,6 +312,7 @@ test.each([
       <ComposerPreview
         draftId={draftId}
         revisionId={firstRevision}
+        revisionNumber={3}
         format="docx"
         onUnauthorized={onUnauthorized}
       />,
@@ -327,6 +333,7 @@ test.each([
       <ComposerPreview
         draftId={draft}
         revisionId={revision}
+        revisionNumber={revision === firstRevision ? 3 : 7}
         format="docx"
         onUnauthorized={onUnauthorized}
       />,
@@ -349,13 +356,14 @@ test("download callback receives the displayed artifact while another revision l
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="docx"
       onDownload={onDownload}
     />,
   );
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Download requested revision",
+      name: "Download revision 3",
     }),
   );
   expect(onDownload).toHaveBeenLastCalledWith(
@@ -401,20 +409,19 @@ test("download callback receives the displayed artifact while another revision l
   );
   await waitFor(() =>
     expect(
-      screen.getByRole("button", { name: "Download this revision" }),
+      screen.getByRole("button", { name: "Download revision 3" }),
     ).toBeInTheDocument(),
   );
   rerender(
     <ComposerPreview
       draftId={draftId}
       revisionId={nextRevision}
+      revisionNumber={7}
       format="docx"
       onDownload={onDownload}
     />,
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Download this revision" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Download revision 3" }));
   expect(onDownload).toHaveBeenLastCalledWith(
     expect.objectContaining({
       draftId,
@@ -424,7 +431,7 @@ test("download callback receives the displayed artifact while another revision l
   );
   expect(
     screen.queryByRole("button", {
-      name: "Download requested revision",
+      name: "Download revision 7",
     }),
   ).toBeNull();
   vi.unstubAllGlobals();
@@ -439,6 +446,7 @@ test("a child render failure removes only the pending frame", async () => {
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="docx"
     />,
   );
@@ -483,11 +491,8 @@ test("a child render failure removes only the pending frame", async () => {
   );
   expect(screen.queryByTestId(`preview-${firstRevision}`)).toBeNull();
   expect(
-    screen.queryByRole("link", { name: "Download this revision" }),
-  ).toBeNull();
-  expect(
     screen.getByRole("link", {
-      name: "Download requested revision",
+      name: "Download revision 3",
     }),
   ).toHaveAttribute(
     "href",
@@ -505,6 +510,7 @@ test("failed revision replacement retains the displayed revision's download", as
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="docx"
     />,
   );
@@ -548,6 +554,7 @@ test("failed revision replacement retains the displayed revision's download", as
     <ComposerPreview
       draftId={draftId}
       revisionId={nextRevision}
+      revisionNumber={7}
       format="docx"
     />,
   );
@@ -590,14 +597,14 @@ test("failed revision replacement retains the displayed revision's download", as
   );
   expect(first).toHaveAttribute("aria-hidden", "false");
   expect(
-    screen.getByRole("link", { name: "Download this revision" }),
+    screen.getByRole("link", { name: "Download revision 3" }),
   ).toHaveAttribute(
     "href",
     revisionArtifactPath(draftId, firstRevision, "download"),
   );
   expect(
     screen.queryByRole("link", {
-      name: "Download requested revision",
+      name: "Download revision 7",
     }),
   ).toBeNull();
   vi.unstubAllGlobals();
@@ -617,6 +624,7 @@ test("zoom and position messages apply only to the active Office frame", async (
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="pptx"
     />,
   );

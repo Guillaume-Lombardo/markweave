@@ -403,9 +403,12 @@ test("HTML explains template styling and only PDF outputs show the PDF profile",
   fireEvent.change(profile, { target: { value: "tagged" } });
   select("HTML");
   expect(screen.getByText(helper)).toBeVisible();
-  expect(screen.getByText("Report styles")).toBeVisible();
+  const picker = screen.getByText("Report styles").closest("summary");
+  expect(picker).toBeVisible();
+  expect(picker).toHaveAccessibleDescription(helper);
   expect(screen.queryByRole("combobox", { name: "PDF output" })).toBeNull();
   select("ODT");
+  expect(picker).not.toHaveAttribute("aria-describedby");
   expect(screen.queryByText(helper)).toBeNull();
   expect(screen.queryByRole("combobox", { name: "PDF output" })).toBeNull();
   select("DOCX + PDF");
@@ -563,7 +566,8 @@ test("recent jobs reopen, cancellation is perceivable, and expired jobs have no 
   const history = await screen.findByRole("button", {
     name: /report.md, (?:DOCX|PPTX), running/,
   });
-  expect(history).toHaveAttribute("title", conversionJob.id);
+  expect(history).toHaveAttribute("title", "report.md");
+  expect(history).toHaveAttribute("data-job-id", conversionJob.id);
   fireEvent.click(history);
   expect(
     await screen.findByRole("progressbar", { name: "Conversion progress" }),

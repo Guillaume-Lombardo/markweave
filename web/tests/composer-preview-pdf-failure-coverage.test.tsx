@@ -260,6 +260,7 @@ test("an invalid replacement identity keeps the committed PDF and its exact down
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="pdf"
       onActiveRevisionChange={onActiveRevisionChange}
     />,
@@ -271,12 +272,13 @@ test("an invalid replacement identity keeps the committed PDF and its exact down
   );
   const oldDownload = revisionArtifactPath(draftId, firstRevision, "download");
   expect(
-    screen.getByRole("link", { name: "Download this revision" }),
+    screen.getByRole("link", { name: "Download revision 3" }),
   ).toHaveAttribute("href", oldDownload);
   view.rerender(
     <ComposerPreview
       draftId={draftId}
       revisionId="not-a-revision"
+      revisionNumber={7}
       format="pdf"
       onActiveRevisionChange={onActiveRevisionChange}
     />,
@@ -286,7 +288,7 @@ test("an invalid replacement identity keeps the committed PDF and its exact down
   );
   expect(screen.getByLabelText("PDF page 1")).toBeVisible();
   expect(
-    screen.getByRole("link", { name: "Download this revision" }),
+    screen.getByRole("link", { name: "Download revision 3" }),
   ).toHaveAttribute("href", oldDownload);
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(onActiveRevisionChange).toHaveBeenLastCalledWith(
@@ -316,6 +318,7 @@ test("malformed Office frame messages cannot start a fetch, and a failed render 
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="docx"
     />,
   );
@@ -345,6 +348,7 @@ test("malformed Office frame messages cannot start a fetch, and a failed render 
     <ComposerPreview
       draftId={draftId}
       revisionId={nextRevision}
+      revisionNumber={7}
       format="docx"
     />,
   );
@@ -366,7 +370,7 @@ test("malformed Office frame messages cannot start a fetch, and a failed render 
   send(next, { ...request, type: "composer-preview-result", status: "ready" });
   await waitFor(() =>
     expect(
-      screen.getByRole("link", { name: "Download this revision" }),
+      screen.getByRole("link", { name: "Download revision 7" }),
     ).toHaveAttribute(
       "href",
       revisionArtifactPath(draftId, nextRevision, "download"),
@@ -381,6 +385,7 @@ test("malformed Office frame messages cannot start a fetch, and a failed render 
     <ComposerPreview
       draftId={draftId}
       revisionId={lastRevision}
+      revisionNumber={9}
       format="docx"
     />,
   );

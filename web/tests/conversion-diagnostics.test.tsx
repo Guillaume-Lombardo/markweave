@@ -58,3 +58,28 @@ test.each(["docx", "pptx"] as const)(
     expect(alert).not.toHaveTextContent("invalid_package");
   },
 );
+
+test("a template failure separates its guidance from the diagnostic", () => {
+  const guidance = "Choose another template or ask its owner to update it.";
+  render(
+    <JobCard
+      job={
+        {
+          output: "docx",
+          state: "failed",
+          error_code: "template_integrity",
+          error_message: `[limit_exceeded] Template exceeds configured limits. ${guidance}`,
+        } as ConversionResponse
+      }
+      cancelling={false}
+      onCancel={() => {}}
+      onDownload={() => {}}
+    />,
+  );
+  const alert = within(screen.getByRole("alert"));
+  expect(alert.getByText("Template exceeds configured limits.")).toHaveClass(
+    "font-medium",
+    "text-danger",
+  );
+  expect(alert.getByText(guidance)).toHaveClass("text-ink");
+});

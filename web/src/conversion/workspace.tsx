@@ -120,6 +120,7 @@ export function ConversionWorkspace({
   const displayedJobId = active?.id;
   const sourceId = useId();
   const sourceErrorId = useId();
+  const templateHintId = useId();
   const jobPanelId = useId();
   const outlineId = useId();
   const sourceRequired = state.error === SOURCE_REQUIRED;
@@ -130,6 +131,7 @@ export function ConversionWorkspace({
       : selection?.source === "system_fallback"
         ? "System fallback"
         : undefined;
+  const showTemplateHint = output === "html" && Boolean(selection);
   const [query, setQuery] = useState("");
   const [dragging, setDragging] = useState(false);
   const [restored, setRestored] = useState(false);
@@ -574,7 +576,7 @@ export function ConversionWorkspace({
                     className={
                       presentation
                         ? "cursor-pointer"
-                        : "inline-flex cursor-pointer items-center justify-center whitespace-nowrap max-[359px]:px-1.5"
+                        : "inline-flex cursor-pointer items-center justify-center whitespace-nowrap max-[359px]:px-1.5 max-sm:min-h-10"
                     }
                     key={format}
                   >
@@ -613,6 +615,9 @@ export function ConversionWorkspace({
                 ref={templatePicker}
               >
                 <summary
+                  aria-describedby={
+                    showTemplateHint ? templateHintId : undefined
+                  }
                   aria-label={
                     templateProvenance
                       ? `${templateName}, ${templateProvenance}`
@@ -718,8 +723,11 @@ export function ConversionWorkspace({
                   </ul>
                 </div>
               </details>
-              {output === "html" && selection && (
-                <p className="text-[13px]/[18px] text-muted">
+              {showTemplateHint && (
+                <p
+                  className="text-[13px]/[18px] text-muted"
+                  id={templateHintId}
+                >
                   Template styles don&apos;t apply to HTML.
                 </p>
               )}
@@ -878,17 +886,15 @@ export function ConversionWorkspace({
                         className="col-span-2 grid min-w-0 grid-cols-subgrid items-center px-0 text-left hover:bg-transparent max-lg:h-auto max-lg:min-h-11 max-lg:self-stretch"
                         onClick={() => void openRecent(job.id)}
                         size="sm"
-                        title={job.id}
+                        data-job-id={job.id}
+                        title={jobFilename(job)}
                         variant="ghost"
                       >
                         <span className="grid min-w-0 font-mono font-normal">
-                          <span
-                            className="truncate text-[13px]/[18px]"
-                            title={jobFilename(job)}
-                          >
+                          <span className="truncate text-[13px]/[18px]">
                             {jobFilename(job)}
                           </span>
-                          <span className="text-xs/[16px] text-muted">
+                          <span className="truncate text-xs/[16px] text-muted">
                             {outputLabels[job.output]}
                           </span>
                         </span>

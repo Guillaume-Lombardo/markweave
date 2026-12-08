@@ -176,7 +176,7 @@ test(
                 items: [forward, presentation],
                 total: 2,
                 offset: 0,
-                limit: 10,
+                limit: 8,
               };
             else if (path === "/api/v1/reversions")
               body = { items: [reverse], total: 1, offset: 0, limit: 10 };
@@ -358,7 +358,9 @@ test(
           if (!reverseRoute) {
             await page.getByText(`dropped-${filename}`, { exact: true }).waitFor();
           }
-          const history = page.getByTitle(job.id, { exact: true });
+          const history = reverseRoute
+            ? page.getByTitle(job.id, { exact: true })
+            : page.locator(`button[data-job-id="${job.id}"]`);
           const statusName = reverseRoute
             ? `${name} · succeeded`
             : `${name}, ${job.output.toUpperCase()}, succeeded`;
@@ -371,6 +373,7 @@ test(
             )
             .waitFor();
           if (!reverseRoute) {
+            assert.equal(await history.getAttribute("title"), name);
             assert.ok(
               (await history.getAttribute("aria-label"))?.startsWith(
                 `${statusName}, `,
@@ -397,7 +400,7 @@ test(
               0,
             );
             ready = true;
-            await page.getByTitle(job.id, { exact: true }).click();
+            await history.click();
             await page.getByRole("button", { name: downloadName }).waitFor();
           }
           const download = page.getByRole("button", {

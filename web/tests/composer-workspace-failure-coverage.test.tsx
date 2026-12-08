@@ -16,17 +16,20 @@ vi.mock("../src/composer/preview/composer-preview", () => ({
   ComposerPreview: ({
     draftId,
     revisionId,
+    revisionNumber,
     format,
     downloadUrl,
     onActiveRevisionChange,
   }: {
     draftId: string;
     revisionId: string;
+    revisionNumber: number;
     format: "docx" | "pptx" | "pdf";
     downloadUrl: string;
     onActiveRevisionChange?: (active: {
       draftId: string;
       revisionId: string;
+      revisionNumber: number;
       format: "docx" | "pptx" | "pdf";
       downloadUrl: string;
     }) => void;
@@ -39,6 +42,7 @@ vi.mock("../src/composer/preview/composer-preview", () => ({
           onActiveRevisionChange?.({
             draftId,
             revisionId,
+            revisionNumber,
             format,
             downloadUrl,
           })
@@ -389,7 +393,7 @@ test("the selected native revision stays distinct from the usable preview and un
     name: "Commit native preview",
   });
   fireEvent.click(commit);
-  expect(await screen.findByText("Displaying DOCX revision 1.")).toBeVisible();
+  expect(await screen.findByText("Showing DOCX revision 1.")).toBeVisible();
 
   api.revision.mockImplementation(async (_draftId: string, id: string) =>
     id === secondNative.id ? secondNative : firstNative,
@@ -411,9 +415,7 @@ test("the selected native revision stays distinct from the usable preview and un
   ).toBeVisible();
   expect(screen.queryByRole("option", { name: /generate/ })).toBeNull();
   expect(
-    await screen.findByText(
-      "Displaying the previous DOCX preview while revision 2 is selected.",
-    ),
+    await screen.findByText("Showing DOCX revision 1. Revision 2 is selected."),
   ).toBeVisible();
   expect(screen.getByText(`Revision ID: ${secondNative.id}`)).not.toBeVisible();
   fireEvent.click(screen.getByText("Changes and source details"));
@@ -432,7 +434,7 @@ test("the selected native revision stays distinct from the usable preview and un
   fireEvent.click(
     screen.getByRole("button", { name: "Commit native preview" }),
   );
-  expect(await screen.findByText("Displaying DOCX revision 2.")).toBeVisible();
+  expect(await screen.findByText("Showing DOCX revision 2.")).toBeVisible();
 });
 
 test("failed generation publication can be retried and reports a changed draft without replacing the source", async () => {
@@ -453,7 +455,7 @@ test("failed generation publication can be retried and reports a changed draft w
   };
   const api = setup({ restoredGeneration: generation });
   expect(await screen.findByText("Publication unavailable.")).toBeVisible();
-  fireEvent.click(screen.getByText("Generation · DOCX · succeeded"));
+  expect(screen.getByText("Generation · DOCX · Succeeded").tagName).toBe("P");
   const retry = screen.getByRole("button", { name: "Retry publication" });
   api.generation.mockRejectedValueOnce(
     new ApiError(503, "UNAVAILABLE", "Generation status unavailable."),

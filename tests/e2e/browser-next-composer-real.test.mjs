@@ -112,7 +112,7 @@ async function assertGenerationFailure(ownerPage, otherPages) {
   const alert = ownerPage.getByRole("alert").filter({ hasText: reason });
   await alert.getByText(guidance, { exact: true }).waitFor({ timeout: 60_000 });
   assert.doesNotMatch(await alert.innerText(), /html_active_markup/);
-  const failureDetails = ownerPage.getByText("Generation · DOCX · failed", { exact: true });
+  const failureDetails = ownerPage.getByText("Generation · DOCX · Failed", { exact: true });
   await failureDetails.click();
   await failureDetails.locator("..").getByText("Code: html_active_markup", { exact: true }).waitFor();
 
@@ -157,7 +157,8 @@ async function assertGenerationFailure(ownerPage, otherPages) {
     .waitFor({ timeout: 60_000 });
   await ownerPage.reload({ waitUntil: "networkidle" });
   await ownerPage
-    .getByRole("button", { name: "Download this revision" })
+    .getByRole("region", { name: "Revision preview" })
+    .getByRole("button", { name: /^Download revision \d+$/ })
     .waitFor();
   assert.equal(await alert.count(), 0);
 }
@@ -1352,7 +1353,7 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
         output === "pdf" ? "%PDF" : "PK",
       );
       await adminPage
-        .getByRole("button", { name: "Download this revision" })
+        .getByRole("button", { name: `Download revision ${generated.number}` })
         .waitFor();
       if (output === "pdf") {
         await adminPage.getByLabel("PDF page 1", { exact: true }).waitFor();

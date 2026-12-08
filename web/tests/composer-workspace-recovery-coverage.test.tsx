@@ -198,7 +198,7 @@ test("a stale saved generation lookup chooses the unfinished owner job, not a co
       queued,
     ],
   });
-  expect(await screen.findByText(/Generation · DOCX · queued/)).toBeVisible();
+  expect(await screen.findByText(/Generation · DOCX · Queued/)).toBeVisible();
   expect(sessionStorage.getItem(generationKey)).toBe(queued.id);
   expect(
     screen.getByRole("textbox", { name: "Editable Markdown" }),

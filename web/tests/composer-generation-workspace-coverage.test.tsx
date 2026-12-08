@@ -446,7 +446,9 @@ test.each(["failed", "cancelled"])(
       existingGeneration: { ...queuedGeneration, status },
     });
     expect(
-      await screen.findByText(`Generation · DOCX · ${status}`),
+      await screen.findByText(
+        `Generation · DOCX · ${status[0]!.toUpperCase()}${status.slice(1)}`,
+      ),
     ).toBeVisible();
     expect(oldDownload()).toBeVisible();
     expect(
@@ -523,7 +525,7 @@ test("a delayed generation response cannot attach the first draft's job to a new
       otherDraftId,
     ),
   );
-  expect(screen.queryByText(/Generation · DOCX · queued/)).toBeNull();
+  expect(screen.queryByText(/Generation · DOCX · Queued/)).toBeNull();
   expect(window.location.search).toBe(`?draft=${otherDraftId}`);
   expect(api.publishGeneration).not.toHaveBeenCalled();
 });
@@ -830,7 +832,9 @@ test.each(["failed", "cancelled"])(
       existingGeneration: { ...queuedGeneration, status },
     });
     expect(
-      await screen.findByText(`Generation · DOCX · ${status}`),
+      await screen.findByText(
+        `Generation · DOCX · ${status[0]!.toUpperCase()}${status.slice(1)}`,
+      ),
     ).toBeVisible();
     const generate = screen.getByRole("button", { name: "Generate DOCX" });
     await waitFor(() => expect(generate).toBeEnabled());
@@ -846,7 +850,7 @@ test.each(["failed", "cancelled"])(
     await waitFor(() => expect(api.startGeneration).toHaveBeenCalledOnce());
     expect(oldDownload()).toBeVisible();
     expect(api.publishGeneration).not.toHaveBeenCalled();
-    expect(await screen.findByText("Generation · DOCX · queued")).toBeVisible();
+    expect(await screen.findByText("Generation · DOCX · Queued")).toBeVisible();
   },
 );
 

@@ -16,6 +16,7 @@ type PreviewFormat = "docx" | "pptx" | "pdf";
 export type ActivePreviewRevision = {
   draftId: string;
   revisionId: string;
+  revisionNumber: number;
   format: PreviewFormat;
   downloadUrl: string;
 };
@@ -29,6 +30,7 @@ type OfficeFrame = {
   token: string;
   draftId: string;
   revisionId: string;
+  revisionNumber: number;
   format: "docx" | "pptx";
   previewUrl: string;
   downloadUrl: string;
@@ -38,6 +40,7 @@ type OfficeFrame = {
 export interface ComposerPreviewProps {
   draftId: string;
   revisionId: string;
+  revisionNumber: number;
   format: PreviewFormat;
   previewUrl?: string;
   downloadUrl?: string;
@@ -58,6 +61,7 @@ const MIME: Record<"docx" | "pptx", string> = {
 export function ComposerPreview({
   draftId,
   revisionId,
+  revisionNumber,
   format,
   previewUrl,
   downloadUrl,
@@ -100,6 +104,7 @@ export function ComposerPreview({
       const active = {
         draftId: activeForDraft.draftId,
         revisionId: activeForDraft.revisionId,
+        revisionNumber: activeForDraft.revisionNumber,
         format: activeForDraft.format,
         downloadUrl: activeForDraft.downloadUrl,
       };
@@ -145,6 +150,7 @@ export function ComposerPreview({
   const requested: PreviewArtifact = {
     draftId,
     revisionId,
+    revisionNumber,
     format,
     requestKey,
     previewUrl: expectedPreview,
@@ -170,6 +176,7 @@ export function ComposerPreview({
       token: crypto.randomUUID(),
       draftId,
       revisionId,
+      revisionNumber,
       format,
       previewUrl: expectedPreview,
       downloadUrl: expectedDownload,
@@ -310,6 +317,7 @@ export function ComposerPreview({
         setActiveArtifact({
           draftId: matching.draftId,
           revisionId: matching.revisionId,
+          revisionNumber: matching.revisionNumber,
           format: matching.format,
           requestKey,
           previewUrl: matching.previewUrl,
@@ -418,17 +426,12 @@ export function ComposerPreview({
                 size="sm"
                 type="button"
                 onClick={() => void onDownload(activeForDraft)}
-                className="underline"
               >
-                Download this revision
+                Download revision {activeForDraft.revisionNumber}
               </Button>
             ) : (
-              <a
-                href={activeForDraft.downloadUrl}
-                download
-                className="underline"
-              >
-                Download this revision
+              <a href={activeForDraft.downloadUrl} download>
+                Download revision {activeForDraft.revisionNumber}
               </a>
             ))}
         </div>
@@ -441,13 +444,12 @@ export function ComposerPreview({
             size="sm"
             type="button"
             onClick={() => void onDownload(requested)}
-            className="underline"
           >
-            Download requested revision
+            Download revision {revisionNumber}
           </Button>
         ) : (
           <a href={expectedDownload} download className="underline">
-            Download requested revision
+            Download revision {revisionNumber}
           </a>
         ))}
       {pdfSource && (

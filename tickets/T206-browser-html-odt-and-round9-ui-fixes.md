@@ -25,6 +25,10 @@ T122 added HTML and ODT outputs to the API and CLI. Its acceptance criterion req
 - "Reset password" stays on one line.
 - Recent rows show the output format, and Recent lists 8 rows.
 - "Convert current source" appears only when a source is loaded.
+- The phone header stays on one row with the version inline at 360, 375 and 390 px. At 390 px it uses the page's 16 px rail.
+- Each 2docx output label is at least 40 px high at 320, 375 and 390 px while the group is at most 44 px high. The template picker is described by the HTML hint when visible. Both segmented controls show a lighter selected chip in dark mode.
+- Composer names the displayed and selected revisions during preview replacement, and the download follows the displayed revision. Generation status is capitalized and shows a disclosure only when there is detail. Generation selects use the full mobile width, and download and restore use consistent buttons.
+- Failure alerts give the reason and guidance distinct text treatments. Recent row tooltips show filenames and format labels truncate.
 - The design council scores every seat above 9.5.
 
 ## Dependencies
@@ -37,6 +41,8 @@ T122 (Done), round-8 UX decisions.
 - 2026-12-08: Implemented F9-1 through F9-8 and verified browser-created HTML and ODT downloads
   with the production frontend and the standalone 0.10.0 backend. The round-10 capture set is
   ready for the design council review.
+
+- 2026-12-08: Implemented G10-1 through G10-9 and updated the browser assertions for the visible Composer frame and the eight-entry conversion history. Five standalone Playwright scenarios passed on the production frontend image with the published backend. The round-11 design council review is pending.
 
 ## Synchronization
 

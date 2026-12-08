@@ -38,7 +38,7 @@ test("Next conversion workspace reopens a durable result after application resta
       page.waitForURL("**/convert"),
       page.getByRole("button", { name: "Sign in" }).click(),
     ]);
-    await page.getByTitle(state.job_id, { exact: true }).click();
+    await page.locator(`button[data-job-id="${state.job_id}"]`).click();
     await page.getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ }).waitFor();
     assert.equal(
       await page

@@ -362,7 +362,7 @@ test("a generation poll reaching publishable success protects the old revision o
     ),
   });
   await settleInitial();
-  expect(screen.getByText(/Generation · DOCX · queued/)).toBeVisible();
+  expect(screen.getByText(/Generation · DOCX · Queued/)).toBeVisible();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2000);
   });
@@ -472,25 +472,32 @@ test.each<
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-    expect(screen.getByText(/Generation · DOCX · failed/)).toBeVisible();
+    expect(screen.getByText(/Generation · DOCX · Failed/)).toBeVisible();
     expect(screen.queryByText("Generating DOCX…")).toBeNull();
     const reason = screen.getByText(cleaned ?? message ?? "Generation failed.");
     const alert = reason.closest('[role="alert"]');
     expect(alert).toBeVisible();
-    if (guidance) expect(reason.nextElementSibling).toHaveTextContent(guidance);
-    else expect(reason.nextElementSibling).toBeNull();
-    if (diagnosticCode) {
-      expect(alert).not.toHaveTextContent(diagnosticCode);
-      expect(reason).toHaveAttribute("title", diagnosticCode);
-      const summary = screen.getByText("Generation · DOCX · failed");
+    expect(reason).toHaveClass("font-medium", "text-danger");
+    if (guidance) {
+      expect(reason.nextElementSibling).toHaveTextContent(guidance);
+      expect(reason.nextElementSibling).toHaveClass("text-ink");
+    } else {
+      expect(reason.nextElementSibling).toBeNull();
+    }
+    const summary = screen.getByText("Generation · DOCX · Failed");
+    const disclosedCode = diagnosticCode ?? detail ?? code;
+    if (disclosedCode) {
+      expect(alert).not.toHaveTextContent(disclosedCode);
+      if (diagnosticCode)
+        expect(reason).toHaveAttribute("title", diagnosticCode);
       const details = summary.closest("details")!;
       expect(
-        within(details).getByText(`Code: ${diagnosticCode}`),
+        within(details).getByText(`Code: ${disclosedCode}`),
       ).not.toBeVisible();
       fireEvent.click(summary);
-      expect(
-        within(details).getByText(`Code: ${diagnosticCode}`),
-      ).toBeVisible();
+      expect(within(details).getByText(`Code: ${disclosedCode}`)).toBeVisible();
+    } else {
+      expect(summary.tagName).toBe("P");
     }
     expect(
       screen.getByRole("textbox", { name: "Editable Markdown" }),

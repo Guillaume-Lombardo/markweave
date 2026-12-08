@@ -25,6 +25,48 @@ export function formatDiagnostic(message: string): {
   };
 }
 
+export function splitFailureGuidance(
+  text: string,
+  code: string | null | undefined,
+) {
+  const hints =
+    code === "template_integrity"
+      ? [
+          "Choose another template or ask its owner to update it.",
+          "Retry later.",
+          "Retry later or choose another template.",
+        ]
+      : code === "source_integrity"
+        ? ["Choose it again and retry."]
+        : [];
+  const guidance = hints.find((hint) => text.endsWith(` ${hint}`));
+  return {
+    message: guidance ? text.slice(0, -guidance.length).trimEnd() : text,
+    guidance,
+  };
+}
+
+export function FailureAlert({
+  message,
+  guidance,
+  code,
+}: {
+  message: string;
+  guidance?: string;
+  code?: string;
+}) {
+  return (
+    <Alert tone="danger">
+      <div className="grid gap-1">
+        <p className="font-medium text-danger" title={code}>
+          {message}
+        </p>
+        {guidance && <p className="text-ink">{guidance}</p>}
+      </div>
+    </Alert>
+  );
+}
+
 export function formatWarning(warning: string): {
   code?: string;
   text: string;

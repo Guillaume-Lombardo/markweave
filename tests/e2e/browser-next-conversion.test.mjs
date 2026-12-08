@@ -245,7 +245,7 @@ test(
       const listing = await api(
         alicePage,
         "GET",
-        "/api/v1/conversions?limit=10&output_family=document&expired=false",
+        "/api/v1/conversions?limit=8&output_family=document&expired=false",
       );
       assert.equal(listing.status, 200);
       assert.equal(listing.body.items.length >= 1, true);
@@ -314,7 +314,7 @@ test(
         },
         { times: 1 },
       );
-      await alicePage.locator(`button[title="${completed.id}"]`).click();
+      await alicePage.locator(`button[data-job-id="${completed.id}"]`).click();
       await alicePage
         .getByRole("button", { name: /^Download \.(docx|pdf|zip|pptx)$/ })
         .waitFor();
@@ -356,7 +356,7 @@ test(
         );
       }
       await alicePage.setViewportSize({ width: 390, height: 844 });
-      const recentJob = alicePage.locator(`button[title="${completed.id}"]`).locator("..");
+      const recentJob = alicePage.locator(`button[data-job-id="${completed.id}"]`).locator("..");
       for (const control of await recentJob.getByRole("button").all()) {
         const { height, width } = await control.boundingBox();
         assert.ok(height >= 44 && width >= 24);
@@ -367,7 +367,7 @@ test(
         name: "Open in Composer",
       }).waitFor();
       await card.getByRole("button", { name: "Open result in Composer" }).waitFor();
-      await alicePage.locator(`button[title="${completed.id}"]`).click();
+      await alicePage.locator(`button[data-job-id="${completed.id}"]`).click();
       assert.equal(await convert.getAttribute("data-variant"), "secondary");
       assert.equal(
         await alicePage.evaluate(
@@ -408,7 +408,7 @@ test(
         .getByRole("heading", { name: "Recent" })
         .waitFor({ timeout: 15_000 });
       assert.equal(
-        await alicePage.locator(`button[title="${completed.id}"]`).count(),
+        await alicePage.locator(`button[data-job-id="${completed.id}"]`).count(),
         0,
       );
       assert.equal(

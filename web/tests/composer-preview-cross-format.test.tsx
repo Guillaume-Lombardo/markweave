@@ -15,6 +15,7 @@ type Format = "docx" | "pptx" | "pdf";
 type Active = {
   draftId: string;
   revisionId: string;
+  revisionNumber: number;
   format: Format;
   downloadUrl: string;
 };
@@ -29,10 +30,15 @@ function artifact(revisionId: string, kind: "preview" | "download") {
   return revisionArtifactPath(draftId, revisionId, kind);
 }
 
+function revisionNumber(revisionId: string) {
+  return [firstRevision, nextRevision, lastRevision].indexOf(revisionId) + 1;
+}
+
 function active(revisionId: string, format: Format): Active {
   return {
     draftId,
     revisionId,
+    revisionNumber: revisionNumber(revisionId),
     format,
     downloadUrl: artifact(revisionId, "download"),
   };
@@ -47,6 +53,7 @@ function preview(
     <ComposerPreview
       draftId={draftId}
       revisionId={revisionId}
+      revisionNumber={revisionNumber(revisionId)}
       format={format}
       onActiveRevisionChange={onActiveRevisionChange}
     />
@@ -58,7 +65,9 @@ function expectActive(revisionId: string, format: Format) {
     screen.getByText(`${format.toUpperCase()} revision preview`),
   ).toBeVisible();
   expect(
-    screen.getByRole("link", { name: "Download this revision" }),
+    screen.getByRole("link", {
+      name: `Download revision ${revisionNumber(revisionId)}`,
+    }),
   ).toHaveAttribute("href", artifact(revisionId, "download"));
 }
 
@@ -203,6 +212,7 @@ test("callback starts only after a usable render and clears committed identity o
     <ComposerPreview
       draftId={otherDraftId}
       revisionId={lastRevision}
+      revisionNumber={revisionNumber(lastRevision)}
       format="docx"
       onActiveRevisionChange={onActiveRevisionChange}
     />,
@@ -217,6 +227,7 @@ test("callback starts only after a usable render and clears committed identity o
     expect(onActiveRevisionChange).toHaveBeenLastCalledWith({
       draftId: otherDraftId,
       revisionId: lastRevision,
+      revisionNumber: revisionNumber(lastRevision),
       format: "docx",
       downloadUrl: revisionArtifactPath(otherDraftId, lastRevision, "download"),
     }),

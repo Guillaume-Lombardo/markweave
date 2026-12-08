@@ -477,7 +477,11 @@
   }
 
   .segmented > :is([data-active="true"], label:has(:checked)) {
-    @apply bg-surface text-ink;
+    @apply bg-surface text-ink shadow-[inset_0_0_0_1px_var(--line)];
+
+    @media (prefers-color-scheme: dark) {
+      background-color: color-mix(in oklab, var(--surface) 88%, var(--ink));
+    }
   }
 
   .segmented > :is([data-active="true"], label:has(:checked))::after {
