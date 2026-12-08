@@ -53,6 +53,10 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import cast
 
+from markdown_it import MarkdownIt
+from markdown_it.rules_block import StateBlock
+from mdit_py_plugins.footnote.index import footnote_def
+
 from markweave.conversion.errors import ConversionError, diagnostic, validation_error
 
 DEFAULT_FOOTNOTE_EXPANSION_MAX_BYTES = 8 * 1024 * 1024
@@ -78,6 +82,7 @@ _LABEL = rf"\[\^(?P<label>{_LABEL_TEXT}+)\]"
 _LABEL_RUN = re.compile(f"{_LABEL_TEXT}*")
 _CONTAINER = r"(?P<prefix>(?:[ \t]*(?:>|[-+*](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*)"
 _DEFINITION = re.compile(_CONTAINER + _LABEL + ":")
+_DEFINITION_MARKER = re.compile(_LABEL + ":")
 _NESTED_DEFINITION = re.compile(r"[ \t]*" + _LABEL + ":")
 # A continuation needs four columns after any container prefix. A tab before
 # the marker reaches at least column four. With less indentation, a valid
@@ -103,6 +108,53 @@ _QUOTED_BLANK = re.compile(r"(?: {0,3}>)*[ \t]*")
 footnote_expansion_max_bytes = ContextVar(
     "footnote_expansion_max_bytes", default=DEFAULT_FOOTNOTE_EXPANSION_MAX_BYTES
 )
+
+
+def _footnote_definition(state: StateBlock, start: int, end: int, silent: bool) -> bool:
+    """Recognize Pandoc footnote definitions, including labels with spaces."""
+    if footnote_def(state, start, end, silent):
+        return True
+    if state.is_code_block(start):
+        return False
+    offset = state.bMarks[start] + state.tShift[start]
+    marker = _DEFINITION_MARKER.match(state.src, offset, state.eMarks[start])
+    if marker is None or not marker["label"].strip(" \t"):
+        return False
+    if silent:
+        return True
+
+    label = marker["label"]
+    state.env.setdefault("footnotes", {}).setdefault("refs", {})[":" + label] = -1
+    opening = state.push("footnote_reference_open", "", 1)
+    opening.meta["label"] = label
+    # Keep the body at its original offsets. Pandoc requires four columns
+    # on following lines, regardless of the label width.
+    begin = marker.end()
+    content = state.skipSpaces(begin)
+    original = state.bMarks[start], state.tShift[start], state.sCount[start]
+    parent, indent = state.parentType, state.blkIndent
+    state.bMarks[start] = begin
+    state.tShift[start] = content - begin
+    state.blkIndent = indent + 4
+    state.sCount[start] = state.blkIndent + len(state.src[begin:content].expandtabs(4))
+    state.parentType = "footnote"
+    try:
+        state.md.block.tokenize(state, start, end)
+    finally:
+        state.bMarks[start], state.tShift[start], state.sCount[start] = original
+        state.parentType, state.blkIndent = parent, indent
+    opening.map = [start, state.line]
+    state.push("footnote_reference_close", "", -1)
+    return True
+
+
+def pandoc_footnote_blocks(parser: MarkdownIt) -> None:
+    """Let an unquoted definition interrupt a lazy blockquote paragraph."""
+    parser.block.ruler.at(
+        "footnote_def",
+        _footnote_definition,
+        {"alt": ["paragraph", "reference", "blockquote"]},
+    )
 
 
 @contextmanager

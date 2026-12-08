@@ -547,19 +547,22 @@ def test_final_image_converts_a_reference_run_in_bounded_time() -> None:
     client.login("e2e-admin", "e2e-admin-password")
     # T225: markdown-it's footnote reference rule once spent 23 seconds of
     # local CPU validating these 20 KB, and its time grew fourfold with each
-    # doubling. The unit and slow tests prove linearity at larger sizes. Keep
-    # this input small: the standalone stack's single embedded worker runs
-    # retention cleanup only between jobs, and the service workflow's
-    # expiration check, whose window spans this module, allows 30 seconds.
+    # doubling. The linear rule validates them in about half a second and the
+    # whole job takes about 2.5 seconds locally, so the 20-second bound fails
+    # on a reintroduced quadratic rule. The unit and slow tests prove
+    # linearity at larger sizes. Keep this input and the timeout small: the
+    # standalone stack's single embedded worker runs retention cleanup only
+    # between jobs, and the service workflow's expiration check, whose window
+    # spans this module, allows 30 seconds.
     source = (
         "Body[^1].\n\n[^1]: Note text.\n\n"
         + reference_run("[^", 20_000, definition=False)
     ).encode("utf-8")
     started = monotonic()
     _, location = submit_conversion(client, None, "docx", source)
-    converted = wait_for_job(client, location, timeout_seconds=60)
+    converted = wait_for_job(client, location, timeout_seconds=30)
     assert converted["state"] == "succeeded", converted.get("error_message")
-    assert monotonic() - started < 60
+    assert monotonic() - started < 20
     result = client.request("GET", location + "/result")
     expect(result, 200, "download the reference-run DOCX")
     with zipfile.ZipFile(io.BytesIO(result.body)) as docx:

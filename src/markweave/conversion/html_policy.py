@@ -28,6 +28,7 @@ from markweave.conversion.errors import (
     ConversionErrorDetail,
     validation_error,
 )
+from markweave.conversion.html_block_boundaries import pandoc_html_block_boundaries
 from markweave.conversion.image_references import (
     MARKDOWN,
     decoded_destination_variants,
@@ -36,6 +37,7 @@ from markweave.conversion.image_references import (
 )
 from markweave.conversion.markdown_blockquote import bounded_blockquote_plugin
 from markweave.conversion.markdown_footnote_ref import linear_footnote_plugin
+from markweave.conversion.markdown_footnotes import pandoc_footnote_blocks
 from markweave.conversion.markdown_html import (
     html_inline_linear,
     interrupts_paragraph,
@@ -227,6 +229,7 @@ class _SourceMarkup:
     destination_angles: list[tuple[int, int]] = field(default_factory=list)
     # Continuation lines that start an HTML block for the final validation.
     html_block_starts: set[int] = field(default_factory=set)
+    outdented_html: dict[int, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -713,6 +716,8 @@ def _collect_source(state: StateCore) -> None:
         ):
             continue
         first, last = token.map
+        # The definition-list plugin maps the whole term to its start line.
+        last = max(last, first + 1)
         partial_tabs = token.meta.get("partial_tabs", {})
         positions: list[int | None] = []
         fragments = token.content.split("\n")
@@ -780,7 +785,8 @@ def _block_end(positions: list[int | None], fallback: int) -> int:
 def _source_parser(*, metadata: bool) -> MarkdownIt:
     parser = type(MARKDOWN)("commonmark", {"html": True, "inline_definitions": True})
     parser.use(bounded_blockquote_plugin, report_line=not metadata)
-    parser.enable("table").use(linear_footnote_plugin)
+    parser.enable("table").use(linear_footnote_plugin).use(pandoc_footnote_blocks)
+    parser.use(pandoc_html_block_boundaries)
     if not metadata:
         parser.use(pandoc_front_matter_plugin)
     # A CommonMark type-7 block can swallow everything up to the next blank line.
@@ -1060,6 +1066,7 @@ def _source_environment(
         "math_line_starts": source.math_line_starts,
         "destination_angles": source.destination_angles,
         "html_block_starts": source.html_block_starts,
+        "outdented_html": source.outdented_html,
         "block_end": 0,
         "block_has_math": False,
         "math_end": {},
@@ -1141,6 +1148,19 @@ def _rewrite(
             )
             edits.append((begin, end, replacement))
     _translate_markup(text, source, edits, diagnostics)
+    # Removing a block start would let its line rejoin the prior paragraph
+    # lazily. Preserve the separation with a blank in the same outer container.
+    if source.outdented_html:
+        edited = {start for start, _, _ in edits}
+        for element in source.markup:
+            line = source.outdented_html.get(element.start)
+            if (
+                line is not None
+                and element.start in edited
+                and (element.tag is not None or element.comment == "complete")
+            ):
+                begin = source.lines[line]
+                edits.append((begin, begin, text[begin : element.start] + "\n"))
     result = _apply_edits(text, source, edits, diagnostics)
     return original if result == text else result
 

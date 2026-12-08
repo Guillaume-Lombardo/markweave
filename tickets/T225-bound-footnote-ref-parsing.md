@@ -84,7 +84,9 @@ T223 security review round 4, finding 1 (pre-existing since #448/T210, outside t
   run took at most 15 s. The E2E now converts a 20 KB run, the size of the review reproducer
   that took 23 s with the plugin's rule. The in-process linear-time tests (up to 16 KB) and the
   slow real-clock tests (up to 32 KB) still cover linearity. The expiration grace bound is
-  unchanged.
+  unchanged. The E2E then bounds the job at 20 s with a 30-second wait: the linear job takes
+  about 2.5 s locally (0.46 s validation, 1.85 s Pandoc), while the plugin's rule needs 23 s
+  of validation alone, so the E2E still fails on a reintroduced quadratic rule.
 - Upstream issue draft for executablebooks/mdit-py-plugins (not filed; for the owner to file):
 
   > **Title:** `footnote_ref` takes quadratic time on a run of `[^` once a footnote is defined
