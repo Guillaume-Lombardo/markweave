@@ -866,7 +866,9 @@ test("a failed history selection leaves the previous revision active until retry
   fireEvent.change(screen.getByRole("combobox", { name: "Saved drafts" }), {
     target: { value: draftId },
   });
-  await screen.findByRole("option", { name: "Revision 2" });
+  await screen.findByRole("option", {
+    name: "Revision 2 · Document generated",
+  });
   const history = screen.getByRole("combobox", { name: "Revision history" });
   api.revision
     .mockRejectedValueOnce(
@@ -1345,7 +1347,9 @@ test("a 401 while selecting a revision closes the old private revision", async (
   fireEvent.change(screen.getByRole("combobox", { name: "Saved drafts" }), {
     target: { value: draftId },
   });
-  await screen.findByRole("option", { name: "Revision 2" });
+  await screen.findByRole("option", {
+    name: "Revision 2 · Document generated",
+  });
   api.revision.mockRejectedValueOnce(
     new ApiError(401, "AUTHENTICATION_REQUIRED", "private revision"),
   );

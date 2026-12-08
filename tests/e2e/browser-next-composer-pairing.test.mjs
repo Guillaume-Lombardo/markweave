@@ -147,6 +147,24 @@ async function createGeneratedRevisions(page) {
     );
     generated[output].push(result.id);
   }
+  // Each restore adds one revision, so the last two DOCX copies number 9 and 10.
+  for (let copy = 0; copy < 2; copy += 1) {
+    const current = await request(page, "GET", path);
+    const restored = await request(
+      page,
+      "POST",
+      `${path}/revisions/${generated.docx.at(-1)}/restore`,
+      { etag: current.etag, key: crypto.randomUUID() },
+    );
+    assert.ok(
+      restored.artifacts.some(
+        (artifact) =>
+          artifact.kind === "preview" && artifact.media_type === mediaType.docx,
+      ),
+      "restored DOCX has no exact preview artifact",
+    );
+    generated.docx.push(restored.id);
+  }
   return { draftId: draft.id, generated };
 }
 
@@ -170,15 +188,30 @@ async function assertDisplayed(page, draftId, selectedId, visibleId, format) {
     .waitFor({ state: "attached" });
   const selectedNumber = await revisionNumber(page, selectedId);
   const visibleNumber = await revisionNumber(page, visibleId);
-  const shown = `Showing ${format.toUpperCase()} revision ${visibleNumber}.`;
-  const status =
-    selectedId === visibleId
-      ? shown
-      : `${shown} Revision ${selectedNumber} is selected.`;
-  await page.getByText(status, { exact: true }).waitFor();
+  const toolbar = page.getByRole("group", { name: "Preview controls" });
+  await toolbar
+    .getByRole("button", {
+      name: `Download revision ${visibleNumber}`,
+      exact: true,
+    })
+    .waitFor();
+  const sentence = page.getByText(/^Showing .* revision \d+\./);
+  if (selectedId === visibleId) {
+    await sentence.waitFor({ state: "detached" });
+  } else {
+    await page
+      .getByText(
+        `Showing ${format.toUpperCase()} revision ${visibleNumber}. Revision ${selectedNumber} is selected.`,
+        { exact: true },
+      )
+      .waitFor();
+  }
   await page
     .getByText(`${format.toUpperCase()} preview`, { exact: true })
     .waitFor();
+  // A displayed preview always enables zoom and shows its percentage.
+  await toolbar.getByText(/^\d+%$/).waitFor();
+  assert.equal(await toolbar.getByText("—", { exact: true }).count(), 0);
   const restore =
     selectedId === visibleId
       ? "Restore as new revision"
@@ -361,6 +394,14 @@ async function assertFirstToolbar(page, draftId, revisionId) {
   const toolbar = page.getByRole("group", { name: "Preview controls" });
   const preview = toolbar.locator("..");
   const download = toolbar.getByRole("button", { name: /Download revision/ });
+  const zoomOut = toolbar.getByRole("button", { name: "Zoom out" });
+  const zoomIn = toolbar.getByRole("button", { name: "Zoom in" });
+  const assertZoomUnavailable = async () => {
+    assert.equal(await zoomOut.isDisabled(), true);
+    assert.equal(await zoomIn.isDisabled(), true);
+    await toolbar.getByText("—", { exact: true }).waitFor();
+    assert.equal(await toolbar.getByText(/^\d+%$/).count(), 0);
+  };
   const boxes = async () => {
     await page.evaluate(() => scrollTo(0, 0));
     await page.evaluate(() => document.fonts.ready);
@@ -381,6 +422,7 @@ async function assertFirstToolbar(page, draftId, revisionId) {
     .getByText(`Preparing revision ${number}…`, { exact: true })
     .waitFor();
   const loading = await boxes();
+  await assertZoomUnavailable();
   await assertPairedDownload(page, draftId, revisionId, "docx");
   held.release();
   await preview
@@ -390,11 +432,66 @@ async function assertFirstToolbar(page, draftId, revisionId) {
     .waitFor();
   await page.evaluate(() => scrollTo(0, 0));
   assert.deepEqual(await boxes(), loading);
+  await assertZoomUnavailable();
   await assertPairedDownload(page, draftId, revisionId, "docx");
   await held.remove();
   await page.goto(path);
   await assertDisplayed(page, draftId, revisionId, revisionId, "docx");
   assert.deepEqual(await boxes(), loading);
+  assert.equal(await zoomIn.isDisabled(), false);
+}
+
+// Control boxes relative to the toolbar, which content above it may move.
+async function toolbarGeometry(page) {
+  const toolbar = page.getByRole("group", { name: "Preview controls" });
+  await page.evaluate(() => document.fonts.ready);
+  const origin = await toolbar.boundingBox();
+  assert.ok(origin);
+  const box = async (locator) => {
+    const value = await locator.boundingBox();
+    assert.ok(value);
+    return {
+      x: value.x - origin.x,
+      y: value.y - origin.y,
+      width: value.width,
+      height: value.height,
+    };
+  };
+  return {
+    toolbar: { width: origin.width, height: origin.height },
+    title: await box(toolbar.getByText(/^[A-Z]+ preview$/)),
+    zoomOut: await box(toolbar.getByRole("button", { name: "Zoom out" })),
+    zoom: await box(toolbar.getByText(/^\d+%$/)),
+    zoomIn: await box(toolbar.getByRole("button", { name: "Zoom in" })),
+    download: await box(
+      toolbar.getByRole("button", { name: /^Download revision \d+$/ }),
+    ),
+  };
+}
+
+async function assertStableToolbarAcrossDigits(page, draftId, nine, ten) {
+  assert.equal(await revisionNumber(page, nine), "9");
+  assert.equal(await revisionNumber(page, ten), "10");
+  const history = page.getByRole("combobox", { name: "Revision history" });
+  await history.selectOption(nine);
+  await assertDisplayed(page, draftId, nine, nine, "docx");
+  const single = await toolbarGeometry(page);
+  await history.selectOption(ten);
+  await assertDisplayed(page, draftId, ten, ten, "docx");
+  assert.deepEqual(await toolbarGeometry(page), single);
+}
+
+async function assertZoomBounds(page, fittedPercent) {
+  const toolbar = page.getByRole("group", { name: "Preview controls" });
+  const zoomOut = toolbar.getByRole("button", { name: "Zoom out" });
+  const zoomIn = toolbar.getByRole("button", { name: "Zoom in" });
+  const minimum = Math.min(50, fittedPercent);
+  while (!(await zoomOut.isDisabled())) await zoomOut.click();
+  await toolbar.getByText(`${minimum}%`, { exact: true }).waitFor();
+  assert.equal(await zoomIn.isDisabled(), false);
+  while (!(await zoomIn.isDisabled())) await zoomIn.click();
+  await toolbar.getByText("200%", { exact: true }).waitFor();
+  assert.equal(await zoomOut.isDisabled(), false);
 }
 
 async function assertFittedDocx(page, draftId, revisionId, width) {
@@ -425,10 +522,17 @@ async function assertFittedDocx(page, draftId, revisionId, width) {
   );
   assert.match(bounds.shadow, /rgba\(27, 33, 37, 0\.12\)/);
   assert.equal(bounds.spacing, "16px");
-  await page
-    .getByRole("group", { name: "Preview controls" })
+  const toolbar = page.getByRole("group", { name: "Preview controls" });
+  await toolbar
     .getByText(`${bounds.fittedPercent}%`, { exact: true })
     .waitFor();
+  if (width < 640) {
+    for (const name of ["Zoom out", "Zoom in"]) {
+      const target = await toolbar.getByRole("button", { name }).boundingBox();
+      assert.ok(target && target.width >= 40 && target.height >= 40, name);
+    }
+  }
+  await assertZoomBounds(page, bounds.fittedPercent);
 }
 
 test(
@@ -473,11 +577,12 @@ test(
         .waitFor();
       await sourceRow.getByRole("button", { name: "Create draft" }).waitFor();
       const { draftId, generated } = await createGeneratedRevisions(page);
-      const [docxA, docxB] = generated.docx;
+      const [docxA, , docxNine, docxB] = generated.docx;
       const [pdf] = generated.pdf;
       const [pptx] = generated.pptx;
       await page.setViewportSize({ width: 640, height: 900 });
       await assertFirstToolbar(page, draftId, docxB);
+      await assertStableToolbarAcrossDigits(page, draftId, docxNine, docxB);
       for (const width of [390, 1440]) {
         await assertFittedDocx(page, draftId, docxB, width);
       }
@@ -488,8 +593,9 @@ test(
 
       await assertFidelityContrast(page, /^Native Word preview/);
       const wordFrame = page.getByTestId(`preview-${docxA}`).contentFrame();
-      const wordLayout = await wordFrame.locator(".docx-wrapper").evaluate(
-        (wrapper) => {
+      const wordLayout = await wordFrame
+        .locator(".docx-wrapper")
+        .evaluate((wrapper) => {
           const page = getComputedStyle(wrapper.querySelector("section.docx"));
           return {
             body: getComputedStyle(document.body).backgroundColor,
@@ -499,8 +605,7 @@ test(
             page: page.backgroundColor,
             pagePaddingLeft: Number.parseFloat(page.paddingLeft),
           };
-        },
-      );
+        });
       const { pagePaddingLeft, ...canvas } = wordLayout;
       assert.deepEqual(canvas, {
         body: "rgb(239, 237, 231)",
@@ -513,6 +618,24 @@ test(
         pagePaddingLeft > 0,
         `DOCX page padding-left is ${pagePaddingLeft}px`,
       );
+      try {
+        await page.emulateMedia({ colorScheme: "dark" });
+        const darkMat = await wordFrame
+          .locator(".docx-wrapper")
+          .evaluate((wrapper) => ({
+            body: getComputedStyle(document.body).backgroundColor,
+            page: getComputedStyle(wrapper.querySelector("section.docx"))
+              .backgroundColor,
+            text: getComputedStyle(wrapper.querySelector("section.docx")).color,
+          }));
+        assert.deepEqual(darkMat, {
+          body: "rgb(32, 37, 42)",
+          page: "rgb(255, 255, 255)",
+          text: "rgb(0, 0, 0)",
+        });
+      } finally {
+        await page.emulateMedia({ colorScheme: null });
+      }
 
       const desktop = page.viewportSize();
       assert.ok(desktop);

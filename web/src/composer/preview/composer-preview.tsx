@@ -365,9 +365,10 @@ export function ComposerPreview({
 
   const automaticZoom = activeForDraft?.format === "docx" ? fittedZoom : 1;
   const zoom = manualZoom ?? automaticZoom;
+  const minimumZoom = Math.min(0.5, automaticZoom);
+  const zoomShown = activeForDraft !== null;
   const changeZoom = (next: number) => {
-    const minimum = Math.min(0.5, automaticZoom, zoom);
-    const bounded = Math.min(2, Math.max(minimum, next));
+    const bounded = Math.min(2, Math.max(Math.min(minimumZoom, zoom), next));
     if (bounded === zoom) return;
     manualZoomRef.current = bounded;
     setManualZoom(bounded);
@@ -444,6 +445,8 @@ export function ComposerPreview({
           <Button
             size="sm"
             type="button"
+            className="max-sm:min-h-10 max-sm:min-w-10"
+            disabled={!zoomShown || zoom <= minimumZoom}
             onClick={() => changeZoom(zoom - 0.25)}
             aria-label="Zoom out"
           >
@@ -453,39 +456,53 @@ export function ComposerPreview({
             aria-live="polite"
             className="w-12 shrink-0 self-center text-center tabular-nums"
           >
-            {Math.round(zoom * 100)}%
+            {zoomShown ? (
+              `${Math.round(zoom * 100)}%`
+            ) : (
+              <>
+                <span aria-hidden="true">—</span>
+                <span className="sr-only">Zoom unavailable</span>
+              </>
+            )}
           </span>
           <Button
             size="sm"
             type="button"
+            className="max-sm:min-h-10 max-sm:min-w-10"
+            disabled={!zoomShown || zoom >= 2}
             onClick={() => changeZoom(zoom + 0.25)}
             aria-label="Zoom in"
           >
             +
           </Button>
+          {/* A reserved width keeps the toolbar still as revision numbers grow. */}
           {onDownload || !downloadable ? (
             <Button
               size="sm"
               type="button"
+              className="tabular-nums sm:min-w-44"
               disabled={!downloadable}
               onClick={() => downloadable && void onDownload?.(downloadable)}
             >
               Download revision {downloadable?.revisionNumber ?? revisionNumber}
             </Button>
           ) : (
-            <a href={downloadable.downloadUrl} download className="underline">
+            <a
+              href={downloadable.downloadUrl}
+              download
+              className="tabular-nums underline"
+            >
               Download revision {downloadable.revisionNumber}
             </a>
           )}
         </div>
       </div>
-      {activeForDraft && (
-        <p aria-live="polite" className="mb-2 text-sm text-muted">
-          {`Showing ${activeForDraft.format.toUpperCase()} revision ${activeForDraft.revisionNumber}.`}
-          {activeForDraft.revisionId !== revisionId &&
-            ` Revision ${revisionNumber} is selected.`}
-        </p>
-      )}
+      {/* Name the revisions only while the displayed one differs from the selection. */}
+      <p aria-live="polite" className="mb-2 text-sm text-muted empty:mb-0">
+        {activeForDraft && activeForDraft.revisionId !== revisionId
+          ? `Showing ${activeForDraft.format.toUpperCase()} revision ${activeForDraft.revisionNumber}. Revision ${revisionNumber} is selected.`
+          : null}
+      </p>
       {failure ? (
         <p role="alert" className="mb-2 text-sm text-danger">
           Revision {failure.revisionNumber} can&apos;t be previewed:{" "}

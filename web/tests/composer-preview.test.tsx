@@ -394,6 +394,16 @@ test("download callback receives the displayed artifact while another revision l
       downloadUrl: revisionArtifactPath(draftId, firstRevision, "download"),
     }),
   );
+  const zoomOut = within(toolbar).getByRole("button", { name: "Zoom out" });
+  const zoomIn = within(toolbar).getByRole("button", { name: "Zoom in" });
+  expect(zoomOut).toBeDisabled();
+  expect(zoomIn).toBeDisabled();
+  expect(zoomOut).toHaveClass("max-sm:min-h-10", "max-sm:min-w-10");
+  expect(zoomIn).toHaveClass("max-sm:min-h-10", "max-sm:min-w-10");
+  expect(download).toHaveClass("tabular-nums", "sm:min-w-44");
+  expect(within(toolbar).getByText("—")).toHaveAttribute("aria-hidden", "true");
+  expect(within(toolbar).getByText("Zoom unavailable")).toHaveClass("sr-only");
+  expect(within(toolbar).queryByText(/%$/)).toBeNull();
   const frame = (await screen.findByTestId(
     `preview-${firstRevision}`,
   )) as HTMLIFrameElement;
@@ -431,11 +441,17 @@ test("download callback receives the displayed artifact while another revision l
     }),
   );
   expect(await within(toolbar).findByText("50%")).toBeVisible();
+  expect(within(toolbar).queryByText("—")).toBeNull();
   expect(
     within(toolbar).getByRole("button", { name: "Download revision 3" }),
   ).toBe(download);
-  fireEvent.click(within(toolbar).getByRole("button", { name: "Zoom in" }));
+  expect(screen.queryByText(/^Showing /)).toBeNull();
+  // The fitted 50% is the lower bound.
+  expect(zoomOut).toBeDisabled();
+  expect(zoomIn).toBeEnabled();
+  fireEvent.click(zoomIn);
   expect(within(toolbar).getByText("75%")).toBeVisible();
+  expect(zoomOut).toBeEnabled();
   rerender(
     <ComposerPreview
       draftId={draftId}
@@ -722,6 +738,25 @@ test("zoom and position messages apply only to the active Office frame", async (
         message.type === "composer-preview-zoom" && message.zoom === 1.25,
     ),
   ).toBe(true);
+  const zoomIn = screen.getByRole("button", { name: "Zoom in" });
+  const zoomOut = screen.getByRole("button", { name: "Zoom out" });
+  for (const expected of ["150%", "175%", "200%"]) {
+    expect(zoomIn).toBeEnabled();
+    fireEvent.click(zoomIn);
+    expect(screen.getByText(expected)).toBeInTheDocument();
+  }
+  expect(zoomIn).toBeDisabled();
+  for (const expected of ["175%", "150%", "125%", "100%", "75%", "50%"]) {
+    expect(zoomOut).toBeEnabled();
+    fireEvent.click(zoomOut);
+    expect(screen.getByText(expected)).toBeInTheDocument();
+  }
+  expect(zoomOut).toBeDisabled();
+  expect(zoomIn).toBeEnabled();
+  fireEvent.click(zoomIn);
+  fireEvent.click(zoomIn);
+  fireEvent.click(zoomIn);
+  expect(screen.getByText("125%")).toBeInTheDocument();
   fireEvent(
     window,
     new MessageEvent("message", {

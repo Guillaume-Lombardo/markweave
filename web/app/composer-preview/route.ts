@@ -42,6 +42,17 @@ export function GET(): Response {
     .slide-thumbnail[aria-current="page"]{outline:2px solid #315eaa}
     .thumbnail-render{width:1058px;height:596px;transform:scale(.12);transform-origin:top left;pointer-events:none}
     .preview-error{padding:24px;max-width:42rem;margin:auto}
+    /* Dark mat from the app's dark tokens; document pages stay white. */
+    @media (prefers-color-scheme:dark){
+      html{color-scheme:dark}
+      html,body{background:#20252a;color:#e8e6e1}
+      #document .docx-wrapper>section.docx{box-shadow:0 1px 3px rgb(0 0 0/.5),0 0 0 1px #3a424a}
+      #slide-controls [data-variant="secondary"]{border-color:#68727b;background:#181c1f;color:#e8e6e1}
+      #slide-controls [data-variant="secondary"]:hover:not(:disabled){background:#2a3036}
+      #slide-controls button:focus-visible{outline-color:#6ea6dd}
+      .slide-thumbnail{border-color:#68727b}
+      .slide-thumbnail[aria-current="page"]{outline-color:#6ea6dd}
+    }
   </style></head><body><main id="viewport"><div id="document"></div><nav id="slide-controls" aria-label="Presentation slides"><button data-variant="secondary" id="previous-slide" type="button">Previous slide</button><span id="slide-position"></span><button data-variant="secondary" id="next-slide" type="button">Next slide</button></nav><nav id="slide-thumbnails" aria-label="Nearby slide thumbnails"></nav></main>
     <script nonce="${nonce}" src="/composer-preview/jszip.js"></script>
     <script nonce="${nonce}" src="/composer-preview/docx.js"></script>
