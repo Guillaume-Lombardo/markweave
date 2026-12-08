@@ -35,6 +35,9 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Fixed
 
+- Stop combined local document and PowerPoint conversion before preparing the slides when the
+  run has been cancelled or the deadline has passed.
+- Show the same external-relationship error for Word and PowerPoint templates.
 - Authenticate GitHub release metadata reads in manual, scheduled, and release CI runs.
   Retry transient responses with bounded backoff and report the HTTP status when a read fails.
 - Display an unfinished HTML tag, such as `<b onclick=x` without a closing `>`, literally with a

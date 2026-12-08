@@ -312,7 +312,12 @@ def _normalize_divs(
 
 
 def presentation_images(markdown: str, dialect: PresentationDialect) -> tuple[str, ...]:
-    """Return the image destinations a presentation of ``markdown`` reads."""
+    """Return the image destinations a presentation of ``markdown`` can read.
+
+    Discovery uses the sanitize policy to include images from supported HTML.
+    The packaged Markdown is preserved, and presentation planning applies the
+    configured HTML policy to that source before rendering.
+    """
     text, _, warnings, source_lines, _ = _apply_marp(markdown, dialect)
     html_edits: list[tuple[int, int, str]] = []
     with blockquote_error_locations(source_lines):

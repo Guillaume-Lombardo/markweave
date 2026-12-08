@@ -184,6 +184,43 @@ def test_real_pandoc_local_pptx_refuses_invalid_and_word_templates(
     assert list(output.iterdir()) == []
 
 
+def test_local_pptx_reports_external_template_relationship_before_publication(
+    tmp_path: Path,
+) -> None:
+    source, output = _inputs(tmp_path, "# Deck\n")
+    reference = Path("toolchain/anydoc/corpus/pptx/pres.pptx").read_bytes()
+    template = tmp_path / "linked.pptx"
+    template.write_bytes(
+        _rewrite(
+            reference,
+            "ppt/_rels/presentation.xml.rels",
+            b"</Relationships>",
+            b'<Relationship Id="linked" TargetMode="External" '
+            b'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
+            b'Target="https://example.test/image.png"/></Relationships>',
+        )
+    )
+
+    error = _error(
+        _run(
+            _environment(tmp_path),
+            "convert",
+            str(source),
+            "--local",
+            "--to",
+            "pptx",
+            "--template",
+            str(template),
+            "-o",
+            str(output),
+        )
+    )
+
+    assert error["code"] == "template_external_relationship"
+    assert error["message"] == "Template contains an external relationship."
+    assert list(output.iterdir()) == []
+
+
 @pytest.mark.requires_pandoc
 @pytest.mark.parametrize(
     ("markdown", "message"),

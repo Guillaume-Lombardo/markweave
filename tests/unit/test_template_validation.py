@@ -680,6 +680,43 @@ def _relationship(
     ).encode()
 
 
+@pytest.mark.parametrize("kind", ["docx", "pptx"])
+def test_external_relationship_message_is_template_neutral(
+    kind: str, limits: TemplateLimits, font_policy: FontPolicy
+) -> None:
+    relationships = _relationship("https://example.test/image.png", "image")
+    if kind == "docx":
+        package = _docx({"word/_rels/document.xml.rels": relationships})
+    else:
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr(
+                "[Content_Types].xml",
+                f'<Types xmlns="{TYPE_NS}">'
+                '<Override PartName="/ppt/presentation.xml" '
+                'ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>'
+                "</Types>",
+            )
+            archive.writestr(
+                "_rels/.rels",
+                f'<Relationships xmlns="{REL_NS}">'
+                f'<Relationship Id="rId1" Type="{OFFICE_REL}" Target="ppt/presentation.xml"/>'
+                "</Relationships>",
+            )
+            archive.writestr(
+                "ppt/presentation.xml",
+                '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>',
+            )
+            archive.writestr("ppt/_rels/presentation.xml.rels", relationships)
+        package = output.getvalue()
+
+    with pytest.raises(TemplateValidationError) as captured:
+        validate_template(package, TemplateFontDeclaration(()), limits, font_policy)
+
+    assert captured.value.code is TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP
+    assert str(captured.value) == "Template contains an external relationship."
+
+
 @pytest.mark.parametrize(
     ("target", "kind", "accepted"),
     [
