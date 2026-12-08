@@ -202,7 +202,7 @@ def test_repository_public_pin_layout_matches_generator() -> None:
         (
             f"{ASSET_URL}/reverse_attempt-registry-publication.json",
             public.HttpResponse(404, {}, b""),
-            "invalid response",
+            "HTTP 404",
         ),
         (
             f"{ASSET_URL}/backend-registry-publication.json",
