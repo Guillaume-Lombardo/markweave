@@ -30,6 +30,8 @@ from markweave.conversion.errors import (
 )
 from markweave.conversion.html_policy import _STRUCTURE_SPAN, HtmlPolicy, sanitize_html
 from markweave.conversion.image_references import (
+    FRONT_MATTER_CLOSE_MESSAGE,
+    front_matter_close_row,
     image_destinations,
     markdown_lines,
     yaml_mapping,
@@ -343,7 +345,9 @@ def _apply_marp(
     tokens = _PARSER.parse(markdown)
     warnings: list[str] = []
     edits: list[tuple[int, int, str]] = []
-    dialect, edits, metadata_locations = _metadata_edits(tokens, dialect, warnings)
+    dialect, edits, metadata_locations = _metadata_edits(
+        tokens, lines, dialect, warnings
+    )
     if dialect is PresentationDialect.AUTO:
         dialect = PresentationDialect.MARKDOWN
     note_locations: dict[tuple[int, int], tuple[int, ...]] = {}
@@ -386,7 +390,10 @@ def _apply_marp(
 
 
 def _metadata_edits(
-    tokens: list, dialect: PresentationDialect, warnings: list[str]
+    tokens: list,
+    lines: list[str],
+    dialect: PresentationDialect,
+    warnings: list[str],
 ) -> tuple[PresentationDialect, list[tuple[int, int, str]], MetadataLocations]:
     edits: list[tuple[int, int, str]] = []
     locations: MetadataLocations = {}
@@ -394,7 +401,16 @@ def _metadata_edits(
         if token.type != "front_matter" or token.map is None:
             continue
         opening_line = token.map[0] + 1
-        mapping = yaml_mapping(token.content, opening_line)
+        # Replace only the block Pandoc would also read as metadata.
+        closing_row = front_matter_close_row(lines, token)
+        if closing_row is not None:
+            raise validation_error(
+                FRONT_MATTER_CLOSE_MESSAGE,
+                category="yaml_front_matter",
+                location=(closing_row + 1, 1),
+            )
+        # Like document validation, refuse aliases before they become copies.
+        mapping = yaml_mapping(token.content, opening_line, allow_aliases=False)
         entries = mapping.value if mapping is not None else []
         metadata = {}
         for key_node, value_node in entries:

@@ -104,6 +104,7 @@ def build_router(
                 html_policy=settings.conversion_html_policy,
                 blockquote_max_line_visits=settings.conversion_blockquote_max_line_visits,
                 blockquote_timeout_seconds=settings.conversion_blockquote_timeout_seconds,
+                footnote_expansion_max_bytes=settings.footnote_expansion_max_bytes,
             )
             try:
                 outcome = await previews.plan(

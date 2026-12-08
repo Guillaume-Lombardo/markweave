@@ -50,6 +50,7 @@ class ConversionErrorDetail(StrEnum):
     RAW_HTML = "raw_html"
     BLOCKQUOTE_COMPLEXITY = "markdown_blockquote_complexity"
     INVALID_PANDOC_AST = "invalid_pandoc_ast"
+    MEMORY_LIMIT = "memory_limit"
     TEMPLATE_INVALID_PACKAGE = "template_invalid_package"
     TEMPLATE_LIMIT_EXCEEDED = "template_limit_exceeded"
     TEMPLATE_ACTIVE_CONTENT = "template_active_content"

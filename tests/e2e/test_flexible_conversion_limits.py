@@ -29,6 +29,7 @@ from tests.e2e.service_workflow import (
     submit_conversion,
     wait_for_job,
 )
+from tests.footnote_corpus import repeated_long_note
 from tests.golden.readme_inputs import (
     assert_readme_docx,
     assert_readme_pdf,
@@ -443,6 +444,55 @@ def test_final_image_accepts_a_large_quote_rich_document() -> None:
         document = docx.read("word/document.xml")
         assert b"Release handover" in document
         assert b"Uses a cached connection" in document
+
+
+def test_final_image_neutralizes_nested_footnotes_and_bounds_pandoc_memory() -> None:
+    client = ServiceClient(os.environ["MARKWEAVE_E2E_CONVERSION_URL"])
+    client.login("e2e-admin", "e2e-admin-password")
+
+    # Without neutralization, Pandoc grows without bound on this cycle.
+    cycle = b"Body text[^1].\n\n[^1]: Private note[^1].\n"
+    _, location = submit_conversion(client, None, "docx", cycle)
+    converted = wait_for_job(client, location, timeout_seconds=60)
+    assert converted["state"] == "succeeded", converted.get("error_message")
+    assert converted["warnings"] == [
+        "[footnote_nested at 3:19] A footnote reference inside a footnote was kept "
+        "as text."
+    ]
+    result = client.request("GET", location + "/result")
+    expect(result, 200, "download the nested-footnote DOCX")
+    with zipfile.ZipFile(io.BytesIO(result.body)) as docx:
+        assert b"Private note[^1]." in docx.read("word/footnotes.xml")
+
+    # Too many copies of one long note fail validation before Pandoc runs.
+    note = b"Private note text. " * 500
+    bomb = b"Body" + b"[^1]" * 20_000 + b"\n\n[^1]: " + note + b"\n"
+    _, location = submit_conversion(client, None, "docx", bomb)
+    refused = wait_for_job(client, location, timeout_seconds=30)
+    assert refused["state"] == "failed", refused
+    assert refused["error_code"] == "validation"
+    assert refused["error_message"].startswith("[footnote_expansion] ")
+    assert "Private" not in refused["error_message"]
+
+    # These copies fit the expansion budget, but the DOCX writer needs about
+    # 1.1 GiB of Pandoc heap, above the shipped writer cap (384 MiB at the
+    # 768 MiB E2E worker budget, the 640 MiB ceiling at larger budgets). The job
+    # fails once with a content-free detail instead of exhausting the worker's
+    # memory and being replayed.
+    heavy = repeated_long_note().encode("utf-8")
+    _, location = submit_conversion(client, None, "docx", heavy)
+    started = monotonic()
+    failed = wait_for_job(client, location, timeout_seconds=120)
+    assert failed["state"] == "failed", failed
+    assert failed["error_code"] == "pandoc_failure"
+    assert failed["error_detail"] == "memory_limit"
+    assert failed["attempt"] == 1
+    assert "word" not in failed["error_message"].lower()
+    assert monotonic() - started < 120
+    expect(client.request("GET", location + "/result"), 409, "refuse failed result")
+    again = decode_object(client.request("GET", location), "poll the failed job")
+    assert again["state"] == "failed"
+    assert again["attempt"] == 1
 
 
 def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:

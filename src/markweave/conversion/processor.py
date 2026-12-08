@@ -34,6 +34,10 @@ from markweave.conversion.markdown_blockquote import (
     DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
     blockquote_limits,
 )
+from markweave.conversion.markdown_footnotes import (
+    DEFAULT_FOOTNOTE_EXPANSION_MAX_BYTES,
+    footnote_expansion_limit,
+)
 from markweave.conversion.mermaid import (
     MermaidCliRenderer,
     MermaidConfig,
@@ -45,6 +49,15 @@ from markweave.conversion.pandoc import (
     PANDOC_CITATION_AST_CAP,
     PandocConfig,
     PandocDocxConverter,
+)
+from markweave.conversion.pandoc_heap import (
+    LOCAL_PANDOC_READER_HEAP_BYTES,
+    LOCAL_PANDOC_WRITER_HEAP_BYTES,
+    PANDOC_PROBE_HEAP_BYTES,
+    PANDOC_READER_HEAP_BYTES,
+    PANDOC_WORKER_HEAP_RESERVE_BYTES,
+    PANDOC_WRITER_HEAP_CEILING_BYTES,
+    PANDOC_WRITER_HEAP_FLOOR_BYTES,
 )
 from markweave.conversion.runtime_manifest import COMPONENT_VERSIONS
 from markweave.conversion.service import DocxConversionService
@@ -175,6 +188,7 @@ class ProductionTemplateAwareProcessor:
         html: DocxConversionService | None = None,
         blockquote_line_visits: int = DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
         blockquote_timeout_seconds: float = DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
+        footnote_expansion_max_bytes: int = DEFAULT_FOOTNOTE_EXPANSION_MAX_BYTES,
     ) -> None:
         self._objects = objects
         self._docx = docx
@@ -188,6 +202,7 @@ class ProductionTemplateAwareProcessor:
         self._raster_policy = raster_policy
         self._blockquote_line_visits = blockquote_line_visits
         self._blockquote_timeout_seconds = blockquote_timeout_seconds
+        self._footnote_expansion_max_bytes = footnote_expansion_max_bytes
 
     def process_with_template(  # noqa: PLR0913 - explicit worker boundary
         self,
@@ -222,8 +237,11 @@ class ProductionTemplateAwareProcessor:
                 ) from None
             template_content = validated.engine_content or template_content
             warnings = validated.warnings
-        with blockquote_limits(
-            self._blockquote_line_visits, self._blockquote_timeout_seconds
+        with (
+            blockquote_limits(
+                self._blockquote_line_visits, self._blockquote_timeout_seconds
+            ),
+            footnote_expansion_limit(self._footnote_expansion_max_bytes),
         ):
             result = self._process(
                 job,
@@ -243,8 +261,11 @@ class ProductionTemplateAwareProcessor:
         deadline_monotonic: float | None,
         progress: Callable[[JobStep, int], None],
     ) -> JobProcessResult:
-        with blockquote_limits(
-            self._blockquote_line_visits, self._blockquote_timeout_seconds
+        with (
+            blockquote_limits(
+                self._blockquote_line_visits, self._blockquote_timeout_seconds
+            ),
+            footnote_expansion_limit(self._footnote_expansion_max_bytes),
         ):
             return self._process(
                 job,
@@ -569,6 +590,36 @@ class DocumentEngines:
     presentations: PresentationProcessor
 
 
+def pandoc_heap_caps(settings: Settings | LocalConversionSettings) -> dict[str, int]:
+    """Return the Pandoc writer cap and the fixed reader cap lowered to it.
+
+    The service writer cap is half the worker memory budget, clamped between
+    256 and 640 MiB. A configured value is clamped to the budget less 256 MiB,
+    so the GHC runtime overhead, the worker and its memory-backed storage still
+    fit under a container limit equal to the budget. The local CLI runs without
+    a container limit.
+    """
+
+    configured = settings.conversion_pandoc_heap_max_bytes
+    if isinstance(settings, Settings):
+        budget = settings.worker_memory_budget_bytes
+        if configured is None:
+            writer = min(
+                max(budget // 2, PANDOC_WRITER_HEAP_FLOOR_BYTES),
+                PANDOC_WRITER_HEAP_CEILING_BYTES,
+            )
+        else:
+            writer = min(
+                configured,
+                max(budget - PANDOC_WORKER_HEAP_RESERVE_BYTES, PANDOC_PROBE_HEAP_BYTES),
+            )
+        reader = PANDOC_READER_HEAP_BYTES
+    else:
+        writer = configured or LOCAL_PANDOC_WRITER_HEAP_BYTES
+        reader = LOCAL_PANDOC_READER_HEAP_BYTES
+    return {"writer_heap_bytes": writer, "reader_heap_bytes": min(reader, writer)}
+
+
 def build_document_engines(
     settings: Settings | LocalConversionSettings,
     *,
@@ -603,6 +654,7 @@ def build_document_engines(
                 settings.effective_conversion_upload_hard_max_bytes,
             ),
         ),
+        **pandoc_heap_caps(settings),
         citation_ast_max_bytes=min(
             settings.conversion_citation_ast_max_bytes or PANDOC_CITATION_AST_CAP,
             # The loaded AST alone can use about 16 times the JSON size. Leave
@@ -742,6 +794,7 @@ def build_production_processor(
         raster_policy=settings.conversion_image_oversize_policy,
         blockquote_line_visits=settings.conversion_blockquote_max_line_visits,
         blockquote_timeout_seconds=settings.conversion_blockquote_timeout_seconds,
+        footnote_expansion_max_bytes=settings.footnote_expansion_max_bytes,
         traceability=ProcessorTraceability(
             application_version=VERSION,
             conversion_contract_version=CONVERSION_CONTRACT_VERSION,
