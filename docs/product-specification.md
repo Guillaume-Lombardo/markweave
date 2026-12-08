@@ -672,7 +672,8 @@ These owner decisions amend the sections they name and authorize only the refere
 each ticket still owns its implementation, tests, and documentation. Their dates are recorded in
 the [delivery history](delivery-history.md). The council review requested by the owner on
 2026-12-06 amended D3 and D7–D10 and added D18–D20 under T170. The owner added D21 the same
-day. On 2026-12-07 the owner amended D8 (T177) and added D22 (T190).
+day. On 2026-12-07 the owner amended D8 (T177) and added D22 (T190). On 2026-12-08 the owner
+amended D3 to escape unfinished active HTML constructs instead of rejecting them (T220).
 
 - **D1 – Local conversion command (T106).** `markweave convert` gains an explicit local mode that
   runs the same validation, archive, image, Mermaid, Pandoc, and LibreOffice adapters and limits
@@ -707,9 +708,10 @@ day. On 2026-12-07 the owner amended D8 (T177) and added D22 (T190).
   - Reject complete active elements, including `script`, `style`, `iframe`, `frame`, `frameset`,
     `object`, `embed`, `applet`, `base`, `link`, `meta`, forms and their controls,
     `template`, `noscript`, `svg`, and `math`. Reject complete processing instructions, DOCTYPE,
-    and CDATA. Escape unfinished ones like other malformed fragments, with an `html_literal`
-    warning. Reject `on*`, `srcdoc`, and `formaction`, and reject `javascript:`, `vbscript:`, `data:`, and
-    `file:` values after entity and percent decoding.
+    and CDATA. In sanitize mode, escape the opening `<` of an unfinished active element,
+    processing instruction, DOCTYPE, or CDATA section like other malformed fragments, with an
+    `html_literal` warning. Reject `on*`, `srcdoc`, and `formaction`, and reject `javascript:`,
+    `vbscript:`, `data:`, and `file:` values after entity and percent decoding.
   - Escape the opening `<` in other tag-like text, including unknown tags and malformed fragments,
     and emit one aggregated warning. Preserve code spans, code blocks, and Markdown autolinks.
   - Reparse the transformed Markdown and require zero HTML tokens. Require the final Pandoc JSON
