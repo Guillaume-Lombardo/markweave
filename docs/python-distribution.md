@@ -42,10 +42,10 @@ markweave --help
 uv tool install 'markweave[distributed]'
 ```
 
-The `packaging` extra installs only `markdown-it-py`, `mdit-py-plugins`, and `pyyaml`, with the
-same constraints as `server`. With it, `markweave convert` finds and resolves Markdown image
-references with `markweave.conversion.image_references`, the module the service itself uses
-(owner decision A2 for T104, 2026-10-10). That module imports no image engine, database, or HTTP
+The `packaging` extra installs `markdown-it-py`, `mdit-py-plugins`, and `pyyaml` for Markdown
+parsing and Pydantic for the shared blockquote settings. With it, `markweave convert` resolves
+Markdown image references with `markweave.conversion.image_references`, the module the service
+uses (owner decision A2 for T104, 2026-10-10). That module imports no image engine, database, or HTTP
 server dependency. Without the extra, a Markdown source containing image syntax, or YAML front
 matter with a backslash escape that may decode into image syntax, fails before upload with
 installation guidance (`packaging_unavailable`) unless `--no-package` is passed; other Markdown is

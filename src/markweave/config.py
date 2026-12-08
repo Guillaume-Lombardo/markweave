@@ -21,10 +21,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from markweave.conversion.markdown_blockquote import (
-    DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
-    DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
-)
+from markweave.conversion.blockquote_settings import BlockquoteSettings
 from markweave.jobs.models import DEFAULT_MAX_LEASE_RECOVERIES, MAX_LEASE_RECOVERIES
 from markweave.public_base_path import validate_public_base_path
 
@@ -75,7 +72,7 @@ class ReversionBrokerTransport(StrEnum):
     MTLS = "mtls"
 
 
-class ConversionLimitSettings(BaseSettings):
+class ConversionLimitSettings(BaseSettings, BlockquoteSettings):
     """Limits shared by service and local conversion settings."""
 
     conversion_upload_max_bytes: int = Field(gt=0)
@@ -93,16 +90,6 @@ class ConversionLimitSettings(BaseSettings):
     # lowered to it, never raised.
     conversion_pandoc_heap_max_bytes: int | None = Field(
         default=None, ge=128 * 1024 * 1024
-    )
-    conversion_blockquote_max_line_visits: int = Field(
-        default=DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
-        gt=0,
-        le=65_536,
-    )
-    conversion_blockquote_timeout_seconds: float = Field(
-        default=DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
-        gt=0,
-        allow_inf_nan=False,
     )
 
     @field_validator(

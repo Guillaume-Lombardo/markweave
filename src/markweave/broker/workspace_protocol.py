@@ -29,6 +29,10 @@ WORKSPACE_PROTOCOL_NAME = "markweave-reverse-broker-workspace"
 WORKSPACE_PROTOCOL_VERSION = 1
 WORKSPACE_HEADER_BYTES = 4096
 WORKSPACE_LENGTH_PREFIX_BYTES = 4
+# Timeout is broker-authored. The attempt metadata codec still rejects it.
+WORKSPACE_FAILURE_CATEGORIES = CHILD_FAILURE_CATEGORIES | {
+    ReverseErrorCategory.TIMED_OUT
+}
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 _LIMIT_FIELDS = tuple(ReverseContentLimits.__dataclass_fields__)
 _LEGACY_LIMIT_FIELDS = tuple(
@@ -556,7 +560,7 @@ def encode_workspace_response(
     elif isinstance(response, WorkspaceFailureResponse):
         if (
             type(response.category) is not ReverseErrorCategory
-            or response.category not in CHILD_FAILURE_CATEGORIES
+            or response.category not in WORKSPACE_FAILURE_CATEGORIES
         ):
             _fail()
         value.update(outcome="failure", category=response.category)
@@ -639,7 +643,7 @@ def decode_workspace_response_header(  # noqa: PLR0912
             category = ReverseErrorCategory(value.get("category"))
         except TypeError, ValueError:
             _fail()
-        if category not in CHILD_FAILURE_CATEGORIES:
+        if category not in WORKSPACE_FAILURE_CATEGORIES:
             _fail()
         return WorkspaceFailureResponse(request_id, receipt, category), 0, None
     if outcome == "success" and set(value) == common | receipt_keys | {

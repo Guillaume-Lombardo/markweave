@@ -7,7 +7,7 @@ import re
 import tarfile
 from typing import Final
 
-from markweave.broker.command_runner import PodmanRuntimeError
+from markweave.broker.command_runner import PodmanCommandExitError, PodmanRuntimeError
 from markweave.reversions.attempt_channel import (
     encode_channel_state,
     encode_request_metadata,
@@ -18,6 +18,29 @@ _TAR_BLOCK_BYTES: Final = 512
 _TAR_END_BYTES: Final = 1024
 _TAR_PADDING_BYTES: Final = 10_240
 _REQUEST_COMMIT = b"committed\n"
+
+
+def workspace_copy_rejected(
+    error: PodmanCommandExitError, container_id: str, leaf: str
+) -> bool:
+    """Recognize only Podman's explicit failures to read the attempt's files."""
+
+    missing = (
+        f'Error: "/work/{leaf}" could not be found on container {container_id}: '
+        "no such file or directory\n"
+    ).encode("ascii")
+    if error.diagnostic == missing:
+        return True
+    diagnostic = error.diagnostic.removesuffix(b"\n")
+    return (
+        b"\n" not in diagnostic
+        and diagnostic.startswith(b"Error: copying from container: ")
+        and re.search(
+            rb": archive/tar: (?:write too long|missed writing [0-9]+ bytes)\Z",
+            diagnostic,
+        )
+        is not None
+    )
 
 
 def _build_request_archive(request: ReverseAttemptRequest) -> bytes:

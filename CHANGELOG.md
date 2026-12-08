@@ -52,6 +52,14 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 - Convert Markdown with HTML after spaced bullet markers, inside footnotes or definition lists,
   and at the edge of a quotation or list. Supported formatting is kept and unknown tags are
   displayed as text with a located warning. Complete active markup still fails validation.
+- Invalid 2md attempt output fails that conversion while the isolation broker continues
+  serving other attempts. Runtime and inventory faults still require reconciliation.
+- Stop combined local document and PowerPoint conversion before preparing the slides when the
+  run has been cancelled or the deadline has passed.
+- Show the same external-relationship error for Word and PowerPoint templates.
+- `markweave validate` and CLI Markdown packaging honor the configured blockquote limits and
+  share the CPU-time budget across all parsing passes in each operation. Both report a
+  blockquote limit refusal as `markdown_blockquote_complexity`.
 - Keep footnote references live in headings, lists, and block quotes that follow a footnote
   definition without a blank line. Fenced code also ends the definition. An initial `---`
   followed by a blank line renders as a horizontal rule, even when the document has later rules.
