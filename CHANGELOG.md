@@ -49,6 +49,8 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Fixed
 
+- Authenticate GitHub release metadata reads in manual, scheduled, and release CI runs.
+  Retry transient responses with bounded backoff and report the HTTP status when a read fails.
 - Display an unfinished HTML tag, such as `<b onclick=x` without a closing `>`, literally with a
   warning instead of rejecting the document. Complete tags with event handlers or prohibited URIs
   are still rejected.
