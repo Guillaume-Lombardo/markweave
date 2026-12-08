@@ -304,8 +304,6 @@ def test_workspace_rejects_invalid_models_and_wrong_runtime_response(
         cast(Any, object()),
         object.__new__(ReverseAttemptSuccess),
         ReverseAttemptFailure(ATTEMPT, ReverseErrorCategory.CANCELLED),
-        ReverseAttemptSuccess(ATTEMPT, ReverseOutputMode.MARKDOWN, b""),
-        ReverseAttemptSuccess(ATTEMPT, ReverseOutputMode.MARKDOWN, b"x" * 2001),
     ],
 )
 def test_collect_rejects_invalid_runtime_response_and_fences_readiness(
@@ -325,7 +323,17 @@ def test_collect_rejects_invalid_runtime_response_and_fences_readiness(
     assert not service.ready
 
 
-def test_collect_enforces_staged_request_output_limit(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("result", "category"),
+    [
+        (b"", ReverseErrorCategory.PROTOCOL_ERROR),
+        (b"x" * 1001, ReverseErrorCategory.RESOURCE_LIMIT),
+        (b"x" * 2001, ReverseErrorCategory.RESOURCE_LIMIT),
+    ],
+)
+def test_collect_rejects_invalid_attempt_result_without_fencing_readiness(
+    tmp_path: Path, result: bytes, category: ReverseErrorCategory
+) -> None:
     service, runtime = _service(tmp_path)
     service.create(ReplayPosition(PRINCIPAL, 7), ATTEMPT)
     stage = replace(_stage(service), limits=replace(LIMITS, max_output_bytes=1000))
@@ -333,13 +341,36 @@ def test_collect_enforces_staged_request_output_limit(tmp_path: Path) -> None:
     collect = _collect(stage, receipt.incarnation_id)
     runtime.publish_response(
         UNIT,
-        ReverseAttemptSuccess(ATTEMPT, ReverseOutputMode.MARKDOWN, b"x" * 1001),
+        ReverseAttemptSuccess(ATTEMPT, ReverseOutputMode.MARKDOWN, result),
     )
 
-    with pytest.raises(BrokerError) as caught:
-        service.collect_workspace(PRINCIPAL, collect)
+    assert service.collect_workspace(PRINCIPAL, collect) == WorkspaceFailureResponse(
+        collect.request_id, receipt, category
+    )
+    assert service.ready
 
-    assert caught.value.category is BrokerErrorCategory.RUNTIME_FAILURE
+
+@pytest.mark.parametrize(
+    "category",
+    [BrokerErrorCategory.RUNTIME_FAILURE, BrokerErrorCategory.TRANSPORT_FAILURE],
+)
+def test_collect_runtime_fault_fences_readiness(
+    tmp_path: Path, mocker: MockerFixture, category: BrokerErrorCategory
+) -> None:
+    service, runtime = _service(tmp_path)
+    service.create(ReplayPosition(PRINCIPAL, 7), ATTEMPT)
+    stage = _stage(service)
+    receipt = service.stage_workspace(PRINCIPAL, stage)
+    if category is BrokerErrorCategory.RUNTIME_FAILURE:
+        runtime.inject_fault("try_collect_response")
+    else:
+        mocker.patch.object(
+            runtime, "try_collect_response", side_effect=BrokerError(category)
+        )
+
+    with pytest.raises(BrokerError) as caught:
+        service.collect_workspace(PRINCIPAL, _collect(stage, receipt.incarnation_id))
+    assert caught.value.category is category
     assert not service.ready
 
 

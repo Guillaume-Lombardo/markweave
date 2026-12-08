@@ -1,0 +1,45 @@
+---
+ticket: T228
+linear_id: G1L-1001
+linear_url: https://linear.app/g1lom/issue/G1L-1001/t228-scope-broker-collect-failures-to-the-attempt-instead-of-the
+status: In Progress
+priority: Medium
+project: Markdown to DOCX and PDF Converter
+---
+
+# T228 - Scope broker collect failures to the attempt instead of the broker ready state
+
+## Objective
+
+A reverse attempt can currently stall other attempts by returning an invalid completion marker.
+Scope failures caused by attempt-controlled data to the originating attempt.
+
+## Acceptance criteria
+
+- Collect failures caused by attempt-controlled data (markers, outputs, exit status) fail only that
+  attempt, with a recorded reason.
+- Broker-wide readiness is dropped only for broker-side faults (inventory, runtime or socket
+  failures), as specified for T71 recovery.
+- Integration tests with the real broker cover an attempt that writes an invalid marker while
+  another attempt completes successfully, and a genuine broker-side fault still triggers
+  reconciliation.
+
+## Dependencies
+
+- T213 - Stabilize the broker integration tests under CI load (Done).
+
+## Implementation boundary
+
+A robustness and security fix within the D15 reverse-conversion freeze. Preserve the T71
+termination-proof and reconciliation rules.
+
+## Progress
+
+- 2026-12-08: Started implementation. Reported during T213 review round 2 (PR #454).
+- 2026-12-08: Verified receipt-bound collect failures, T71 proof-before-failure handling, and
+  fail-closed reconciliation after an inventory fault. Ruff, ty, 790 targeted unit tests, and three
+  real-broker integration tests against the locally built rootless attempt image passed.
+
+## Synchronization
+
+Keep status, scope, acceptance criteria, dependencies, and progress aligned with G1L-1001.

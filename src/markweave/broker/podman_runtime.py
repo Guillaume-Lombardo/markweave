@@ -31,8 +31,13 @@ from markweave.reversions.attempt_channel import (
     decode_channel_state,
     decode_response_metadata,
 )
-from markweave.reversions.errors import ReverseConversionError
+from markweave.reversions.errors import (
+    ReverseConversionError,
+    ReverseErrorCategory,
+    reject,
+)
 from markweave.reversions.models import (
+    ReverseAttemptFailure,
     ReverseAttemptRequest,
     ReverseAttemptResponse,
 )
@@ -110,6 +115,8 @@ _build_request_archive = _podman_workspace._build_request_archive
 _read_single_file_archive = _podman_workspace._read_single_file_archive
 
 _tar_output_ceiling = _podman_workspace._tar_output_ceiling
+
+_workspace_copy_rejected = _podman_workspace.workspace_copy_rejected
 
 BoundedCommandRunner = _command_runner.BoundedCommandRunner
 
@@ -280,43 +287,41 @@ class PodmanIsolationRuntime:
     def try_collect_response(
         self, runtime_unit: RuntimeUnit, expected_attempt_id: UUID
     ) -> ReverseAttemptResponse | None:
-        """Copy and validate an exact committed response from the live tmpfs."""
+        """Return a receipt-bound result or a content-free attempt failure."""
 
         verified = self._coerce_unit(runtime_unit)
-        inspected, policy = self._workspace_context(verified)
-        labels = _mapping(_mapping(inspected, "Config"), "Labels")
-        if type(expected_attempt_id) is not UUID or str(expected_attempt_id) != _label(
-            labels, _ATTEMPT_LABEL
+        if (
+            type(expected_attempt_id) is not UUID
+            or expected_attempt_id != verified.attempt_id
         ):
             raise PodmanRuntimeError("Podman workspace response identity is invalid")
         try:
+            _, policy = self._workspace_context(verified, collecting=True)
             state = self._copy_response_state(verified)
-            channel_state = decode_channel_state(state, expected_attempt_id)
-            if channel_state == "pending":
-                response: ReverseAttemptResponse | None = None
-            else:
-                metadata = self._copy_workspace_file(
-                    verified, "response.json", MAX_METADATA_BYTES
+            if decode_channel_state(state, expected_attempt_id) == "pending":
+                return None
+            metadata = self._copy_workspace_file(
+                verified, "response.json", MAX_METADATA_BYTES
+            )
+            try:
+                shape = json.loads(metadata.decode("ascii"))
+            except UnicodeDecodeError, ValueError, RecursionError:
+                reject(ReverseErrorCategory.PROTOCOL_ERROR)
+            result = (
+                self._copy_workspace_file(
+                    verified,
+                    "result.bin",
+                    policy.channel_limits.max_output_bytes,
                 )
-                try:
-                    shape = json.loads(metadata.decode("ascii"))
-                except (UnicodeDecodeError, json.JSONDecodeError) as error:
-                    raise PodmanRuntimeError(
-                        "Podman workspace response is invalid"
-                    ) from error
-                result = (
-                    self._copy_workspace_file(
-                        verified,
-                        "result.bin",
-                        policy.channel_limits.max_output_bytes,
-                    )
-                    if isinstance(shape, Mapping) and shape.get("type") == "success"
-                    else None
-                )
-                response = decode_response_metadata(metadata, result)
+                if isinstance(shape, Mapping) and shape.get("type") == "success"
+                else None
+            )
+            response = decode_response_metadata(metadata, result)
+            if response.attempt_id != expected_attempt_id:
+                reject(ReverseErrorCategory.PROTOCOL_ERROR)
+            return response
         except ReverseConversionError as error:
-            raise PodmanRuntimeError("Podman workspace response is invalid") from error
-        return response
+            return ReverseAttemptFailure(expected_attempt_id, error.category)
 
     def _copy_response_state(self, runtime_unit: PodmanRuntimeUnit) -> bytes:
         """Copy the commit marker across the one replacement it ever undergoes.
@@ -329,8 +334,7 @@ class PodmanIsolationRuntime:
         rename, so one more copy of the now final marker is enough. Only a
         command that exited with an error is copied again: exceeded bounds, an
         expired budget, and a rejected archive fail at once. The second copy
-        runs only after the exact live incarnation is revalidated, and any
-        failure of it stays fatal.
+        runs only after the exact live incarnation is revalidated.
         """
 
         return self._copy_workspace_file(
@@ -352,27 +356,43 @@ class PodmanIsolationRuntime:
                     ("cp", f"{runtime_unit.container_id}:/work/{leaf}", "-"),
                     max_output_bytes=_tar_output_ceiling(maximum),
                 )
-                content = _read_single_file_archive(output, leaf, maximum)
-            except PodmanCommandExitError:
-                self._workspace_context(runtime_unit)
+            except PodmanCommandExitError as error:
+                self._workspace_context(runtime_unit, collecting=True)
                 if attempts < copies:
                     attempts += 1
                     continue
+                if _workspace_copy_rejected(error, runtime_unit.container_id, leaf):
+                    reject(ReverseErrorCategory.PROTOCOL_ERROR)
                 raise
+            except _command_runner.PodmanCommandOutputLimitError:
+                self._workspace_context(runtime_unit, collecting=True)
+                reject(ReverseErrorCategory.RESOURCE_LIMIT)
             except BaseException:
                 self._workspace_context(runtime_unit)
                 raise
-            self._workspace_context(runtime_unit)
-            return content
+            self._workspace_context(runtime_unit, collecting=True)
+            try:
+                return _read_single_file_archive(output, leaf, maximum)
+            except PodmanRuntimeError:
+                reject(ReverseErrorCategory.PROTOCOL_ERROR)
 
     def _workspace_context(
-        self, runtime_unit: PodmanRuntimeUnit
+        self, runtime_unit: PodmanRuntimeUnit, *, collecting: bool = False
     ) -> tuple[Mapping[str, Any], BrokerPolicy]:
         self._require_rootless_environment()
         inspected = self._inspect(runtime_unit.container_id)
         self._verify_incarnation(inspected, runtime_unit)
         state = _mapping(inspected, "State")
-        if not _boolean(state, "Running") or _string(state, "Status") != "running":
+        running = _boolean(state, "Running")
+        status = _string(state, "Status")
+        if collecting and not running and status in {"exited", "stopped"}:
+            category = (
+                ReverseErrorCategory.RESOURCE_LIMIT
+                if _boolean(state, "OOMKilled")
+                else ReverseErrorCategory.PROTOCOL_ERROR
+            )
+            reject(category)
+        if not running or status != "running":
             raise PodmanRuntimeError("Podman workspace unit is not running")
         labels = _mapping(_mapping(inspected, "Config"), "Labels")
         return inspected, _policy_from_labels(labels)

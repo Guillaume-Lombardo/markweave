@@ -131,9 +131,9 @@ def _decode_metadata(encoded: bytes) -> dict[str, object]:
             object_pairs_hook=_unique_object,
             parse_constant=lambda _value: (_ for _ in ()).throw(ValueError()),
         )
-    except UnicodeDecodeError, ValueError, json.JSONDecodeError:
-        reject(ReverseErrorCategory.PROTOCOL_ERROR)
-    if not isinstance(value, dict) or _canonical_metadata(value) != encoded:
+        if not isinstance(value, dict) or _canonical_metadata(value) != encoded:
+            reject(ReverseErrorCategory.PROTOCOL_ERROR)
+    except ValueError, RecursionError:
         reject(ReverseErrorCategory.PROTOCOL_ERROR)
     return value
 

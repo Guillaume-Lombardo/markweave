@@ -16,6 +16,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from markweave.broker import command_runner, podman_cgroups, podman_runtime
+from markweave.broker.command_runner import PodmanCommandOutputLimitError
 from markweave.broker.models import (
     AuthenticatedPrincipal,
     BrokerPolicy,
@@ -518,6 +519,13 @@ def test_workspace_rejects_wrong_attempt_limits_and_stopped_incarnation(
     command.status = "exited"
     with pytest.raises(PodmanRuntimeError, match="not running"):
         backend.stage_request(runtime_unit, _workspace_request())
+    assert backend.try_collect_response(
+        runtime_unit, ATTEMPT_ID
+    ) == ReverseAttemptFailure(ATTEMPT_ID, ReverseErrorCategory.PROTOCOL_ERROR)
+    command.overrides["State"] = command.inspect()["State"] | {"OOMKilled": True}
+    assert backend.try_collect_response(
+        runtime_unit, ATTEMPT_ID
+    ) == ReverseAttemptFailure(ATTEMPT_ID, ReverseErrorCategory.RESOURCE_LIMIT)
 
 
 @pytest.mark.unit
@@ -699,10 +707,67 @@ def test_collect_copies_a_rejected_marker_archive_once(
     command.workspace["response.state"] = b"x" * (MAX_METADATA_BYTES + 1)
     command.calls.clear()
 
-    with pytest.raises(PodmanRuntimeError, match="archive is invalid"):
-        backend.try_collect_response(runtime_unit, ATTEMPT_ID)
+    assert backend.try_collect_response(
+        runtime_unit, ATTEMPT_ID
+    ) == ReverseAttemptFailure(ATTEMPT_ID, ReverseErrorCategory.PROTOCOL_ERROR)
 
     assert _copied_leaves(command) == ["response.state"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("failure", "category", "copy_count"),
+    [
+        (
+            PodmanCommandOutputLimitError("Podman command exceeded its bounds"),
+            ReverseErrorCategory.RESOURCE_LIMIT,
+            1,
+        ),
+        (
+            PodmanCommandExitError(
+                "Podman command failed",
+                diagnostic=(
+                    f'Error: "/work/response.state" could not be found on container '
+                    f"{CONTAINER_ID}: no such file or directory\n"
+                ).encode("ascii"),
+            ),
+            ReverseErrorCategory.PROTOCOL_ERROR,
+            2,
+        ),
+        (
+            PodmanCommandExitError(
+                "Podman command failed",
+                diagnostic=b"Error: copying from container: copier: archive/tar: write too long\n",
+            ),
+            ReverseErrorCategory.PROTOCOL_ERROR,
+            2,
+        ),
+        (
+            PodmanCommandExitError(
+                "Podman command failed",
+                diagnostic=b"Error: copying from container: copier: archive/tar: missed writing 23 bytes\n",
+            ),
+            ReverseErrorCategory.PROTOCOL_ERROR,
+            2,
+        ),
+    ],
+)
+def test_collect_scopes_known_workspace_copy_failures(
+    unit: ManagedUnit,
+    policy: BrokerPolicy,
+    failure: PodmanRuntimeError,
+    category: ReverseErrorCategory,
+    copy_count: int,
+) -> None:
+    command = PodmanDouble()
+    backend = runtime(command)
+    runtime_unit = backend.create(unit, policy)
+    command.cp_failures["response.state"] = failure
+
+    assert backend.try_collect_response(
+        runtime_unit, ATTEMPT_ID
+    ) == ReverseAttemptFailure(ATTEMPT_ID, category)
+    assert _copied_leaves(command) == ["response.state"] * copy_count
 
 
 @pytest.mark.unit
@@ -790,10 +855,40 @@ def test_workspace_malformed_complete_metadata_revalidates_incarnation(
     command.workspace["response.state"] = encode_channel_state(ATTEMPT_ID, "complete")
     command.workspace["response.json"] = b"{not-json}\n"
 
-    with pytest.raises(PodmanRuntimeError, match="response is invalid"):
-        backend.try_collect_response(runtime_unit, ATTEMPT_ID)
+    assert backend.try_collect_response(
+        runtime_unit, ATTEMPT_ID
+    ) == ReverseAttemptFailure(ATTEMPT_ID, ReverseErrorCategory.PROTOCOL_ERROR)
 
     assert [call[0][0] for call in command.calls].count("container") >= 3
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("leaf", "data"),
+    [
+        ("response.state", b"invalid\n"),
+        ("response.state", b"[" * 1500 + b"]" * 1500 + b"\n"),
+        ("response.json", b"[" * 1500 + b"]" * 1500 + b"\n"),
+        (
+            "response.json",
+            encode_response_metadata(
+                ReverseAttemptFailure(UUID(int=1), ReverseErrorCategory.MALFORMED)
+            ),
+        ),
+    ],
+)
+def test_collect_binds_invalid_response_bytes_to_the_expected_attempt(
+    unit: ManagedUnit, policy: BrokerPolicy, leaf: str, data: bytes
+) -> None:
+    command = PodmanDouble()
+    backend = runtime(command)
+    runtime_unit = backend.create(unit, policy)
+    command.workspace["response.state"] = encode_channel_state(ATTEMPT_ID, "complete")
+    command.workspace[leaf] = data
+
+    assert backend.try_collect_response(
+        runtime_unit, ATTEMPT_ID
+    ) == ReverseAttemptFailure(ATTEMPT_ID, ReverseErrorCategory.PROTOCOL_ERROR)
 
 
 @pytest.mark.unit
@@ -1964,15 +2059,19 @@ def test_command_runner_kills_timed_out_process_group(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_command_runner_reports_a_refused_exit_status_apart(tmp_path: Path) -> None:
     executable = tmp_path / "exits"
-    executable.write_text('#!/bin/sh\nexit "$1"\n', encoding="utf-8")
+    executable.write_text(
+        '#!/bin/sh\nprintf "private diagnostic\\n" >&2\nexit "$1"\n', encoding="utf-8"
+    )
     executable.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
     runner = BoundedCommandRunner(
         executable, PodmanCommandLimits(1), environment={"PATH": "/usr/bin:/bin"}
     )
 
     assert runner(("1",), accepted_exit_codes=frozenset({0, 1})) == (1, b"")
-    with pytest.raises(PodmanCommandExitError, match="failed"):
+    with pytest.raises(PodmanCommandExitError, match="failed") as raised:
         runner(("2",))
+    assert raised.value.diagnostic == b"private diagnostic\n"
+    assert "private diagnostic" not in repr(raised.value)
 
 
 @pytest.mark.unit
@@ -1989,7 +2088,7 @@ def test_command_runner_bounds_output_and_hides_stderr(tmp_path: Path) -> None:
         environment={"PATH": "/usr/bin:/bin"},
     )
 
-    with pytest.raises(PodmanRuntimeError, match="bounds") as raised:
+    with pytest.raises(PodmanCommandOutputLimitError, match="bounds") as raised:
         runner(("fixed",))
 
     assert "secret" not in str(raised.value)

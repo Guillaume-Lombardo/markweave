@@ -117,6 +117,11 @@ attempt before reopening its listener. If reconciliation or termination proof ca
 the broker remains unavailable and fails closed. Never delete the inventory or managed Podman
 objects to force readiness.
 
+An invalid completion marker, invalid output, or unexpected exit of a verified attempt fails
+that conversion. The worker records the reason after it obtains and persists the termination
+proof. The broker stays ready while other attempts continue. Inventory and runtime faults that
+prevent trusted collection still clear readiness and require reconciliation.
+
 Podman reports a killed attempt as exited before its conmon monitor and that monitor's cleanup
 command leave the attempt's systemd slice. The emptiness proof therefore re-reads the slice's
 cgroup-v2 `populated` flag within a short bound instead of failing on the first read. A slice that
