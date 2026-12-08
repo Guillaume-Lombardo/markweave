@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -17,6 +18,7 @@ from urllib.parse import urlencode
 
 from packaging.version import Version
 
+from scripts.ci import github_read
 from scripts.container.release_pair import (
     CURRENT_SCHEMA_VERSION,
     IMAGE_DIRECTORIES,
@@ -240,24 +242,22 @@ def _gh(*args: str) -> str:
 
 def dispatch_ci(publication: Publication, commit: str) -> None:
     """Dispatch CI once it has no evidence for the adoption commit."""
-    if not _gh(
-        "run",
-        "list",
-        "--workflow",
-        "ci.yml",
-        "--branch",
-        publication.branch,
-        "--commit",
-        commit,
-        "--event",
-        "workflow_dispatch",
-        "--limit",
-        "1",
-        "--json",
-        "url",
-        "--jq",
-        ".[0].url // empty",
-    ):
+    query = urlencode(
+        {
+            "branch": publication.branch,
+            "head_sha": commit,
+            "event": "workflow_dispatch",
+            "per_page": 1,
+        }
+    )
+    response = github_read.read(
+        f"repos/{public.REPOSITORY}/actions/workflows/ci.yml/runs?{query}"
+    )
+    document = json.loads(response.body)
+    runs = document.get("workflow_runs") if isinstance(document, dict) else None
+    if not isinstance(runs, list):
+        raise public.AlignmentError("GitHub returned an invalid adoption CI run list")
+    if not runs:
         _gh("workflow", "run", "ci.yml", "--ref", publication.branch)
 
 

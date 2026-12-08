@@ -6,6 +6,8 @@ import shutil
 import subprocess
 from typing import Any, TypedDict
 
+from scripts.ci import github_read
+
 TITLE = "Main CI is failing"
 LABEL = "ci-main-failure"
 BOT_LOGIN = "github-actions[bot]"
@@ -42,7 +44,9 @@ def _gh(*args: str, stdin: str | None = None) -> str:
 def _api(*args: str, payload: dict[str, Any] | None = None) -> Any:
     if payload is not None:
         return json.loads(_gh("api", *args, "--input", "-", stdin=json.dumps(payload)))
-    return json.loads(_gh("api", *args))
+    if args[:2] == ("--paginate", "--slurp"):
+        return github_read.read_pages(args[2])
+    return json.loads(github_read.read(args[0]).body)
 
 
 def _tracking_issue(issues: str) -> dict[str, Any] | None:
