@@ -2,15 +2,16 @@
 
 import os
 import ssl
-from collections.abc import Iterator
-from contextlib import suppress
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_network
 from pathlib import Path
 from queue import Queue
 from threading import Event, Thread
-from typing import cast
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -21,12 +22,14 @@ from cryptography.x509.oid import NameOID
 from fastapi.testclient import TestClient
 from pytest_mock import MockerFixture
 from sqlalchemy import select
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from markweave.app import AppComponents, create_app
 from markweave.auth.memory import MemoryReadinessProbe
 from markweave.auth.models import Role, User
 from markweave.auth.service import AuthenticationService
+from markweave.composer import egress as composer_egress
 from markweave.composer.connections import (
     AllowedDestination,
     ConnectionActor,
@@ -34,12 +37,15 @@ from markweave.composer.connections import (
     ConnectionService,
     ConnectionState,
 )
-from markweave.composer.egress import ConnectionEgress, EgressCancelledError
+from markweave.composer.drafts import ComposerDraft
+from markweave.composer.egress import ConnectionEgress
 from markweave.composer.secrets import SecretCipher
 from markweave.config import Settings
+from markweave.http import composer_step_runner
 from markweave.http.composer_step_runner import ComposerStepRunner
 from markweave.observability import OperationalMetrics
 from markweave.persistence.composer import (
+    ComposerModelStep,
     SqlComposerModelStepRepository,
     SqlComposerRepository,
     SqlConnectionRepository,
@@ -59,6 +65,7 @@ from tests.settings import template_settings
 
 pytestmark = pytest.mark.integration
 _EVENT_TIMEOUT = 10
+_CSRF_HEADERS = {"X-CSRF-Token": "csrf"}
 
 
 class _Provider(ThreadingHTTPServer):
@@ -134,17 +141,62 @@ def provider(tmp_path: Path) -> Iterator[tuple[_Provider, bytes]]:
         thread.join(timeout=2)
 
 
-def _assert_status(client: TestClient, path: str, step_id: UUID, state: str) -> dict:
-    response = client.get(f"{path}/{step_id}")
-    assert response.status_code == 200, response.text
-    result = response.json()
-    assert result["status"] == state, result
-    return result
+@dataclass(frozen=True)
+class _StepHarness:
+    client: TestClient
+    draft: ComposerDraft
+    engine: Engine
+    drafts: SqlComposerRepository
+    connection_id: UUID
+    endpoint: str
+    egress: ConnectionEgress
+    service: ConnectionService
+    runner: ComposerStepRunner
+    worker_outcomes: Queue[str]
+
+    @property
+    def path(self) -> str:
+        return f"/api/v1/composer/drafts/{self.draft.id}/model-steps"
+
+    def start_step(self, idempotency_key: str, *, etag: str) -> UUID:
+        response = self.client.post(
+            self.path,
+            json={
+                "connection_id": str(self.connection_id),
+                "approved_endpoint": self.endpoint,
+                "approved_model": "model-1",
+                "content": "Explicitly approved text",
+                "max_output_tokens": 2,
+            },
+            headers={
+                **_CSRF_HEADERS,
+                "If-Match": etag,
+                "Idempotency-Key": idempotency_key,
+            },
+        )
+        assert response.status_code == 202, response.text
+        return UUID(response.json()["id"])
+
+    def assert_status(self, step_id: UUID, state: str) -> dict:
+        response = self.client.get(f"{self.path}/{step_id}")
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["status"] == state, result
+        return result
+
+    def proposal_ids(self) -> list[str]:
+        with Session(self.engine) as database:
+            return list(
+                database.scalars(
+                    select(ComposerProposalRow.id).where(
+                        ComposerProposalRow.draft_id == str(self.draft.id)
+                    )
+                )
+            )
 
 
-@pytest.mark.parametrize(
-    "profile",
-    [
+@pytest.fixture(
+    params=[
         pytest.param("standalone", marks=pytest.mark.light_coverage),
         pytest.param(
             "distributed",
@@ -152,14 +204,14 @@ def _assert_status(client: TestClient, path: str, step_id: UUID, state: str) -> 
         ),
     ],
 )
-def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa: PLR0915 - complete boundary lifecycle
+def step_harness(
     tmp_path: Path,
     provider: tuple[_Provider, bytes],
     mocker: MockerFixture,
-    profile: str,
-) -> None:
+    request: pytest.FixtureRequest,
+) -> Iterator[_StepHarness]:
     server, cert = provider
-    if profile == "distributed":
+    if request.param == "distributed":
         engine = create_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"])
         objects = _store()
     else:
@@ -246,7 +298,6 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa:
     )
     connections = SqlConnectionRepository(engine, maximum_allowed_users=10)
     egress = ConnectionEgress(policy, lambda _host, _port: ("127.0.0.1",))
-    egress_chat = mocker.spy(egress, "chat")
     service = ConnectionService(connections, cipher, egress, policy)
     steps = SqlComposerModelStepRepository(engine)
     worker_outcomes: Queue[str] = Queue()
@@ -292,109 +343,175 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa:
         ),
     )
     client = TestClient(app, base_url="https://testserver")
-    path = f"/api/v1/composer/drafts/{draft.id}/model-steps"
-    body = {
-        "connection_id": str(connection_id),
-        "approved_endpoint": endpoint,
-        "approved_model": "model-1",
-        "content": "Explicitly approved text",
-        "max_output_tokens": 2,
-    }
-    draft_proposals = select(ComposerProposalRow).where(
-        ComposerProposalRow.draft_id == str(draft.id)
-    )
     cancelled_reply = server.release
-    try:
-        with client:
-            started = client.post(
-                path,
-                json=body,
-                headers={
-                    "If-Match": draft.etag,
-                    "Idempotency-Key": "cancelled-call",
-                    "X-CSRF-Token": "csrf",
-                },
+    with client:
+        try:
+            yield _StepHarness(
+                client,
+                draft,
+                engine,
+                drafts,
+                connection_id,
+                endpoint,
+                egress,
+                service,
+                runner,
+                worker_outcomes,
             )
-            assert started.status_code == 202, started.text
-            step_id = UUID(started.json()["id"])
-            assert server.entered.wait(_EVENT_TIMEOUT)
-            cancelled = client.delete(
-                f"{path}/{step_id}", headers={"X-CSRF-Token": "csrf"}
-            )
-            assert cancelled.status_code == 200, cancelled.text
-            assert cancelled.json()["status"] == "cancelled"
-            assert cancelled.json()["proposal_id"] is None
-            assert isinstance(egress_chat.spy_exception, EgressCancelledError)
-            # Keep the cancelled reply held while the next call uses the sole slot.
-            server.release = Event()
-            server.release.set()
-            next_call = client.post(
-                path,
-                json=body,
-                headers={
-                    "If-Match": draft.etag,
-                    "Idempotency-Key": "next-call",
-                    "X-CSRF-Token": "csrf",
-                },
-            )
-            assert next_call.status_code == 202, next_call.text
-            assert sorted(
-                worker_outcomes.get(timeout=_EVENT_TIMEOUT) for _ in range(2)
-            ) == ["cancelled", "completed"]
+        finally:
             cancelled_reply.set()
-            completed = _assert_status(
-                client, path, UUID(next_call.json()["id"]), "completed"
-            )
-            assert completed["proposal_id"] is not None
-            assert (
-                _assert_status(client, path, step_id, "cancelled")["proposal_id"]
-                is None
-            )
-            with Session(engine) as database:
-                proposals = database.scalars(draft_proposals).all()
-                assert len(proposals) == 1
-                assert proposals[0].id == completed["proposal_id"]
+            server.release.set()
+            runner.close()
 
-            server.entered, server.release = Event(), Event()
-            actor = ConnectionActor(owner_id, is_admin=False, can_manage_personal=False)
-            test_errors: list[Exception] = []
 
-            def occupying_connection_test() -> None:
-                try:
-                    service.test(actor, connection_id, model="model-1")
-                except Exception as error:
-                    test_errors.append(error)
+def _slot_is_free(egress: ConnectionEgress) -> bool:
+    if not egress._slots.acquire(blocking=False):
+        return False
+    egress._slots.release()
+    return True
 
-            occupying = Thread(target=occupying_connection_test)
-            occupying.start()
-            try:
-                assert server.entered.wait(_EVENT_TIMEOUT)
-                admitted = client.post(
-                    path,
-                    json=body,
-                    headers={
-                        "If-Match": drafts.get_draft(owner_id, draft.id).etag,
-                        "Idempotency-Key": "capacity-after-admission",
-                        "X-CSRF-Token": "csrf",
-                    },
-                )
-                assert admitted.status_code == 202, admitted.text
-                assert worker_outcomes.get(timeout=_EVENT_TIMEOUT) == "failed"
-                exhausted = _assert_status(
-                    client, path, UUID(admitted.json()["id"]), "failed"
-                )
-                assert exhausted["error_code"] == "capacity_exhausted"
-                assert exhausted["proposal_id"] is None
-                assert service.availability(actor).state is ConnectionState.READY
-                with Session(engine) as database:
-                    assert len(database.scalars(draft_proposals).all()) == 1
-            finally:
-                server.release.set()
-                occupying.join(timeout=_EVENT_TIMEOUT)
-            assert not occupying.is_alive()
-            assert test_errors == []
+
+@contextmanager
+def _hold_egress_slot(mocker: MockerFixture) -> Generator[Event]:
+    release_slot, gate_expired = Event(), Event()
+    exchange = composer_egress._exchange
+
+    def hold_slot(*args: Any, **kwargs: Any) -> bytes:
+        try:
+            return exchange(*args, **kwargs)
+        finally:
+            # Keep the permit after the real TLS exchange observes cancellation.
+            if not release_slot.wait(_EVENT_TIMEOUT):
+                gate_expired.set()
+
+    patch = mocker.patch.object(composer_egress, "_exchange", side_effect=hold_slot)
+    try:
+        yield release_slot
     finally:
-        cancelled_reply.set()
+        release_slot.set()
+        mocker.stop(patch)
+        assert not gate_expired.is_set(), "The test's egress release gate expired"
+
+
+def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(
+    step_harness: _StepHarness, provider: tuple[_Provider, bytes], mocker: MockerFixture
+) -> None:
+    server, _ = provider
+    runner = step_harness.runner
+    cancel = runner.cancel
+
+    def assert_released_on_return(
+        owner_id: UUID, draft_id: UUID, step_id: UUID
+    ) -> ComposerModelStep:
+        step = cancel(owner_id, draft_id, step_id)
+        assert _slot_is_free(step_harness.egress), (
+            "cancel() returned with the slot held"
+        )
+        return step
+
+    mocker.patch.object(runner, "cancel", side_effect=assert_released_on_return)
+    with _hold_egress_slot(mocker) as release_slot:
+        step_id = step_harness.start_step(
+            "cancelled-call", etag=step_harness.draft.etag
+        )
+        assert server.entered.wait(_EVENT_TIMEOUT)
+        egress_done = runner._active[step_id].egress_done
+        wait_for_release = egress_done.wait
+
+        def release_when_delete_waits(_timeout: float) -> bool:
+            # Use the test deadline for worker scheduling. The 503 case checks the HTTP bound.
+            release_slot.set()
+            return wait_for_release(_EVENT_TIMEOUT)
+
+        mocker.patch.object(egress_done, "wait", side_effect=release_when_delete_waits)
+        cancelled = step_harness.client.delete(
+            f"{step_harness.path}/{step_id}", headers=_CSRF_HEADERS
+        )
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["status"] == "cancelled"
+    assert cancelled.json()["proposal_id"] is None
+
+    # Keep the cancelled reply held while the next call uses the sole slot.
+    cancelled_reply = server.release
+    server.release = Event()
+    server.release.set()
+    next_id = step_harness.start_step("next-call", etag=step_harness.draft.etag)
+    assert sorted(
+        step_harness.worker_outcomes.get(timeout=_EVENT_TIMEOUT) for _ in range(2)
+    ) == ["cancelled", "completed"]
+    cancelled_reply.set()
+    completed = step_harness.assert_status(next_id, "completed")
+    assert completed["proposal_id"] is not None
+    assert step_harness.assert_status(step_id, "cancelled")["proposal_id"] is None
+    assert step_harness.proposal_ids() == [completed["proposal_id"]]
+    _assert_capacity_after_admission(step_harness, server, completed["proposal_id"])
+
+
+def _assert_capacity_after_admission(
+    step_harness: _StepHarness, server: _Provider, proposal_id: str
+) -> None:
+    server.entered, server.release = Event(), Event()
+    draft = step_harness.draft
+    actor = ConnectionActor(draft.owner_id, is_admin=False, can_manage_personal=False)
+    test_errors: list[Exception] = []
+
+    def occupying_connection_test() -> None:
+        try:
+            step_harness.service.test(
+                actor, step_harness.connection_id, model="model-1"
+            )
+        except Exception as error:
+            test_errors.append(error)
+
+    occupying = Thread(target=occupying_connection_test)
+    occupying.start()
+    try:
+        assert server.entered.wait(_EVENT_TIMEOUT)
+        admitted_id = step_harness.start_step(
+            "capacity-after-admission",
+            etag=step_harness.drafts.get_draft(draft.owner_id, draft.id).etag,
+        )
+        assert step_harness.worker_outcomes.get(timeout=_EVENT_TIMEOUT) == "failed"
+        exhausted = step_harness.assert_status(admitted_id, "failed")
+        assert exhausted["error_code"] == "capacity_exhausted"
+        assert exhausted["proposal_id"] is None
+        assert step_harness.service.availability(actor).state is ConnectionState.READY
+        assert step_harness.proposal_ids() == [proposal_id]
+    finally:
         server.release.set()
-        runner.close()
-        engine.dispose()
+        occupying.join(timeout=_EVENT_TIMEOUT)
+    assert not occupying.is_alive()
+    assert test_errors == []
+
+
+def test_http_cancel_returns_503_until_egress_slot_is_free(
+    step_harness: _StepHarness, provider: tuple[_Provider, bytes], mocker: MockerFixture
+) -> None:
+    server, _ = provider
+    with _hold_egress_slot(mocker) as release_slot:
+        step_id = step_harness.start_step(
+            "blocked-release", etag=step_harness.draft.etag
+        )
+        assert server.entered.wait(_EVENT_TIMEOUT)
+        egress_done = step_harness.runner._active[step_id].egress_done
+        wait_for_release = mocker.spy(egress_done, "wait")
+        step_path = f"{step_harness.path}/{step_id}"
+        unavailable = step_harness.client.delete(step_path, headers=_CSRF_HEADERS)
+        assert unavailable.status_code == 503, unavailable.text
+        timeout = composer_step_runner._CANCELLATION_EGRESS_WAIT_SECONDS
+        assert timeout > 0, "DELETE must wait before returning 503"
+        wait_for_release.assert_called_once_with(timeout)
+        assert wait_for_release.spy_return is False
+        assert unavailable.json()["error"]["code"] == "COMPOSER_SERVICE_UNAVAILABLE"
+        assert unavailable.headers["Retry-After"] == "1"
+        assert not _slot_is_free(step_harness.egress)
+        assert step_harness.assert_status(step_id, "cancelled")["proposal_id"] is None
+        release_slot.set()
+        assert step_harness.worker_outcomes.get(timeout=_EVENT_TIMEOUT) == "cancelled"
+
+    retried = step_harness.client.delete(step_path, headers=_CSRF_HEADERS)
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["status"] == "cancelled"
+    assert retried.json()["proposal_id"] is None
+    assert _slot_is_free(step_harness.egress)
+    assert step_harness.proposal_ids() == []

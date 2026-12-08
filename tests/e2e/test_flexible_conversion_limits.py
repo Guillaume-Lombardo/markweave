@@ -8,7 +8,9 @@ import subprocess
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from pathlib import Path
 from time import monotonic, sleep
+from typing import Self
 from urllib.parse import urlsplit
 
 import pytest
@@ -513,7 +515,9 @@ def test_final_image_neutralizes_nested_footnotes_and_bounds_pandoc_memory() -> 
     assert again["attempt"] == 1
 
 
-def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
+def test_final_image_previews_4_mb_without_delaying_other_requests(
+    tmp_path: Path,
+) -> None:
     base_url = os.environ["MARKWEAVE_E2E_CONVERSION_URL"]
     previewer = ServiceClient(base_url)
     previewer.login("e2e-admin", "e2e-admin-password")
@@ -526,43 +530,60 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
     small_body, small_media_type = multipart([], [("source", "slides.md", b"# One\n")])
 
     latencies = []
-    child_seen = False
+    stopped_latency = None
     second_preview = None
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        # A 4 MB preview can exceed the default 30-second read timeout.
-        preview = pool.submit(
-            previewer.request,
-            "POST",
-            "/api/v1/presentation-plan",
-            body=body,
-            content_type=media_type,
-            mutate=True,
-            timeout=180,
-        )
-        while not preview.done():
-            started = monotonic()
-            expect(prober.request("GET", "/api/v1/session"), 200, "read session")
-            latencies.append(monotonic() - started)
-            if not child_seen and _preview_process_running():
-                child_seen = True
-                # The same user may not start a second preview meanwhile.
-                second_preview = previewer.request(
-                    "POST",
-                    "/api/v1/presentation-plan",
-                    body=small_body,
-                    content_type=small_media_type,
-                    mutate=True,
-                )
-            sleep(0.2)
+    # The hold polls inside the container from before the upload starts, so it
+    # stops the preview process as soon as it exists. A stopped child cannot
+    # finish, so the first preview stays in flight until the 429 is checked.
+    # Every path below resumes the child before the pool waits for the first
+    # preview.
+    with (
+        _PreviewProcessHold(tmp_path / "hold.out") as hold,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        try:
+            # A 4 MB preview can exceed the default 30-second read timeout.
+            preview = pool.submit(
+                previewer.request,
+                "POST",
+                "/api/v1/presentation-plan",
+                body=body,
+                content_type=media_type,
+                mutate=True,
+                timeout=180,
+            )
+            while not preview.done():
+                if second_preview is None and hold.stopped_pid() is not None:
+                    try:
+                        # The child is stopped before and after this read,
+                        # so the read certainly overlaps the first preview.
+                        hold.assert_stopped(wait=2.0)
+                        stopped_latency = _timed_session_read(prober)
+                        hold.assert_stopped()
+                        second_preview = previewer.request(
+                            "POST",
+                            "/api/v1/presentation-plan",
+                            body=small_body,
+                            content_type=small_media_type,
+                            mutate=True,
+                        )
+                    finally:
+                        hold.release()
+                latencies.append(_timed_session_read(prober))
+                sleep(0.2)
+        finally:
+            hold.release()
         planned = preview.result()
 
+    # Parsing ran in a separate process inside the container. A stopped child
+    # holds its preview open, so the loop above cannot miss it.
+    assert second_preview is not None, (
+        f"the preview finished before a preview process was stopped: {hold.output()}"
+    )
     expect(planned, 200, "plan a 4 MB document")
     assert decode_object(planned, "read the 4 MB presentation plan")["titles"] == [
         "Handover"
     ]
-    # Parsing ran in a separate process inside the container.
-    assert child_seen
-    assert second_preview is not None
     expect(second_preview, 429, "refuse a second preview from the same user")
     assert second_preview.headers["retry-after"] == "1"
     assert (
@@ -570,9 +591,10 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
         == "PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED"
     )
     # One 4 MB preview alone delays no request by much; this bound guards the
-    # documented limit while the preview runs.
-    assert latencies
-    assert max(latencies) < 2.0, latencies
+    # documented limit while the preview is in flight and while it runs.
+    assert stopped_latency is not None
+    assert stopped_latency < 2.0, stopped_latency
+    assert max(latencies, default=0.0) < 2.0, latencies
     expect(
         previewer.request(
             "POST",
@@ -586,18 +608,156 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
     )
 
 
-def _preview_process_running() -> bool:
-    listed = subprocess.run(
-        [
-            "podman",
-            "top",
-            os.environ["MARKWEAVE_E2E_CONVERSION_CONTAINER"],
-            "pid",
-            "args",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    return "markweave.presentations.preview_process" in listed.stdout
+def _timed_session_read(client: ServiceClient) -> float:
+    started = monotonic()
+    expect(client.request("GET", "/api/v1/session"), 200, "read session")
+    return monotonic() - started
+
+
+# Runs inside the API container as the API user, so it may signal the preview.
+# It prints its own PID, waits for a preview process, records its PID, stops it,
+# and prints that PID. It then sleeps until `SECONDS` after its start and resumes
+# the recorded PID on every exit, including SIGTERM, SIGINT, and SIGHUP.
+_PREVIEW_PROCESS_HOLD = """
+import os, signal, sys, time
+
+MODULE = b"markweave.presentations.preview_process"
+deadline = time.monotonic() + float(sys.argv[1])
+held = None
+
+def finish(*_):
+    if held is not None:
+        try:
+            os.kill(held, signal.SIGCONT)
+        except ProcessLookupError:
+            pass
+    os._exit(0)
+
+def preview_process():
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as command:
+                if MODULE in command.read().split(b"\\0"):
+                    return int(pid)
+        except OSError:
+            continue
+    return None
+
+for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    signal.signal(number, finish)
+try:
+    print(os.getpid(), flush=True)
+    while held is None and time.monotonic() < deadline:
+        held = preview_process()
+        if held is None:
+            time.sleep(0.005)
+            continue
+        try:
+            os.kill(held, signal.SIGSTOP)
+        except ProcessLookupError:
+            held = None
+    if held is not None:
+        print(held, flush=True)
+        time.sleep(max(0.0, deadline - time.monotonic()))
+finally:
+    finish()
+"""
+
+
+class _PreviewProcessHold:
+    """Stop the next preview process inside the container until released."""
+
+    # The test resumes the child itself; this bound only limits a lost hold.
+    _HOLD_SECONDS = 60
+    _START_SECONDS = 30
+    _COMMAND_SECONDS = 10
+
+    def __init__(self, output: Path) -> None:
+        self._container = os.environ["MARKWEAVE_E2E_CONVERSION_CONTAINER"]
+        self._output = output
+        self._released = False
+        with output.open("wb") as sink:
+            self._process = subprocess.Popen(
+                [
+                    "podman",
+                    "exec",
+                    self._container,
+                    "python",
+                    "-c",
+                    _PREVIEW_PROCESS_HOLD,
+                    str(self._HOLD_SECONDS),
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=sink,
+                stderr=subprocess.STDOUT,
+            )
+
+    def __enter__(self) -> Self:
+        deadline = monotonic() + self._START_SECONDS
+        while not self._pids() and monotonic() < deadline:
+            if self._process.poll() is not None:
+                break
+            sleep(0.05)
+        if not self._pids():
+            self.release()
+            raise AssertionError(
+                f"the preview process hold did not start: {self.output()}"
+            )
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.release()
+
+    def output(self) -> str:
+        return self._output.read_text(errors="replace").strip()
+
+    def _pids(self) -> list[str]:
+        # Only complete lines: the hold prints each PID with one write.
+        lines = self._output.read_text(errors="replace").split("\n")[:-1]
+        return [line for line in lines if line.isdigit()]
+
+    def stopped_pid(self) -> str | None:
+        """Return the PID of the stopped preview process once there is one."""
+        pids = self._pids()
+        return pids[1] if len(pids) > 1 else None
+
+    def assert_stopped(self, wait: float = 0.0) -> None:
+        """Fail unless the held preview process is in state T, within `wait`."""
+        pid = self.stopped_pid()
+        assert pid is not None, "no preview process was stopped"
+        deadline = monotonic() + wait
+        while (state := self._state(pid)) != "T" and monotonic() < deadline:
+            sleep(0.01)
+        assert state == "T", f"preview process {pid} is in state {state!r}, not T"
+
+    def _state(self, pid: str) -> str:
+        stat = self._exec("cat", f"/proc/{pid}/stat")
+        return stat.rsplit(")", 1)[1].split()[0] if ")" in stat else stat
+
+    def _exec(self, *command: str) -> str:
+        return subprocess.run(
+            ["podman", "exec", self._container, *command],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=self._COMMAND_SECONDS,
+        ).stdout
+
+    def release(self) -> None:
+        """Resume the held process and stop the hold, each within bounds."""
+        if self._released:
+            return
+        self._released = True
+        pids = self._pids()
+        # Resume the child, then terminate the hold, which resumes it too.
+        signals = [("-CONT", pids[1])] if len(pids) > 1 else []
+        signals += [("-TERM", pids[0])] if pids else []
+        try:
+            for signal_name, pid in signals:
+                try:
+                    self._exec("sh", "-c", f'kill {signal_name} "$1"', "sh", pid)
+                except subprocess.TimeoutExpired:
+                    continue
+        finally:
+            self._process.kill()
+            self._process.wait(timeout=self._COMMAND_SECONDS)

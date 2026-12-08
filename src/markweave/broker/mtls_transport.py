@@ -22,7 +22,11 @@ import markweave.broker.mtls_identity as _mtls_identity
 from markweave.broker.dispatch import BrokerDispatcher
 from markweave.broker.errors import BrokerError, BrokerErrorCategory
 from markweave.broker.models import AuthenticatedPrincipal, RuntimeChannelLimits
-from markweave.broker.operation_deadline import dispatch_budget, operation_budget
+from markweave.broker.operation_deadline import (
+    DispatchCompletion,
+    dispatch_budget,
+    operation_budget,
+)
 from markweave.broker.protocol import (
     LENGTH_PREFIX_BYTES,
     BrokerRequest,
@@ -850,10 +854,10 @@ class MtlsBrokerServer:
         if not self._dispatch_gate.acquire(timeout=_remaining(deadline)):
             self._record_fatal(TimeoutError("Broker mTLS dispatch gate expired"))
             return None
-        completed = Event()
+        completion = DispatchCompletion()
         watchdog = Thread(
             target=self._watch_dispatch,
-            args=(completed, deadline),
+            args=(completion, deadline),
             name="broker-mtls-watchdog",
         )
         watchdog.start()
@@ -867,17 +871,12 @@ class MtlsBrokerServer:
             self._record_fatal(error)
             return None
         finally:
-            completed.set()
+            completion.finish()
             watchdog.join()
             self._dispatch_gate.release()
 
-    def _watch_dispatch(self, completed: Event, deadline: float) -> None:
-        try:
-            remaining = _remaining(deadline)
-        except TimeoutError as error:
-            self._record_fatal(error)
-            return
-        if not completed.wait(remaining):
+    def _watch_dispatch(self, completion: DispatchCompletion, deadline: float) -> None:
+        if completion.overran(deadline):
             self._record_fatal(TimeoutError("Broker mTLS dispatch deadline expired"))
 
     def _record_fatal(self, error: BaseException) -> None:

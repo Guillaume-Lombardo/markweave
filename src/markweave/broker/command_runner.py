@@ -29,6 +29,10 @@ class PodmanRuntimeError(RuntimeError):
     """Content-free Podman lifecycle failure."""
 
 
+class PodmanCommandExitError(PodmanRuntimeError):
+    """A Podman command ran within its bounds and exited with a refused status."""
+
+
 @dataclass(frozen=True, slots=True)
 class PodmanCommandLimits:
     """Broker-owned ceilings for every fixed Podman CLI operation."""
@@ -193,7 +197,7 @@ class BoundedCommandRunner:
             if process.stdin is not None and not process.stdin.closed:
                 process.stdin.close()
         if return_code not in accepted_exit_codes:
-            raise PodmanRuntimeError("Podman command failed")
+            raise PodmanCommandExitError("Podman command failed")
         return return_code, bytes(output)
 
     def _terminate(

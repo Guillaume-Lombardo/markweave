@@ -16,7 +16,7 @@ from uuid import UUID
 import pytest
 from pytest_mock import MockerFixture
 
-from markweave.broker import mtls_transport
+from markweave.broker import mtls_transport, operation_deadline
 from markweave.broker.dispatch import BrokerDispatcher
 from markweave.broker.errors import BrokerError, BrokerErrorCategory
 from markweave.broker.models import AuthenticatedPrincipal, RuntimeChannelLimits
@@ -30,6 +30,7 @@ from markweave.broker.mtls_transport import (
     MtlsTransportLimits,
     leaf_certificate_sha256,
 )
+from markweave.broker.operation_deadline import DispatchCompletion
 from markweave.broker.protocol import ReadyRequest, ReadyResponse, encode_request
 from markweave.broker.workspace_protocol import (
     WorkspaceCollectRequest,
@@ -39,6 +40,7 @@ from markweave.broker.workspace_protocol import (
     encode_workspace_response,
 )
 from markweave.reversions.models import ReverseContentLimits
+from tests.unit.broker.late_watchdog import ControlledClock, late_watchdog
 
 pytestmark = [pytest.mark.unit, pytest.mark.light_coverage]
 
@@ -729,13 +731,36 @@ def test_dispatch_gate_and_watchdog_expiry_are_fatal(
     assert server.failed
 
     other = _mock_server(mocker)
-    other._watch_dispatch(Event(), monotonic() - 1)
+    other._watch_dispatch(DispatchCompletion(), monotonic() - 1)
     other._record_fatal(RuntimeError("ignored second detail"))
     assert other.failed
 
     waiting = _mock_server(mocker)
-    waiting._watch_dispatch(Event(), monotonic() + 0.001)
+    waiting._watch_dispatch(DispatchCompletion(), monotonic() + 0.001)
     assert waiting.failed
+
+
+@pytest.mark.parametrize("late_dispatch", [False, True])
+def test_late_watchdog_judges_when_the_dispatch_ended(
+    mocker: MockerFixture, late_dispatch: bool
+) -> None:
+    server = _mock_server(mocker)
+    deadline = monotonic() + 30
+    clock = ControlledClock(deadline - 10)
+    mocker.patch.object(operation_deadline, "monotonic", clock)
+    mocker.patch.object(mtls_transport, "Thread", late_watchdog(clock, deadline + 1))
+    response = ReadyResponse(REQUEST_ID, True)
+
+    def dispatch(*_arguments: object) -> ReadyResponse:
+        if late_dispatch:
+            clock.now = deadline + 0.5
+        return response
+
+    cast(Any, server._dispatcher.dispatch).side_effect = dispatch
+
+    server._dispatch(ReadyRequest(REQUEST_ID, 1), PRINCIPAL, deadline)
+
+    assert server.failed is late_dispatch
 
 
 def test_stage_client_rejects_non_stage_response(mocker: MockerFixture) -> None:

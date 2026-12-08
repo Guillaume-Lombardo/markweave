@@ -378,6 +378,85 @@
       ]
     },
     {
+      "markdown": "<script\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "<script>sample</script>\n\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "<?php\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "<!DOCTYPE\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "<![CDATA[\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "<?xml?>\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "[a](<script ![](img.png?v=1)",
+      "destinations": [
+        "img.png?v=1"
+      ]
+    },
+    {
+      "markdown": "[a](<!DOCTYPE ![](img.png?v=1)",
+      "destinations": [
+        "img.png?v=1"
+      ]
+    },
+    {
+      "markdown": "> <!DOCTYPE\n> ![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "- <iframe\n  ![Chart](chart.png) <img src=\"local.png\">",
+      "destinations": [
+        "chart.png",
+        "local.png"
+      ]
+    },
+    {
+      "markdown": "Text\n<script\n\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "Text `literal\n<script\ncontinued`\n\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
+      "markdown": "Text `literal\n<?xml\ncontinued`\n===\n\n![Chart](chart.png)",
+      "destinations": [
+        "chart.png"
+      ]
+    },
+    {
       "markdown": "<img src=\"ignored.png\" class=\"not-approved\">",
       "destinations": []
     },

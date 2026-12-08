@@ -106,6 +106,16 @@ pytestmark = [
     pytest.mark.usefixtures("broker_peer_identity"),
 ]
 
+# These tests verify supervisor proof and reconciliation semantics, not the
+# transport watchdog, which test_unix_broker_transport.py and the transport unit
+# tests cover with tight bounds. A 2 s deadline once stopped these servers on a
+# hosted runner; the likely cause, a watchdog scheduled after a dispatch that
+# had already finished in time, is fixed in the transports (T213). One dispatch
+# here takes under 0.2 s with every core saturated and a concurrent fsync
+# writer, but a 1.8 s dispatch budget leaves no room for a scheduling stall on
+# a shared runner, which these tests do not exercise, so they keep a wider one.
+TRANSPORT_OPERATION_SECONDS = 10
+
 
 class _SuccessfulRuntime(FakeIsolationRuntime):
     """Publish one deterministic child result immediately after real CREATE."""
@@ -272,14 +282,14 @@ def _server(
         expected_client_uid=os.geteuid(),
         principal=PRINCIPAL,
         dispatcher=BrokerDispatcher(service),
-        limits=UnixTransportLimits(2, 4, 4, 8),
+        limits=UnixTransportLimits(TRANSPORT_OPERATION_SECONDS, 4, 4, 8),
         workspace_limits=BROKER_POLICY.channel_limits,
     )
     client = UnixBrokerClient(
         path,
         expected_server_uid=os.geteuid(),
         expected_principal=PRINCIPAL,
-        operation_timeout_seconds=2,
+        operation_timeout_seconds=TRANSPORT_OPERATION_SECONDS,
         workspace_limits=BROKER_POLICY.channel_limits,
     )
     return server, client, service, runtime
@@ -395,8 +405,10 @@ def test_real_unix_reconciliation_restores_ready_before_draining_durable_ack(
     recovery_runtime = _runtime(repository, objects, client, clock)
     try:
         with server:
-            with pytest.raises(BrokerError):
+            with pytest.raises(BrokerError) as lost:
                 ReversionWorker(losing_runtime).run_once()
+            # Only the injected loss, never a transport failure, may end the run.
+            assert lost.value.category is BrokerErrorCategory.RECONCILIATION_INCOMPLETE
             first_attempt = repository.list_attempts(acknowledged_job.id)[0]
             assert first_attempt.proof_acknowledged_at is None
 

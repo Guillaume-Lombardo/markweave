@@ -63,7 +63,9 @@ _TAG_ATTRIBUTE = re.compile(r"\s+" + _ATTRIBUTE)
 _ATTRIBUTE_AT_POSITION = re.compile(_ATTRIBUTE)
 _TAG_END = re.compile(r"\s*(/?)>")
 _QUOTE = re.compile(r"""(?:"[^"]*"|'[^']*')""")
-_ACTIVE_DECLARATION = re.compile(r"<\?|<!\s*(?:doctype\b|\[cdata\[)", re.I)
+_ACTIVE_DECLARATION = re.compile(
+    r"<(?:(?P<pi>\?)|!\s*(?:(?P<doctype>doctype)\b|(?P<cdata>\[cdata\[)))", re.I
+)
 _LITERAL_CODE = frozenset({"code", "kbd"})
 _ACTIVE = frozenset(
     [
@@ -197,6 +199,7 @@ class _Markup:
     location: str
     tag: _Tag | None = None
     comment: Literal["complete", "unclosed"] | None = None
+    unfinished_active: bool = False
 
 
 @dataclass(slots=True)
@@ -219,7 +222,7 @@ class _SourceMarkup:
     # Angles kept literal after ``](``, with the end of their inline block.
     destination_angles: list[tuple[int, int]] = field(default_factory=list)
     # Continuation lines that start an HTML block for the final validation.
-    html_block_starts: list[int] = field(default_factory=list)
+    html_block_starts: set[int] = field(default_factory=set)
 
 
 @dataclass(frozen=True, slots=True)
@@ -400,7 +403,11 @@ def _source_markup(state: StateInline, silent: bool) -> bool:
         if _is_math_operator(state, view, location):
             return False
         markup = _read_markup(text, start, scope, location, state.env, view=view)
-        if markup.end == start + 1 and _broken_angle_destination(state):
+        if (
+            markup.end == start + 1
+            and not markup.unfinished_active
+            and _broken_angle_destination(state)
+        ):
             state.env["destination_angles"].append((start, state.env["block_end"]))
             return False
         if state.env["policy"] == "reject":
@@ -427,6 +434,7 @@ class _TagView:
     start: int
     positions: list[int | None]
     offset: int = 0
+    quote_closer: bool = False
 
     def source_end(self, end: int) -> int | None:
         last = self.positions[self.offset + end - 1]
@@ -445,6 +453,7 @@ def _tag_view(state: StateInline) -> _TagView:
         state.pos,
         state.env["inline_positions"],
         state.env["inline_offset"],
+        state.env["quote_closer"] and state.env["inline_offset"] == 0,
     )
 
 
@@ -488,14 +497,48 @@ def _read_markup(  # noqa: PLR0913 - the tag view mirrors the inline parser
             environment["comments_exhausted"] = True
             return _Markup(start, start + 4, scope, location, comment="unclosed")
         return _Markup(start, end + 3, scope, location, comment="complete")
-    if _ACTIVE_DECLARATION.match(text, start):
-        raise raw_html_error(f" [html_active_markup{location}]")
-    tag = _parse_tag(view.text, view.start, location)
+    if declaration := _ACTIVE_DECLARATION.match(view.text, view.start):
+        terminator = (
+            "?>" if declaration["pi"] else ("]]>" if declaration["cdata"] else ">")
+        )
+        if (
+            (terminator == ">" and view.quote_closer)
+            # A type-3 block checks its entire starting line, so the end
+            # of `<?>` can share the question mark of its opener.
+            or (
+                text.startswith("<?>", start)
+                and start in environment["html_block_starts"]
+            )
+            or _has_terminator(view, declaration.end(), terminator, environment)
+        ):
+            raise raw_html_error(f" [html_active_markup{location}]")
+        return _Markup(start, start + 1, scope, location, unfinished_active=True)
+    tag = _parse_tag(view.text, view.start, location, quote_closer=view.quote_closer)
     end = None if tag is None else view.source_end(tag.end)
     if tag is not None and end is not None:
         return _Markup(start, end, scope, location, replace(tag, end=end))
     # A tag that the document text cannot hold is escaped.
-    return _Markup(start, start + 1, scope, location)
+    head = _TAG_START.match(view.text, view.start)
+    return _Markup(
+        start,
+        start + 1,
+        scope,
+        location,
+        unfinished_active=head is not None and head[1].casefold() in _ACTIVE,
+    )
+
+
+def _has_terminator(
+    view: _TagView, start: int, terminator: str, environment: EnvType
+) -> bool:
+    # Offsets distinguish the paragraph from separately parsed image and note
+    # labels. The scanner visits each view in order, even across nested links.
+    cache = environment["terminators"]
+    key = (view.offset, terminator)
+    end = cache.get(key, 0)
+    if end != -1 and end < start:
+        end = cache[key] = view.text.find(terminator, start)
+    return end != -1
 
 
 def _mapped_paragraph(state: StateBlock, first: int, last: int, silent: bool) -> bool:
@@ -530,13 +573,21 @@ def _map_inline_lines(state: StateBlock, item: Token | None, first: int) -> None
         token.meta["skipped_lines"] = content.count("\n", 0, lead)
     if "<" not in token.content:
         return
+    if (
+        end_line < state.lineMax
+        and state.bMarks[end_line] > state.env["lines"][end_line]
+    ):
+        following = state.bMarks[end_line] + state.tShift[end_line]
+        # With HTML blocks disabled this angle becomes a deeper quote. A
+        # reader still sees it after stripping the enclosing quote's markers.
+        token.meta["quote_closer"] = state.src.startswith(">", following)
     tabs = {}
     for line in range(first, end_line):
         begin, end = state.bMarks[line], state.eMarks[line]
-        if line > first and interrupts_paragraph(state, line):
-            # Final validation, with HTML blocks enabled, ends the paragraph
-            # here. The line must not keep its HTML start.
-            state.env["html_block_starts"].append(begin + state.tShift[line])
+        if interrupts_paragraph(state, line):
+            # Final validation enables HTML blocks. An inline rule may have
+            # skipped a line that would start or interrupt this paragraph.
+            state.env["html_block_starts"].add(begin + state.tShift[line])
         # Ask the native paragraph extractor while the list/quote state is
         # still in scope. Its only inserted text is a partial tab's spaces.
         logical = state.getLines(line, line + 1, state.blkIndent, False)
@@ -691,6 +742,7 @@ def _collect_source(state: StateCore) -> None:
                 columns[index] = logical[-1] + 1
             else:
                 positions.extend([None] * len(fragment))
+        state.env["quote_closer"] = token.meta.get("quote_closer", False)
         _parse_projected(state, scope, token.content, positions, offsets[first])
 
 
@@ -705,6 +757,7 @@ def _parse_projected(
     state.env["inline_scope"] = scope
     state.env["inline_positions"] = positions
     state.env["inline_offset"] = 0
+    state.env["terminators"] = {}
     state.env["block_end"] = _block_end(positions, fallback)
     state.env["block_has_math"] = False
     state.md.inline.parse(content, state.md, state.env, [])
@@ -797,6 +850,7 @@ def _parse_tag(
     location: str,
     *,
     operand: bool = False,
+    quote_closer: bool = False,
 ) -> _Tag | None:
     """Read a tag with the service grammar, rejecting active names and attributes.
 
@@ -811,8 +865,6 @@ def _parse_tag(
     if match is None:
         return None
     name = match[1].casefold()
-    if name in _ACTIVE and not operand:
-        raise raw_html_error(f" [html_active_markup{location}]")
     closing = text.startswith("</", start)
     attributes: dict[str, str] = {}
     pending: list[tuple[str, str]] = []
@@ -830,7 +882,13 @@ def _parse_tag(
         if operand:
             return None
         stop = _malformed_tail(text, offset, pending)
-        if text[stop : stop + 1] == ">" or is_open_tag(text, start):
+        if (
+            text[stop : stop + 1] == ">"
+            or (name in _ACTIVE and quote_closer and stop == len(text))
+            or is_open_tag(text, start)
+        ):
+            if name in _ACTIVE:
+                raise raw_html_error(f" [html_active_markup{location}]")
             for key, raw in pending:
                 _validate_attribute(key, raw, location)
         return None
@@ -1010,6 +1068,35 @@ def _source_environment(
     }
 
 
+def _scan_source(
+    text: str, policy: HtmlPolicy, *, metadata: bool
+) -> tuple[_SourceMarkup, list[Token]]:
+    source = _SourceMarkup(_line_offsets(text), metadata)
+    tokens = (_SCALAR if metadata else _SOURCE).parse(
+        text, _source_environment(source, policy, _HTML_CANDIDATE)
+    )
+    return source, tokens
+
+
+def escape_unfinished_active_html(text: str) -> str:
+    """Expose Marp comments to its parser while preserving their source lines."""
+    source, _ = _scan_source(text, "sanitize", metadata=False)
+    # Keep recognized ranges, including whole comments, intact in this view.
+    # Apply the same fallback as D3 for block starts inside inline code or math.
+    edits = [
+        (markup.start, markup.end, "&lt;" if markup.unfinished_active else "")
+        for markup in source.markup
+    ]
+    _escape_block_starts(source, edits, _Diagnostics())
+    cursor = 0
+    parts = []
+    for start, end, replacement in sorted(edits):
+        if replacement:
+            parts.extend((text[cursor:start], replacement))
+            cursor = end
+    return "".join((*parts, text[cursor:]))
+
+
 def _rewrite(
     text: str, diagnostics: _Diagnostics, *, policy: HtmlPolicy, metadata: bool
 ) -> str:
@@ -1019,16 +1106,12 @@ def _rewrite(
     # YAML scalars can contain decoded CR or NUL even when the document was
     # normalized. Use the same input for Markdown-it and the source offsets.
     text = normalize_markdown_source(text)
-    offsets = _line_offsets(text)
-    source = _SourceMarkup(offsets, metadata)
-    tokens = (_SCALAR if metadata else _SOURCE).parse(
-        text, _source_environment(source, policy, _HTML_CANDIDATE)
-    )
+    source, tokens = _scan_source(text, policy, metadata=metadata)
     edits: list[tuple[int, int, str]] = []
     for token in tokens:
         if token.type == "front_matter" and token.map is not None:
             first, last = token.map
-            begin, end = offsets[first + 1], offsets[last - 1]
+            begin, end = source.lines[first + 1], source.lines[last - 1]
             replacement = _front_matter(
                 text[begin:end],
                 lambda scalar: _rewrite(

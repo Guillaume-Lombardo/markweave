@@ -98,5 +98,11 @@ def test_dispatcher_honours_leases_and_survives_maintenance(
     contracts.dispatcher_lease_contract(client, tmp_path, address)
 
 
+def test_stop_during_an_exchange_returns_the_attempt(
+    client: TestClient, tmp_path: Path, address: str
+) -> None:
+    contracts.stop_during_exchange_contract(client, tmp_path, address)
+
+
 def test_sealed_records_bind_key_and_policy(client: TestClient, tmp_path: Path) -> None:
     contracts.key_and_disabled_contract(client, tmp_path)

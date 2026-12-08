@@ -8,7 +8,7 @@ import MarkdownIt, {
 } from "markdown-it";
 import footnote from "markdown-it-footnote";
 import { isAlias, isMap, isScalar, isSeq, parseDocument } from "yaml";
-import { linearHtml } from "./markdown-html";
+import { htmlBlockLinear, linearHtml } from "./markdown-html";
 
 /**
  * Client-side packaging of a Markdown file with its referenced local images
@@ -171,6 +171,8 @@ type HtmlSourceState = {
   markup: HtmlSourceToken[];
   coveredUntil: number;
   commentsExhausted: boolean;
+  terminators: Map<string, number>;
+  htmlBlockStarts: Set<number>;
   rejected: boolean;
 };
 
@@ -287,20 +289,28 @@ function htmlSourceParser(): Parser {
       }
     });
   }
-  native.block.ruler.enableOnly("paragraph");
-  const paragraph = native.block.ruler.getRules("")[0]!;
-  parser.block.ruler.at("paragraph", (state, first, last, silent) => {
-    if (!paragraph(state, first, last, silent)) return false;
-    const token = state.tokens.at(-2)!;
-    if (token.content.includes("<")) {
-      const context = state.env as HtmlSourceState;
-      context.paragraphTabs.set(
-        token,
-        paragraphTabs(state, first, context.lineIndents),
-      );
-    }
-    return true;
-  });
+  for (const name of ["paragraph", "lheading"]) {
+    native.block.ruler.enableOnly(name);
+    const rule = native.block.ruler.getRules("")[0]!;
+    parser.block.ruler.at(name, (state, first, last, silent) => {
+      if (!rule(state, first, last, silent)) return false;
+      const token = state.tokens.at(-2)!;
+      if (token.content.includes("<")) {
+        const context = state.env as HtmlSourceState;
+        context.paragraphTabs.set(
+          token,
+          paragraphTabs(state, first, context.lineIndents),
+        );
+        for (let line = first; line < state.line; line++) {
+          if (htmlBlockLinear(state, line, state.line, true))
+            context.htmlBlockStarts.add(
+              state.bMarks[line]! + state.tShift[line]!,
+            );
+        }
+      }
+      return true;
+    });
+  }
   parser.core.ruler.at("inline", collectHtmlSource);
   parser.inline.ruler.before(
     "html_inline",
@@ -465,6 +475,7 @@ function collectHtmlSource(state: StateCore): void {
     const [first, last] = sourceMap;
     const partialTabs = context.paragraphTabs.get(token);
     context.scope = scope;
+    context.terminators.clear();
     context.offset = 0;
     context.positions = [];
     const fragments = token.content.split("\n");
@@ -529,21 +540,42 @@ function readHtmlSource(state: StateInline, silent: boolean): boolean {
         comment: close >= 0 || undefined,
       });
     } else {
-      const tag = parseHtmlTag(source, start);
-      if (!tag) return false;
-      end = tag.end;
-      if (
-        tag &&
-        (ACTIVE_HTML.has(tag.name) ||
+      // Read the same inline block as the service, without quote markers
+      // or a greater-than sign from a later Markdown block.
+      const tag = parseHtmlTag(state.src, state.pos);
+      const tagEnd = tag
+        ? context.positions[context.offset + tag.end - 1]
+        : undefined;
+      end = tagEnd === undefined ? start + 1 : tagEnd + 1;
+      if (tag && tagEnd !== undefined) {
+        if (
+          ACTIVE_HTML.has(tag.name) ||
           [...tag.attributes.keys()].some(
             (name) =>
               name.startsWith("on") ||
               name === "srcdoc" ||
               name === "formaction",
-          ))
-      )
-        context.rejected = true;
-      context.markup.push({ start, end, tag, scope: context.scope });
+          )
+        )
+          context.rejected = true;
+        context.markup.push({ start, end, tag, scope: context.scope });
+      } else {
+        const declaration = activeDeclaration(state);
+        if (!declaration && brokenAngleDestination(state)) {
+          const ending = /<\/?([A-Za-z][A-Za-z0-9:-]*)/y;
+          ending.lastIndex = state.pos;
+          const name = ending.exec(state.src)?.[1]?.toLowerCase();
+          if (!name || !ACTIVE_HTML.has(name)) return false;
+        }
+        if (
+          declaration &&
+          ((source.startsWith("<?>", start) &&
+            context.htmlBlockStarts.has(start)) ||
+            hasActiveDeclarationEnd(state, context, declaration))
+        )
+          context.rejected = true;
+        context.markup.push({ start, end, scope: context.scope });
+      }
     }
     context.coveredUntil = end;
   }
@@ -559,6 +591,35 @@ function readHtmlSource(state: StateInline, silent: boolean): boolean {
     state.pos,
   );
   return true;
+}
+
+function brokenAngleDestination(state: StateInline): boolean {
+  let cursor = state.pos;
+  while (cursor && /\s/.test(state.src[cursor - 1]!)) cursor--;
+  const prefix = state.src.slice(Math.max(0, cursor - 2), cursor);
+  return prefix === "](" || prefix === "]:";
+}
+
+function activeDeclaration(state: StateInline): RegExpExecArray | null {
+  const declaration = /<\?|<!\s*(?:(doctype)\b|(\[cdata\[))/iy;
+  declaration.lastIndex = state.pos;
+  return declaration.exec(state.src);
+}
+
+function hasActiveDeclarationEnd(
+  state: StateInline,
+  context: HtmlSourceState,
+  match: RegExpExecArray,
+): boolean {
+  const terminator = match[1] ? ">" : match[2] ? "]]>" : "?>";
+  const key = `${context.offset}:${terminator}`;
+  let end = context.terminators.get(key) ?? 0;
+  const start = match.index + match[0].length;
+  if (end !== -1 && end < start) {
+    end = state.src.indexOf(terminator, start);
+    context.terminators.set(key, end);
+  }
+  return end !== -1;
 }
 
 function parseHtmlTag(source: string, offset: number): HtmlTag | undefined {
@@ -827,10 +888,16 @@ function normalizeImageMarkup(markdown: string, parser: Parser): string {
     markup: [],
     coveredUntil: 0,
     commentsExhausted: false,
+    terminators: new Map(),
+    htmlBlockStarts: new Set(),
     rejected: false,
   };
   parser.parse(source, context);
-  if (context.rejected || !context.markup.length) return markdown;
+  if (
+    context.rejected ||
+    (!context.markup.length && !context.htmlBlockStarts.size)
+  )
+    return markdown;
   const codePairs = new Map<number, number>();
   const closings = new Map<string, number>();
   for (let index = context.markup.length - 1; index >= 0; index--) {
@@ -871,7 +938,29 @@ function normalizeImageMarkup(markdown: string, parser: Parser): string {
     });
   }
   keepEmptiedLines(context, edits);
-  return applyHtmlSourceEdits(source, edits);
+  return applyHtmlSourceEdits(source, escapeUnusedBlockStarts(context, edits));
+}
+
+function escapeUnusedBlockStarts(
+  context: HtmlSourceState,
+  edits: HtmlSourceEdit[],
+): HtmlSourceEdit[] {
+  // The image parser enables HTML blocks. Their start can be inside an
+  // inline code span in the source parser, which leaves it unedited.
+  const result: HtmlSourceEdit[] = [];
+  let index = 0;
+  for (const start of context.htmlBlockStarts) {
+    while (index < edits.length && edits[index]!.end <= start)
+      result.push(edits[index++]!);
+    if (index === edits.length || start < edits[index]!.start)
+      result.push({
+        start,
+        end: start + 1,
+        replacement: "&lt;",
+        preserveLine: true,
+      });
+  }
+  return result.concat(edits.slice(index));
 }
 
 function applyHtmlSourceEdits(source: string, edits: HtmlSourceEdit[]): string {

@@ -10,6 +10,7 @@ from PIL import Image
 from pypdf import PdfReader
 
 HTML_POLICY_SOURCE = "tests/corpus/html-policy/document.md"
+UNFINISHED_ACTIVE_TEXT = ("<script", "<?xml", "<![CDATA[", "<!DOCTYPE")
 
 _WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _DRAWING = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -44,6 +45,7 @@ _EXPECTED_TEXT = (
     "<b onclick=sample tag stays text",
     "no-break title",
     "After rule.",
+    *UNFINISHED_ACTIVE_TEXT,
 )
 
 
