@@ -469,6 +469,10 @@ class JobFailure:
     expires_at: datetime
     detail: str | None = None
 
+    def __post_init__(self) -> None:
+        if self.detail is not None and self.detail not in ConversionErrorDetail:
+            raise ValueError("Job error detail is invalid")
+
 
 @dataclass(frozen=True, slots=True)
 class ExpiredJobObjects:
