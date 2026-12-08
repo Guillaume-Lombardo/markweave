@@ -186,10 +186,10 @@ export function AppShell({
           }}
         >
           <Wordmark version />
-          <div className="flex min-w-max flex-1 items-center gap-x-1.5 lg:contents">
+          <div className="flex min-w-0 flex-1 items-center gap-x-1.5 max-[359px]:min-w-max lg:contents">
             <div
               aria-label="Workspace"
-              className="segmented shrink-0 max-sm:text-[13px] [&>*]:px-0.5 sm:[&>*]:px-1.5 lg:[&>*]:px-2"
+              className="segmented shrink-0 max-sm:text-[13px] max-[359px]:[&>*]:px-2 min-[360px]:[&>*]:px-1 min-[390px]:[&>*]:px-1.5 lg:[&>*]:px-2"
               role="group"
             >
               <NavigationLink
@@ -217,7 +217,7 @@ export function AppShell({
               aria-controls={mobileId}
               aria-expanded={mobileOpen}
               aria-label={mobileOpen ? "Close menu" : `Open menu, ${workflow}`}
-              className="ml-auto min-h-11 w-14 min-w-0 shrink-0 flex-col gap-0 border-0 px-0 lg:hidden"
+              className="ml-auto min-h-11 w-14 min-w-11 flex-col gap-0 border-0 px-0 lg:hidden"
               onClick={() => setMobileOpen((value) => !value)}
               ref={mobileTrigger}
               variant="ghost"

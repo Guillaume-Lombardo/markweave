@@ -417,6 +417,9 @@ test("the selected native revision stays distinct from the usable preview and un
   expect(
     await screen.findByText("Showing DOCX revision 1. Revision 2 is selected."),
   ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Restore revision 2 as new revision" }),
+  ).toBeVisible();
   expect(screen.getByText(`Revision ID: ${secondNative.id}`)).not.toBeVisible();
   fireEvent.click(screen.getByText("Changes and source details"));
   expect(screen.getByText(`Revision ID: ${secondNative.id}`)).toBeVisible();
@@ -435,6 +438,9 @@ test("the selected native revision stays distinct from the usable preview and un
     screen.getByRole("button", { name: "Commit native preview" }),
   );
   expect(await screen.findByText("Showing DOCX revision 2.")).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Restore as new revision" }),
+  ).toBeVisible();
 });
 
 test("failed generation publication can be retried and reports a changed draft without replacing the source", async () => {
@@ -455,7 +461,9 @@ test("failed generation publication can be retried and reports a changed draft w
   };
   const api = setup({ restoredGeneration: generation });
   expect(await screen.findByText("Publication unavailable.")).toBeVisible();
-  expect(screen.getByText("Generation · DOCX · Succeeded").tagName).toBe("P");
+  expect(
+    screen.getByText("Generation · DOCX · Succeeded · Not published").tagName,
+  ).toBe("P");
   const retry = screen.getByRole("button", { name: "Retry publication" });
   api.generation.mockRejectedValueOnce(
     new ApiError(503, "UNAVAILABLE", "Generation status unavailable."),

@@ -35,6 +35,8 @@ test(
         "DOCX + PDF",
       ]);
       assert.equal(await radios.first().isChecked(), true);
+      const primary = page.getByRole("navigation", { name: "Primary" });
+      const workspace = primary.getByRole("group", { name: "Workspace" });
       for (const colorScheme of ["light", "dark"]) {
         await page.emulateMedia({ colorScheme });
         for (const width of [320, 360, 375, 390]) {
@@ -56,12 +58,35 @@ test(
           assert.ok(layout.height <= 44, scenario);
           assert.ok(layout.contentWidth <= layout.width, scenario);
           assert.equal(new Set(layout.tops).size, 1, scenario);
-          assert.ok(layout.labelHeights.every((height) => height >= 40), scenario);
+          assert.ok(
+            layout.labelHeights.every((height) => height >= 40),
+            scenario,
+          );
           assert.ok(layout.pageWidth <= width, scenario);
 
-          const version = page
-            .getByRole("navigation", { name: "Primary" })
-            .locator("sub");
+          const chips = await workspace.evaluate((element) =>
+            [...element.children].map((chip) => {
+              const range = document.createRange();
+              range.selectNodeContents(chip);
+              const text = range.getBoundingClientRect();
+              const bounds = chip.getBoundingClientRect();
+              return {
+                inset: Math.min(
+                  text.left - bounds.left,
+                  bounds.right - text.right,
+                ),
+                height: bounds.height,
+              };
+            }),
+          );
+          const minimumInset = width === 320 || width === 390 ? 6 : 4;
+          assert.ok(
+            chips.every(
+              ({ inset, height }) => inset >= minimumInset && height >= 36,
+            ),
+            `${width}px, ${colorScheme}: workspace chips ${JSON.stringify(chips)}`,
+          );
+          const version = primary.locator("sub");
           if (width >= 360) {
             const wordmark = await version.evaluate((element) => {
               const text = document.createRange();
@@ -72,17 +97,23 @@ test(
                 inline: subTop >= top && subTop < bottom,
                 headerHeight: element.closest("header").offsetHeight,
                 rail: getComputedStyle(element.closest("nav")).paddingLeft,
+                rowCenters: [...element.closest("nav").children]
+                  .map((child) => child.getBoundingClientRect())
+                  .filter(({ height }) => height > 0)
+                  .map(({ top, height }) => top + height / 2),
               };
             });
             assert.ok(
               wordmark.inline &&
                 wordmark.headerHeight <= 57 &&
+                Math.max(...wordmark.rowCenters) -
+                  Math.min(...wordmark.rowCenters) <=
+                  2 &&
                 wordmark.rail === (width === 390 ? "16px" : "8px"),
               JSON.stringify({ width, colorScheme, wordmark }),
             );
           }
         }
-        const workspace = page.getByRole("group", { name: "Workspace" });
         for (const chip of [
           segments.locator("label:has(:checked)"),
           workspace.locator('[data-active="true"]'),
@@ -97,7 +128,9 @@ test(
               return rgb.reduce((sum, channel, index) => {
                 const value = channel / 255;
                 const linear =
-                  value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+                  value <= 0.04045
+                    ? value / 12.92
+                    : ((value + 0.055) / 1.055) ** 2.4;
                 return sum + linear * [0.2126, 0.7152, 0.0722][index];
               }, 0);
             };
@@ -109,11 +142,32 @@ test(
               shadow: selected.boxShadow,
             };
           });
-          assert.ok(appearance.selected > appearance.track, JSON.stringify(appearance));
+          assert.ok(
+            appearance.selected > appearance.track,
+            JSON.stringify(appearance),
+          );
           assert.match(appearance.shadow, /inset/);
         }
       }
 
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const desktopChips = await workspace.evaluate((element) => {
+        const track = element.getBoundingClientRect();
+        return [...element.children].map((chip) => {
+          const box = chip.getBoundingClientRect();
+          return {
+            height: box.height,
+            top: box.top - track.top,
+            bottom: track.bottom - box.bottom,
+          };
+        });
+      });
+      assert.deepEqual(
+        desktopChips,
+        Array(2).fill({ height: 36, top: 2, bottom: 2 }),
+      );
+
+      await page.setViewportSize({ width: 390, height: 844 });
       const suffix = Date.now();
       for (const [format, signature] of [
         ["html", "<!DOCTYPE html>"],
@@ -175,6 +229,20 @@ test(
         );
       }
 
+      await page.locator('input[name="source"]').setInputFiles({
+        name: `missing-image-${suffix}.md`,
+        mimeType: "text/markdown",
+        buffer: Buffer.from("![Missing local figure](absent.png)\n"),
+      });
+      await output.getByText("DOCX", { exact: true }).click();
+      await page.getByRole("button", { name: "Convert", exact: true }).click();
+      const imageFailure = page.getByRole("alert").filter({
+        hasText:
+          /Markdown image is missing or unapproved\..* at line 1, column 1\./,
+      });
+      await imageFailure.waitFor({ timeout: 90_000 });
+      assert.doesNotMatch(await imageFailure.innerText(), /markdown_image/);
+
       await page.goto("/users");
       const reset = page.getByRole("button", {
         name: "Reset password for e2e-admin",
@@ -195,6 +263,13 @@ test(
           );
         });
         assert.ok(oneLine, `Reset password at ${width}px`);
+        assert.equal(
+          await workspace.evaluate(
+            (element) => getComputedStyle(element).backgroundColor,
+          ),
+          "rgba(0, 0, 0, 0)",
+          `Inactive workspace track at ${width}px`,
+        );
       }
     } finally {
       await browser.close();

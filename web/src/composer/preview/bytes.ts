@@ -31,7 +31,7 @@ export async function readBoundedResponse(
   if (
     response.headers.get("content-type")?.split(";")[0]?.trim() !== expectedType
   )
-    throw new Error("The preview has an unexpected file type.");
+    throw new Error("unexpected file type.");
   const declared = Number(response.headers.get("content-length"));
   if (declared > maximumBytes)
     throw new Error("The preview exceeds the configured size limit.");

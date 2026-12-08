@@ -5,6 +5,31 @@ import { formatDiagnostic } from "../src/conversion/warnings";
 
 test.each([
   [
+    "[markdown_image at 1:1] Missing local image 'missing.png'.",
+    {
+      text: "Missing local image 'missing.png' at line 1, column 1.",
+      code: "markdown_image",
+      line: 1,
+      column: 1,
+    },
+  ],
+  [
+    "[markdown_image at 2] Missing local image.",
+    {
+      text: "Missing local image at line 2.",
+      code: "markdown_image",
+      line: 2,
+    },
+  ],
+  [
+    "Missing local image. [markdown_image at 3]",
+    {
+      text: "Missing local image at line 3.",
+      code: "markdown_image",
+      line: 3,
+    },
+  ],
+  [
     "Markdown input contains raw HTML. [html_active_markup at 5:1]",
     {
       text: "Markdown input contains raw HTML at line 5, column 1.",

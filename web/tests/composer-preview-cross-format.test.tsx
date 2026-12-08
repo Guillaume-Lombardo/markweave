@@ -61,9 +61,7 @@ function preview(
 }
 
 function expectActive(revisionId: string, format: Format) {
-  expect(
-    screen.getByText(`${format.toUpperCase()} revision preview`),
-  ).toBeVisible();
+  expect(screen.getByText(`${format.toUpperCase()} preview`)).toBeVisible();
   expect(
     screen.getByRole("link", {
       name: `Download revision ${revisionNumber(revisionId)}`,

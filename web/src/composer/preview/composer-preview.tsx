@@ -395,12 +395,11 @@ export function ComposerPreview({
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
         <div className="flex items-center gap-2">
           <strong className="text-sm">
-            {displayFormat.toUpperCase()}
-            {activeForDraft ? " revision preview" : " preview"}
+            {displayFormat.toUpperCase()} preview
           </strong>
           {loading && <span role="status">Preparing revision…</span>}
         </div>
-        <div className="mt-2 flex min-w-0 flex-wrap items-end gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Button
             size="sm"
             type="button"
@@ -430,13 +429,22 @@ export function ComposerPreview({
                 Download revision {activeForDraft.revisionNumber}
               </Button>
             ) : (
-              <a href={activeForDraft.downloadUrl} download>
+              <a
+                href={activeForDraft.downloadUrl}
+                download
+                className="underline"
+              >
                 Download revision {activeForDraft.revisionNumber}
               </a>
             ))}
         </div>
       </div>
-      {(pathError || error) && <p role="alert">{pathError || error}</p>}
+      {(pathError || error) && (
+        <p role="alert" className="mb-2 text-sm text-danger">
+          Revision {revisionNumber} can&apos;t be previewed:{" "}
+          {pathError || error}
+        </p>
+      )}
       {!pathError &&
         !activeForDraft &&
         (onDownload ? (
@@ -471,7 +479,7 @@ export function ComposerPreview({
         aria-hidden={!officeVisible}
         className={
           officeVisible
-            ? "relative min-h-[34rem] overflow-hidden rounded border border-slate-300 bg-slate-100"
+            ? "relative min-h-[34rem] overflow-hidden rounded-card border border-line bg-subtle"
             : "hidden"
         }
       >
@@ -504,14 +512,14 @@ export function ComposerPreview({
           ))}
       </div>
       {displayFormat === "docx" && (
-        <p className="pt-2 text-xs text-slate-600">
+        <p className="pt-2 text-xs/[16px] text-muted">
           Native Word preview shows explicit page breaks. Natural Word
           pagination, some lists, footnotes, and fonts may differ. Download the
           revision for final review.
         </p>
       )}
       {displayFormat === "pptx" && (
-        <p className="pt-2 text-xs text-slate-600">
+        <p className="pt-2 text-xs/[16px] text-muted">
           Native PowerPoint preview may differ for grouped shapes, unsupported
           effects, and fonts. Download the revision for final review.
         </p>

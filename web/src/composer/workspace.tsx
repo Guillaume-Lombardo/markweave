@@ -1588,8 +1588,12 @@ function ComposerWorkspaceInner({
     draftGeneration?.status === "succeeded" &&
     draftGeneration.publishable &&
     (draftContent !== draft?.content || draftTitle !== draft?.title);
+  const awaitingPublication =
+    draftGeneration?.status === "succeeded" &&
+    draftGeneration.publishable &&
+    !generatedRevisionId;
   const generationStatus = draftGeneration
-    ? `Generation · ${draftGeneration.output.toUpperCase()} · ${draftGeneration.status[0]!.toUpperCase()}${draftGeneration.status.slice(1)}`
+    ? `Generation · ${draftGeneration.output.toUpperCase()} · ${draftGeneration.status[0]!.toUpperCase()}${draftGeneration.status.slice(1)}${awaitingPublication ? " · Not published" : ""}`
     : undefined;
   const publishableMarkdown =
     draft?.source_media_type === "text/markdown" ||
@@ -1606,6 +1610,10 @@ function ComposerWorkspaceInner({
   const format = previewArtifact
     ? fileFormat(previewArtifact.media_type)
     : null;
+  const displayedPreview =
+    format && activePreview?.draftId === draft?.id ? activePreview : null;
+  const previewMismatch =
+    displayedPreview !== null && displayedPreview.revisionId !== revision?.id;
   const officeTokens = Number(requestedTokens);
   const officeModel =
     modelReady &&
@@ -2893,9 +2901,7 @@ function ComposerWorkspaceInner({
                     </p>
                   ))}
                 {draftGeneration &&
-                  draftGeneration.status === "succeeded" &&
-                  draftGeneration.publishable &&
-                  !generatedRevisionId &&
+                  awaitingPublication &&
                   !hasUnsavedGenerationEdits && (
                     <Button
                       size="sm"
@@ -2960,10 +2966,10 @@ function ComposerWorkspaceInner({
             )}
             {revision ? (
               <>
-                {format && activePreview?.draftId === draft.id && (
+                {displayedPreview && (
                   <p role="status">
-                    {`Showing ${activePreview.format.toUpperCase()} revision ${activePreview.revisionNumber}.`}
-                    {activePreview.revisionId !== revision.id &&
+                    {`Showing ${displayedPreview.format.toUpperCase()} revision ${displayedPreview.revisionNumber}.`}
+                    {previewMismatch &&
                       ` Revision ${revision.number} is selected.`}
                   </p>
                 )}
@@ -3028,7 +3034,9 @@ function ComposerWorkspaceInner({
                       )
                     }
                   >
-                    Restore as new revision
+                    {previewMismatch
+                      ? `Restore revision ${revision.number} as new revision`
+                      : "Restore as new revision"}
                   </Button>
                 </div>
                 <details className="rounded-card border border-line bg-surface p-3">

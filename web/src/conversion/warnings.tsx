@@ -8,21 +8,20 @@ export function formatDiagnostic(message: string): {
   line?: number;
   column?: number;
 } {
-  const leading = /^\[([a-z0-9_]+)\]\s*/.exec(message);
+  const leading = /^\[([a-z0-9_]+)(?: at (\d+)(?::(\d+))?)?\]\s*/.exec(message);
   const summary = message.slice(leading?.[0].length ?? 0);
-  const trailing = /\[([a-z0-9_]+)(?: at (\d+):(\d+))?\]$/.exec(summary);
+  const trailing = /\[([a-z0-9_]+)(?: at (\d+)(?::(\d+))?)?\]$/.exec(summary);
   const code = trailing?.[1] ?? leading?.[1];
   const text = summary.slice(0, trailing?.index).trimEnd();
-  if (!trailing?.[2]) return { text, code };
+  const location = trailing?.[2] ? trailing : leading;
+  if (!location?.[2]) return { text, code };
 
-  const line = Number(trailing[2]);
-  const column = Number(trailing[3]);
-  return {
-    text: `${text.replace(/[.!?]$/, "")} at line ${line}, column ${column}.`,
-    code,
-    line,
-    column,
-  };
+  const line = Number(location[2]);
+  const summaryAtLine = `${text.replace(/[.!?]$/, "")} at line ${line}`;
+  if (!location[3]) return { text: `${summaryAtLine}.`, code, line };
+
+  const column = Number(location[3]);
+  return { text: `${summaryAtLine}, column ${column}.`, code, line, column };
 }
 
 export function splitFailureGuidance(

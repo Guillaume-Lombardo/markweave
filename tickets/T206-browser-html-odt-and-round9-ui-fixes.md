@@ -44,6 +44,8 @@ T122 (Done), round-8 UX decisions.
 
 - 2026-12-08: Implemented G10-1 through G10-9 and updated the browser assertions for the visible Composer frame and the eight-entry conversion history. Five standalone Playwright scenarios passed on the production frontend image with the published backend. The round-11 design council review is pending.
 
+- 2026-12-08: Implemented H11-1 through H11-8. Five Playwright scenarios passed on the production frontend image with the published standalone backend. The round-12 review bundle contains 44 captures. The independent design review is pending.
+
 ## Synchronization
 
 Keep status, scope, acceptance criteria, dependencies, and progress aligned with G1L-978.

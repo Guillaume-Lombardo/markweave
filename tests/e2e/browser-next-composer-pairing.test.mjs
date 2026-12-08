@@ -165,15 +165,25 @@ async function revisionNumber(page, revisionId) {
 
 async function assertDisplayed(page, draftId, selectedId, visibleId, format) {
   const history = page.getByRole("combobox", { name: "Revision history" });
-  await history.locator(`option[value="${selectedId}"]:checked`).waitFor({ state: "attached" });
+  await history
+    .locator(`option[value="${selectedId}"]:checked`)
+    .waitFor({ state: "attached" });
   const selectedNumber = await revisionNumber(page, selectedId);
   const visibleNumber = await revisionNumber(page, visibleId);
   const shown = `Showing ${format.toUpperCase()} revision ${visibleNumber}.`;
-  const status = selectedId === visibleId
-    ? shown
-    : `${shown} Revision ${selectedNumber} is selected.`;
+  const status =
+    selectedId === visibleId
+      ? shown
+      : `${shown} Revision ${selectedNumber} is selected.`;
   await page.getByText(status, { exact: true }).waitFor();
-  await page.getByText(`${format.toUpperCase()} revision preview`, { exact: true }).waitFor();
+  await page
+    .getByText(`${format.toUpperCase()} preview`, { exact: true })
+    .waitFor();
+  const restore =
+    selectedId === visibleId
+      ? "Restore as new revision"
+      : `Restore revision ${selectedNumber} as new revision`;
+  await page.getByRole("button", { name: restore, exact: true }).waitFor();
   if (format !== "pdf") {
     await page
       .getByTestId(`preview-${visibleId}`)
@@ -199,6 +209,44 @@ async function assertDisplayed(page, draftId, selectedId, visibleId, format) {
       .count(),
     0,
   );
+}
+
+async function assertFidelityContrast(page, note) {
+  try {
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      const contrast = await page.getByText(note).evaluate((element) => {
+        const pixels = document.createElement("canvas").getContext("2d");
+        const luminance = (color) => {
+          pixels.fillStyle = color;
+          pixels.fillRect(0, 0, 1, 1);
+          const rgb = [...pixels.getImageData(0, 0, 1, 1).data].slice(0, 3);
+          const weights = [0.2126, 0.7152, 0.0722];
+          return rgb.reduce((sum, channel, index) => {
+            const srgb = channel / 255;
+            const linear =
+              srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+            return sum + weights[index] * linear;
+          }, 0);
+        };
+        let parent = element;
+        let background = getComputedStyle(parent).backgroundColor;
+        while (parent.parentElement && background === "rgba(0, 0, 0, 0)") {
+          parent = parent.parentElement;
+          background = getComputedStyle(parent).backgroundColor;
+        }
+        const foreground = luminance(getComputedStyle(element).color);
+        const backdrop = luminance(background);
+        return (
+          (Math.max(foreground, backdrop) + 0.05) /
+          (Math.min(foreground, backdrop) + 0.05)
+        );
+      });
+      assert.ok(contrast >= 4.5, `${note} in ${colorScheme}: ${contrast}:1`);
+    }
+  } finally {
+    await page.emulateMedia({ colorScheme: null });
+  }
 }
 
 async function assertPairedDownload(page, draftId, revisionId, format) {
@@ -292,6 +340,24 @@ test(
       await history.selectOption(docxA);
       await assertDisplayed(page, draftId, docxA, docxA, "docx");
 
+      await assertFidelityContrast(page, /^Native Word preview/);
+      const wordFrame = page.getByTestId(`preview-${docxA}`).contentFrame();
+      assert.deepEqual(
+        await wordFrame.locator(".docx-wrapper").evaluate((wrapper) => ({
+          paper: getComputedStyle(document.body).backgroundColor,
+          background: getComputedStyle(wrapper).backgroundColor,
+          padding: getComputedStyle(wrapper).padding,
+          page: getComputedStyle(wrapper.querySelector("section.docx"))
+            .backgroundColor,
+        })),
+        {
+          paper: "rgb(246, 245, 241)",
+          background: "rgb(239, 237, 231)",
+          padding: "16px",
+          page: "rgb(255, 255, 255)",
+        },
+      );
+
       const sameFormat = await holdArtifact(
         page,
         artifact(draftId, docxB, "preview"),
@@ -339,7 +405,9 @@ test(
       brokenPptx.release();
       await page
         .getByRole("alert")
-        .filter({ hasText: /file type/ })
+        .filter({
+          hasText: `Revision ${await revisionNumber(page, pptx)} can't be previewed: unexpected file type.`,
+        })
         .waitFor();
       await assertDisplayed(page, draftId, pptx, docxA, "docx");
       await assertPairedDownload(page, draftId, docxA, "docx");
@@ -356,6 +424,7 @@ test(
       await assertDisplayed(page, draftId, pptx, docxA, "docx");
       toPptx.release();
       await assertDisplayed(page, draftId, pptx, pptx, "pptx");
+      await assertFidelityContrast(page, /^Native PowerPoint preview/);
       await assertPairedDownload(page, draftId, pptx, "pptx");
       await toPptx.remove();
 
@@ -370,7 +439,9 @@ test(
             artifact(draftId, docxB, "download") && response.status() === 401,
       );
       await page
-        .getByRole("button", { name: `Download revision ${await revisionNumber(page, docxB)}` })
+        .getByRole("button", {
+          name: `Download revision ${await revisionNumber(page, docxB)}`,
+        })
         .click();
       await unauthorizedDownload;
       await page.waitForURL("**/login");
@@ -378,6 +449,39 @@ test(
         await page.getByRole("heading", { name: "Composer" }).count(),
         0,
       );
+      await login(page);
+      await page.goto(`${baseURL}/composer?draft=${draftId}`);
+      const generate = page.getByRole("button", {
+        name: "Generate DOCX",
+        exact: true,
+      });
+      const publication = (url) =>
+        url.pathname.startsWith(
+          `/api/v1/composer/drafts/${draftId}/generations/`,
+        ) && url.pathname.endsWith("/publish");
+      await page.route(publication, (route) => route.fulfill({ status: 503 }));
+      await generate.click();
+      const unpublished = page.getByText(
+        "Generation · DOCX · Succeeded · Not published",
+        { exact: true },
+      );
+      await unpublished.waitFor({ timeout: 90_000 });
+      const retryPublication = page.getByRole("button", {
+        name: "Retry publication",
+      });
+      await retryPublication.waitFor();
+      await page
+        .getByRole("alert")
+        .filter({
+          hasText: "The service returned an unexpected response.",
+        })
+        .waitFor();
+      await page.unroute(publication);
+      await retryPublication.click();
+      await page
+        .getByText("Generated revision is ready to preview and download.")
+        .waitFor();
+      await unpublished.waitFor({ state: "hidden" });
       assert.deepEqual([...externalRequests], []);
     } finally {
       await context.close();
