@@ -56,7 +56,7 @@ def client_for(tmp_path: Path, *, pandoc: str = "/bin/true") -> TestClient:
 def previews_in_api_threads(mocker):
     """Plan previews on API threads so a test can observe patched internals."""
 
-    async def plan(_self, request):
+    async def plan(_self, request, *, disconnected=None):
         return await run_in_threadpool(plan_preview, request)
 
     mocker.patch.object(PreviewProcesses, "plan", plan)
@@ -265,7 +265,17 @@ def test_concurrent_quote_rich_previews_succeed_at_default_capacity(tmp_path) ->
     count = 4
     ready = Barrier(count, timeout=10)
     source = quoted_document("technical", 150_000)
-    with client_for(tmp_path) as client, ThreadPoolExecutor(max_workers=count) as pool:
+    # One user sends every preview here, so only the per-user cap is raised.
+    settings = settings_for(tmp_path).model_copy(
+        update={"presentation_preview_max_per_user": count}
+    )
+    with (
+        TestClient(
+            create_app(settings, scanner=TrustingUploadScanner()),
+            base_url="https://testserver",
+        ) as client,
+        ThreadPoolExecutor(max_workers=count) as pool,
+    ):
         headers = authenticate(client)
 
         def preview(_: int) -> int:

@@ -96,6 +96,9 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_CONVERSION_REQUEST_MAX_BYTES` | Required positive integer | Must exceed the standard upload limit. The difference is the multipart overhead added to the effective hard upload ceiling |
 | `MARKWEAVE_CONVERSION_UPLOAD_MAX_IN_FLIGHT` | Positive integer, defaults to 4 | Shared forward-upload slots per API process, from authenticated multipart reading through response cleanup |
 | `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PROCESSES` | Integer from 1 to 64, defaults to 1 | Presentation previews parsed at once per API process. Each preview runs in its own short-lived process outside the API process. Further previews wait while they hold a forward-upload slot |
+| `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PER_USER` | Positive integer, defaults to 1 | Presentation previews one user may have in flight per API process. Further previews from that user receive HTTP 429 with `Retry-After` |
+| `MARKWEAVE_PRESENTATION_PREVIEW_TIMEOUT_SECONDS` | Positive finite number, defaults to 120 | Deadline for the wait for a preview process and the preview itself. The process is killed and the API returns HTTP 503 with `Retry-After` |
+| `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` | Integer of at least 268435456, defaults to 1073741824 | Address-space cap for each preview process. A preview that reaches it receives HTTP 422 |
 | `MARKWEAVE_CONVERSION_UPLOAD_BODY_TIMEOUT_SECONDS` | Positive finite number, defaults to 120 | Total time allowed to receive the authenticated forward-upload body once it has a slot |
 | `MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS` | Integer from 1 to 65,536, defaults to 256 | Per-line visit cap and control for the total work allowed per Markdown parse during forward job submission, presentation planning, worker jobs, and local conversion |
 | `MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS` | Positive finite number, defaults to 3 | Cumulative CPU time allowed for blockquote lookahead per forward submission, presentation preview, worker job, or local conversion |
@@ -177,9 +180,30 @@ one keeps preview CPU and memory to one process next to the API: a 4 MB Markdown
 at about 460 MB, and starting a process adds about 0.25 s to each preview. Raise the value only
 when the container has spare CPU and memory for each additional preview. Waiting previews hold a
 forward-upload slot, so `MARKWEAVE_CONVERSION_UPLOAD_MAX_IN_FLIGHT` bounds the queue. The upload
-body deadline does not cover this wait. When a preview request is cancelled, for example at
-shutdown, its process is stopped. If the process stops before it returns a plan, the API returns
-HTTP 503 with `PRESENTATION_PREVIEW_UNAVAILABLE` and `Retry-After`.
+body deadline does not cover this wait.
+
+`MARKWEAVE_PRESENTATION_PREVIEW_MAX_PER_USER` bounds the previews one user may have in flight,
+from the malware scan of the upload to the end of the preview. A request over the cap is
+refused at once with HTTP 429, `PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED`, and `Retry-After`, so
+one user cannot fill the queue that every user shares.
+
+`MARKWEAVE_PRESENTATION_PREVIEW_TIMEOUT_SECONDS` is one deadline for the wait for a process and the
+preview itself. The default of 120 seconds leaves wide margin for a 4 MB preview, which took
+about 10 seconds on a shared four-core machine. A preview that reaches the deadline has its
+process killed, and the API returns HTTP 503 with `PRESENTATION_PREVIEW_UNAVAILABLE` and
+`Retry-After`. The same response reports a process that stops, cannot start, or returns output
+the API cannot read. The API also kills the process when the client disconnects or the request is
+cancelled. At shutdown, Uvicorn lets in-flight requests finish, so this deadline also bounds how
+long a preview can delay shutdown.
+
+`MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` caps the address space of each preview process.
+The default of 1 GiB is more than twice the peak of a 4 MB preview. A preview that reaches the
+cap fails with HTTP 422 and a content-free message. Each preview process also sets its
+out-of-memory score to the maximum, so if the container still runs out of memory, the kernel
+stops the preview before the API process.
+
+These limits apply per API process. With several API replicas, multiply them by the number of
+replicas when you size CPU and memory.
 
 PDF export profiles are selected on the job or inherited from a Word template. Both profiles
 use the existing LibreOffice executable, deadline, and PDF validation limits. The published image

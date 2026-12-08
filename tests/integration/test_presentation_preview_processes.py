@@ -1,20 +1,30 @@
 """Run presentation previews in real child processes, away from the API process."""
 
 import os
+import socket
+import time
+from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
-from threading import Barrier
+from threading import Barrier, Event, Thread
 from time import perf_counter
 from typing import Any
 
 import anyio
+import httpx
 import pytest
+import uvicorn
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from markweave.app import create_app
+from markweave.http.routers import presentations as presentation_routes
 from markweave.malware import TrustingUploadScanner
 from markweave.presentations import preparation, preview
 from markweave.presentations.preview import (
+    PreviewFailure,
+    PreviewLimits,
     PreviewProcesses,
     PreviewWorkerFailed,
     PreviewWorkerUnavailable,
@@ -34,18 +44,37 @@ CONCURRENT_SOURCE = quoted_document("technical", 300_000)
 # Generous bound for an unrelated request while previews run. Measured at under
 # 0.1 s on a loaded four-core machine; in-process parsing measured over 1 s.
 UNRELATED_REQUEST_BOUND_SECONDS = 2.0
+# Far below the address space any real preview needs, so the cap is hit.
+MEMORY_CAP_BYTES = 1 << 26
 LARGE_REQUEST = replace(
     REQUEST, archive_limits=replace(LIMITS, max_archive_bytes=2_000_000)
 )
+
+
+def _processes(**limits: Any) -> PreviewProcesses:
+    return PreviewProcesses(PreviewLimits(**limits))
 
 
 def _plan(processes: PreviewProcesses, request=REQUEST):
     return anyio.run(processes.plan, request)
 
 
+def _record_processes(mocker) -> list[Any]:
+    started: list[Any] = []
+    open_process = preview.open_process
+
+    async def record(*args, **kwargs):
+        process = await open_process(*args, **kwargs)
+        started.append(process)
+        return process
+
+    mocker.patch.object(preview, "open_process", side_effect=record)
+    return started
+
+
 def test_preview_runs_in_a_separate_process() -> None:
-    first = _plan(PreviewProcesses(1))
-    second = _plan(PreviewProcesses(1))
+    first = _plan(_processes())
+    second = _plan(_processes())
 
     assert first.titles == ("First", "Second")
     assert first.error is None
@@ -55,7 +84,7 @@ def test_preview_runs_in_a_separate_process() -> None:
 
 def test_preview_process_returns_safe_validation_errors() -> None:
     outcome = _plan(
-        PreviewProcesses(1), replace(REQUEST, content=b"---\ntitle: [private\n---\n")
+        _processes(), replace(REQUEST, content=b"---\ntitle: [private\n---\n")
     )
 
     assert outcome.error is not None
@@ -66,9 +95,7 @@ def test_preview_process_returns_safe_validation_errors() -> None:
 def test_preview_process_reports_internal_failures_without_detail() -> None:
     broken: Any = None
     with pytest.raises(PreviewWorkerFailed):
-        _plan(
-            PreviewProcesses(1), replace(REQUEST, archive=True, archive_limits=broken)
-        )
+        _plan(_processes(), replace(REQUEST, archive=True, archive_limits=broken))
 
 
 @pytest.mark.parametrize("source", [REQUEST.content, SLOW_SOURCE])
@@ -77,8 +104,14 @@ def test_stopped_preview_process_is_unavailable(mocker, source) -> None:
     # a large one breaks it.
     mocker.patch.object(preview, "_PREVIEW_PROCESS_MODULE", "markweave.missing")
 
-    with pytest.raises(PreviewWorkerUnavailable):
-        _plan(PreviewProcesses(1), replace(REQUEST, content=source))
+    with pytest.raises(PreviewWorkerUnavailable) as raised:
+        _plan(_processes(), replace(REQUEST, content=source))
+
+    assert raised.value.reason in {PreviewFailure.EXITED, PreviewFailure.BROKEN_PIPE}
+    # The traceback is counted, never kept.
+    assert raised.value.stderr_bytes > 0
+    if raised.value.reason is PreviewFailure.EXITED:
+        assert raised.value.exit_code == 1
 
 
 def test_preview_process_that_cannot_start_is_unavailable(mocker) -> None:
@@ -86,24 +119,18 @@ def test_preview_process_that_cannot_start_is_unavailable(mocker) -> None:
         preview, "open_process", side_effect=BlockingIOError("process limit")
     )
 
-    with pytest.raises(PreviewWorkerUnavailable):
-        _plan(PreviewProcesses(1))
+    with pytest.raises(PreviewWorkerUnavailable) as raised:
+        _plan(_processes())
+
+    assert raised.value.reason is PreviewFailure.START_FAILED
 
 
 def test_cancelled_preview_kills_its_process(mocker) -> None:
-    started = []
-    open_process = preview.open_process
-
-    async def record(*args, **kwargs):
-        process = await open_process(*args, **kwargs)
-        started.append(process)
-        return process
-
-    mocker.patch.object(preview, "open_process", side_effect=record)
+    started = _record_processes(mocker)
 
     async def cancel_running_preview() -> None:
         with anyio.move_on_after(1.0) as scope:
-            await PreviewProcesses(1).plan(replace(LARGE_REQUEST, content=SLOW_SOURCE))
+            await _processes().plan(replace(LARGE_REQUEST, content=SLOW_SOURCE))
         assert scope.cancelled_caught
 
     anyio.run(cancel_running_preview)
@@ -116,19 +143,19 @@ def test_cancelled_preview_kills_its_process(mocker) -> None:
 def test_preview_processes_respect_the_concurrency_limit(mocker) -> None:
     active = 0
     peak = 0
-    read_all = preview._read_all
+    read_bounded = preview._read_bounded
 
-    async def count(stream):
+    async def count(stream, limit):
         nonlocal active, peak
         active += 1
         peak = max(peak, active)
         try:
-            return await read_all(stream)
+            return await read_bounded(stream, limit)
         finally:
             active -= 1
 
-    mocker.patch.object(preview, "_read_all", side_effect=count)
-    processes = PreviewProcesses(1)
+    mocker.patch.object(preview, "_read_bounded", side_effect=count)
+    processes = _processes()
     request = replace(LARGE_REQUEST, content=CONCURRENT_SOURCE)
 
     outcomes = []
@@ -153,10 +180,8 @@ def test_concurrent_previews_do_not_delay_unrelated_requests(tmp_path, mocker) -
     count = 3
     ready = Barrier(count + 1, timeout=30)
     with (
-        TestClient(
-            create_app(settings_for(tmp_path), scanner=TrustingUploadScanner()),
-            base_url="https://testserver",
-        ) as client,
+        # One user sends every preview here, so only the per-user cap is raised.
+        _client(tmp_path, presentation_preview_max_per_user=count) as client,
         ThreadPoolExecutor(max_workers=count) as pool,
     ):
         headers = authenticate(client)
@@ -202,3 +227,244 @@ def test_stopped_preview_process_returns_a_retryable_error(tmp_path, mocker) -> 
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "1"
     assert response.json()["error"]["code"] == "PRESENTATION_PREVIEW_UNAVAILABLE"
+
+
+def test_preview_past_its_deadline_is_killed_and_frees_its_slot(mocker) -> None:
+    started = _record_processes(mocker)
+    processes = _processes(timeout_seconds=0.5)
+
+    async def time_out_then_preview_again():
+        with pytest.raises(PreviewWorkerUnavailable) as raised:
+            await processes.plan(replace(LARGE_REQUEST, content=SLOW_SOURCE))
+        assert raised.value.reason is PreviewFailure.TIMED_OUT
+        return await processes.plan(REQUEST)
+
+    outcome = anyio.run(time_out_then_preview_again)
+
+    assert outcome.titles == ("First", "Second")
+    assert len(started) == 2
+    assert started[0].returncode is not None
+    assert started[0].returncode < 0
+
+
+def test_queued_preview_times_out_without_a_process_or_a_copy(mocker) -> None:
+    started = _record_processes(mocker)
+    pickled = mocker.spy(preview.pickle, "dumps")
+    processes = _processes(timeout_seconds=0.2)
+
+    async def wait_behind_a_busy_slot():
+        held = anyio.Event()
+        release = anyio.Event()
+
+        async def hold_the_only_slot() -> None:
+            async with processes._current_limiter():
+                held.set()
+                await release.wait()
+
+        async with anyio.create_task_group() as group:
+            group.start_soon(hold_the_only_slot)
+            await held.wait()
+            with pytest.raises(PreviewWorkerUnavailable) as raised:
+                await processes.plan(REQUEST)
+            release.set()
+        return raised.value.reason
+
+    assert anyio.run(wait_behind_a_busy_slot) is PreviewFailure.TIMED_OUT
+    assert started == []
+    pickled.assert_not_called()
+
+
+def test_malformed_preview_output_is_unavailable(mocker) -> None:
+    # This module exits successfully without writing an outcome.
+    mocker.patch.object(preview, "_PREVIEW_PROCESS_MODULE", "markweave.version")
+
+    with pytest.raises(PreviewWorkerUnavailable) as raised:
+        _plan(_processes())
+
+    assert raised.value.reason is PreviewFailure.MALFORMED_OUTPUT
+
+
+def test_oversized_preview_output_is_refused_and_killed(mocker) -> None:
+    started = _record_processes(mocker)
+    mocker.patch.object(preview, "_OUTPUT_BASE_BYTES", 16)
+    mocker.patch.object(preview, "_OUTPUT_BYTES_PER_SOURCE_BYTE", 0)
+
+    with pytest.raises(PreviewWorkerUnavailable) as raised:
+        _plan(_processes())
+
+    assert raised.value.reason is PreviewFailure.OUTPUT_TOO_LARGE
+    assert started[0].returncode is not None
+
+
+def test_preview_over_its_memory_cap_fails_with_memory_error() -> None:
+    with pytest.raises(PreviewWorkerFailed) as raised:
+        _plan(
+            _processes(memory_limit_bytes=MEMORY_CAP_BYTES),
+            replace(LARGE_REQUEST, content=SLOW_SOURCE),
+        )
+
+    assert raised.value.exception_type == "MemoryError"
+
+
+def _client(tmp_path, **settings: Any) -> TestClient:
+    return TestClient(
+        create_app(
+            settings_for(tmp_path).model_copy(update=settings),
+            scanner=TrustingUploadScanner(),
+        ),
+        base_url="https://testserver",
+    )
+
+
+def _post_preview(client, headers, source: bytes):
+    return client.post(
+        "/api/v1/presentation-plan",
+        headers=headers,
+        files={"source": ("slides.md", source)},
+    )
+
+
+def test_preview_past_its_deadline_returns_a_retryable_error(tmp_path) -> None:
+    with _client(tmp_path, presentation_preview_timeout_seconds=0.5) as client:
+        response = _post_preview(client, authenticate(client), SLOW_SOURCE)
+
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "1"
+    assert response.json()["error"]["code"] == "PRESENTATION_PREVIEW_UNAVAILABLE"
+
+
+def test_preview_over_its_memory_cap_returns_a_validation_error(
+    tmp_path, mocker
+) -> None:
+    def capped(**limits: Any) -> PreviewLimits:
+        return PreviewLimits(**{**limits, "memory_limit_bytes": MEMORY_CAP_BYTES})
+
+    mocker.patch.object(presentation_routes, "PreviewLimits", side_effect=capped)
+    with _client(tmp_path) as client:
+        response = _post_preview(client, authenticate(client), SLOW_SOURCE)
+
+    assert response.status_code == 422
+    assert "memory" in response.json()["error"]["message"]
+
+
+def test_second_preview_from_one_user_is_refused_while_others_proceed(
+    tmp_path, mocker
+) -> None:
+    started = Event()
+    open_process = preview.open_process
+
+    async def record(*args, **kwargs):
+        process = await open_process(*args, **kwargs)
+        started.set()
+        return process
+
+    mocker.patch.object(preview, "open_process", side_effect=record)
+    with (
+        _client(tmp_path) as client,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        admin = authenticate(client)
+        assert (
+            client.post(
+                "/api/v1/admin/users",
+                headers=admin,
+                json={"username": "alice", "password": "alice-password"},
+            ).status_code
+            == 201
+        )
+        first = pool.submit(_post_preview, client, admin, CONCURRENT_SOURCE)
+        assert started.wait(30)
+
+        refused = _post_preview(client, admin, b"# One\n")
+        alice = client.post(
+            "/api/v1/login", json={"username": "alice", "password": "alice-password"}
+        )
+        accepted = _post_preview(
+            client, {"X-CSRF-Token": alice.json()["csrf_token"]}, b"# One\n"
+        )
+        assert first.result().status_code == 200
+
+    assert refused.status_code == 429
+    assert refused.headers["Retry-After"] == "1"
+    assert refused.json()["error"]["code"] == "PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED"
+    assert accepted.status_code == 200
+
+
+@contextmanager
+def _running_server(app: FastAPI) -> Generator[tuple[str, int]]:
+    """Serve ``app`` with Uvicorn on a loopback port and always stop it."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    port = listener.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+    thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started and thread.is_alive() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    try:
+        assert server.started
+        yield "127.0.0.1", port
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+        listener.close()
+        assert not thread.is_alive()
+
+
+def _wait_until(condition, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.02)
+    return condition()
+
+
+def test_client_disconnect_kills_the_preview_process(tmp_path, mocker) -> None:
+    started = _record_processes(mocker)
+    app = create_app(settings_for(tmp_path), scanner=TrustingUploadScanner())
+    with _running_server(app) as (host, port):
+        base_url = f"http://{host}:{port}"
+        with httpx.Client(base_url=base_url) as client:
+            login = client.post(
+                "/api/v1/login",
+                headers={"Origin": base_url},
+                json={"username": "admin", "password": "test-password"},
+            )
+            assert login.status_code == 200
+            headers = {
+                "Cookie": f"md_converter_session={login.cookies['md_converter_session']}",
+                "X-CSRF-Token": login.json()["csrf_token"],
+            }
+            upload = client.build_request(
+                "POST",
+                "/api/v1/presentation-plan",
+                headers=headers,
+                files={"source": ("handover.md", SLOW_SOURCE)},
+            )
+            body = upload.read()
+            head = "".join(
+                f"{name}: {value}\r\n"
+                for name, value in upload.headers.items()
+                if name.lower() != "connection"
+            )
+            with socket.create_connection((host, port), timeout=30) as raw:
+                raw.sendall(
+                    f"POST /api/v1/presentation-plan HTTP/1.1\r\n{head}\r\n".encode()
+                    + body
+                )
+                assert _wait_until(lambda: bool(started), 30)
+                time.sleep(0.2)
+            # The client is gone; its preview must stop well before it would end.
+            assert _wait_until(lambda: started[0].returncode is not None, 2.0)
+            assert started[0].returncode < 0
+
+            again = client.post(
+                "/api/v1/presentation-plan",
+                headers=headers,
+                files={"source": ("slides.md", b"# One\n")},
+            )
+    assert again.status_code == 200
+    assert again.json()["titles"] == ["One"]

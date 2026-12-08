@@ -2,19 +2,29 @@
 
 import io
 import json
+import logging
 import os
 import pickle
 from dataclasses import replace
+from uuid import uuid4
 
+import anyio
 import pytest
 
 from markweave.conversion import markdown_blockquote
-from markweave.presentations import preview
+from markweave.http.routers import presentations as presentation_routes
+from markweave.presentations import preview, preview_process
 from markweave.presentations.models import PresentationDialect
 from markweave.presentations.preview import (
+    PreviewFailure,
+    PreviewLimits,
     PreviewOutcome,
+    PreviewProcesses,
     PreviewRequest,
+    PreviewUserLimitExceeded,
     PreviewWorkerFailed,
+    PreviewWorkerUnavailable,
+    log_preview_failure,
     plan_preview,
     serve_one,
 )
@@ -87,9 +97,46 @@ def test_outcome_round_trips_as_json() -> None:
     assert PreviewOutcome.from_json(outcome.to_json()) == outcome
 
 
-def test_outcome_reports_an_internal_failure_without_detail() -> None:
-    with pytest.raises(PreviewWorkerFailed):
-        PreviewOutcome.from_json(b'{"internal_error": true}')
+@pytest.mark.parametrize(
+    ("payload", "exception_type"),
+    [
+        (b'{"internal_error": "MemoryError"}', "MemoryError"),
+        (b'{"internal_error": true}', "unknown"),
+    ],
+)
+def test_outcome_reports_an_internal_failure_by_type_only(
+    payload, exception_type
+) -> None:
+    with pytest.raises(PreviewWorkerFailed) as raised:
+        PreviewOutcome.from_json(payload)
+
+    assert raised.value.exception_type == exception_type
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"not json",
+        b"\xff",
+        b"[]",
+        b'{"dialect": "markdown"}',
+        b'{"dialect": "unknown", "titles": [], "warnings": [],'
+        b' "explicit_breaks": false, "error": null, "process_id": 1}',
+        b'{"dialect": "markdown", "titles": [1], "warnings": [],'
+        b' "explicit_breaks": false, "error": null, "process_id": 1}',
+        b'{"dialect": "markdown", "titles": [], "warnings": [],'
+        b' "explicit_breaks": "yes", "error": null, "process_id": 1}',
+        b'{"dialect": "markdown", "titles": [], "warnings": [],'
+        b' "explicit_breaks": false, "error": 3, "process_id": 1}',
+        b'{"dialect": "markdown", "titles": [], "warnings": [],'
+        b' "explicit_breaks": false, "error": null, "process_id": "1"}',
+        b'{"dialect": "markdown", "titles": 5, "warnings": [],'
+        b' "explicit_breaks": false, "error": null, "process_id": 1}',
+    ],
+)
+def test_outcome_rejects_malformed_output(payload) -> None:
+    with pytest.raises(ValueError):
+        PreviewOutcome.from_json(payload)
 
 
 def test_serve_one_reads_a_pickled_request_and_writes_json() -> None:
@@ -110,4 +157,135 @@ def test_serve_one_hides_unexpected_failure_messages(mocker) -> None:
 
     serve_one(io.BytesIO(pickle.dumps(REQUEST)), sink)
 
-    assert json.loads(sink.getvalue()) == {"internal_error": True}
+    assert json.loads(sink.getvalue()) == {"internal_error": "ValueError"}
+
+
+def test_serve_one_reports_an_unreadable_request_by_type() -> None:
+    sink = io.BytesIO()
+
+    serve_one(io.BytesIO(b"not a pickle"), sink)
+
+    assert json.loads(sink.getvalue()) == {"internal_error": "UnpicklingError"}
+
+
+def test_limit_preview_process_caps_memory_and_raises_the_oom_score(mocker) -> None:
+    score = io.BytesIO()
+    score.close = lambda: None
+    opened = mocker.patch("builtins.open", return_value=score)
+    mocker.patch.object(
+        preview.resource, "getrlimit", return_value=(1, preview.resource.RLIM_INFINITY)
+    )
+    setrlimit = mocker.patch.object(preview.resource, "setrlimit")
+
+    preview.limit_preview_process(1 << 30)
+
+    opened.assert_called_once_with("/proc/self/oom_score_adj", "wb")
+    assert score.getvalue() == b"1000"
+    setrlimit.assert_called_once_with(
+        preview.resource.RLIMIT_AS, (1 << 30, preview.resource.RLIM_INFINITY)
+    )
+
+
+def test_limit_preview_process_keeps_a_lower_hard_limit(mocker) -> None:
+    mocker.patch("builtins.open", side_effect=PermissionError)
+    mocker.patch.object(preview.resource, "getrlimit", return_value=(1, 1 << 28))
+    setrlimit = mocker.patch.object(preview.resource, "setrlimit")
+
+    preview.limit_preview_process(1 << 30)
+
+    setrlimit.assert_called_once_with(preview.resource.RLIMIT_AS, (1 << 28, 1 << 28))
+
+
+def test_preview_process_main_limits_itself_then_serves_one_request(mocker) -> None:
+    limit = mocker.patch.object(preview_process, "limit_preview_process")
+    sink = io.BytesIO()
+
+    preview_process.main(["268435456"], io.BytesIO(pickle.dumps(REQUEST)), sink)
+
+    limit.assert_called_once_with(268_435_456)
+    assert json.loads(sink.getvalue())["titles"] == ["First", "Second"]
+
+
+def test_admit_limits_each_user_independently() -> None:
+    processes = PreviewProcesses(PreviewLimits(max_per_user=1))
+    first, second = uuid4(), uuid4()
+
+    with (
+        processes.admit(first),
+        processes.admit(second),
+        pytest.raises(PreviewUserLimitExceeded),
+        processes.admit(first),
+    ):
+        pass
+    with processes.admit(first):
+        pass
+
+
+def test_admit_counts_up_to_the_configured_limit() -> None:
+    processes = PreviewProcesses(PreviewLimits(max_per_user=2))
+    owner = uuid4()
+
+    with (
+        processes.admit(owner),
+        processes.admit(owner),
+        pytest.raises(PreviewUserLimitExceeded),
+        processes.admit(owner),
+    ):
+        pass
+    with processes.admit(owner), processes.admit(owner):
+        pass
+
+
+@pytest.mark.parametrize(
+    ("error", "level", "fields"),
+    [
+        (
+            PreviewWorkerFailed("MemoryError"),
+            logging.ERROR,
+            {"exception_type": "MemoryError"},
+        ),
+        (
+            PreviewWorkerUnavailable(
+                PreviewFailure.EXITED, exit_code=-9, stderr_bytes=12
+            ),
+            logging.WARNING,
+            {"preview_failure": "exited", "exit_code": -9, "stderr_bytes": 12},
+        ),
+        (
+            PreviewWorkerUnavailable(PreviewFailure.DISCONNECTED),
+            logging.INFO,
+            {"preview_failure": "disconnected", "stderr_bytes": 0},
+        ),
+    ],
+)
+def test_log_preview_failure_records_content_free_fields(
+    mocker, error, level, fields
+) -> None:
+    logged = mocker.spy(preview, "log_event")
+    owner = uuid4()
+
+    log_preview_failure(error, owner)
+
+    logged.assert_called_once_with(
+        "presentation_preview_failed", level=level, owner_id=str(owner), **fields
+    )
+
+
+def test_disconnect_waiter_ignores_other_messages_until_disconnect() -> None:
+    messages = iter([{"type": "http.request"}, {"type": "http.disconnect"}])
+
+    async def receive():
+        return next(messages)
+
+    anyio.run(presentation_routes._disconnect_waiter(receive))
+
+    assert next(messages, None) is None
+
+
+def test_disconnect_waiter_without_a_receive_channel_never_finishes() -> None:
+    async def wait_briefly() -> bool:
+        with anyio.move_on_after(0.05) as scope:
+            await presentation_routes._disconnect_waiter(None)()
+        return scope.cancelled_caught
+
+    assert anyio.run(wait_briefly)

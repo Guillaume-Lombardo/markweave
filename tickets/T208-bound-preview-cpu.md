@@ -57,6 +57,24 @@ Source: round-3 security review of PR #437, finding 3 (informational, outside T1
     concurrency limit, and concurrent previews with a 2-second bound on an unrelated request),
     and a final-image E2E test previews a confirmed 4 MB document in both profiles while probing
     an unrelated request.
+- 2026-12-08: Addressed security review r1 on PR #447.
+  `MARKWEAVE_PRESENTATION_PREVIEW_TIMEOUT_SECONDS` (default 120) is one deadline for the queue
+  wait and the child; on expiry the child is killed and the API returns HTTP 503 with
+  `Retry-After`. A watcher on `http.disconnect` kills the child when the client leaves, tested
+  under a real Uvicorn server. `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PER_USER` (default 1) refuses
+  further previews from the same user with HTTP 429 `PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED`.
+  `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` (default 1 GiB, about twice the 4 MB peak)
+  sets `RLIMIT_AS` in the child, which also sets its `oom_score_adj` to 1000; a preview over the
+  cap returns HTTP 422. Child output is read up to 1 MiB plus eight bytes per source byte,
+  malformed output returns HTTP 503, stderr is counted but never kept, and failures log a
+  content-free `presentation_preview_failed` event with the failure kind, exit code, exception
+  type, and stderr byte count. The request is pickled only after a process slot is free.
+- 2026-12-08: Fixed the final-image E2E failure on the 4 MB preview (HTTP 503
+  `UPLOAD_SCANNER_UNAVAILABLE`). The fake ClamAV sidecar closed INSTREAM connections above 2 MB,
+  below the 4 MB confirmed ceiling the E2E settings admit. Its stream cap is now 16 MB, like a
+  bounded `StreamMaxLength`; scanning stays enabled. The E2E test also checks with `podman top`
+  that a preview process runs inside the container, and that a second preview from the same user
+  receives HTTP 429.
 
 ## Synchronization
 

@@ -386,6 +386,15 @@ def test_queue_snapshot_rejects_invalid_gauge_values(snapshot: Any) -> None:
         ("duration_seconds", -1.0),
         ("duration_seconds", float("nan")),
         ("duration_seconds", 31_536_001),
+        ("runtime_state", "private-state"),
+        ("preview_failure", "private failure"),
+        ("exception_type", "Error: private quotation"),
+        ("exception_type", 3),
+        ("exit_code", 256),
+        ("exit_code", "1"),
+        ("exit_code", True),
+        ("stderr_bytes", -1),
+        ("stderr_bytes", 1 << 41),
     ],
 )
 def test_structured_log_values_reject_hostile_or_unbounded_data(
@@ -393,6 +402,18 @@ def test_structured_log_values_reject_hostile_or_unbounded_data(
 ) -> None:
     with pytest.raises(ValueError, match=r"Log|Worker"):
         cast(Any, log_event)("readiness_failed", **{field: value})
+
+
+def test_preview_failure_log_fields_are_accepted() -> None:
+    log_event(
+        "presentation_preview_failed",
+        level=logging.WARNING,
+        owner_id="00000000-0000-0000-0000-000000000001",
+        preview_failure="exited",
+        exit_code=-9,
+        stderr_bytes=12,
+        exception_type="pickle.UnpicklingError",
+    )
 
 
 def test_formatter_replaces_unsafe_event_and_drops_unsafe_allowlisted_values() -> None:

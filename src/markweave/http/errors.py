@@ -55,7 +55,10 @@ from markweave.persistence.composer.typed_templates import (
     TypedTemplateNotFoundError,
 )
 from markweave.persistence.errors import PersistenceError
-from markweave.presentations.preview import PreviewWorkerUnavailable
+from markweave.presentations.preview import (
+    PreviewUserLimitExceeded,
+    PreviewWorkerUnavailable,
+)
 from markweave.reversion_jobs.errors import (
     ReversionJobConflictError,
     ReversionJobNotFoundError,
@@ -175,7 +178,9 @@ class ConversionUploadCapacityExceeded(Exception):
 
 
 def _install_upload_capacity_handlers(app: FastAPI) -> None:
-    """Map exhausted forward-upload and preview capacity to retryable 503s."""
+    """Map exhausted upload and preview capacity to retryable errors."""
+
+    _install_preview_user_limit_handler(app)
 
     @app.exception_handler(ConversionUploadCapacityExceeded)
     def conversion_upload_capacity_handler(
@@ -206,7 +211,26 @@ def _install_upload_capacity_handlers(app: FastAPI) -> None:
             content={
                 "error": {
                     "code": "PRESENTATION_PREVIEW_UNAVAILABLE",
-                    "message": "The presentation preview process stopped. Retry the preview.",
+                    "message": "The presentation preview did not finish. Retry the preview.",
+                }
+            },
+        )
+
+
+def _install_preview_user_limit_handler(app: FastAPI) -> None:
+    @app.exception_handler(PreviewUserLimitExceeded)
+    def presentation_preview_user_limit_handler(
+        request: Request, _error: PreviewUserLimitExceeded
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            headers={
+                "Retry-After": str(request.app.state.conversion_retry_after_seconds)
+            },
+            content={
+                "error": {
+                    "code": "PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED",
+                    "message": "Your previous presentation preview is still running.",
                 }
             },
         )

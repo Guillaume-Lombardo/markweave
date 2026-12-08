@@ -71,6 +71,9 @@ def test_security_defaults_and_secret_redaction() -> None:
     assert settings.insecure_evaluation_mode is False
     assert settings.conversion_upload_max_in_flight == 4
     assert settings.presentation_preview_max_processes == 1
+    assert settings.presentation_preview_max_per_user == 1
+    assert settings.presentation_preview_timeout_seconds == 120
+    assert settings.presentation_preview_memory_limit_bytes == 1_073_741_824
     assert settings.conversion_upload_body_timeout_seconds == 120
     assert settings.conversion_blockquote_max_line_visits == 256
     assert settings.conversion_blockquote_timeout_seconds == 3
@@ -458,6 +461,10 @@ def test_public_origin_rejects_non_origin_urls(public_origin: str) -> None:
         {"conversion_upload_max_in_flight": 0},
         {"presentation_preview_max_processes": 0},
         {"presentation_preview_max_processes": 65},
+        {"presentation_preview_max_per_user": 0},
+        {"presentation_preview_timeout_seconds": 0},
+        {"presentation_preview_timeout_seconds": float("inf")},
+        {"presentation_preview_memory_limit_bytes": 268_435_455},
         {"conversion_upload_body_timeout_seconds": 0},
         {"conversion_upload_body_timeout_seconds": float("inf")},
         {"conversion_blockquote_max_line_visits": 0},

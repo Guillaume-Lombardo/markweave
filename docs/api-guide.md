@@ -101,9 +101,14 @@ When the API process runs out of forward-upload slots, it returns HTTP 503 with
 body or reserved a job. Retry after that interval with the same payload and idempotency key.
 `POST /api/v1/presentation-plan` uses the same upload slots. It parses the source in a separate
 preview process, not in the API process, and waits for one of
-`MARKWEAVE_PRESENTATION_PREVIEW_MAX_PROCESSES` processes when all are busy. If a preview process
-stops before it returns a plan, for example because the container ran out of memory, the request
-returns HTTP 503 with `PRESENTATION_PREVIEW_UNAVAILABLE` and `Retry-After`. Retry the same preview.
+`MARKWEAVE_PRESENTATION_PREVIEW_MAX_PROCESSES` processes when all are busy. If a preview does not
+finish within `MARKWEAVE_PRESENTATION_PREVIEW_TIMEOUT_SECONDS`, or its process stops before it
+returns a plan, the request returns HTTP 503 with `PRESENTATION_PREVIEW_UNAVAILABLE` and
+`Retry-After`. Retry the same preview. A preview that needs more memory than
+`MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` returns HTTP 422. Each user may have
+`MARKWEAVE_PRESENTATION_PREVIEW_MAX_PER_USER` previews in flight; another preview from that user
+returns HTTP 429 with `PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED` and `Retry-After`. Disconnecting
+stops the preview process.
 An incomplete upload that exceeds the body deadline returns HTTP 408 with
 `CONVERSION_UPLOAD_TIMED_OUT`. The server discards the partial upload and closes HTTP/1.1
 connections after sending this response.

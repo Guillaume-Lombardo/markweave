@@ -455,8 +455,11 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
     body, media_type = multipart(
         [("allow_large_archive", "true")], [("source", "handover.md", source)]
     )
+    small_body, small_media_type = multipart([], [("source", "slides.md", b"# One\n")])
 
     latencies = []
+    child_seen = False
+    second_preview = None
     with ThreadPoolExecutor(max_workers=1) as pool:
         # A 4 MB preview can exceed the default 30-second read timeout.
         preview = pool.submit(
@@ -472,6 +475,16 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
             started = monotonic()
             expect(prober.request("GET", "/api/v1/session"), 200, "read session")
             latencies.append(monotonic() - started)
+            if not child_seen and _preview_process_running():
+                child_seen = True
+                # The same user may not start a second preview meanwhile.
+                second_preview = previewer.request(
+                    "POST",
+                    "/api/v1/presentation-plan",
+                    body=small_body,
+                    content_type=small_media_type,
+                    mutate=True,
+                )
             sleep(0.2)
         planned = preview.result()
 
@@ -479,7 +492,44 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
     assert decode_object(planned, "read the 4 MB presentation plan")["titles"] == [
         "Handover"
     ]
-    # The preview runs in its own process, so the API keeps answering. In-process
-    # parsing delayed this request by more than a second on a shared machine.
+    # Parsing ran in a separate process inside the container.
+    assert child_seen
+    assert second_preview is not None
+    expect(second_preview, 429, "refuse a second preview from the same user")
+    assert second_preview.headers["retry-after"] == "1"
+    assert (
+        decode_object(second_preview, "read the refused preview")["error"]["code"]
+        == "PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED"
+    )
+    # One 4 MB preview alone delays no request by much; this bound guards the
+    # documented limit while the preview runs.
     assert latencies
     assert max(latencies) < 2.0, latencies
+    expect(
+        previewer.request(
+            "POST",
+            "/api/v1/presentation-plan",
+            body=small_body,
+            content_type=small_media_type,
+            mutate=True,
+        ),
+        200,
+        "preview again once the first preview finished",
+    )
+
+
+def _preview_process_running() -> bool:
+    listed = subprocess.run(
+        [
+            "podman",
+            "top",
+            os.environ["MARKWEAVE_E2E_CONVERSION_CONTAINER"],
+            "pid",
+            "args",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return "markweave.presentations.preview_process" in listed.stdout

@@ -55,7 +55,10 @@ from markweave.http.errors import (
     capacity_error_responses,
     error_responses,
 )
-from markweave.http.middleware import CONVERSION_UPLOAD_LIFETIME
+from markweave.http.middleware import (
+    CONVERSION_UPLOAD_LIFETIME,
+    CONVERSION_UPLOAD_RECEIVE,
+)
 from markweave.http.responses import conversion_response, template_response
 from markweave.http.schemas import (
     ConversionOptionsResponse,
@@ -143,6 +146,9 @@ def upload_route(dependencies: HttpDependencies) -> type[APIRoute]:
                         raise ConversionRequestTooLarge
                     return message
 
+                # The body wrapper enforces the upload deadline; a disconnect
+                # watcher must keep working after it.
+                setattr(request.state, CONVERSION_UPLOAD_RECEIVE, request.receive)
                 bounded_request = Request(request.scope, receive)
                 try:
                     settings = dependencies.settings
