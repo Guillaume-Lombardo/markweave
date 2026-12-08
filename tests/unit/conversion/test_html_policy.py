@@ -473,6 +473,11 @@ def test_final_ast_is_validated_through_metadata(
             ApprovedMarkdown("safe", PurePosixPath("source.md")),
         )
     assert captured.value.detail is detail
+    assert captured.value.code is (
+        ConversionErrorCode.PANDOC_FAILURE
+        if detail is ConversionErrorDetail.INVALID_PANDOC_AST
+        else ConversionErrorCode.VALIDATION
+    )
 
 
 @pytest.mark.parametrize(
@@ -488,7 +493,9 @@ def test_final_ast_is_validated_through_metadata(
 def test_final_ast_requires_pandoc_document_shape(ast: bytes) -> None:
     with pytest.raises(ConversionError, match="invalid document structure") as captured:
         validate_pandoc_ast(ijson.basic_parse(ast), ApprovedMarkdown("safe"))
+    assert captured.value.code is ConversionErrorCode.PANDOC_FAILURE
     assert captured.value.detail is ConversionErrorDetail.INVALID_PANDOC_AST
+    assert str(captured.value) == "Pandoc produced an invalid document structure."
 
 
 def test_raw_html_error_keeps_its_detail_with_any_diagnostic() -> None:
