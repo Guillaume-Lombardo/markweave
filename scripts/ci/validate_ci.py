@@ -236,7 +236,7 @@ class ReleaseWorkflowPolicy:
 
 
 CONTAINER_RELEASE_CANONICAL_DIGEST = (
-    "268c3a3455186a79f8b6b1e2ea47471cc6f9010639488465fffdf1588f040e60"
+    "6fdb5968d3e2a1d914f594306b5604ed110efd954b407c30f86d157aa714cae1"
 )
 CONTAINER_QUALIFY_CANONICAL_DIGEST = (
     "f844453085066fd29dbf8dedd18b79a39c8ddf747247cbadeab91ff779993836"
@@ -248,8 +248,12 @@ CONTAINER_PAIR_PUBLISHER_CANONICAL_DIGEST = (
     "3a61c6bd75e47afe761ead42b77f73ae46cc0da2e8430f09e5dce0f74a7d6fdc"
 )
 RELEASE_IMAGE_ROLES = ("backend", "frontend", "reverse_attempt")
+RELEASE_TAG_IDENTITY_CHECK = (
+    'test "$(python -m scripts.ci.github_read "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG"'
+    ' | jq -r .object.sha)" = "$SOURCE_SHA"'
+)
 PRODUCTION_RELEASE_CANONICAL_DIGEST = (
-    "ce7f59280baf870bc4c8e305d92b805d066108b3c26956273f71e1b889a3214a"
+    "88647a303d49cebcd781d94222c0bcf6ea4373d4953b91df8af2d84e8301667c"
 )
 
 
@@ -2711,7 +2715,7 @@ def validate_container_release_workflow_text(  # noqa: PLR0912, PLR0915
     errors.extend(validate_container_publish_pair_text(pair_publisher))
     for required in (
         'test "$RELEASE_TAG" = "v$RELEASE_VERSION"',
-        'test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"',
+        RELEASE_TAG_IDENTITY_CHECK,
         "[.tag_name, .target_commitish, .draft, .prerelease] | @tsv",
         "container-release-${{ inputs.tag }}",
         "sudo apt-get install --yes podman skopeo",
@@ -2757,7 +2761,7 @@ def validate_container_release_workflow_text(  # noqa: PLR0912, PLR0915
     ]
     identity_run = identity_steps[0].get("run") if len(identity_steps) == 1 else None
     for required in (
-        'test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"',
+        RELEASE_TAG_IDENTITY_CHECK,
         "[.tag_name, .target_commitish, .draft, .prerelease] | @tsv",
         "= \"$RELEASE_TAG\"$'\\t'\"$SOURCE_SHA\"$'\\tfalse\\tfalse'",
     ):
@@ -2794,7 +2798,8 @@ def validate_container_release_workflow_text(  # noqa: PLR0912, PLR0915
     for required in (
         'test "$RELEASE_TAG" = "v$RELEASE_VERSION"',
         'git show "$SOURCE_SHA:pyproject.toml"',
-        'actions/workflows/container-release.yml" --jq .id',
+        RELEASE_TAG_IDENTITY_CHECK,
+        'actions/workflows/container-release.yml" | jq -r .id',
         ".repository.id == $repository_id",
         ".head_repository.id == $repository_id",
         ".workflow_run.repository_id == $repository_id",
@@ -2855,6 +2860,19 @@ def validate_container_release_workflow_text(  # noqa: PLR0912, PLR0915
     ):
         errors.append(
             "container Release evidence upload must bind the explicit repository"
+        )
+    if (
+        not isinstance(evidence_run, str)
+        or RELEASE_TAG_IDENTITY_CHECK.replace(
+            "python -m scripts.ci.github_read", "read_public_github"
+        )
+        not in evidence_run
+        or 'GH_TOKEN="$token" gh api "$1"' not in evidence_run
+        or 'curl --disable --fail --silent --show-error --max-time 10 -- "https://api.github.com/$1"'
+        not in evidence_run
+    ):
+        errors.append(
+            "container Release evidence must verify the exact public tag with optional authentication"
         )
     publish_steps = [
         step
@@ -3036,6 +3054,20 @@ def validate_production_release_workflow_text(  # noqa: PLR0912, PLR0915
             errors.append(
                 "automatic release must gate remote checks on changelog validation"
             )
+        preflight = detect_steps[indices[-1]].get("run")
+        if not isinstance(preflight, str) or not all(
+            f'{kind}_status="$(python -m scripts.ci.github_read --status \\\n'
+            f'  "repos/$GITHUB_REPOSITORY/{endpoint}/$RELEASE_TAG")"'
+            in preflight
+            and f'test "${kind}_status" = 404' in preflight
+            for kind, endpoint in (
+                ("tag", "git/ref/tags"),
+                ("release", "releases/tags"),
+            )
+        ):
+            errors.append(
+                "automatic release must check both GitHub collisions with optional authentication"
+            )
     create_steps = [
         step
         for step in _job_steps(workflow, "create-release")
@@ -3044,11 +3076,8 @@ def validate_production_release_workflow_text(  # noqa: PLR0912, PLR0915
     create_run = create_steps[0].get("run") if len(create_steps) == 1 else None
     tag_post = '--method POST "repos/$GITHUB_REPOSITORY/git/refs"'
     release_post = '--method POST "repos/$GITHUB_REPOSITORY/releases"'
-    exact_tag_check = (
-        'gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha'
-    )
     exact_release_check = (
-        "--jq '[.tag_name, .target_commitish, .draft, .prerelease] | @tsv'"
+        "| jq -r '[.tag_name, .target_commitish, .draft, .prerelease] | @tsv'"
     )
     if not isinstance(create_run, str):
         errors.append("automatic release lacks the unique atomic creation step")
@@ -3056,7 +3085,7 @@ def validate_production_release_workflow_text(  # noqa: PLR0912, PLR0915
         tag_post not in create_run
         or release_post not in create_run
         or create_run.index(tag_post) > create_run.index(release_post)
-        or create_run.count(exact_tag_check) < PARTIAL_TAG_CHECK_COUNT
+        or create_run.count(RELEASE_TAG_IDENTITY_CHECK) < PARTIAL_TAG_CHECK_COUNT
         or exact_release_check not in create_run
     ):
         errors.append(
