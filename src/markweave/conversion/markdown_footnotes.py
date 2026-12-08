@@ -13,6 +13,10 @@ of Pandoc 3.10.2:
   blockquote and list markers, and its region extends through lazy
   continuation lines and indented lines after a blank line. A new ATX
   heading, fence, list item or blockquote can close a note without a blank;
+- a definition-shaped line indented four or more columns directly after a
+  non-blank line may be a lazy paragraph continuation, which Pandoc reads as
+  text with a live reference. Its notes are still sized, but its labels stay
+  references: escaped inside an open region and counted outside one;
 - labels match as Pandoc matches them: Unicode case folding with whitespace
   collapsed;
 - every reference inside a definition region whose label is defined becomes
@@ -76,6 +80,9 @@ _WHITESPACE = re.compile(r"\s+")
 # sit inside the open note's content, such as its code, so the open note keeps
 # growing. Over-sizing a note only makes the expansion budget stricter.
 _NESTED_DEFINITION_INDENT = 2
+# Indented code needs this many columns and cannot interrupt a paragraph, so a
+# definition-shaped line indented this far after text may continue it lazily.
+_LAZY_CONTINUATION_INDENT = 4
 
 footnote_expansion_max_bytes = ContextVar(
     "footnote_expansion_max_bytes", default=DEFAULT_FOOTNOTE_EXPANSION_MAX_BYTES
@@ -230,6 +237,12 @@ def _escaped(text: str, offset: int) -> bool:
     return backslashes % 2 == 1
 
 
+def _indent(prefix: str) -> int:
+    """Return the whitespace columns of a container prefix, tabs as four."""
+
+    return len(re.sub(r"[^ \t]", "", prefix).expandtabs(4))
+
+
 def _is_blank(line: str, *, quoted: bool) -> bool:
     # CommonMark counts only spaces and tabs as blank. Treating any other
     # character as blank could end a note region early and miss a reference.
@@ -248,6 +261,9 @@ class _LineScanner:
     # share the end of the note that contains them.
     notes: list[tuple[str, int]] = field(default_factory=list)
     line_bytes: int = 0
+    # Quote markers alone leave a line blank: a paragraph cannot continue
+    # across it.
+    previous_blank: bool = True
 
     def run(self) -> _Scan:
         text = self.scan.text
@@ -262,13 +278,19 @@ class _LineScanner:
         return self.scan
 
     def line(self, line: str, start: int) -> None:
+        previous_blank = self.previous_blank
+        self.previous_blank = _is_blank(line, quoted=True)
         if self.region_start is not None:
             block = _INTERRUPTING_BLOCK.match(line)
             if block is not None and not (self.region_quoted and block["quote"]):
                 self.close_region(start)
         definition = _DEFINITION.match(line)
         if definition is not None:
-            self.definition(definition, line, start)
+            lazy = (
+                not previous_blank
+                and _indent(definition["prefix"]) >= _LAZY_CONTINUATION_INDENT
+            )
+            self.definition(definition, line, start, marker=not lazy)
             return
         if self.region_start is None:
             return
@@ -283,13 +305,19 @@ class _LineScanner:
             self.close_region(start)
         self.after_blank = False
 
-    def definition(self, match: re.Match[str], line: str, start: int) -> None:
+    def definition(
+        self, match: re.Match[str], line: str, start: int, *, marker: bool
+    ) -> None:
+        """Open or extend a note region for a definition-shaped line.
+
+        Without ``marker``, the labels stay references: Pandoc may read the
+        line as text. They are still sized as notes in case it is a definition.
+        """
+
         prefix = match["prefix"]
-        indent = len(re.sub(r"[^ \t]", "", prefix).expandtabs(4))
-        if not (self.notes and indent >= _NESTED_DEFINITION_INDENT):
+        if not (self.notes and _indent(prefix) >= _NESTED_DEFINITION_INDENT):
             self.close_notes()
-        if self.region_start is None:
-            self.region_start = start
+        opens_region = self.region_start is None
         # A new definition at column zero ends an enclosing quote. Keep
         # protecting quoted continuations across ambiguous definition markers.
         if not prefix and match["label"].strip(" \t"):
@@ -298,10 +326,17 @@ class _LineScanner:
             self.region_quoted = True
         self.after_blank = False
         current: re.Match[str] | None = match
+        end = match.end()
         while current is not None:
-            self.scan.markers.add(start + current.start("label") - 2)
+            if marker:
+                self.scan.markers.add(start + current.start("label") - 2)
             self.notes.append((footnote_label(current["label"]), self.line_bytes))
-            current = _NESTED_DEFINITION.match(line, current.end())
+            end = current.end()
+            current = _NESTED_DEFINITION.match(line, end)
+        if opens_region:
+            # Outside an open note, a lazy line's references are top-level
+            # references, so they count toward the expansion budget.
+            self.region_start = start if marker else start + end
 
     def close_notes(self) -> None:
         """Size the open notes up to the start of the current line."""

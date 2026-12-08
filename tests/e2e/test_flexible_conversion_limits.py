@@ -456,7 +456,8 @@ def test_final_image_keeps_footnotes_in_blocks_after_a_definition() -> None:
     _, location = submit_conversion(client, None, "docx", source)
     converted = wait_for_job(client, location, timeout_seconds=60)
     assert converted["state"] == "succeeded", converted.get("error_message")
-    assert converted["warnings"] == []
+    # The job resource omits ``warnings`` when there are none.
+    assert converted.get("warnings", []) == []
     result = client.request("GET", location + "/result")
     expect(result, 200, "download the DOCX with adjacent footnote references")
     with zipfile.ZipFile(io.BytesIO(result.body)) as docx:

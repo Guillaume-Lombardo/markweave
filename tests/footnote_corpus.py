@@ -16,7 +16,60 @@ BLOCKS_AFTER_FOOTNOTE = {
     "bullet-list": ("- Item[^note]\n", ["BulletList"]),
     "ordered-list": ("2) Item[^note]\n", ["OrderedList"]),
     "blockquote": ("> Quote[^note]\n", ["BlockQuote"]),
+    # Boundaries: empty items, three-space indentation and longer fences.
+    "empty-bullet-item": ("-\n  Item[^note]\n", ["BulletList"]),
+    "empty-ordered-item": ("1.\n   Item[^note]\n", ["OrderedList"]),
+    "nine-digit-ordered-list": ("123456789. Item[^note]\n", ["OrderedList"]),
+    "indented-backtick-fence": (
+        "   ```\nLiteral [^note]\n```\nAfter[^note]\n",
+        ["CodeBlock", "Para"],
+    ),
+    "indented-tilde-fence": (
+        "   ~~~\nLiteral [^note]\n~~~\nAfter[^note]\n",
+        ["CodeBlock", "Para"],
+    ),
+    "long-backtick-fence": (
+        "````\nLiteral [^note]\n````\nAfter[^note]\n",
+        ["CodeBlock", "Para"],
+    ),
+    "long-tilde-fence": (
+        "~~~~\nLiteral [^note]\n~~~~\nAfter[^note]\n",
+        ["CodeBlock", "Para"],
+    ),
+    "indented-bullet-list": ("   - Item[^note]\n", ["BulletList"]),
+    "indented-ordered-list": ("   2) Item[^note]\n", ["OrderedList"]),
+    "indented-blockquote": ("   > Quote[^note]\n", ["BlockQuote"]),
 }
+
+# Lines that Pandoc keeps inside the open note. A reference at their end is
+# nested, so validation must escape it. Each entry is a definition prefix and
+# the continuation lines that follow the definition.
+BLOCKS_INSIDE_FOOTNOTE = {
+    "heading-lookalike": ("[^outer]:", "#Missing space"),
+    "long-heading-marker": ("[^outer]:", "####### Too many hashes"),
+    "invalid-backtick-fence": ("[^outer]:", "```bad`info"),
+    "tab-indentation": ("[^outer]:", "   \t- Indented item"),
+    "space-indentation": ("[^outer]:", "    > Indented quote"),
+    "quoted-continuation": ("> [^outer]:", ">     # Quoted heading"),
+    "list-continuation": ("- [^outer]:", "      ~~~\n      In code"),
+    # Boundaries: four columns of indentation and ten-digit ordered markers.
+    "four-space-heading": ("[^outer]:", "    ## Heading"),
+    "four-space-backtick-fence": ("[^outer]:", "    ```"),
+    "four-space-tilde-fence": ("[^outer]:", "    ~~~"),
+    "four-space-bullet-list": ("[^outer]:", "    - Item"),
+    "four-space-ordered-list": ("[^outer]:", "    2) Item"),
+    "ten-digit-ordered-marker": ("[^outer]:", "1234567890. Item"),
+    "ten-digit-paren-marker": ("[^outer]:", "1234567890) Item"),
+}
+
+
+def block_inside_footnote(definition: str, continuation: str) -> str:
+    """Return a note whose continuation ends with a nested ``[^other]``."""
+
+    return (
+        "Text[^outer].\n\n[^other]: Other note.\n\n"
+        f"{definition} Note.\n{continuation}[^other]\n"
+    )
 
 
 def repeated_long_note() -> str:
@@ -109,3 +162,59 @@ def indented_close_aliases(levels: int = 5) -> str:
 
     aliases = nested_metadata_aliases(levels).removeprefix("---\n")
     return INDENTED_CLOSE_PREFIX + aliases
+
+
+# T223 security review R1 reproducers. A definition-shaped line indented four
+# or more columns directly after a text line may continue that paragraph
+# lazily. Pandoc then reads its label as a live reference, and each form once
+# let a note reference itself. ``lazy_definition_document`` adds the reference.
+LAZY_DEFINITION_CYCLES = {
+    "after-quoted-note": "> [^a]: x\n    [^a]: y",
+    "tab-after-quoted-note": "> [^a]: x\n\t[^a]: y",
+    "after-quoted-continuation": "> [^a]: x\n> more\n    [^a]: y",
+    "after-nested-quote": "> > [^a]: x\n    [^a]: y",
+    "list-marker": "> [^a]: x\n    - [^a]: y",
+    "quote-marker": "> [^a]: x\n    > [^a]: y",
+    "empty-definition": "> [^a]: x\n    [^a]:",
+    "wide-ordered-item": "123456789. [^a]: x\n    [^a]: y",
+    "quote-inside-note": "[^a]: x\n\n    > q\n        [^a]: y",
+    "quoted-indented": "> [^a]: x\n>     [^a]: y",
+    "indented-after-note": "[^a]: x\n    [^a]: y",
+}
+# Pandoc 3.10.2 reads the last line of these forms as a definition, not as
+# text. Escaping its label there is a deliberate, safe over-approximation.
+LAZY_DEFINITION_OVER_MATCHES = frozenset({"quoted-indented", "indented-after-note"})
+
+
+# Indented definitions that no text line can continue lazily. Pandoc reads
+# each "[^2]:" as a definition, and the scanner must keep it one.
+INDENTED_DEFINITIONS = {
+    "after-blank": "a[^2]\n\n[^1]: x\n\n    [^2]: b[^2]\n",
+    "after-quoted-blank": "a[^2]\n\n> - x\n>\n>     [^2]: b[^2]\n",
+    "three-columns": "a[^2]\n\nx\n  [^2]: b[^2]\n",
+}
+
+
+def lazy_definition_document(form: str, label: str = "a") -> str:
+    """Return a top-level reference to ``[^a]`` and a lazy-definition form.
+
+    With ``label`` other than ``a``, the lazy line names that label instead,
+    which removes the cycle so Pandoc can show how it reads the line.
+    """
+
+    references = "[^a]" if label == "a" else f"[^a] [^{label}]"
+    head, _, tail = form.rpartition("[^a]")
+    return f"Text {references}\n\n{head}[^{label}]{tail}\n"
+
+
+def lazy_definition_bomb(quote: str = "", references: int = 3_000) -> str:
+    """Return about 65 KB of lazy references that once copied nothing.
+
+    One 20 KB note is referenced from ``references`` paragraphs whose second
+    line looks like a definition. Pandoc reads each as a live reference and
+    exhausts its heap; the scanner sized none of them before T223.
+    """
+
+    note = "word " * 4_000
+    lazy = f"{quote}p\n    [^a]: y\n\n" * references
+    return f"Start [^a]\n\n[^a]: {note}\n\n{lazy}"

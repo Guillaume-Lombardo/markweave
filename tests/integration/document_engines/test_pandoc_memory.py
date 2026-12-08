@@ -17,7 +17,10 @@ from markweave.conversion.errors import (
     ConversionErrorCode,
     ConversionErrorDetail,
 )
-from markweave.conversion.markdown_footnotes import footnote_expansion_limit
+from markweave.conversion.markdown_footnotes import (
+    footnote_expansion_limit,
+    neutralize_nested_footnotes,
+)
 from markweave.conversion.pandoc import MIB, PandocConfig, PandocDocxConverter
 from markweave.conversion.service import DocxConversionService
 from markweave.conversion.source_format import decode_markdown
@@ -28,14 +31,21 @@ from markweave.conversion.validation import (
 )
 from tests.footnote_corpus import (
     BLOCKS_AFTER_FOOTNOTE,
+    BLOCKS_INSIDE_FOOTNOTE,
     BOM_METADATA_CYCLE,
     BOM_NESTED_CYCLE,
     E2E_FOOTNOTE_EXPANSION_MAX_BYTES,
     INDENTED_CLOSE_CYCLE,
+    INDENTED_DEFINITIONS,
+    LAZY_DEFINITION_CYCLES,
+    LAZY_DEFINITION_OVER_MATCHES,
     NESTED_REFERENCE_BYPASSES,
     aliased_metadata_notes,
+    block_inside_footnote,
     bom_expansion_bomb,
     indented_close_aliases,
+    lazy_definition_bomb,
+    lazy_definition_document,
     nested_metadata_aliases,
     repeated_long_note,
 )
@@ -192,6 +202,77 @@ def test_scanner_keeps_references_in_an_adjacent_pandoc_block(
     assert _read_pandoc_ast(approved.text) == original
 
 
+@pytest.mark.parametrize(
+    ("definition", "continuation"),
+    list(BLOCKS_INSIDE_FOOTNOTE.values()),
+    ids=list(BLOCKS_INSIDE_FOOTNOTE),
+)
+def test_pandoc_keeps_continuations_the_scanner_escapes_in_the_note(
+    definition: str, continuation: str
+) -> None:
+    source = block_inside_footnote(definition, continuation)
+    blocks = _read_pandoc_ast(source)["blocks"]
+    # Only the outer reference is live: the nested one stayed inside the note,
+    # where Pandoc drops it, so escaping it is the scanner's only change.
+    assert _top_level_notes(blocks[0]) == 1
+    assert not _contains_note(blocks[1:])
+    assert len(neutralize_nested_footnotes(source).edits) == 1
+
+
+def _top_level_notes(paragraph: dict[str, Any]) -> int:
+    return sum(inline.get("t") == "Note" for inline in paragraph["c"])
+
+
+@pytest.mark.parametrize(
+    "form", list(LAZY_DEFINITION_CYCLES), ids=list(LAZY_DEFINITION_CYCLES)
+)
+def test_scanner_and_pandoc_agree_on_lazy_definition_lines(form: str) -> None:
+    # Name another label on the lazy line so Pandoc reads it without a cycle:
+    # "[^b]" stays literal text unless Pandoc reads that line as a definition.
+    source = lazy_definition_document(LAZY_DEFINITION_CYCLES[form], "b")
+    paragraph = _read_pandoc_ast(source)["blocks"][0]
+    pandoc_defines = _top_level_notes(paragraph) == 2
+    assert pandoc_defines == (form in LAZY_DEFINITION_OVER_MATCHES)
+    # The scanner always treats the lazy label as a reference: escaped here
+    # because it lies in a note region. Where Pandoc reads a definition, the
+    # escape is a documented, safe over-approximation.
+    edits = neutralize_nested_footnotes(source).edits
+    assert [edit[0] for edit in edits] == [source.rfind("[^b]")]
+
+
+@pytest.mark.parametrize(
+    "source", list(INDENTED_DEFINITIONS.values()), ids=list(INDENTED_DEFINITIONS)
+)
+def test_scanner_and_pandoc_agree_on_indented_definitions(source: str) -> None:
+    # Pandoc reads the cycle-free variant: "a[^2]" references a defined note.
+    paragraph = _read_pandoc_ast(source.replace("b[^2]", "b"))["blocks"][0]
+    assert _top_level_notes(paragraph) == 1
+    assert neutralize_nested_footnotes(source).edits == (
+        (source.rfind("[^2]"), source.rfind("[^2]"), "\\"),
+    )
+
+
+@pytest.mark.parametrize("line", ["\v", "\xa0"], ids=["vt", "nbsp"])
+def test_pandoc_reads_yaml_after_a_non_blank_whitespace_line(line: str) -> None:
+    # Validation keeps checking these blocks as YAML because Pandoc does too:
+    # it fails on them instead of reading a thematic break.
+    completed = subprocess.run(
+        [
+            "pandoc",
+            *pandoc_module.pandoc_heap_arguments(SAFE_HEAP),
+            f"--from={PANDOC_READER}",
+            "--to=json",
+        ],
+        input=f"---\n{line}\ntitle: T\n---\n\nBody\n",
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    assert completed.returncode != 0
+    assert "YAML metadata" in completed.stderr
+
+
 @pytest.mark.parametrize("blank", ["", " \t "])
 def test_scanner_keeps_pandocs_leading_thematic_break(blank: str) -> None:
     source = f"---\n{blank}\nParagraph text.\n\n---\n"
@@ -226,8 +307,13 @@ def test_nested_note_detector_sees_a_raw_note_inside_a_note() -> None:
     [
         *NESTED_REFERENCE_BYPASSES.values(),
         "---\nabstract: |\n  a[^1]\n\n  [^1]: b[^1]\n---\n\nBody\n",
+        *map(lazy_definition_document, LAZY_DEFINITION_CYCLES.values()),
     ],
-    ids=[*NESTED_REFERENCE_BYPASSES, "metadata-block-scalar"],
+    ids=[
+        *NESTED_REFERENCE_BYPASSES,
+        "metadata-block-scalar",
+        *(f"lazy-{form}" for form in LAZY_DEFINITION_CYCLES),
+    ],
 )
 def test_neutralized_bypasses_read_without_a_nested_note(
     tmp_path: Path, source: str
@@ -278,6 +364,10 @@ def test_double_bom_cycle_converts_with_a_warning(tmp_path: Path) -> None:
         pytest.param(INDENTED_CLOSE_CYCLE, "yaml_front_matter", id="indented-close"),
         pytest.param(
             indented_close_aliases(), "yaml_front_matter", id="indented-aliases"
+        ),
+        pytest.param(lazy_definition_bomb(), "footnote_expansion", id="lazy-bomb"),
+        pytest.param(
+            lazy_definition_bomb("> "), "footnote_expansion", id="lazy-quoted-bomb"
         ),
     ],
 )

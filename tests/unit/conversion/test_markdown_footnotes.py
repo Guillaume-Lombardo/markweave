@@ -28,6 +28,7 @@ from markweave.conversion.validation import (
 from tests.footnote_corpus import (
     BLOCKS_AFTER_FOOTNOTE,
     E2E_FOOTNOTE_EXPANSION_MAX_BYTES,
+    INDENTED_DEFINITIONS,
     repeated_long_note,
 )
 
@@ -168,6 +169,39 @@ def test_unquoted_definition_ends_the_preceding_quoted_region(separator: str) ->
         f"[^new]: Second.\n{separator}> Quote[^new]\n"
     )
     assert neutralized(source) == source
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "copied"),
+    [
+        pytest.param("Text [^a]\n\n[^a]: x\n\np\n    [^a]: y\n", 12, id="paragraph"),
+        pytest.param("Text [^a]\n\n[^a]: x\n\np\n\t[^a]: y\n", 9, id="tab"),
+        pytest.param("Text [^a]\n\n[^a]: x\n\n> p\n    [^a]: y\n", 12, id="quote"),
+    ],
+)
+def test_lazy_definition_line_outside_a_note_is_a_counted_reference(
+    source: str, copied: int
+) -> None:
+    # Pandoc reads "p [^a]: y" as one paragraph with a live reference, so the
+    # label counts. It is still sized as a note in case it is a definition.
+    result = neutralize_nested_footnotes(source)
+    assert result.text == source
+    assert result.copied_bytes == copied
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "source", list(INDENTED_DEFINITIONS.values()), ids=list(INDENTED_DEFINITIONS)
+)
+def test_indented_definition_without_lazy_text_stays_a_definition(
+    source: str,
+) -> None:
+    # After a blank or a quote-only line nothing can continue lazily, and
+    # fewer than four columns cannot form indented code.
+    result = neutralize_nested_footnotes(source)
+    assert result.text == source.replace("b[^2]", "b\\[^2]")
+    assert result.copied_bytes == 0
 
 
 @pytest.mark.unit
@@ -401,6 +435,10 @@ def _scaled(builder: Callable[[int], str]) -> tuple[float, float]:
         pytest.param(
             lambda count: "[^1]: x\n\n" + "- `[^1]`\n" * (count // 8),
             id="defined-references",
+        ),
+        pytest.param(
+            lambda count: "[^1]: x\n\n" + "p\n    [^1]: y\n\n" * (count // 8),
+            id="lazy-definitions",
         ),
     ],
 )

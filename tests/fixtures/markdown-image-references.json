@@ -352,6 +352,20 @@
       ]
     },
     {
+      "markdown": "---\n\u000b\ntitle: <img src=\"meta.png\">\n---\n\n![b](body.png)\n",
+      "error": "[yaml_front_matter at 1:1] Markdown input contains invalid YAML metadata. Check indentation, quotes, and key: value syntax between the front matter delimiters.",
+      "body_destinations": [
+        "body.png"
+      ]
+    },
+    {
+      "markdown": "---\n \ntitle: <img src=\"meta.png\">\n---\n\n![b](body.png)\n",
+      "error": "[yaml_front_matter at 3:6] Markdown input contains invalid YAML metadata. Check indentation, quotes, and key: value syntax between the front matter delimiters.",
+      "body_destinations": [
+        "body.png"
+      ]
+    },
+    {
       "markdown": "A <img src=\"visible.png\"> and `<img src=\"example.png\">`.",
       "destinations": [
         "visible.png"

@@ -20,14 +20,24 @@ remarks on PR #448 were deferred:
 2. Round 4 nit: a document that starts with `---` followed by a blank line is refused as
    unterminated front matter. Pandoc reads it as a thematic break.
 
-The Pandoc heap cap still bounds memory in both cases, so this is an accuracy fix, not a security
-gap.
+The Pandoc heap cap still bounds memory in both cases, so these two remarks are accuracy fixes.
+
+The independent security review of PR #456 (round 1, finding 1, High) found a pre-existing gap in
+the same scanner, present since PR #448: a definition-shaped line indented four or more columns
+directly after a text line was always treated as a definition. Pandoc can read it as a lazy
+paragraph continuation, so its label is a live reference. A 40-byte input then bypassed nested
+reference neutralization, and a 65 KB input bypassed the expansion budget; only the heap cap
+stopped Pandoc. T223 closes that gap too.
 
 ## Acceptance criteria
 
 - The scanner ends a footnote region where Pandoc does, or the remaining difference is documented in
   the scanner and in the user documentation.
 - A document starting with `---` and a blank line converts like Pandoc reads it.
+- A definition-shaped line indented four or more columns directly after a non-blank line keeps
+  its label as a reference: escaped inside a note region and counted outside one. Every form from
+  the PR #456 security review is neutralized, and both of its expansion bombs fail validation
+  with `footnote_expansion`.
 - Unit tests and real Pandoc integration tests cover each shape; nested-reference neutralization and
   the expansion budget keep their existing coverage.
 
@@ -49,6 +59,15 @@ Review round 2 (finding F3) and round 4 (nit) of PR #448.
   in browser packaging. Covered both changes with Pandoc 3.10.2 comparisons and added a
   final-image DOCX regression. Documented the scanner's conservative handling of quoted notes
   and remaining block boundaries.
+- 2026-12-08: Security review round 1 of PR #456 (score 6/10) found the lazy-definition bypass.
+  The scanner now treats such lines as references while still sizing them as notes, with unit,
+  security, and Pandoc 3.10.2 agreement tests for the 11 reproducer forms and both bombs. Two
+  forms that Pandoc reads as definitions are escaped as a documented, safe over-approximation.
+  Added the review's boundary tests (empty list items, ten-digit markers, three- versus
+  four-column indentation, longer fences), pinned that a `\v` or NBSP line after `---` keeps the
+  block YAML for both parsers, and guarded the private `_front_matter_rule` import, verified in
+  mdit-py-plugins 0.5.0 through 0.7.0. Fixed the final-image E2E assertion for a job without
+  warnings.
 
 ## Synchronization
 

@@ -1,4 +1,4 @@
-"""Security regressions for the footnote scanner bypasses of reviews R1 and R2 (T210).
+"""Security regressions for the footnote scanner bypasses (T210 and T223).
 
 The Pandoc differential for the same inputs runs under a 200 MiB heap cap in
 ``tests/integration/document_engines/test_pandoc_memory.py``.
@@ -14,6 +14,7 @@ from markweave.conversion.archive import ApprovedDocument
 from markweave.conversion.errors import ConversionError
 from markweave.conversion.image_references import (
     FRONT_MATTER_CLOSE_MESSAGE,
+    MARKDOWN,
     YAML_ALIAS_MESSAGE,
 )
 from markweave.conversion.markdown_footnotes import (
@@ -21,6 +22,7 @@ from markweave.conversion.markdown_footnotes import (
     FOOTNOTE_METADATA_CATEGORY,
     footnote_expansion_limit,
     neutralize_nested_footnotes,
+    scan_footnotes,
 )
 from markweave.conversion.source_format import (
     decode_markdown,
@@ -28,16 +30,21 @@ from markweave.conversion.source_format import (
 )
 from markweave.conversion.validation import validate_document, validate_markdown
 from tests.footnote_corpus import (
+    BLOCKS_INSIDE_FOOTNOTE,
     BOM,
     BOM_METADATA_CYCLE,
     BOM_NESTED_CYCLE,
     INDENTED_CLOSE_CYCLE,
+    LAZY_DEFINITION_CYCLES,
     METADATA_CYCLES,
     NESTED_REFERENCE_BYPASSES,
     aliased_metadata_notes,
+    block_inside_footnote,
     bom_expansion_bomb,
     code_span_reference_bomb,
     indented_close_aliases,
+    lazy_definition_bomb,
+    lazy_definition_document,
     nested_metadata_aliases,
 )
 
@@ -63,24 +70,44 @@ def test_block_boundaries_cannot_hide_a_nested_reference(source: str) -> None:
 
 @pytest.mark.parametrize(
     ("definition", "continuation"),
-    [
-        pytest.param("[^outer]:", "#Missing space", id="heading-lookalike"),
-        pytest.param("[^outer]:", "####### Too many hashes", id="long-heading-marker"),
-        pytest.param("[^outer]:", "```bad`info", id="invalid-backtick-fence"),
-        pytest.param("[^outer]:", "   \t- Indented item", id="tab-indentation"),
-        pytest.param("[^outer]:", "    > Indented quote", id="space-indentation"),
-        pytest.param("> [^outer]:", ">     # Quoted heading", id="quoted-continuation"),
-        pytest.param("- [^outer]:", "      ~~~\n      In code", id="list-continuation"),
-    ],
+    list(BLOCKS_INSIDE_FOOTNOTE.values()),
+    ids=list(BLOCKS_INSIDE_FOOTNOTE),
 )
 def test_block_markers_inside_a_note_keep_nested_references_literal(
     definition: str, continuation: str
 ) -> None:
-    source = f"Text[^outer].\n\n[^other]: Other note.\n\n{definition} Note.\n{continuation}[^other]\n"
+    source = block_inside_footnote(definition, continuation)
     approved = validate_markdown(source)
     assert approved.text.endswith("\\[^other]\n")
     assert len(approved.warnings) == 1
     assert approved.warnings[0].endswith(NESTED_WARNING)
+
+
+@pytest.mark.parametrize(
+    "form", list(LAZY_DEFINITION_CYCLES.values()), ids=list(LAZY_DEFINITION_CYCLES)
+)
+def test_lazy_definition_lines_cannot_hide_a_nested_reference(form: str) -> None:
+    # T223 review R1: Pandoc reads the indented line as text that continues
+    # the note's paragraph, so its label is a live reference to the note.
+    source = lazy_definition_document(form)
+    lazy = source.rfind("[^a]")
+    result = neutralize_nested_footnotes(source)
+    assert [edit[0] for edit in result.edits] == [lazy]
+    approved = validate_markdown(source)
+    assert approved.text == f"{source[:lazy]}\\{source[lazy:]}"
+    assert len(approved.warnings) == 1
+    assert approved.warnings[0].endswith(NESTED_WARNING)
+
+
+@pytest.mark.parametrize("quote", ["", "> "], ids=["paragraph", "quoted-paragraph"])
+def test_lazy_definition_lines_count_toward_the_expansion_budget(quote: str) -> None:
+    source = lazy_definition_bomb(quote)
+    # Every lazy line is a top-level reference that copies the 20 KB note.
+    assert scan_footnotes(source).copied_bytes >= 3_000 * 20_000
+    with pytest.raises(ConversionError) as raised:
+        validate_markdown(source)
+    assert raised.value.category == FOOTNOTE_EXPANSION_CATEGORY
+    assert "word" not in str(raised.value)
 
 
 def test_adjacent_blocks_still_count_toward_the_expansion_budget() -> None:
@@ -97,6 +124,19 @@ def test_adjacent_blocks_still_count_toward_the_expansion_budget() -> None:
 def test_thematic_break_keeps_body_html_subject_to_validation() -> None:
     with pytest.raises(ConversionError, match=r"\[html_active_markup at 3:1\]"):
         validate_markdown("---\n\n<script>text</script>\n\n---\n")
+
+
+@pytest.mark.parametrize(
+    "line", ["\v", "\xa0", " \v "], ids=["vt", "nbsp", "spaced-vt"]
+)
+def test_non_blank_whitespace_after_the_delimiter_keeps_yaml_checks(line: str) -> None:
+    # CommonMark counts only spaces and tabs as blank, and Pandoc parses these
+    # blocks as YAML, so they must not become a thematic break.
+    source = f"---\n{line}\ntitle: &t T\n---\n\nBody\n"
+    assert MARKDOWN.parse(source)[0].type == "front_matter"
+    with pytest.raises(ConversionError) as raised:
+        validate_markdown(source)
+    assert raised.value.category == "yaml_front_matter"
 
 
 def test_code_spans_cannot_hide_references_from_the_expansion_budget() -> None:

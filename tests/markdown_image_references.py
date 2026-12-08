@@ -97,6 +97,9 @@ MARKDOWN_CASES = (
     "---\nlogo: '<img src=\"cover.png\">'\n---\n\n# Title",
     '--- \n \t \n<img src="after-rule.png">\n\n---\n',
     "---\n\n![a](after-rule.png)\n\n---\n",
+    # Not blank for CommonMark, so the block stays YAML for both parsers.
+    '---\n\v\ntitle: <img src="meta.png">\n---\n\n![b](body.png)\n',
+    '---\n\xa0\ntitle: <img src="meta.png">\n---\n\n![b](body.png)\n',
     'A <img src="visible.png"> and `<img src="example.png">`.',
     '<!-- <img src="hidden.png"> -->\n\n<img src="visible.png">',
     '<img src="ignored.png" class="not-approved">',
