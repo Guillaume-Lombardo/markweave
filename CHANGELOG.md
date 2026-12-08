@@ -24,6 +24,11 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   conversion with an actionable message.
 - The local traceability manifest records the template `kind` (`docx` or `pptx`).
 
+### Security
+
+- The web client matches raw HTML opening tags in linear time when it packages a selected
+  Markdown file with its local images, which bounds HTML tag matching time in the browser tab.
+
 <a id="release-0-10-0"></a>
 
 ## [0.10.0] - 2026-12-07

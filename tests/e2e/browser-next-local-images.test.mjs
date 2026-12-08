@@ -132,6 +132,28 @@ test(
         .waitFor();
       await convertAndDownload(page, "report.docx", "word/media/");
 
+      // Tag-like text with no-break and ideographic spaces, which was slow
+      // before T197, is packaged promptly.
+      const tagLike = ["\u00a0", "\u3000"]
+        .map((space) => ` a=x${space}y`.repeat(28))
+        .map((unit) => `t <b${unit} zz=foo=bar>\n\n<b${unit}=\n`)
+        .join("\n");
+      const selected = Date.now();
+      await page
+        .getByLabel(/Source file/)
+        .setInputFiles([
+          markdownFile(
+            "tags.md",
+            `# Tag-like text\n\n${tagLike}\n![Pixel](pixel.png)\n`,
+          ),
+          imageFile("pixel.png"),
+        ]);
+      await page
+        .getByText("Packaged tags.md with 1 local image as tags.zip.")
+        .waitFor({ timeout: 15_000 });
+      assert.ok(Date.now() - selected < 15_000);
+      await convertAndDownload(page, "tags.docx", "word/media/");
+
       // Missing and escaping references fail before upload with the service's
       // stable messages; the CLI final-image workflow proves the service parity.
       await expectRefusedBeforeUpload(
