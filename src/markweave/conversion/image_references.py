@@ -19,6 +19,7 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from mdit_py_plugins.footnote import footnote_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
+from yaml.events import AliasEvent
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from markweave.conversion.errors import (
@@ -76,10 +77,71 @@ def walk(tokens: list[Token]) -> Iterator[Token]:
             yield from walk(token.children)
 
 
-def yaml_mapping(metadata: str, opening_line: int) -> MappingNode | None:
-    """Parse bounded front matter without constructing YAML values."""
+FRONT_MATTER_CLOSE_MESSAGE = (
+    "Close YAML front matter with --- or ... at the start of a line."
+)
+# Pandoc ends a YAML metadata block only at one of these lines, at column 0.
+_PANDOC_FRONT_MATTER_END = re.compile(r"(?:---|\.\.\.)[ \t]*")
+
+
+def front_matter_close_row(lines: list[str], token: Token) -> int | None:
+    """Return the 0-based closing row if Pandoc would not end the block there.
+
+    markdown-it also closes front matter on a delimiter indented by up to three
+    spaces or longer than three dashes, while Pandoc keeps reading YAML after
+    it. Validation would then check less metadata than Pandoc reads.
+    """
+
+    if token.map is None:
+        return None
+    row = token.map[1] - 1
+    closing = lines[row].rstrip("\r\n") if row < len(lines) else ""
+    return None if _PANDOC_FRONT_MATTER_END.fullmatch(closing) else row
+
+
+YAML_ALIAS_MESSAGE = (
+    "YAML front matter must not use anchors or aliases. Repeat the value instead."
+)
+
+
+class _YamlAliasError(Exception):
+    def __init__(self, mark: yaml.Mark) -> None:
+        super().__init__()
+        self.mark = mark
+
+
+class _NoAliasLoader(yaml.SafeLoader):
+    """Compose YAML nodes, refusing anchors and aliases before they are reused.
+
+    Pandoc parses every alias occurrence as its own Markdown document, so one
+    aliased scalar can multiply note copies and nested aliases grow
+    exponentially, while validation would see the shared node once.
+    """
+
+    def compose_node(self, parent: Node | None, index: object) -> Node | None:
+        event = self.peek_event()
+        if isinstance(event, AliasEvent) or getattr(event, "anchor", None):
+            raise _YamlAliasError(event.start_mark)
+        return super().compose_node(parent, index)
+
+
+def yaml_mapping(
+    metadata: str, opening_line: int, *, allow_aliases: bool = True
+) -> MappingNode | None:
+    """Parse bounded front matter without constructing YAML values.
+
+    Markdown validation passes ``allow_aliases=False``: Pandoc metadata must not
+    reuse nodes, while image discovery and HTML sanitization still read them.
+    """
+    loader = yaml.SafeLoader if allow_aliases else _NoAliasLoader
     try:
-        root = yaml.compose(metadata, Loader=yaml.SafeLoader)
+        root = yaml.compose(metadata, Loader=loader)
+    except _YamlAliasError as error:
+        raise validation_error(
+            YAML_ALIAS_MESSAGE,
+            category="yaml_front_matter",
+            location=(opening_line + 1 + error.mark.line, error.mark.column + 1),
+        ) from None
     except (yaml.YAMLError, RecursionError) as error:
         mark = getattr(error, "problem_mark", None)
         location = (
@@ -102,9 +164,11 @@ def yaml_mapping(metadata: str, opening_line: int) -> MappingNode | None:
     return root
 
 
-def metadata_scalars(metadata: str, opening_line: int = 1) -> Iterator[ScalarNode]:
+def metadata_scalars(
+    metadata: str, opening_line: int = 1, *, allow_aliases: bool = True
+) -> Iterator[ScalarNode]:
     """Yield every YAML scalar node of one front-matter block."""
-    root = yaml_mapping(metadata, opening_line)
+    root = yaml_mapping(metadata, opening_line, allow_aliases=allow_aliases)
     if root is None:
         return
     pending: list[Node] = [root]

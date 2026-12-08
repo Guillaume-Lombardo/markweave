@@ -94,19 +94,24 @@ def test_yaml_scalar_uses_offsets_after_carriage_return_normalization() -> None:
     assert approved.warnings and approved.warnings[0].startswith("html_unwrapped")
 
 
-def test_html_in_a_yaml_sequence_preserves_aliases() -> None:
+def test_html_in_a_yaml_sequence_preserves_aliases_until_validation() -> None:
     source = (
         "---\nlabels: &labels\n"
         '  - "<b>Summary</b>"\n'
         '  - "<!-- editor note -->Description"\n'
         "copy: *labels\n---\n\nBody\n"
     )
-    approved = validate_markdown(source, strict=True)
-    metadata = yaml.safe_load(approved.text.split("---", 2)[1])
+    translated, warnings = sanitize_html(source)
+    metadata = yaml.safe_load(translated.split("---", 2)[1])
 
     assert metadata["labels"] == ["[Summary]{.markweave-html-strong}", "Description"]
     assert metadata["copy"] is metadata["labels"]
-    assert not approved.warnings
+    assert not warnings
+    # Pandoc reads every alias as its own document, so validation refuses them.
+    with pytest.raises(ConversionError) as raised:
+        validate_markdown(source, strict=True)
+    assert raised.value.category == "yaml_front_matter"
+    assert raised.value.location == (2, 9)
 
 
 @pytest.mark.parametrize(

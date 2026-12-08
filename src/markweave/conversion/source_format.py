@@ -14,12 +14,24 @@ def decode_markdown(source: bytes) -> str:
         raise UnicodeError(INVALID_ENCODING)
     if source.startswith((BOM_UTF16_BE, BOM_UTF16_LE)):
         encoding = "utf-16"
-    text = source.decode(encoding)
+    text = strip_byte_order_marks(source.decode(encoding))
     if "\0" in text:
         raise UnicodeError(INVALID_ENCODING)
     return text
 
 
+def strip_byte_order_marks(text: str) -> str:
+    """Remove every leading U+FEFF.
+
+    Pandoc drops one leading byte-order mark and reads the text after it, while
+    markdown-it and the footnote scanner keep it as text. Removing them all lets
+    every parser see the same first line, front matter and footnote definition.
+    """
+
+    return text.lstrip("\ufeff")
+
+
 def normalize_markdown_source(text: str) -> str:
     """Use CommonMark line endings and character offsets for source edits."""
+    text = strip_byte_order_marks(text)
     return text.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "\ufffd")
