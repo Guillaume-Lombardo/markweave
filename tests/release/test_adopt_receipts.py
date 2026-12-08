@@ -20,6 +20,7 @@ BRANCH = f"chore/adopt-release-{VERSION}"
 RELEASE_API = f"{public.GITHUB_API}/releases/tags/v{VERSION}"
 ASSET_URL = f"{public.GITHUB_RELEASES}/v{VERSION}"
 ROOT = Path(__file__).resolve().parents[2]
+TEST_TOKEN = "fixture-github-token"  # noqa: S105 - synthetic token
 
 
 @pytest.fixture
@@ -255,11 +256,39 @@ def test_manifest_must_bind_exact_receipt_bytes(checkout, published):
 
 
 @pytest.mark.unit
-def test_dry_run_prints_diff_without_writing_or_pushing(
-    checkout, published, mocker, capsys
+@pytest.mark.parametrize(
+    ("token", "authorization"),
+    [
+        pytest.param(None, None, id="unset"),
+        pytest.param("", None, id="empty"),
+        pytest.param(" \t\n", None, id="whitespace"),
+        pytest.param(TEST_TOKEN, f"Bearer {TEST_TOKEN}", id="set"),
+        pytest.param(f" {TEST_TOKEN}\n", f"Bearer {TEST_TOKEN}", id="padded"),
+    ],
+)
+def test_dry_run_prints_diff_without_writing_or_pushing(  # noqa: PLR0913
+    *, checkout, published, mocker, capsys, monkeypatch, token, authorization
 ):
     transport, digests = published()
-    mocker.patch.object(public, "UrlLibTransport", return_value=transport)
+    if token is None:
+        monkeypatch.delenv("GH_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("GH_TOKEN", token)
+
+    def open_response(request, **_kwargs):
+        reply = transport.request(
+            request.full_url, headers=dict(request.header_items())
+        )
+        response = mocker.MagicMock()
+        response.__enter__.return_value = response
+        response.status = reply.status
+        response.headers = reply.headers
+        response.read.return_value = reply.body
+        return response
+
+    opener = mocker.Mock()
+    opener.open.side_effect = open_response
+    mocker.patch.object(public.urllib.request, "build_opener", return_value=opener)
     mocker.patch.object(
         adoption,
         "_git",
@@ -279,11 +308,41 @@ def test_dry_run_prints_diff_without_writing_or_pushing(
         ]
     )
     assert result == 0
-    diff = capsys.readouterr().out
-    assert "+++ b/compose.yaml" in diff
-    assert f"{VERSION}@{digests['backend']}" in diff
+    captured = capsys.readouterr()
+    assert "+++ b/compose.yaml" in captured.out
+    assert f"{VERSION}@{digests['backend']}" in captured.out
+    assert TEST_TOKEN not in captured.out + captured.err
+    headers = dict(transport.requests)[RELEASE_API]
+    assert headers.get("Authorization") == authorization
     assert (checkout / "compose.yaml").read_bytes() == before
     push.assert_not_called()
+
+
+@pytest.mark.unit
+def test_invalid_github_token_fails_without_exposing_its_value(
+    checkout, mocker, monkeypatch, capsys
+):
+    monkeypatch.setenv("GH_TOKEN", f"{TEST_TOKEN}\ninvalid")
+    summary = checkout / "summary"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    mocker.patch.object(
+        adoption,
+        "_git",
+        side_effect=[mocker.Mock(stdout=SOURCE), mocker.Mock(stdout="")],
+    )
+    opener = mocker.patch.object(public.urllib.request, "build_opener")
+
+    assert (
+        adoption.main(
+            ["--repo", str(checkout), "--version", VERSION, "--source-sha", SOURCE]
+        )
+        == 1
+    )
+
+    captured = capsys.readouterr()
+    assert "GitHub API token contains invalid characters" in captured.out
+    assert TEST_TOKEN not in captured.out + captured.err + summary.read_text()
+    opener.assert_not_called()
 
 
 def git(root: Path, *arguments: str) -> str:

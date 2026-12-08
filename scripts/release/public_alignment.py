@@ -133,7 +133,11 @@ class UrlLibTransport:
         self._maximum_bytes = maximum_bytes
         # Use the job token to avoid the anonymous GitHub API rate limit.
         # Only api.github.com gets the token.
-        self._github_token = github_token
+        token = (github_token or "").strip()
+        # Header construction errors can include the rejected value.
+        if token and not (token.isascii() and token.isprintable()):
+            raise AlignmentError("GitHub API token contains invalid characters")
+        self._github_token = token or None
         self._opener = urllib.request.build_opener(_TrustedRedirect)
 
     def request(self, url: str, *, headers: Mapping[str, str]) -> HttpResponse:
@@ -820,9 +824,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             project_version=project_version,
             compose=compose,
             event_name=options.event_name,
-            transport=UrlLibTransport(
-                github_token=os.environ.get("GITHUB_API_TOKEN") or None
-            ),
+            transport=UrlLibTransport(github_token=os.environ.get("GITHUB_API_TOKEN")),
             base=base if pending else None,
             frontend=frontend,
         )
