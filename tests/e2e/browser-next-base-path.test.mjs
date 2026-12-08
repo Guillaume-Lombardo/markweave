@@ -72,14 +72,17 @@ async function signOut(page) {
 }
 
 async function convertAndDownload(page) {
-  const dropped = await page.evaluate(() => {
+  // Each proxy scenario reuses the account, so its history keeps the earlier
+  // scenario's job; a per-scenario name keeps every locator unambiguous.
+  const stem = `base-path-${scenario}`;
+  const dropped = await page.evaluate((name) => {
     const input = document.querySelector('input[name="source"]');
     const dropZone = input?.closest("[data-source-dropzone]");
     if (!(dropZone instanceof HTMLDivElement))
       throw new Error("source drop zone missing");
     const transfer = new DataTransfer();
     transfer.items.add(
-      new File(["# Prefixed final-image conversion\n"], "base-path-source.md", {
+      new File(["# Prefixed final-image conversion\n"], `${name}.md`, {
         type: "text/markdown",
       }),
     );
@@ -91,9 +94,9 @@ async function convertAndDownload(page) {
       }),
     );
     return true;
-  });
+  }, stem);
   assert.equal(dropped, true);
-  await page.getByText("base-path-source.md").waitFor();
+  await page.getByText(`${stem}.md`, { exact: true }).waitFor();
   const accepted = page.waitForResponse(
     (response) =>
       response.url() === `${app}/api/v1/conversions` &&
@@ -107,7 +110,7 @@ async function convertAndDownload(page) {
     page.waitForEvent("download"),
     download.click(),
   ]);
-  assert.equal(saved.suggestedFilename(), "base-path-source.docx");
+  assert.equal(saved.suggestedFilename(), `${stem}.docx`);
   const bytes = await readFile(await saved.path());
   assert.deepEqual([...bytes.subarray(0, 4)], [0x50, 0x4b, 0x03, 0x04]);
 }
