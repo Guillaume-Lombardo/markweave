@@ -79,6 +79,14 @@ point a restored database at a newer or unrelated object-store version. A
 rollback is complete only after readiness and representative stable-object
 checks succeed on the restored previous version.
 
+### Webhook delivery indexes
+
+On PostgreSQL, migration `20261207_36` builds the webhook delivery indexes without
+`CONCURRENTLY`. PostgreSQL permits reads but blocks writes to `webhook_deliveries` while the
+index build holds its lock. For a large outbox, measure the migration on a representative backup
+and allow for that time in the maintenance window. Keep all API and worker writers stopped until
+the migration completes.
+
 ### Reverse-conversion migration 19
 
 Migration 19 persists reverse-extraction options. When the source database revision predates Migration 19,

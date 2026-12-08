@@ -80,6 +80,10 @@ def test_discarded_candidates_take_no_slot(client: TestClient) -> None:
     contracts.discarded_candidates_contract(client)
 
 
+def test_expired_due_deliveries_free_backlog_room(client: TestClient) -> None:
+    contracts.backlog_room_contract(client)
+
+
 def test_recreated_endpoints_keep_their_turn(client: TestClient) -> None:
     contracts.recreated_endpoint_fairness_contract(client)
 

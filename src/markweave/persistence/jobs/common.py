@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Engine
+from sqlalchemy import DateTime, Engine, func, select, type_coerce
 from sqlalchemy.orm import Session as DatabaseSession
 from sqlalchemy.sql.dml import Update
 from sqlalchemy.sql.elements import ColumnElement
@@ -139,6 +139,29 @@ class _SqlJobStore:
         self._engine = engine
         self._admission_policy = admission_policy
         self._webhook_events = webhook_events
+
+    def _lease_now(self, database: DatabaseSession) -> datetime:
+        """Sample the job database's current UTC time."""
+
+        if self._engine.dialect.name == "sqlite":
+            expression = type_coerce(
+                func.strftime("%Y-%m-%d %H:%M:%f", "now"), DateTime(timezone=True)
+            )
+        else:
+            expression = func.clock_timestamp(type_=DateTime(timezone=True))
+        return _required_utc(database.execute(select(expression)).scalar_one())
+
+    def _lock_owned_lease(
+        self,
+        database: DatabaseSession,
+        conditions: tuple[ColumnElement[bool], ...],
+    ) -> None:
+        if self._engine.dialect.name == "postgresql":
+            database.scalar(
+                select(ConversionJobRow.id)
+                .where(*conditions)
+                .with_for_update(key_share=True)
+            )
 
     def _enqueue_webhook_events(
         self,

@@ -28,8 +28,9 @@ def exercise_document_output_repository(engine) -> None:
     owner = User(uuid4(), "Documents", uuid4().hex, "hash:fixture", Role.USER)
     SqlUserRepository(engine).create(owner)
     repository = SqlJobRepository(engine)
-    downgrade_database(engine, _PREVIOUS_REVISION)
+    # Seed with the current model, then use the downgraded database as the fixture.
     failed = _create_failed_docx_with_delivery(engine, owner.id)
+    downgrade_database(engine, _PREVIOUS_REVISION)
     delivery = _delivery(engine, failed.id)
     assert delivery["event_type"] == "conversion.failed"
     assert delivery["state"] == "pending"

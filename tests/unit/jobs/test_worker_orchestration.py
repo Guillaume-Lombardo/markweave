@@ -1,14 +1,14 @@
 """Focused tests for independently composed worker orchestration services."""
 
 from contextlib import nullcontext
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from threading import Event
 
 import pytest
 from pytest_mock import MockerFixture
 
-from markweave.jobs.errors import JobLeaseLostError
-from markweave.jobs.models import JobProcessResult
+from markweave.jobs.errors import JobLeaseLostError, JobProcessingCancelled
+from markweave.jobs.models import JobProcessResult, JobState
 from markweave.jobs.ports import JobProcessor, JobRepository
 from markweave.jobs.worker_execution import (
     ClaimedJob,
@@ -122,6 +122,35 @@ def test_failure_service_applies_durable_cancellation_before_publication(
 
     assert result is None
     repository.finish_cancelled.assert_called_once()
+    repository.fail.assert_not_called()
+    heartbeat.request_stop.assert_called_once_with()
+
+
+def test_failure_service_releases_a_graceful_shutdown(mocker: MockerFixture) -> None:
+    repository = mocker.Mock(spec=JobRepository)
+    job = running_job()
+    assert job.lease_token is not None
+    claimed = ClaimedJob(job, job.lease_token, None, 0.0)
+    heartbeat = mocker.Mock(spec=JobHeartbeatService)
+    heartbeat.guarded.return_value = nullcontext()
+    heartbeat.durable_cancellation_requested.return_value = False
+    heartbeat.duration_exhausted = False
+    heartbeat.shutdown_interrupted = True
+    heartbeat.step = job.step
+    repository.release.return_value = mocker.Mock(state=JobState.QUEUED)
+    service = JobFailureService(repository, "worker-1", lambda: NOW, 60, None)
+
+    assert (
+        service.resolve(
+            claimed, ProcessingOutcome(None, JobProcessingCancelled()), heartbeat
+        )
+        is None
+    )
+
+    repository.release.assert_called_once_with(
+        job.id, "worker-1", job.lease_token, NOW, NOW + timedelta(seconds=60)
+    )
+    repository.finish_cancelled.assert_not_called()
     repository.fail.assert_not_called()
     heartbeat.request_stop.assert_called_once_with()
 

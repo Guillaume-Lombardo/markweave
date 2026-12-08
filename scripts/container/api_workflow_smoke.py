@@ -17,6 +17,7 @@ from xml.etree import ElementTree
 
 TRACEABILITY_SCHEMA_VERSION = 3
 SHA256_CHARACTERS = 64
+RESUMED_ATTEMPT = 2
 REVERSION_FORMAT_EXTENSIONS = (
     ("word", (".doc", ".docx", ".docm")),
     (
@@ -427,7 +428,7 @@ def main() -> int:  # noqa: PLR0912, PLR0915 - explicit final-image workflow
     parser.add_argument("--template", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--submit-blocking-job", type=Path)
-    mode.add_argument("--assert-running-job", type=Path)
+    mode.add_argument("--assert-released-job", type=Path)
     mode.add_argument("--recover-job", type=Path)
     mode.add_argument(
         "--expect-reversion-capabilities-unavailable", action="store_true"
@@ -459,18 +460,26 @@ def main() -> int:  # noqa: PLR0912, PLR0915 - explicit final-image workflow
         validate_reversion_capabilities(
             client, arguments.expect_reversion_upload_max_bytes
         )
-    location_file = arguments.assert_running_job or arguments.recover_job
+    location_file = arguments.assert_released_job or arguments.recover_job
     if location_file is not None:
         location = location_file.read_text(encoding="utf-8").strip()
-        if arguments.assert_running_job is not None:
+        if arguments.assert_released_job is not None:
             job = get_job(client, location)
-            if job["state"] != "running" or job.get("result_url") is not None:
-                raise RuntimeError(f"interrupted job is not durably leased: {job}")
+            if (
+                job["state"] != "queued"
+                or job["attempt"] != 1
+                or job.get("result_url") is not None
+            ):
+                raise RuntimeError(f"interrupted job was not durably released: {job}")
             return 0
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             job = get_job(client, location)
             if job["state"] == "succeeded":
+                if job["attempt"] != RESUMED_ATTEMPT:
+                    raise RuntimeError(
+                        f"released job did not resume exactly once: {job}"
+                    )
                 validate_result(client, job, "docx")
                 return 0
             if job["state"] in {"failed", "cancelled"}:

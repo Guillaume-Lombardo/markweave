@@ -58,6 +58,15 @@ Source: 2026-12-07 follow-up list (T184 follow-up and tests; T185 follow-ups).
 
 - 2026-12-07: Created in Linear (G1L-972) from the 2026-12-07 owner-decision and follow-up
   tracking sync. Not started.
+- 2026-12-08: Implemented fenced forward-job hand-back on graceful shutdown and database-clock
+  lease expiry. Migration `20261208_39` tracks voluntary releases separately from the durable
+  attempt number. Added SQLite and PostgreSQL queue coverage, PostgreSQL lock-race tests,
+  and a final-image shutdown scenario for both profiles.
+- 2026-12-08: Bulk-discarded expired due webhook deliveries per endpoint before checking
+  manual backlog capacity. Documented webhook clock synchronization and the PostgreSQL index
+  build during upgrade. Tested the actual socket destination in the DNS rebinding regression.
+- 2026-12-08: Verified graceful shutdown and completion on the rootless final image in both
+  profiles. Verified both PostgreSQL lock races and the distributed final-image smoke workflow.
 
 ## Synchronization
 

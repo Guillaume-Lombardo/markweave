@@ -13,12 +13,13 @@ from threading import Barrier
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import Engine, event, insert, select
+from sqlalchemy import Engine, event, insert, select, update
 from sqlalchemy.exc import OperationalError
 
 from markweave.jobs.errors import (
     JobLeaseLostError,
     JobNotFoundError,
+    JobProcessingCancelled,
     JobRepositoryError,
 )
 from markweave.jobs.models import (
@@ -46,7 +47,11 @@ from markweave.observability import (
     configure_application_logging,
 )
 from markweave.persistence.jobs import SqlJobRepository
-from markweave.persistence.schema import WebhookDeliveryRow, WebhookEndpointRow
+from markweave.persistence.schema import (
+    ConversionJobRow,
+    WebhookDeliveryRow,
+    WebhookEndpointRow,
+)
 from markweave.storage import ObjectKey, ObjectScope, ObjectStore
 
 NOW = datetime(2026, 8, 24, 12, tzinfo=UTC)
@@ -54,6 +59,17 @@ LEASE_END = NOW + timedelta(seconds=30)
 RETENTION_END = NOW + timedelta(hours=1)
 TEMPLATE_ID = UUID("00000000-0000-4000-8000-000000000015")
 TEMPLATE_VERSION_ID = UUID("00000000-0000-4000-8000-000000000115")
+
+
+def expire_processing_lease(engine: Engine, job_id: UUID) -> None:
+    """Make a running lease overdue without waiting or shifting a worker clock."""
+
+    with engine.begin() as connection:
+        connection.execute(
+            update(ConversionJobRow)
+            .where(ConversionJobRow.id == str(job_id))
+            .values(lease_expires_at=NOW)
+        )
 
 
 def submission(
@@ -154,20 +170,26 @@ def exercise_job_repository_contract(  # noqa: PLR0915
             60,
         )
     )
-    assert not repository.heartbeat(
+    skewed = newest_heartbeat + timedelta(days=365 * 100)
+    assert repository.heartbeat(
         LeaseHeartbeat(
             claimed.id,
             "worker-a",
             claimed.lease_token,
-            NOW + timedelta(seconds=6),
-            NOW + timedelta(seconds=36),
-            JobStep.DOCX,
+            skewed,
+            skewed + timedelta(seconds=30),
+            JobStep.PDF,
             50,
         )
     )
     heartbeat_snapshot = repository.get(claimed.id)
     assert heartbeat_snapshot is not None
-    assert heartbeat_snapshot.heartbeat_at == newest_heartbeat
+    assert heartbeat_snapshot.heartbeat_at is not None
+    assert heartbeat_snapshot.lease_expires_at is not None
+    assert heartbeat_snapshot.lease_expires_at == (
+        heartbeat_snapshot.heartbeat_at + timedelta(seconds=30)
+    )
+    assert heartbeat_snapshot.lease_expires_at < skewed
     assert heartbeat_snapshot.progress == 60
     assert not repository.heartbeat(
         LeaseHeartbeat(
@@ -259,6 +281,7 @@ def exercise_job_repository_contract(  # noqa: PLR0915
     repository.activate_source(recoverable.id, NOW)
     recover_claim = repository.claim("worker-recover", NOW, NOW + timedelta(seconds=1))
     assert recover_claim is not None and recover_claim.id == recoverable.id
+    expire_processing_lease(repository._engine, recoverable.id)
     recovery_time = NOW + timedelta(seconds=2)
     assert repository.recover_expired_leases(
         recovery_time, RETENTION_END, NOW - timedelta(days=1)
@@ -469,6 +492,88 @@ class _RecoveryProcessor:
         return JobProcessResult(b"converted")
 
 
+def exercise_graceful_release(
+    engine: Engine, objects: ObjectStore, owner_id: UUID
+) -> None:
+    repository = SqlJobRepository(engine)
+    service = JobService(repository, objects, JobServicePolicy(60))
+    job, _ = service.submit(
+        JobRequest(
+            owner_id,
+            b"# Graceful shutdown",
+            None,
+            None,
+            JobOutput.DOCX,
+            (("md-converter", "0.1.0"),),
+            NOW,
+        ),
+        None,
+    )
+    shutdown = False
+
+    class InterruptedProcessor(_RecoveryProcessor):
+        def process(self, job, *, cancelled, progress):
+            nonlocal shutdown
+            progress(JobStep.DOCX, 50)
+            shutdown = True
+            assert cancelled()
+            raise JobProcessingCancelled
+
+    # Real SQL leases must ignore this far-future worker clock at every stage.
+    ahead = NOW + timedelta(days=365 * 100)
+    worker = ConversionWorker(
+        worker_id="graceful",
+        runtime=WorkerRuntime(
+            repository, objects, InterruptedProcessor(), lambda: ahead
+        ),
+        policy=WorkerPolicy(30, 5, 60, 30, max_lease_recoveries=1),
+    )
+    assert worker.run_once(shutdown_requested=lambda: shutdown)
+    released = repository.get(job.id)
+    assert released is not None
+    assert (released.state, released.step, released.progress, released.attempt) == (
+        JobState.QUEUED,
+        JobStep.QUEUED,
+        0,
+        1,
+    )
+    assert released.lease_token is None and released.lease_owner is None
+    assert released.lease_expires_at is None and released.heartbeat_at is None
+    assert released.expires_at is None
+    assert worker.recover() == 0
+
+    claimed = repository.claim("crashed", ahead, ahead + timedelta(seconds=30))
+    assert claimed is not None and claimed.id == job.id and claimed.lease_token
+    assert claimed.attempt == 2
+    assert claimed.heartbeat_at is not None and claimed.lease_expires_at is not None
+    assert claimed.lease_expires_at == claimed.heartbeat_at + timedelta(seconds=30)
+    assert claimed.lease_expires_at < ahead
+    assert worker.recover() == 0
+    expire_processing_lease(engine, job.id)
+    assert not repository.heartbeat(
+        LeaseHeartbeat(
+            job.id, "crashed", claimed.lease_token, NOW, LEASE_END, JobStep.DOCX, 50
+        )
+    )
+    with pytest.raises(JobLeaseLostError):
+        repository.release(job.id, "crashed", claimed.lease_token, NOW, RETENTION_END)
+    assert repository.recover_expired_leases(
+        NOW, RETENTION_END, NOW, max_lease_recoveries=1
+    ) == LeaseRecoveryResult(1, requeued=1)
+
+    resumed = ConversionWorker(
+        worker_id="resumed",
+        runtime=WorkerRuntime(repository, objects, _RecoveryProcessor(), lambda: ahead),
+        policy=WorkerPolicy(30, 5, 60, 30, max_lease_recoveries=1),
+    )
+    assert resumed.run_once()
+    finished, content = service.download(
+        job.id, actor_id=owner_id, actor_is_admin=False
+    )
+    assert finished.state is JobState.SUCCEEDED and finished.attempt == 3
+    assert content == b"converted"
+
+
 def _reject_terminal_publication(
     _connection: object, _cursor: object, statement: str, *_args: object
 ) -> None:
@@ -525,6 +630,7 @@ def exercise_lease_recovery_cap(  # noqa: PLR0915 - shared lifecycle assertions
         with pytest.raises(JobRepositoryError) as first_error:
             worker.run_once()
         assert "private database diagnostic" not in str(first_error.value)
+        expire_processing_lease(engine, persistent.id)
         now += timedelta(seconds=11)
         assert worker.recover() == 1
         with pytest.raises(JobRepositoryError):
@@ -532,6 +638,7 @@ def exercise_lease_recovery_cap(  # noqa: PLR0915 - shared lifecycle assertions
         last_attempt = repository.get(persistent.id)
         assert last_attempt is not None and last_attempt.lease_token is not None
         assert last_attempt.state is JobState.RUNNING and last_attempt.attempt == 2
+        expire_processing_lease(engine, persistent.id)
         now += timedelta(seconds=11)
         barrier = Barrier(2)
 
@@ -629,6 +736,7 @@ def exercise_lease_recovery_cap(  # noqa: PLR0915 - shared lifecycle assertions
             worker.run_once()
     finally:
         event.remove(engine, "before_cursor_execute", _reject_terminal_publication)
+    expire_processing_lease(engine, transient.id)
     now += timedelta(seconds=11)
     assert worker.recover() == 1
     assert worker.run_once()
@@ -642,6 +750,7 @@ def exercise_lease_recovery_cap(  # noqa: PLR0915 - shared lifecycle assertions
     claimed = repository.claim("cancel-at-cap", now, now + timedelta(seconds=1))
     assert claimed is not None and claimed.id == cancelled.id
     repository.request_cancel(cancelled.id, owner_id, now, RETENTION_END)
+    expire_processing_lease(engine, cancelled.id)
     now += timedelta(seconds=2)
     outcome = repository.recover_expired_leases(
         now, now + timedelta(seconds=60), now, max_lease_recoveries=0

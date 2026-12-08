@@ -314,16 +314,24 @@ class JobFailureService:
                 heartbeat.request_stop()
                 return None
             if heartbeat.shutdown_interrupted:
+                finished_at = self.clock()
+                released = self.repository.release(
+                    job.id,
+                    self.worker_id,
+                    claimed.lease_token,
+                    finished_at,
+                    self._expires_at(finished_at),
+                )
+                heartbeat.request_stop()
                 log_event(
                     "job_processing_interrupted",
                     job_id=str(job.id),
                     owner_id=str(job.owner_id),
                     worker_id=self.worker_id,
-                    state=job.state.value,
+                    state=released.state.value,
                     step=heartbeat.step.value,
                     **template_log_fields(job),
                 )
-                heartbeat.request_stop()
                 return None
             if isinstance(outcome.error, JobProcessingCancelled):
                 self._finish_cancelled(job, claimed.lease_token)

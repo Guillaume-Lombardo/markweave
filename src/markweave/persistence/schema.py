@@ -455,6 +455,9 @@ class ConversionJobRow(Base):
         DateTime(timezone=True), nullable=False
     )
     attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    lease_releases: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="0"
+    )
     source_ready: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     lease_owner: Mapped[str | None] = mapped_column(String(255))
     lease_token: Mapped[str | None] = mapped_column(String(36))

@@ -868,6 +868,46 @@ restart_backend_and_router() {
   start_production_router "$backend_container"
 }
 
+exercise_graceful_forward_shutdown() {
+  local worker="$application_name"
+  local state="$temporary_directory/graceful-forward-lease.txt"
+  local -a gate_settings=(
+    --volume "$repository/scripts/container/blocking-mmdc.sh:/blocking-mmdc.sh:ro,Z"
+    --env MARKWEAVE_CONVERSION_MERMAID_EXECUTABLE=/blocking-mmdc.sh
+  )
+
+  if [[ "$profile" == standalone ]]; then
+    podman stop --time 15 "$application_name" >/dev/null
+    podman rm "$application_name" >/dev/null
+    start_application "${gate_settings[@]}"
+    base_url="$(application_base_url)"
+    wait_for_url "$base_url/health/ready" "$application_name" '"status":"ready"'
+  else
+    stop_distributed_workers
+    worker="$prefix-graceful-worker"
+    created=("$worker" "${created[@]}")
+    e2e_podman run --detach --name "$worker" --network "$network_name" \
+      "${scanner_host_mapping[@]}" "${hardened_runtime[@]}" "${E2E_SETTINGS[@]}" \
+      "${webhook_settings[@]}" "${gate_settings[@]}" \
+      --volume "$evidence_directory:/evidence:rw,z" "$image" worker >/dev/null
+  fi
+
+  uv run python -m tests.e2e.graceful_shutdown_workflow interrupt \
+    --base-url "$base_url" --container "$worker" --state-file "$state" \
+    --engine-evidence "$evidence_directory"
+  if [[ "$profile" == standalone ]]; then
+    podman rm "$application_name" >/dev/null
+    start_application
+    base_url="$(application_base_url)"
+    wait_for_url "$base_url/health/ready" "$application_name" '"status":"ready"'
+  else
+    test "$(podman inspect "$worker" --format '{{.State.ExitCode}}')" = 0
+    podman start "$worker_one_name" "$worker_two_name" >/dev/null
+  fi
+  uv run python -m tests.e2e.graceful_shutdown_workflow verify \
+    --base-url "$base_url" --container "$application_name" --state-file "$state"
+}
+
 # Stop both distributed workers with SIGTERM and require a graceful exit within
 # the 15-second harness grace (T149). A worker that needs SIGKILL is a product
 # defect, so a stalled worker first dumps its Python thread stacks through
@@ -2166,6 +2206,7 @@ e2e_phase_service() {
   bash scripts/e2e/validate-pdfa.sh \
     "$temporary_directory/browser-artifacts/pdf-a-2b.pdf" \
     "$temporary_directory/browser-artifacts/verapdf.xml"
+  exercise_graceful_forward_shutdown
 
   require_http_status "$base_url/health/live" 200
   if [[ "$profile" == standalone ]]; then
