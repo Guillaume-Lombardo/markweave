@@ -81,9 +81,10 @@ upstream, coordinate any upstream report with T182's private advisory channel; d
   quoted-body tokenization. Nested scans use the same operation budget. A scan that consumes
   the range it examined returns its CPU time to the budget, while the independent line-visit
   and weighted work limits still count every scan. The default stays at three CPU seconds.
-  Operators can raise it, and local conversion now shares the configured budget across its
-  passes. Added regression coverage for concurrent previews, a quote-rich 1 MB preview and
-  DOCX/PPTX jobs, and a confirmed 4 MB email archive converted locally with Pandoc.
+  Operators can raise it, and local conversion shares the configured budget from reference
+  discovery in batch and watch mode through conversion. Added regression coverage for
+  concurrent previews, a quote-rich 1 MB preview and DOCX/PPTX jobs, batch budget sharing,
+  and a confirmed 4 MB email archive converted locally with Pandoc.
 
 ## Synchronization
 

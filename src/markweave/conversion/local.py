@@ -189,6 +189,7 @@ class LocalConverter:
         with blockquote_limits(
             self._settings.conversion_blockquote_max_line_visits,
             self._settings.conversion_blockquote_timeout_seconds,
+            reuse_existing=True,
         ):
             return self._convert(
                 request, deadline_monotonic=deadline_monotonic, cancelled=cancelled

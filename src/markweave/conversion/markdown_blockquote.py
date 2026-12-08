@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Generator, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from time import thread_time
@@ -50,14 +50,29 @@ _blockquote_time_budget: ContextVar[_TimeBudget | None] = ContextVar(
 )
 
 
-@contextmanager
-def blockquote_limits(line_visits: int, timeout_seconds: float) -> Generator[None]:
+class _BlockquoteLimits(AbstractContextManager[None]):
+    def __init__(self, line_visits: int, timeout_seconds: float) -> None:
+        self._line_visits = line_visits
+        self._timeout_seconds = timeout_seconds
+
+    def __enter__(self) -> None:
+        self._visits = blockquote_max_line_visits.set(self._line_visits)
+        self._time = _blockquote_time_budget.set(_TimeBudget(self._timeout_seconds))
+
+    def __exit__(self, *_exception: object) -> None:
+        _blockquote_time_budget.reset(self._time)
+        blockquote_max_line_visits.reset(self._visits)
+
+
+def blockquote_limits(
+    line_visits: int, timeout_seconds: float, *, reuse_existing: bool = False
+) -> AbstractContextManager[None]:
     """Share blockquote lookahead CPU time across one conversion operation."""
-    with (
-        blockquote_max_line_visits.set(line_visits),
-        _blockquote_time_budget.set(_TimeBudget(timeout_seconds)),
-    ):
-        yield
+    if reuse_existing and _blockquote_time_budget.get() is not None:
+        return nullcontext()
+    # A generator-based context manager would try to rewrite the traceback of
+    # a frozen CliError raised while preparing or publishing a document.
+    return _BlockquoteLimits(line_visits, timeout_seconds)
 
 
 @contextmanager
