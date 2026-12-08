@@ -58,7 +58,7 @@ T223 security review round 4, finding 1 (pre-existing since #448/T210, outside t
   every module parser uses the new rule, in-process linear-time tests on seven run shapes with and
   without a definition, a real-clock child-process regression through `validate_markdown`,
   `sanitize_html`, and the image, metadata, and Mermaid parsers, Pandoc integration tests, and a
-  final-image E2E conversion of a 100 KB run.
+  final-image E2E conversion of a 20 KB run (first written with 100 KB; see below).
   Restoring the plugin's rule fails the linear-time tests and stops the real-clock test at its
   deadline. The web client's packaging step uses markdown-it-footnote 4.0.0, whose reference rule
   has the same shape; it runs only in the user's own browser tab and is left for a separate
@@ -76,6 +76,14 @@ T223 security review round 4, finding 1 (pre-existing since #448/T210, outside t
   other notes stay open: filing the upstream issue (acceptance criterion 4, for the owner), a
   separate ticket for the web client's markdown-it-footnote rule, and an optional
   per-request validation CPU budget.
+- 2026-12-09: After the branch was updated from `main`, `e2e-standalone-1` failed twice with
+  "expiration: job expired after its grace bound". The CI logs showed the cause: the new
+  final-image E2E, a 100 KB run, held the standalone stack's single embedded worker for 57 s
+  and 74 s. That worker runs retention cleanup only between jobs, so the retained job of the
+  service workflow expired more than its 30-second grace bound late. Every other job of the
+  run took at most 15 s. The E2E now converts a 20 KB run, the size of the review reproducer
+  that took 23 s with the plugin's rule. The in-process linear-time tests (up to 16 KB) and the
+  slow real-clock tests (up to 32 KB) still cover linearity. The expiration grace bound is unchanged.
 - Upstream issue draft for executablebooks/mdit-py-plugins (not filed; for the owner to file):
 
   > **Title:** `footnote_ref` takes quadratic time on a run of `[^` once a footnote is defined
