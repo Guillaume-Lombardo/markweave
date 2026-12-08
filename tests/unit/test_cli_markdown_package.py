@@ -32,7 +32,12 @@ from markweave.cli.markdown_package import (
     open_markdown_directory,
     package_markdown,
 )
-from markweave.conversion import archive, image_references, validation
+from markweave.conversion import (
+    archive,
+    image_references,
+    markdown_blockquote,
+    validation,
+)
 from markweave.conversion.archive import ArchiveLimits
 from markweave.conversion.errors import ConversionError
 from markweave.conversion.image_references import (
@@ -42,6 +47,9 @@ from markweave.conversion.image_references import (
     missing_image_message,
 )
 from markweave.conversion.images import SUPPORTED_IMAGE_SUFFIXES, ImageLimits
+from markweave.conversion.markdown_html import open_tag_end
+from tests import markdown_image_references
+from tests.blockquote_corpus import NESTED_QUOTATION
 from tests.markdown_image_references import FIXTURE, render
 
 pytestmark = pytest.mark.unit
@@ -55,6 +63,74 @@ REFERENCES = json.loads(FIXTURE.read_text(encoding="utf-8"))
 def test_checked_in_parity_fixture_is_the_service_parser_output() -> None:
     """Regenerate with ``uv run python -m tests.markdown_image_references``."""
     assert FIXTURE.read_text(encoding="utf-8") == render()
+
+
+@pytest.mark.parametrize("character", ["\x85", chr(0xFEFF)])
+def test_parity_fixture_rejects_an_unrecorded_whitespace_divergence(
+    monkeypatch: pytest.MonkeyPatch, character: str
+) -> None:
+    """T216: a divergence missing from the generator fails until it is recorded."""
+    monkeypatch.delitem(markdown_image_references.WHITESPACE_DIVERGENCES, character)
+    with pytest.raises(RuntimeError, match="record the divergences"):
+        render()
+
+
+@pytest.mark.parametrize(
+    ("character", "side"), [("\u3000", "client"), ("a", "service")]
+)
+def test_parity_fixture_rejects_a_stale_whitespace_divergence(
+    monkeypatch: pytest.MonkeyPatch, character: str, side: str
+) -> None:
+    """T216: a recorded divergence that no longer exists fails until it is removed."""
+    monkeypatch.setitem(
+        markdown_image_references.WHITESPACE_DIVERGENCES, character, side
+    )
+    with pytest.raises(RuntimeError, match="record the divergences"):
+        render()
+
+
+def test_parity_fixture_follows_the_service_tag_matcher(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T216: a matching change on a shared whitespace character fails the fixture."""
+
+    def without_ideographic_space(text: str, start: int) -> int | None:
+        return None if "\u3000" in text else open_tag_end(text, start)
+
+    monkeypatch.setattr(
+        markdown_image_references, "open_tag_end", without_ideographic_space
+    )
+    with pytest.raises(RuntimeError, match="no longer matches"):
+        render()
+
+
+def test_parity_fixture_escapes_invisible_characters_as_valid_json() -> None:
+    """Control and format characters, even outside the BMP, round-trip."""
+    text = "a\x85\ufeff\U000e0001\u00e9\n"
+    escaped = markdown_image_references.escape_invisible(json.dumps(text))
+    assert escaped == '"a\\u0085\\ufeff\\udb40\\udc01\\u00e9\\n"'
+    assert json.loads(escaped) == text
+    raw = markdown_image_references.escape_invisible(
+        json.dumps(text, ensure_ascii=False)
+    )
+    assert raw == '"a\\u0085\\ufeff\\udb40\\udc01\u00e9\\n"'
+    assert json.loads(raw) == text
+
+
+def test_parity_fixture_records_the_service_side_of_each_whitespace_divergence() -> (
+    None
+):
+    """T216: the service treats a divergent character as tag whitespace or not."""
+    whitespace = REFERENCES["whitespace"]
+    assert len(whitespace["divergences"]) == 6
+    for divergence in whitespace["divergences"]:
+        character = chr(int(divergence["character"].removeprefix("U+"), 16))
+        is_space = divergence["tag_whitespace"]["service"]
+        assert character.isspace() is is_space
+        assert (divergence["character"] in whitespace["service"]) is is_space
+        tag = divergence["tag"]
+        assert (open_tag_end(tag["source"], 0) is not None) is is_space
+        assert tag["service_end"] == open_tag_end(tag["source"], 0)
 
 
 def test_service_validation_uses_the_shared_reference_module() -> None:
@@ -662,6 +738,31 @@ def test_convert_reports_stable_validation_errors_before_upload(
     client_factory.assert_not_called()
 
 
+def test_remote_convert_uses_the_configured_packaging_limit(
+    tmp_path: Path, mocker, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    source = tmp_path / "doc.md"
+    source.write_text(NESTED_QUOTATION + "\n![Logo](logo.png)\n", encoding="utf-8")
+    (tmp_path / "logo.png").write_bytes(PNG)
+    client = mocker.Mock()
+    client.submit.return_value = _accepted()
+    client.options.return_value = _options()
+    client_factory = mocker.patch.object(conversions, "_client", return_value=client)
+    visits = "MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS"
+    monkeypatch.setenv(visits, "1")
+
+    assert main(("--json", "convert", str(source))) == 1
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert error["code"] == "markdown_blockquote_complexity"
+    assert error["message"].startswith("[markdown_blockquote_complexity at ")
+    client_factory.assert_not_called()
+
+    monkeypatch.setenv(visits, "512.0")
+    assert main(("--json", "convert", str(source))) == 0
+    assert json.loads(capsys.readouterr().out)["packaged_images"] == 1
+    assert client.submit.call_args.kwargs["source_kind"] == "zip"
+
+
 def test_convert_can_upload_markdown_unchanged_without_packaging(
     tmp_path: Path, mocker, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -824,6 +925,92 @@ def test_batch_scope_places_a_bibliography_beside_the_nested_markdown(
     assert observed == [
         [PurePosixPath("docs/shared/logo.png"), PurePosixPath("docs/a/refs.bib")]
     ]
+
+
+@pytest.mark.parametrize("reuse_budget", [False, True])
+def test_package_shares_budget_between_image_and_bibliography_parses(
+    tmp_path: Path, mocker, monkeypatch: pytest.MonkeyPatch, reuse_budget: bool
+) -> None:
+    monkeypatch.setenv(
+        "markweave_conversion_blockquote_max_line_visits",
+        "1" if reuse_budget else "512",
+    )
+    monkeypatch.setenv(
+        "MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS", "1" if reuse_budget else "5"
+    )
+    (tmp_path / "refs.bib").write_text("@book{x}", encoding="utf-8")
+    markdown = b"---\nbibliography: refs.bib\n---\n\n> A quotation.\n"
+    parse = image_references.MARKDOWN.parse
+    allocate_counters = mocker.spy(markdown_blockquote._LineEnds, "__init__")
+    budgets = []
+
+    def observe_budget(*args, **kwargs):
+        budget = markdown_blockquote._blockquote_time_budget.get()
+        assert budget is not None
+        assert budget.remaining == pytest.approx(5)
+        assert markdown_blockquote.blockquote_max_line_visits.get() == 512
+        budgets.append(budget)
+        return parse(*args, **kwargs)
+
+    mocker.patch.object(image_references.MARKDOWN, "parse", side_effect=observe_budget)
+    context = (
+        markdown_blockquote.blockquote_limits(512, 5)
+        if reuse_budget
+        else contextlib.nullcontext()
+    )
+    with context, batch.OpenDirectory(tmp_path) as directory:
+        outer_budget = markdown_blockquote._blockquote_time_budget.get()
+        package = package_markdown(directory, markdown, observe_assets=mocker.Mock())
+
+    assert package is not None
+    assert set(_members(package.content)) == {ENTRYPOINT, "refs.bib"}
+    assert len(budgets) == 2
+    assert budgets[0] is budgets[1]
+    if reuse_budget:
+        assert budgets[0] is outer_budget
+    assert markdown_blockquote._blockquote_time_budget.get() is None
+    first, second = (call.args[0] for call in allocate_counters.call_args_list)
+    assert first.visits is not second.visits
+    assert first.visits == second.visits
+    assert sum(first.visits) > 0
+    assert first.remaining == second.remaining
+    assert first.remaining < 2 * markdown_blockquote._MIN_SCAN_BUDGET
+
+
+def test_packaging_preserves_blockquote_error_code_from_bibliography_discovery(
+    tmp_path: Path, mocker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS", "1")
+    markdown = ("---\nbibliography: refs.bib\n---\n\n" + NESTED_QUOTATION).encode()
+    observed = mocker.Mock()
+    with (
+        batch.OpenDirectory(tmp_path) as directory,
+        pytest.raises(PackageError) as raised,
+    ):
+        package_markdown(
+            directory, markdown, discover=lambda _: (), observe_assets=observed
+        )
+
+    assert raised.value.code == "markdown_blockquote_complexity"
+    observed.assert_not_called()
+
+
+def test_convert_rejects_invalid_blockquote_configuration_before_upload(
+    tmp_path: Path, mocker, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    source = tmp_path / "doc.md"
+    source.write_text("> A quotation.\n", encoding="utf-8")
+    setting = "MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS"
+    monkeypatch.setenv(setting, "65537")
+    client_factory = mocker.patch.object(conversions, "_client")
+
+    assert main(("--json", "convert", str(source))) == 1
+
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert error["code"] == "configuration_invalid"
+    assert setting in error["message"]
+    assert "65537" not in error["message"]
+    client_factory.assert_not_called()
 
 
 @pytest.mark.parametrize(

@@ -10,6 +10,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
+from xml.etree.ElementTree import Element, SubElement
 
 import pytest
 
@@ -47,6 +48,11 @@ from markweave.jobs.models import (
     JobState,
     JobStep,
     SourceKind,
+)
+from markweave.presentations.templates import (
+    PRESENTATION_NS,
+    REQUIRED_LAYOUTS,
+    inspect_layouts,
 )
 from markweave.storage import ObjectKey, ObjectNotFoundError, ObjectScope
 from markweave.templates.errors import (
@@ -325,18 +331,26 @@ def test_every_template_failure_code_has_a_detail() -> None:
 
 
 def test_presentation_missing_layout_message_reaches_the_job(mocker) -> None:
-    job = _job(JobOutput.DOCX)
-    reason = (
+    job = _job(JobOutput.PPTX)
+    layouts = {}
+    for index, name in enumerate(
+        sorted(REQUIRED_LAYOUTS - {"Comparison", "Title Slide"})
+    ):
+        root = Element(f"{{{PRESENTATION_NS}}}sldLayout")
+        SubElement(root, f"{{{PRESENTATION_NS}}}cSld", name=name)
+        layouts[f"ppt/slideLayouts/slideLayout{index}.xml"] = root
+    with pytest.raises(TemplateValidationError) as missing:
+        inspect_layouts(layouts)
+    reason = str(missing.value)
+    assert reason == (
         "PowerPoint template is missing required Pandoc layouts: Comparison, "
         "Title Slide."
     )
     mocker.patch(
         "markweave.conversion.processor.validate_template",
-        side_effect=TemplateValidationError(
-            TemplateValidationErrorCode.REQUIRED_STYLES, reason, safe_for_job=True
-        ),
+        side_effect=missing.value,
     )
-    processor, *_ = _processor(
+    processor, objects, docx, _ = _processor(
         mocker, b"# Frozen\n", reference_limits=mocker.Mock(spec=TemplateLimits)
     )
     with pytest.raises(ConversionError) as error:
@@ -348,9 +362,14 @@ def test_presentation_missing_layout_message_reaches_the_job(mocker) -> None:
             deadline_monotonic=None,
             progress=mocker.Mock(),
         )
-    message = str(error.value)
-    assert message.startswith(f"[required_styles] {reason} ")
+    assert str(error.value) == (
+        f"[required_styles] {reason} "
+        "Choose another template or ask its owner to update it."
+    )
+    assert error.value.code is ConversionErrorCode.TEMPLATE_INTEGRITY
     assert error.value.detail is ConversionErrorDetail.TEMPLATE_REQUIRED_STYLES
+    objects.get.assert_not_called()
+    assert docx.mock_calls == []
 
 
 def test_processor_uses_configured_blockquote_time_budget(mocker) -> None:

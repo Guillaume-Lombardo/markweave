@@ -2,7 +2,7 @@
 ticket: T214
 linear_id: G1L-987
 linear_url: https://linear.app/g1lom/issue/G1L-987/t214-keep-python-coverage-artifacts-valid-across-partial-ci-reruns
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -23,7 +23,10 @@ the coverage gate, and only a full rerun recovers.
   every shard and passes or fails on the real coverage.
 - The coverage job never combines a shard's coverage from a different commit, and never silently
   combines stale coverage from a superseded attempt when a newer one exists.
-- A missing shard artifact still fails the job with a clear message.
+- A missing shard artifact, unreadable report, or report without executed branch-coverage data
+  fails the job with a message identifying it.
+- The coverage job fails and identifies the report if any of its measured lines or arcs is missing
+  from the combined data.
 - The approach is documented in the workflow, and the workflow checks pass. The behavior is verified
   with an actual partial rerun on a pull request, recorded in the ticket.
 
@@ -39,6 +42,23 @@ Observed during the partial rerun of CI run 48071862772 on `main` (`10fcec9f`).
 
 - 2026-12-08: Created in Linear (G1L-987) from the 2026-12-08 review and CI follow-up list.
   Not started.
+- 2026-12-08: Started implementation on `chore/t214-coverage-partial-rerun`.
+- 2026-12-08: The two light shards and distributed job now publish under stable names within
+  the workflow run, replacing their own reports on rerun. The validator and 315 workflow-policy
+  tests pass locally. Coverage thresholds remain at 90%. A hosted partial rerun is pending.
+- 2026-12-08: The combine step fails on warnings from the coverage tool. A real-process regression
+  verifies that two valid reports and one unreadable report fail before the coverage JSON is
+  written. The same step succeeds with three valid reports.
+- 2026-12-08: The workflow requires executed branch-coverage data in each report before combining.
+  The regression covers an unrelated SQLite database, an empty coverage database, a database
+  listing filenames without executions, and line-only coverage.
+- 2026-12-08: The combiner verifies that the result retains every input's measured lines and arcs.
+  The workflow tests cover silently dropped arcs and an invalid branch-coverage metadata value.
+- 2026-12-08: The comparison uses the same path mappings as the merge, including configured
+  paths and relative filenames. The guard covers accidental measurement loss in artifacts
+  produced by this repository's CI jobs in the same run. Adversarial database validation and
+  per-shard context integrity are outside this scope. An overlapping measurement can be
+  supplied by another shard.
 
 ## Synchronization
 

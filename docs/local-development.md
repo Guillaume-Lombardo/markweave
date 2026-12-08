@@ -392,13 +392,16 @@ COVERAGE_FILE=.coverage.shard0 uv run pytest -m 'unit or light_coverage' \
 ```
 
 The zero threshold applies only to incomplete partition data. `CI / Python coverage`
-requires both successful partitions and the distributed coverage job. It checks all
-three nonempty raw artifacts from the same workflow attempt before combining them
-and enforcing the unchanged 90% total, branch-only, and changed-line thresholds.
+requires both successful partitions and the distributed coverage job. It checks
+that each raw report contains executed branch-coverage data, then combines the
+three reports from the same workflow run. It verifies that the combined data
+contains every input's measured lines and arcs before applying the 90% total,
+branch-only, and changed-line thresholds.
 `CI / gate` requires rapid checks, both partitions, combined coverage, and all
-selected heavy domains. Coverage artifacts expire after one day. After a failure,
-rerun **all jobs** so all three artifacts belong to the new attempt; rerunning only
-one producer or the aggregator fails closed instead of accepting older data.
+selected heavy domains. Each producer uploads its report under a stable name and
+replaces it when rerun. A partial rerun uses the report from each producer's latest
+successful execution in that run. Coverage artifacts expire after one day. If a
+required report has expired, rerun its producer or rerun all jobs.
 
 
 The partition, distributed, and aggregation jobs restore the existing lock-keyed `uv` cache but

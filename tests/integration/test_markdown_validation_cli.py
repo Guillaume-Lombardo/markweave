@@ -1,10 +1,18 @@
 """Exercise the installed validation CLI with Markdown files and no engines."""
 
 import json
+import os
+from time import thread_time
 
 import pytest
 
 from markweave.cli.main import main
+from markweave.cli.markdown_package import (
+    PackageError,
+    open_markdown_directory,
+    package_markdown,
+)
+from tests.blockquote_corpus import alternating_fence_quotes
 
 pytestmark = [pytest.mark.integration, pytest.mark.light_coverage]
 
@@ -75,6 +83,60 @@ def test_strict_promotes_warnings_to_errors(tmp_path, validate):
 
     assert status == 1
     assert json.loads(stderr)["error"]["code"] == "remote_image_omitted"
+
+
+def test_validate_refuses_at_defaults_and_accepts_raised_blockquote_limits(
+    tmp_path, validate, monkeypatch
+):
+    source = tmp_path / "quotes.md"
+    source.write_text(alternating_fence_quotes(100, 100_000), encoding="utf-8")
+    visits = "MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS"
+    timeout = "MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS"
+    monkeypatch.delenv(visits, raising=False)
+    monkeypatch.delenv(timeout, raising=False)
+
+    started = thread_time()
+    status, _, stderr = validate(source.name)
+    assert thread_time() - started < 6
+    assert status == 1
+    assert json.loads(stderr)["error"]["code"] == "markdown_blockquote_complexity"
+
+    monkeypatch.setenv(visits, "1024")
+    monkeypatch.setenv(timeout, "20")
+    status, stdout, stderr = validate(source.name)
+    assert status == 0, stderr
+    assert json.loads(stdout)["files"] == [{"path": source.name, "warnings": []}]
+
+
+def test_packaging_refuses_at_defaults_and_accepts_raised_blockquote_limits(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "quotes.md"
+    markdown = (
+        "---\nbibliography: refs.bib\n---\n\n" + alternating_fence_quotes(100, 100_000)
+    ).encode()
+    (tmp_path / "refs.bib").write_text("@book{x}", encoding="utf-8")
+    visits = "MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS"
+    timeout = "MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS"
+    monkeypatch.delenv(visits, raising=False)
+    monkeypatch.delenv(timeout, raising=False)
+    observed = []
+    directory = open_markdown_directory(source)
+    try:
+        started = thread_time()
+        with pytest.raises(PackageError, match="markdown_blockquote_complexity"):
+            package_markdown(directory, markdown, observe_assets=observed.append)
+        assert thread_time() - started < 6
+        assert observed == []
+
+        monkeypatch.setenv(visits, "1024")
+        monkeypatch.setenv(timeout, "20")
+        package = package_markdown(directory, markdown, observe_assets=observed.append)
+        assert package is not None
+        assert len(observed) == 1
+        assert [path.as_posix() for path in observed[0]] == ["refs.bib"]
+    finally:
+        os.close(directory)
 
 
 def test_symlink_is_rejected(tmp_path, validate):

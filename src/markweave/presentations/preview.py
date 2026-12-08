@@ -12,6 +12,7 @@ import logging
 import os
 import pickle
 import resource
+import signal
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Generator
@@ -63,6 +64,9 @@ class PreviewFailure(StrEnum):
     OUTPUT_TOO_LARGE = "output_too_large"
     MALFORMED_OUTPUT = "malformed_output"
     DISCONNECTED = "disconnected"
+    # SIGKILL that the API process did not send. The cause is unknown: the
+    # kernel's out-of-memory killer and an operator look the same.
+    KILLED = "killed"
 
 
 class PreviewWorkerUnavailable(Exception):
@@ -208,10 +212,12 @@ def plan_preview(request: PreviewRequest) -> PreviewOutcome:
 
 
 def limit_preview_process(memory_limit_bytes: int) -> None:
-    """Cap this process's address space and make it the first OOM victim.
+    """Cap this process's address space and prefer it as the OOM victim.
 
-    An exhausted cap fails the preview with ``MemoryError``. If the container
-    still runs out of memory, the kernel kills this preview, not the API.
+    An exhausted cap fails the preview with ``MemoryError``. The raised OOM
+    score asks the kernel to kill this preview rather than the API if the
+    container still runs out of memory. Both settings are best effort: the
+    preview runs without the one the runtime refuses.
     """
     with suppress(OSError), open("/proc/self/oom_score_adj", "wb") as score:
         score.write(_OOM_SCORE_ADJ)
@@ -250,6 +256,45 @@ async def _read_bounded(stream: ByteReceiveStream, limit: int) -> bytes:
             raise _OutputTooLarge
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+def output_limit(request: PreviewRequest) -> int:
+    """Bound the plan a preview process may return for ``request``.
+
+    Titles and warnings come from the Markdown, so an archive is bounded by the
+    largest Markdown entry it may hold, not by its compressed size.
+    """
+    source_bytes = len(request.content)
+    if request.archive:
+        source_bytes = max(source_bytes, request.archive_limits.max_markdown_bytes)
+    return _OUTPUT_BASE_BYTES + _OUTPUT_BYTES_PER_SOURCE_BYTE * source_bytes
+
+
+def _decode_exit(
+    output: bytes, returncode: int | None, input_refused: bool, stderr_bytes: int
+) -> PreviewOutcome:
+    """Turn the output of a child that exited on its own into a plan or a failure."""
+    if returncode == -signal.SIGKILL:
+        # Every kill the API process sends ends its run with a failure or a
+        # cancellation, so this one came from elsewhere.
+        raise PreviewWorkerUnavailable(
+            PreviewFailure.KILLED, exit_code=returncode, stderr_bytes=stderr_bytes
+        )
+    if returncode != 0:
+        raise PreviewWorkerUnavailable(
+            PreviewFailure.BROKEN_PIPE if input_refused else PreviewFailure.EXITED,
+            exit_code=returncode,
+            stderr_bytes=stderr_bytes,
+        )
+    try:
+        return PreviewOutcome.from_json(output)
+    except ValueError:
+        raise PreviewWorkerUnavailable(
+            PreviewFailure.BROKEN_PIPE
+            if input_refused
+            else PreviewFailure.MALFORMED_OUTPUT,
+            stderr_bytes=stderr_bytes,
+        ) from None
 
 
 def _kill(process: Process) -> None:
@@ -357,15 +402,11 @@ class PreviewProcesses:
                     # Pickle only once a process is free, so waiting previews
                     # hold no second copy of their source.
                     payload = pickle.dumps(request, protocol=pickle.HIGHEST_PROTOCOL)
-                    output_limit = (
-                        _OUTPUT_BASE_BYTES
-                        + _OUTPUT_BYTES_PER_SOURCE_BYTE * len(request.content)
-                    )
-                    return await self._run_child(payload, output_limit)
+                    return await self._run_child(payload, output_limit(request))
         except TimeoutError:
             raise PreviewWorkerUnavailable(PreviewFailure.TIMED_OUT) from None
 
-    async def _run_child(self, payload: bytes, output_limit: int) -> PreviewOutcome:
+    async def _run_child(self, payload: bytes, max_output_bytes: int) -> PreviewOutcome:
         try:
             process = await open_process(
                 [
@@ -412,7 +453,7 @@ class PreviewProcesses:
                         # The child stopped reading, for example at its memory
                         # cap. It may still have reported why.
                         input_refused = True
-                    output = await _read_bounded(stdout, output_limit)
+                    output = await _read_bounded(stdout, max_output_bytes)
                     returncode = await process.wait()
                 except Exception as error:
                     failure = error
@@ -431,19 +472,4 @@ class PreviewProcesses:
             )
         if failure is not None:
             raise failure
-        unavailable = (
-            PreviewFailure.BROKEN_PIPE if input_refused else PreviewFailure.EXITED
-        )
-        if returncode != 0:
-            raise PreviewWorkerUnavailable(
-                unavailable, exit_code=returncode, stderr_bytes=stderr_bytes
-            )
-        try:
-            return PreviewOutcome.from_json(output)
-        except ValueError:
-            raise PreviewWorkerUnavailable(
-                PreviewFailure.BROKEN_PIPE
-                if input_refused
-                else PreviewFailure.MALFORMED_OUTPUT,
-                stderr_bytes=stderr_bytes,
-            ) from None
+        return _decode_exit(output, returncode, input_refused, stderr_bytes)

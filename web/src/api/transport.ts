@@ -15,10 +15,21 @@ export class ApiError extends Error {
     public readonly status: number,
     public readonly code: string,
     message: string,
+    public readonly retryAfterSeconds?: number,
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+// A refusal keeps any positive integer delay. A delay too large for an exact
+// number reads as the largest safe one, so callers still see it as too long to
+// wait for rather than as a missing header.
+function retryAfterSeconds(response: Response): number | undefined {
+  const value = response.headers.get("retry-after");
+  return value !== null && /^[1-9][0-9]*$/.test(value)
+    ? Math.min(Number(value), Number.MAX_SAFE_INTEGER)
+    : undefined;
 }
 
 export interface RequestOptions {
@@ -236,6 +247,7 @@ export class ApiTransport {
           response.status,
           parsed.output.error.code,
           parsed.output.error.message,
+          retryAfterSeconds(response),
         );
       }
     }

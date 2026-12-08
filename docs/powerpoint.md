@@ -19,6 +19,10 @@ Marp files are detected from `marp: true` front matter, or select Marp explicitl
 Slide separators, text, lists, tables, local images and presenter-note comments are
 supported. CSS, themes, backgrounds and other Marp styling directives are not rendered;
 preview warnings identify ignored styling. The PowerPoint reference controls appearance.
+A presenter-note comment that shares an HTML block with other content, such as a comment
+right after `<div>` or followed by text on the same line, cannot become a note; the
+`marp_note_dropped` warning reports its line and column. This warning is informational,
+even in strict mode.
 PowerPoint conversion applies the same [HTML and image rules](pandoc-docx.md#html-in-markdown)
 as DOCX conversion. Mermaid uses the local renderer.
 Pandoc `notes`, `columns` and `column` fenced blocks are supported. Other fenced divs

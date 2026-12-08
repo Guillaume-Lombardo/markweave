@@ -63,6 +63,7 @@ flowchart LR
 MARKDOWN
 printf '```mermaid\n```\n' >"$work/input/empty-diagram.md"
 printf '<script>sample</script>\n' >"$work/input/invalid.md"
+printf '<script\n' >"$work/input/unfinished-active.md"
 printf '# Diagram\n\n```mermaid\nflowchart LR\nPrivate input -->\n```\n' >"$work/input/invalid-diagram.md"
 base64 --decode "$repository/examples/quickstart-template.docx.base64" \
   >"$work/input/template.docx"
@@ -240,18 +241,19 @@ reclaim "$empty_output"
 test -s "$empty_output/empty-diagram.docx"
 grep -q 'mermaid_empty at 1:1' "$work/empty-diagram.json"
 
-# HTML and ODT path: self-contained HTML embeds the diagram, ODT keeps the template.
+# Self-contained HTML embeds the diagram and LibreOffice outputs keep the template.
 mkdir -- "$work/input/html-odt"
 {
   printf '%s\n' '---' "lang: 'en\" data-test=\"x'" 'dir: ltr' 'idprefix: author-' '---' ''
   cat "$work/input/diagram.md"
   printf '\n[Bonjour]{lang=fr} with an equation $x^2$.\n'
+  printf '\n<script\n\n<?xml\n\n<![CDATA[\n\n<!DOCTYPE\n'
 } >"$work/input/html-odt/diagram.md"
 chmod 0755 "$work/input/html-odt"
 chmod 0644 "$work/input/html-odt/diagram.md"
 html_odt_output="$(new_output html-odt)"
 local_run "$html_odt_output" "$image" --json convert /work/input/html-odt/diagram.md \
-  --local --to html,odt --template /work/input/template.docx --toc true --require-pinned \
+  --local --to html,odt,pdf --template /work/input/template.docx --toc true --require-pinned \
   -o /work/output >"$work/html-odt.json"
 reclaim "$html_odt_output"
 uv run python - "$work/html-odt.json" "$html_odt_output" <<'PY'
@@ -259,21 +261,26 @@ import json
 import sys
 from pathlib import Path
 
+from pypdf import PdfReader
+
 from tests.golden.html_odt import (
     assert_self_contained_html,
     odt_heading_colors,
     odt_parts,
     odt_text,
 )
+from tests.golden.html_policy import UNFINISHED_ACTIVE_TEXT
 
 result = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 output = Path(sys.argv[2])
 assert result["status"] == "succeeded", result
 assert any(item.startswith("[template_not_applied]") for item in result["warnings"])
 assert sum(item.startswith("[html_attributes_removed]") for item in result["warnings"]) == 1
+assert sum(item.startswith("html_literal ") for item in result["warnings"]) == 1, result
 assert sorted(path.name for path in output.iterdir()) == [
     "diagram.html",
     "diagram.odt",
+    "diagram.pdf",
     "diagram.traceability.json",
 ]
 content = (output / "diagram.html").read_bytes()
@@ -282,15 +289,25 @@ assert [source[:22] for source in html.image_sources] == ["data:image/png;base64
 assert b'<nav id="TOC" role="doc-toc">' in content
 assert b'data-test' not in content
 assert b'<span lang="fr">Bonjour</span>' in content
+assert all(fragment in " ".join(html.text) for fragment in UNFINISHED_ACTIVE_TEXT)
 parts = odt_parts((output / "diagram.odt").read_bytes())
-assert "Diagram" in odt_text(parts)
+text = odt_text(parts)
+assert "Diagram" in text
+assert all(fragment in text for fragment in UNFINISHED_ACTIVE_TEXT)
+pdf_text = " ".join(page.extract_text() for page in PdfReader(output / "diagram.pdf").pages)
+assert all(fragment in pdf_text for fragment in UNFINISHED_ACTIVE_TEXT)
 assert any(name.startswith("Pictures/") for name in parts)
 assert any(name.startswith("Object ") and name.endswith("/content.xml") for name in parts)
 assert odt_heading_colors(parts).get("Heading_20_1") == "#0f4761"
 manifest = json.loads((output / "diagram.traceability.json").read_bytes())
-assert [item["format"] for item in manifest["outputs"]] == ["html", "odt"]
+assert [item["format"] for item in manifest["outputs"]] == ["pdf", "html", "odt"]
 assert "/work" not in json.dumps(manifest)
 PY
+
+expect_failure unfinished-active-strict validation "$image" --json convert \
+  /work/input/unfinished-active.md --local --strict -o /work/output
+grep -q 'html_literal at 1:1' "$work/unfinished-active-strict.err" ||
+  fail "Strict mode did not reject the literal HTML warning"
 
 # Editable PPTX path (D22): Marp notes, Mermaid, and a validated PowerPoint template.
 mkdir -- "$work/input/pptx"
@@ -302,6 +319,8 @@ paginate: true
 # First slide
 
 Visible text
+
+<script
 
 <!-- Speaker note -->
 
@@ -387,6 +406,7 @@ def texts(archive: zipfile.ZipFile, part: str) -> list[str | None]:
 
 with zipfile.ZipFile(output / "deck.pptx") as deck:
     assert "Visible text" in texts(deck, "ppt/slides/slide1.xml")
+    assert "<script" in texts(deck, "ppt/slides/slide1.xml")
     assert "Speaker note" in texts(deck, "ppt/notesSlides/notesSlide1.xml")
     assert "Speaker note" not in texts(deck, "ppt/slides/slide1.xml")
     assert any(name.startswith("ppt/media/") for name in deck.namelist())

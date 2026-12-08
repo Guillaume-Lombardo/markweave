@@ -1,4 +1,4 @@
-"""Security regressions for the footnote scanner bypasses of reviews R1 and R2 (T210).
+"""Security regressions for the footnote scanner bypasses (T210 and T223).
 
 The Pandoc differential for the same inputs runs under a 200 MiB heap cap in
 ``tests/integration/document_engines/test_pandoc_memory.py``.
@@ -14,12 +14,15 @@ from markweave.conversion.archive import ApprovedDocument
 from markweave.conversion.errors import ConversionError
 from markweave.conversion.image_references import (
     FRONT_MATTER_CLOSE_MESSAGE,
+    MARKDOWN,
     YAML_ALIAS_MESSAGE,
 )
 from markweave.conversion.markdown_footnotes import (
     FOOTNOTE_EXPANSION_CATEGORY,
     FOOTNOTE_METADATA_CATEGORY,
+    footnote_expansion_limit,
     neutralize_nested_footnotes,
+    scan_footnotes,
 )
 from markweave.conversion.source_format import (
     decode_markdown,
@@ -27,21 +30,34 @@ from markweave.conversion.source_format import (
 )
 from markweave.conversion.validation import validate_document, validate_markdown
 from tests.footnote_corpus import (
+    BLOCKS_INSIDE_FOOTNOTE,
     BOM,
     BOM_METADATA_CYCLE,
     BOM_NESTED_CYCLE,
     INDENTED_CLOSE_CYCLE,
+    LAZY_DEFINITION_CYCLES,
+    LAZY_REFERENCE_PARAGRAPHS,
+    LONG_LABEL_LENGTHS,
     METADATA_CYCLES,
     NESTED_REFERENCE_BYPASSES,
+    QUOTED_LAZY_REFERENCE_PARAGRAPHS,
+    QUOTED_REGION_CYCLES,
     aliased_metadata_notes,
+    block_inside_footnote,
     bom_expansion_bomb,
     code_span_reference_bomb,
     indented_close_aliases,
+    lazy_definition_document,
+    lazy_reference_bomb,
+    long_label_bomb,
+    long_label_cycle,
     nested_metadata_aliases,
 )
 
 pytestmark = pytest.mark.unit
-NESTED_WARNING = "A footnote reference inside a footnote was kept as text."
+NESTED_WARNING = (
+    "A footnote reference or definition inside a footnote was kept as text."
+)
 
 
 @pytest.mark.parametrize(
@@ -58,6 +74,135 @@ def test_block_boundaries_cannot_hide_a_nested_reference(source: str) -> None:
         source[source.rfind("[^1]") :].replace("[^1]", "\\[^1]", 1)
     )
     assert any(NESTED_WARNING in warning for warning in approved.warnings)
+
+
+@pytest.mark.parametrize(
+    ("definition", "continuation"),
+    list(BLOCKS_INSIDE_FOOTNOTE.values()),
+    ids=list(BLOCKS_INSIDE_FOOTNOTE),
+)
+def test_block_markers_inside_a_note_keep_nested_references_literal(
+    definition: str, continuation: str
+) -> None:
+    source = block_inside_footnote(definition, continuation)
+    approved = validate_markdown(source)
+    assert approved.text.endswith("\\[^other]\n")
+    assert len(approved.warnings) == 1
+    assert approved.warnings[0].endswith(NESTED_WARNING)
+
+
+@pytest.mark.parametrize(
+    "form", list(LAZY_DEFINITION_CYCLES.values()), ids=list(LAZY_DEFINITION_CYCLES)
+)
+def test_lazy_definition_lines_cannot_hide_a_nested_reference(form: str) -> None:
+    # T223 review R1: Pandoc reads the indented line as text that continues
+    # the note's paragraph, so its label is a live reference to the note.
+    source = lazy_definition_document(form)
+    lazy = source.rfind("[^a]")
+    result = neutralize_nested_footnotes(source)
+    assert [edit[0] for edit in result.edits] == [lazy]
+    approved = validate_markdown(source)
+    assert approved.text == f"{source[:lazy]}\\{source[lazy:]}"
+    assert len(approved.warnings) == 1
+    assert approved.warnings[0].endswith(NESTED_WARNING)
+
+
+@pytest.mark.parametrize(
+    "source", list(QUOTED_REGION_CYCLES.values()), ids=list(QUOTED_REGION_CYCLES)
+)
+def test_indented_quote_markers_cannot_end_a_quoted_note(source: str) -> None:
+    # T223 review R2: Pandoc reads "    >" as text in the note's paragraph, so
+    # the following line still continues the note lazily.
+    result = neutralize_nested_footnotes(source)
+    assert [edit[0] for edit in result.edits] == [source.rfind("[^a]")]
+    approved = validate_markdown(source)
+    assert len(approved.warnings) == 1
+    assert approved.warnings[0].endswith(NESTED_WARNING)
+
+
+@pytest.mark.parametrize(
+    "paragraph",
+    list(LAZY_REFERENCE_PARAGRAPHS.values()),
+    ids=list(LAZY_REFERENCE_PARAGRAPHS),
+)
+def test_lazy_definition_lines_count_toward_the_expansion_budget(
+    paragraph: str,
+) -> None:
+    source = lazy_reference_bomb(paragraph)
+    # Every lazy line is a top-level reference that copies the 20 KB note.
+    scan = scan_footnotes(source)
+    assert scan.counted_references == 3_001
+    assert scan.copied_bytes >= 3_000 * 20_000
+    with pytest.raises(ConversionError) as raised:
+        validate_markdown(source)
+    assert raised.value.category == FOOTNOTE_EXPANSION_CATEGORY
+    assert "word" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "paragraph",
+    list(QUOTED_LAZY_REFERENCE_PARAGRAPHS.values()),
+    ids=list(QUOTED_LAZY_REFERENCE_PARAGRAPHS),
+)
+def test_quoted_lazy_definition_lines_keep_references_literal(paragraph: str) -> None:
+    # The quoted note region stays open across the repeated quotes: the first
+    # lazy reference counts, and every later one is escaped.
+    source = lazy_reference_bomb(paragraph)
+    scan = scan_footnotes(source)
+    assert scan.counted_references == 2
+    assert len(scan.edits) == 2_999
+    approved = validate_markdown(source)
+    assert approved.text.count("\\[^a]") == 2_999
+
+
+@pytest.mark.parametrize("length", LONG_LABEL_LENGTHS)
+def test_long_labels_cannot_hide_a_nested_reference(length: int) -> None:
+    # T223 review R3: a label of 1,000 or more characters hid the definition.
+    source = long_label_cycle(length)
+    result = neutralize_nested_footnotes(source)
+    assert [edit[0] for edit in result.edits] == [source.rfind("[^")]
+    approved = validate_markdown(source)
+    assert len(approved.warnings) == 1
+    assert approved.warnings[0].endswith(NESTED_WARNING)
+
+
+@pytest.mark.parametrize("length", LONG_LABEL_LENGTHS)
+def test_long_labels_count_toward_the_expansion_budget(length: int) -> None:
+    source = long_label_bomb(length)
+    assert scan_footnotes(source).counted_references == 101
+    with pytest.raises(ConversionError) as raised:
+        validate_markdown(source)
+    assert raised.value.category == FOOTNOTE_EXPANSION_CATEGORY
+    assert "word" not in str(raised.value)
+
+
+def test_adjacent_blocks_still_count_toward_the_expansion_budget() -> None:
+    source = "Text[^note].\n\n[^note]: Private text.\n# Heading[^note]\n"
+    with (
+        footnote_expansion_limit(len(source)),
+        pytest.raises(ConversionError) as raised,
+    ):
+        validate_markdown(source)
+    assert raised.value.category == FOOTNOTE_EXPANSION_CATEGORY
+    assert "Private text" not in str(raised.value)
+
+
+def test_thematic_break_keeps_body_html_subject_to_validation() -> None:
+    with pytest.raises(ConversionError, match=r"\[html_active_markup at 3:1\]"):
+        validate_markdown("---\n\n<script>text</script>\n\n---\n")
+
+
+@pytest.mark.parametrize(
+    "line", ["\v", "\xa0", " \v "], ids=["vt", "nbsp", "spaced-vt"]
+)
+def test_non_blank_whitespace_after_the_delimiter_keeps_yaml_checks(line: str) -> None:
+    # CommonMark counts only spaces and tabs as blank, and Pandoc parses these
+    # blocks as YAML, so they must not become a thematic break.
+    source = f"---\n{line}\ntitle: &t T\n---\n\nBody\n"
+    assert MARKDOWN.parse(source)[0].type == "front_matter"
+    with pytest.raises(ConversionError) as raised:
+        validate_markdown(source)
+    assert raised.value.category == "yaml_front_matter"
 
 
 def test_code_spans_cannot_hide_references_from_the_expansion_budget() -> None:

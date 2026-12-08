@@ -12,6 +12,7 @@ from markweave.conversion.errors import ConversionErrorDetail
 from markweave.http.responses import conversion_response
 from markweave.jobs.models import (
     ConversionJob,
+    JobFailure,
     JobOutput,
     JobProcessResult,
     JobState,
@@ -129,6 +130,35 @@ def test_failed_job_rejects_unregistered_error_detail() -> None:
             error_message="Conversion failed validation.",
             error_detail="unknown_detail",
         )
+
+
+def _failure(detail: str | None) -> JobFailure:
+    return JobFailure(
+        uuid4(),
+        "worker-1",
+        uuid4(),
+        "template_integrity",
+        "[required_styles] Template is missing required styles or layouts.",
+        NOW,
+        NOW + timedelta(days=1),
+        detail=detail,
+    )
+
+
+@pytest.mark.parametrize("detail", [None, *ConversionErrorDetail])
+def test_job_failure_accepts_registered_error_details(
+    detail: ConversionErrorDetail | None,
+) -> None:
+    value = detail.value if detail is not None else None
+    assert _failure(value).detail == value
+
+
+def test_job_failure_rejects_unregistered_error_detail() -> None:
+    failure = _failure(ConversionErrorDetail.TEMPLATE_REQUIRED_STYLES.value)
+    with pytest.raises(ValueError, match="Job error detail is invalid"):
+        _failure("unregistered_detail")
+    with pytest.raises(ValueError, match="Job error detail is invalid"):
+        replace(failure, detail="unregistered_detail")
 
 
 def test_attempt_result_identifiers_are_distinct_and_component_versions_are_strict() -> (

@@ -10,6 +10,10 @@ to match and the browser packager's test consumes the same file. Regenerate with
 from __future__ import annotations
 
 import json
+import re
+import unicodedata
+from collections.abc import Callable
+from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -21,7 +25,9 @@ from markweave.conversion.image_references import (
     resolve_local_image_path,
     walk,
 )
+from markweave.conversion.markdown_html import open_tag_end
 
+SPACE = re.compile(r"\s")
 FIXTURE = Path(__file__).parent / "fixtures" / "markdown-image-references.json"
 ENTRYPOINT = PurePosixPath("document.md")
 
@@ -95,8 +101,26 @@ MARKDOWN_CASES = (
     '<p align="center"><img src="assets/logo.png" width=320></p>',
     '<div>\n<img src="assets/a&amp;b.png" alt="Logo">\n</div>',
     "---\nlogo: '<img src=\"cover.png\">'\n---\n\n# Title",
+    '--- \n \t \n<img src="after-rule.png">\n\n---\n',
+    "---\n\n![a](after-rule.png)\n\n---\n",
+    # Not blank for CommonMark, so the block stays YAML for both parsers.
+    '---\n\v\ntitle: <img src="meta.png">\n---\n\n![b](body.png)\n',
+    '---\n\xa0\ntitle: <img src="meta.png">\n---\n\n![b](body.png)\n',
     'A <img src="visible.png"> and `<img src="example.png">`.',
     '<!-- <img src="hidden.png"> -->\n\n<img src="visible.png">',
+    "<script\n![Chart](chart.png)",
+    "<script>sample</script>\n\n![Chart](chart.png)",
+    "<?php\n![Chart](chart.png)",
+    "<!DOCTYPE\n![Chart](chart.png)",
+    "<![CDATA[\n![Chart](chart.png)",
+    "<?xml?>\n![Chart](chart.png)",
+    "[a](<script ![](img.png?v=1)",
+    "[a](<!DOCTYPE ![](img.png?v=1)",
+    "> <!DOCTYPE\n> ![Chart](chart.png)",
+    '- <iframe\n  ![Chart](chart.png) <img src="local.png">',
+    "Text\n<script\n\n![Chart](chart.png)",
+    "Text `literal\n<script\ncontinued`\n\n![Chart](chart.png)",
+    "Text `literal\n<?xml\ncontinued`\n===\n\n![Chart](chart.png)",
     '<img src="ignored.png" class="not-approved">',
     '<img src="ignored.png" width="wide">',
     '<img src="first.png" src="another.png">',
@@ -226,6 +250,114 @@ RESOLUTION_CASES = (
 )
 
 
+# JavaScript's \s, which the browser's HTML tag matching uses: the ECMAScript
+# WhiteSpace and LineTerminator code points. The web parity test compares this
+# list with the browser's own \s, and the service side is computed below.
+CLIENT_WHITESPACE = tuple(
+    map(
+        chr,
+        (
+            *range(0x09, 0x0E),
+            0x20,
+            0xA0,
+            0x1680,
+            *range(0x2000, 0x200B),
+            0x2028,
+            0x2029,
+            0x202F,
+            0x205F,
+            0x3000,
+            0xFEFF,
+        ),
+    )
+)
+
+# Known whitespace divergences in HTML tag matching (T216). Python's \s and
+# str.isspace, which the service uses, also accept the information separators
+# and NEXT LINE; JavaScript's \s also accepts ZERO WIDTH NO-BREAK SPACE. Each
+# value names the only side that treats the character as tag whitespace. Both
+# directions fail safe: the service stays the authority and validates every
+# image it reads. Any other divergence makes the generator fail until it is
+# recorded here.
+WHITESPACE_DIVERGENCES = {
+    "\x1c": "service",
+    "\x1d": "service",
+    "\x1e": "service",
+    "\x1f": "service",
+    "\x85": "service",
+    chr(0xFEFF): "client",
+}
+
+# Markdown whose image destinations depend on the separator, as (template,
+# source). Each template's ``{c}`` is replaced by the divergent character.
+DIVERGENCE_CASES = (
+    ('<img{c}src="{source}">', "separated-tag.png"),
+    ('<img src="{source}"{c}width="10">', "separated-attribute.png"),
+)
+
+
+def _code_point(character: str) -> str:
+    return f"U+{ord(character):04X}"
+
+
+@cache
+def _service_whitespace(matcher: Callable[[str, int], int | None]) -> tuple[str, ...]:
+    # Probe the service's own open-tag matcher, not str.isspace, so a matching
+    # change on any code point, divergent or shared, changes the fixture.
+    separators = tuple(
+        character
+        for character in map(chr, range(0x110000))
+        if matcher(tag := f"<b{character}a=x>", 0) == len(tag)
+    )
+    # The service's other HTML patterns use re's \s, which must agree.
+    if separators != tuple(
+        character for character in map(chr, range(0x110000)) if SPACE.match(character)
+    ):
+        message = "The service's tag whitespace no longer matches re's \\s."
+        raise RuntimeError(message)
+    return separators
+
+
+def _divergence(character: str) -> dict[str, Any]:
+    client = WHITESPACE_DIVERGENCES[character] == "client"
+    tag = f"<b{character}a=x>"
+    return {
+        "character": _code_point(character),
+        "tag_whitespace": {"service": not client, "client": client},
+        "tag": {
+            "source": tag,
+            "service_end": open_tag_end(tag, 0),
+            "client_end": len(tag) if client else None,
+        },
+        "cases": [
+            {
+                "markdown": (markdown := template.format(c=character, source=source)),
+                "service_destinations": list(image_destinations(markdown)),
+                "client_destinations": [source] if client else [],
+            }
+            for template, source in DIVERGENCE_CASES
+        ],
+    }
+
+
+def _whitespace() -> dict[str, Any]:
+    service = _service_whitespace(open_tag_end)
+    divergent = {
+        **dict.fromkeys(sorted(set(service) - set(CLIENT_WHITESPACE)), "service"),
+        **dict.fromkeys(sorted(set(CLIENT_WHITESPACE) - set(service)), "client"),
+    }
+    if divergent != WHITESPACE_DIVERGENCES:
+        message = "Client and service whitespace changed; record the divergences."
+        raise RuntimeError(message)
+    return {
+        "service": [_code_point(character) for character in service],
+        "client": [_code_point(character) for character in CLIENT_WHITESPACE],
+        "divergences": [
+            _divergence(character) for character in sorted(WHITESPACE_DIVERGENCES)
+        ],
+    }
+
+
 def _resolution(destination: str) -> dict[str, Any]:
     if is_remote_destination(destination):
         return {"destination": destination, "remote": True}
@@ -259,11 +391,27 @@ def build() -> dict[str, Any]:
         "generator": "uv run python -m tests.markdown_image_references",
         "markdown": [_destinations(markdown) for markdown in MARKDOWN_CASES],
         "resolutions": [_resolution(value) for value in RESOLUTION_CASES],
+        "whitespace": _whitespace(),
     }
 
 
+def escape_invisible(text: str) -> str:
+    """Write control and format characters as JSON escapes, except newlines.
+
+    ``json.dumps`` of one character yields its escape, as a surrogate pair
+    outside the Basic Multilingual Plane.
+    """
+    return "".join(
+        json.dumps(character)[1:-1]
+        if unicodedata.category(character) in {"Cc", "Cf"} and character != "\n"
+        else character
+        for character in text
+    )
+
+
 def render() -> str:
-    return json.dumps(build(), indent=2, ensure_ascii=False) + "\n"
+    # Keep invisible control and format characters readable as escapes.
+    return escape_invisible(json.dumps(build(), indent=2, ensure_ascii=False) + "\n")
 
 
 if __name__ == "__main__":
