@@ -61,6 +61,9 @@ This follows the CI and release evidence requirements of T22 and the candidate p
   The local default suite passed all 9,328 selected tests with 94.74% overall coverage and
   90.61% branch coverage. Three consecutive manual runs on `296cc860` passed the
   public alignment step: [48092601140], [48092792437], and [48098102800].
+- 2026-12-08: Addressed review findings on bounded GitHub API 403 retries and diagnostics.
+  Added regression coverage for oversized receipts and the retry boundary between services.
+  Ruff formatting and lint, ty, and 579 release and CI policy tests passed.
 
 [PR #451]: https://github.com/Guillaume-Lombardo/markweave/pull/451
 [48092601140]: https://github.com/Guillaume-Lombardo/markweave/actions/runs/48092601140

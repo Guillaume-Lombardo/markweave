@@ -161,6 +161,25 @@ def test_accepts_fully_aligned_public_release() -> None:
 
 
 @pytest.mark.unit
+def test_rejects_oversized_receipt_even_with_http_200() -> None:
+    transport = _public_transport()
+    url = f"{public_alignment.GITHUB_RELEASES}/v0.4.0/registry-publication.json"
+    transport.responses[url] = HttpResponse(
+        200, {}, b"{" + b" " * public_alignment.MAX_RECEIPT_BYTES + b"}"
+    )
+
+    with pytest.raises(AlignmentError, match="invalid response") as error:
+        check_alignment(
+            project_version="0.4.0",
+            compose=ComposeIdentity("0.4.0", REGISTRY_DIGEST),
+            event_name="schedule",
+            transport=transport,
+        )
+
+    assert url in str(error.value)
+
+
+@pytest.mark.unit
 def test_accepts_paired_public_release_only_after_both_exact_receipts() -> None:
     transport = _paired_transport()
     identity = ComposeIdentity("0.6.1", REGISTRY_DIGEST)
@@ -791,7 +810,6 @@ def test_url_lib_transport_retries_only_transient_http_or_network_failures(
 @pytest.mark.parametrize(
     ("status", "body", "message"),
     [
-        (403, b'{"message":"private response body"}', "HTTP 403"),
         (429, b'{"message":"private response body"}', "HTTP 429"),
         (504, b"private response body", "HTTP 504"),
         (599, b"private response body", "HTTP 599"),
@@ -832,6 +850,58 @@ def test_github_api_retries_transient_responses_with_one_backoff_budget(
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
+    ("remaining", "retry_after", "attempts"),
+    [
+        ("0", None, 1),
+        ("0", "60", 3),
+        ("12", None, 3),
+        (None, None, 3),
+    ],
+)
+def test_github_api_forbidden_response_uses_rate_limit_headers(
+    mocker, remaining: str | None, retry_after: str | None, attempts: int
+) -> None:
+    url = "https://api.github.com/rate_limit"
+    transport = public_alignment.UrlLibTransport(github_token="job-token")  # noqa: S106
+    response_headers = Message()
+    response_headers["X-RateLimit-Resource"] = "core"
+    response_headers["X-GitHub-Request-Id"] = "9ABC:1234:DEF"
+    response_headers["Authorization"] = "Bearer job-token"
+    if remaining is not None:
+        response_headers["X-RateLimit-Remaining"] = remaining
+    if retry_after is not None:
+        response_headers["Retry-After"] = retry_after
+    opener = mocker.patch.object(
+        transport._opener,
+        "open",
+        side_effect=[
+            urllib.error.HTTPError(
+                url, 403, "", response_headers, io.BytesIO(b"private response body")
+            )
+            for _ in range(attempts)
+        ],
+    )
+    pause = mocker.patch.object(public_alignment, "sleep")
+
+    with pytest.raises(AlignmentError, match="HTTP 403") as error:
+        public_alignment._json_response(transport, url)
+
+    message = str(error.value)
+    assert f"HTTP 403: {url}" in message
+    assert "x-ratelimit-resource='core'" in message
+    assert "x-github-request-id='9ABC:1234:DEF'" in message
+    if remaining is None:
+        assert "x-ratelimit-remaining" not in message
+    else:
+        assert f"x-ratelimit-remaining={remaining!r}" in message
+    assert "job-token" not in message
+    assert "private response body" not in message
+    assert opener.call_count == attempts
+    assert pause.call_args_list == [mocker.call(1.0), mocker.call(2.0)][: attempts - 1]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
     ("url", "body", "message"),
     [
         (
@@ -864,6 +934,8 @@ def test_json_reads_fail_immediately_on_invalid_shape_or_unrelated_payload(
     (
         (f"{public_alignment.GITHUB_API}/releases/tags/v1.0.0", "Bearer job-token"),
         (f"{public_alignment.GITHUB_API}/git/ref/tags/v1.0.0", "Bearer job-token"),
+        ("https://api.github.com/rate_limit", "Bearer job-token"),
+        ("https://api.github.com@example.test/rate_limit", None),
         (public_alignment.PYPI_URL, None),
         ("https://github.com/owner/repo/releases/download/v1/a.json", None),
         ("https://release-assets.githubusercontent.com/receipts/a.json", None),
@@ -885,13 +957,27 @@ def test_url_lib_transport_authenticates_only_github_api_requests(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("status", (401, 404))
-def test_url_lib_transport_does_not_retry_auth_or_not_found_response(
-    mocker, status: int
+@pytest.mark.parametrize(
+    ("url", "status"),
+    [
+        (f"{public_alignment.GITHUB_API}/releases/tags/v1.0.0", status)
+        for status in (401, 404)
+    ]
+    + [
+        (url, status)
+        for url in (
+            public_alignment.PYPI_URL,
+            public_alignment.GHCR_TOKEN_URL,
+            f"{public_alignment.GITHUB_RELEASES}/v1/receipt.json",
+        )
+        for status in (403, 501)
+    ],
+)
+def test_url_lib_transport_does_not_retry_permanent_or_unrelated_responses(
+    mocker, url: str, status: int
 ) -> None:
     transport = public_alignment.UrlLibTransport()
     opener = mocker.Mock()
-    url = f"{public_alignment.GITHUB_API}/releases/tags/v1.0.0"
     opener.open.side_effect = urllib.error.HTTPError(
         url, status, "Permanent failure", Message(), io.BytesIO()
     )

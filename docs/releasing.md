@@ -25,8 +25,11 @@ unchanged pending release must adopt the published images before other changes c
 The alignment step uses its job's read-only token for GitHub API requests on main pushes,
 manual dispatches, schedules, Release events, and same-repository pull requests. Fork pull
 requests and merge-group candidates use anonymous release reads when live verification is
-required. GitHub API reads retry HTTP 403, 429, server errors, and malformed JSON up to twice,
-with waits of one and two seconds. A failed HTTP read reports its status and endpoint.
+required. GitHub API reads retry HTTP 429, server errors, and malformed JSON up to twice,
+with waits of one and two seconds. HTTP 403 uses the same retry budget when GitHub supplies
+`Retry-After` or the remaining quota is anything other than zero, including an omitted quota.
+A failed HTTP read reports its status and endpoint. GitHub API 403 errors also report the
+remaining quota, rate limit resource, and GitHub request ID when available.
 
 For pull requests, CI compares the synthetic merge commit with its first parent. The backend and
 frontend defaults in both quickstarts must match the Compose image pair. Keep each quickstart
