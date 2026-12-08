@@ -20,7 +20,11 @@ import markweave.broker.response_binding as _response_binding
 from markweave.broker.dispatch import BrokerDispatcher
 from markweave.broker.errors import BrokerError, BrokerErrorCategory
 from markweave.broker.models import AuthenticatedPrincipal, RuntimeChannelLimits
-from markweave.broker.operation_deadline import dispatch_budget, operation_budget
+from markweave.broker.operation_deadline import (
+    DispatchCompletion,
+    dispatch_budget,
+    operation_budget,
+)
 from markweave.broker.protocol import (
     LENGTH_PREFIX_BYTES,
     PROTOCOL_NAME,
@@ -585,10 +589,10 @@ class UnixBrokerServer:
         except TimeoutError as error:
             self._record_fatal(error)
             return None
-        completed = Event()
+        completion = DispatchCompletion()
         watchdog = Thread(
             target=self._watch_dispatch,
-            args=(completed, deadline),
+            args=(completion, deadline),
             name="broker-unix-watchdog",
         )
         watchdog.start()
@@ -604,20 +608,15 @@ class UnixBrokerServer:
                     self._principal, cast(BrokerRequest, request)
                 )
         finally:
-            completed.set()
+            completion.finish()
             watchdog.join()
         with self._threads_lock:
             if self._fatal_error is not None:
                 return None
         return response
 
-    def _watch_dispatch(self, completed: Event, deadline: float) -> None:
-        try:
-            remaining = _remaining(deadline)
-        except TimeoutError as error:
-            self._record_fatal(error)
-            return
-        if not completed.wait(remaining):
+    def _watch_dispatch(self, completion: DispatchCompletion, deadline: float) -> None:
+        if completion.overran(deadline):
             self._record_fatal(TimeoutError("Broker dispatch deadline expired"))
 
     def _record_fatal(self, error: BaseException) -> None:

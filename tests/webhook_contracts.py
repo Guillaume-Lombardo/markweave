@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 from pathlib import Path
@@ -707,8 +708,14 @@ def delivery_contract(  # noqa: PLR0915 - one ordered scenario
         )
         dispatcher.start()
         try:
+            # Wait for the recorded outcome, not for receipt: the receiver logs
+            # the request before it answers, and a stop that interrupts the
+            # exchange returns the delivery to the queue by contract.
             deadline = time.monotonic() + 10
-            while not plain.received and time.monotonic() < deadline:
+            while (
+                deliveries(engine, plain_id)[-1].state != "succeeded"
+                and time.monotonic() < deadline
+            ):
                 time.sleep(0.05)
         finally:
             dispatcher.stop()
@@ -1354,6 +1361,83 @@ def dispatcher_lease_contract(
             stopper.join(10)
         assert not stopper.is_alive()
         assert len(plain.received) == 2
+
+
+def stop_during_exchange_contract(
+    client: TestClient, directory: Path, address: str
+) -> None:
+    """A stop that interrupts an exchange hands the attempt back, unconsumed and
+    unleased, and the next dispatcher delivers it under the same message ID."""
+
+    admin = session(client)
+    users = {"a": create_user(client, admin, "a")[1]}
+    endpoint, ping = _owner_helpers(client, users)
+    engine = engine_of(client)
+    store = store_of(client)
+
+    def dispatcher(sender: WebhookSender) -> WebhookDispatcher:
+        return WebhookDispatcher(
+            store,
+            sender,
+            concurrency=1,
+            poll_seconds=0.05,
+            retention=timedelta(days=7),
+        )
+
+    for secure in (False, True):
+        with receiver(directory, address, secure=secure) as blocked:
+            target = endpoint("a", f"/stop-{blocked.scheme}", blocked.url(""))
+            sender = sender_for(store, address, blocked.ca_bundle)
+            delivery_id = ping("a", target)
+            blocked.server.mode = "slow"
+            interrupted = dispatcher(sender)
+            interrupted.start()
+            try:
+                # The receiver holds its response until released, so the
+                # attempt is in flight once the request has arrived.
+                _wait_until(lambda: len(blocked.received) == 1)
+                assert _delivery_state(engine, target, delivery_id) == (
+                    "delivering",
+                    1,
+                )
+            finally:
+                started = time.monotonic()
+                interrupted.stop()
+            # The stop cancels the exchange instead of waiting out the receiver.
+            assert time.monotonic() - started < 5
+            assert not blocked.server.release.is_set()
+            (row,) = [
+                row for row in deliveries(engine, target) if row.id == delivery_id
+            ]
+            assert (row.state, row.attempts) == ("pending", 0)
+            assert (row.lease_owner, row.lease_token, row.lease_expires_at) == (
+                None,
+                None,
+                None,
+            )
+            message_id = row.message_id
+
+            blocked.server.mode = "ok"
+            blocked.server.release.set()
+            resumed = dispatcher(sender)
+            resumed.start()
+            try:
+                _wait_until(
+                    partial(_is_state, engine, target, delivery_id, ("succeeded", 1))
+                )
+            finally:
+                resumed.stop()
+            assert len(blocked.received) == 2
+            assert [item.headers["webhook-id"] for item in blocked.received] == [
+                message_id,
+                message_id,
+            ]
+
+
+def _is_state(
+    engine: Engine, endpoint_id: str, delivery_id: str, expected: tuple[str, int]
+) -> bool:
+    return _delivery_state(engine, endpoint_id, delivery_id) == expected
 
 
 def _delivery_state(engine: Engine, endpoint_id: str, delivery_id: str):
