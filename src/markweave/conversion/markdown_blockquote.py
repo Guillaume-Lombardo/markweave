@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
+from math import isfinite
 from time import thread_time
 from typing import Never, SupportsIndex, cast, overload
 
@@ -23,6 +25,9 @@ from markweave.conversion.errors import (
 
 DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS = 256
 DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS = 3.0
+MAX_BLOCKQUOTE_LINE_VISITS = 65_536
+_VISIT_SETTING = "MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS"
+_TIME_SETTING = "MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS"
 _MAX_SCAN_FACTOR = 32
 _MIN_SCAN_BUDGET = 4_000_000
 _MIN_LINE_COST = 16
@@ -73,6 +78,49 @@ def blockquote_limits(
     # A generator-based context manager would try to rewrite the traceback of
     # a frozen CliError raised while preparing or publishing a document.
     return _BlockquoteLimits(line_visits, timeout_seconds)
+
+
+def configured_blockquote_limits() -> AbstractContextManager[None]:
+    """Load CLI limits without requiring the server extra, or reuse an active budget."""
+    if _blockquote_time_budget.get() is not None:
+        return nullcontext()
+    try:
+        visits = int(
+            _cli_setting(_VISIT_SETTING, str(DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS))
+        )
+        if not 1 <= visits <= MAX_BLOCKQUOTE_LINE_VISITS:
+            raise ValueError
+    except ValueError:
+        raise _invalid_cli_setting(_VISIT_SETTING) from None
+    try:
+        timeout = float(
+            _cli_setting(_TIME_SETTING, str(DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS))
+        )
+        if not isfinite(timeout) or timeout <= 0:
+            raise ValueError
+    except ValueError:
+        raise _invalid_cli_setting(_TIME_SETTING) from None
+    return blockquote_limits(visits, timeout)
+
+
+def _cli_setting(name: str, default: str) -> str:
+    legacy = name.replace("MARKWEAVE_", "MD_CONVERTER_", 1)
+    if any(key.upper() == legacy for key in os.environ):
+        raise validation_error(
+            f"Legacy configuration variable {legacy} was removed. Use {name}.",
+            category="configuration_invalid",
+        )
+    values = {value for key, value in os.environ.items() if key.upper() == name}
+    if len(values) > 1:
+        raise _invalid_cli_setting(name)
+    return next(iter(values), default)
+
+
+def _invalid_cli_setting(name: str) -> ConversionError:
+    return validation_error(
+        f"Invalid blockquote configuration: {name}.",
+        category="configuration_invalid",
+    )
 
 
 @contextmanager

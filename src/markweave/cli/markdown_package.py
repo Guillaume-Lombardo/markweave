@@ -30,7 +30,7 @@ from markweave.cli.batch import (
     SeparateFilesystem,
     check_path_descriptor,
 )
-from markweave.conversion.errors import reference_preview
+from markweave.conversion.errors import ConversionError, reference_preview
 from markweave.conversion.source_format import decode_markdown
 
 ENTRYPOINT = "document.md"
@@ -219,9 +219,20 @@ def package_markdown(  # noqa: PLR0913 - explicit batch boundary hooks
         if _may_reference_images(text):
             raise PackageError(PACKAGING_UNAVAILABLE, PACKAGING_UNAVAILABLE_CODE)
         return None
-    layout = _layout(references, text, scope, discover)
+    from markweave.conversion.markdown_blockquote import (  # noqa: PLC0415
+        configured_blockquote_limits,
+    )
+
+    try:
+        limits = configured_blockquote_limits()
+    except ConversionError as error:
+        raise PackageError(str(error), error.category) from None
+    with limits:
+        layout = _layout(references, text, scope, discover)
+        bibliography = (
+            _selected_bibliography(text) if observe_assets is not None else None
+        )
     paths = layout.images
-    bibliography = _selected_bibliography(text) if observe_assets is not None else None
     if bibliography is not None:
         bibliography = layout.place(bibliography)
     if observe_assets is not None:
@@ -306,8 +317,6 @@ def _local_destinations(
     text: str,
     discover: Callable[[str], tuple[str, ...]] | None = None,
 ) -> list[str]:
-    from markweave.conversion.errors import ConversionError  # noqa: PLC0415
-
     try:
         return [
             destination
@@ -321,8 +330,6 @@ def _local_destinations(
 
 
 def _decoded_path(destination: str, references: ModuleType) -> PurePosixPath:
-    from markweave.conversion.errors import ConversionError  # noqa: PLC0415
-
     try:
         return references.decoded_local_path(destination)
     except ConversionError as error:
@@ -382,7 +389,6 @@ def _open_base(
 
 def _selected_bibliography(text: str) -> PurePosixPath | None:
     from markweave.conversion.citations import bibliography_path  # noqa: PLC0415
-    from markweave.conversion.errors import ConversionError  # noqa: PLC0415
 
     try:
         return bibliography_path(text)
@@ -442,8 +448,6 @@ def _referenced_paths(
     ``source`` is where the Markdown actually is when the package places it
     elsewhere; both are at the same depth, so a reference resolves under both.
     """
-
-    from markweave.conversion.errors import ConversionError  # noqa: PLC0415
 
     paths: dict[PurePosixPath, PurePosixPath] = {}
     try:

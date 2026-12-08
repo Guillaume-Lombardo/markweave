@@ -24,6 +24,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from markweave.conversion.markdown_blockquote import (
     DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
     DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
+    MAX_BLOCKQUOTE_LINE_VISITS,
 )
 from markweave.jobs.models import DEFAULT_MAX_LEASE_RECOVERIES, MAX_LEASE_RECOVERIES
 from markweave.public_base_path import validate_public_base_path
@@ -97,7 +98,7 @@ class ConversionLimitSettings(BaseSettings):
     conversion_blockquote_max_line_visits: int = Field(
         default=DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
         gt=0,
-        le=65_536,
+        le=MAX_BLOCKQUOTE_LINE_VISITS,
     )
     conversion_blockquote_timeout_seconds: float = Field(
         default=DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,

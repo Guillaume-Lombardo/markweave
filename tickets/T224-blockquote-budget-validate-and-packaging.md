@@ -2,7 +2,7 @@
 ticket: T224
 linear_id: G1L-997
 linear_url: https://linear.app/g1lom/issue/G1L-997/t224-share-one-blockquote-budget-per-cli-validation-and-remote
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -38,6 +38,10 @@ T207 optional scope, recorded in its mirror.
 
 - 2026-12-08: Created in Linear (G1L-997) from the 2026-12-08 review and CI follow-up list.
   Not started.
+- 2026-12-08: Started implementation on `fix/t224-shared-blockquote-budget`.
+- 2026-12-08: Shared the configured CPU budget across one validation invocation or one
+  client-side packaging operation, including bibliography discovery in the shared packager.
+  The 358 targeted tests and all Ruff and ty checks passed. Added a final-image test for CI.
 
 ## Synchronization
 
