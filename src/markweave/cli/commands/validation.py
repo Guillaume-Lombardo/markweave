@@ -42,6 +42,9 @@ def _validate(
     from markweave.conversion.errors import ConversionError  # noqa: PLC0415
 
     try:
+        from markweave.conversion.markdown_blockquote import (  # noqa: PLC0415
+            configured_blockquote_limits,
+        )
         from markweave.conversion.validation import validate_markdown  # noqa: PLC0415
     except ImportError:
         raise CliError(
@@ -49,30 +52,35 @@ def _validate(
             "Markdown validation requires 'markweave[server]'.",
         ) from None
 
+    try:
+        limits = configured_blockquote_limits()
+    except ConversionError as error:
+        raise CliError(error.category, str(error)) from None
     results = []
     errors = []
-    for path in namespace.sources:
-        try:
-            if path.suffix.casefold() not in MARKDOWN_SUFFIXES:
-                raise CliError(
-                    "source_type_invalid", "The source must be a Markdown file."
+    with limits:
+        for path in namespace.sources:
+            try:
+                if path.suffix.casefold() not in MARKDOWN_SUFFIXES:
+                    raise CliError(
+                        "source_type_invalid", "The source must be a Markdown file."
+                    )
+                text = decode_markdown(_read_file(path, MAX_SOURCE_BYTES, "source"))
+                checked = validate_markdown(
+                    text, strict=namespace.strict, allow_local_images=True
                 )
-            text = decode_markdown(_read_file(path, MAX_SOURCE_BYTES, "source"))
-            checked = validate_markdown(
-                text, strict=namespace.strict, allow_local_images=True
-            )
-        except UnicodeError:
-            errors.append(
-                CliError("markdown_encoding", f"{str(path)!r}: {INVALID_ENCODING}")
-            )
-        except ConversionError as error:
-            errors.append(CliError(error.category, f"{str(path)!r}: {error}"))
-        except CliError as error:
-            errors.append(CliError(error.code, f"{str(path)!r}: {error.message}"))
-        else:
-            for warning in checked.warnings:
-                writer.warning(f"{str(path)!r}: {warning}")
-            results.append({"path": str(path), "warnings": list(checked.warnings)})
+            except UnicodeError:
+                errors.append(
+                    CliError("markdown_encoding", f"{str(path)!r}: {INVALID_ENCODING}")
+                )
+            except ConversionError as error:
+                errors.append(CliError(error.category, f"{str(path)!r}: {error}"))
+            except CliError as error:
+                errors.append(CliError(error.code, f"{str(path)!r}: {error.message}"))
+            else:
+                for warning in checked.warnings:
+                    writer.warning(f"{str(path)!r}: {warning}")
+                results.append({"path": str(path), "warnings": list(checked.warnings)})
     if errors:
         writer.errors(errors)
         return ExitCode.FAILURE

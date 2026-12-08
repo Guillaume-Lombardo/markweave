@@ -691,6 +691,7 @@ all = [
     { name = "mdit-py-plugins" },
     { name = "pillow" },
     { name = "psycopg", extra = ["binary"] },
+    { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyjwt" },
     { name = "pypdf" },
@@ -713,6 +714,7 @@ distributed = [
     { name = "mdit-py-plugins" },
     { name = "pillow" },
     { name = "psycopg", extra = ["binary"] },
+    { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyjwt" },
     { name = "pypdf" },
@@ -728,6 +730,7 @@ mcp = [
 packaging = [
     { name = "markdown-it-py" },
     { name = "mdit-py-plugins" },
+    { name = "pydantic" },
     { name = "pyyaml" },
 ]
 reverse-attempt = [
@@ -748,6 +751,7 @@ server = [
     { name = "markdown-it-py" },
     { name = "mdit-py-plugins" },
     { name = "pillow" },
+    { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyjwt" },
     { name = "pypdf" },
@@ -768,6 +772,7 @@ standalone = [
     { name = "markdown-it-py" },
     { name = "mdit-py-plugins" },
     { name = "pillow" },
+    { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyjwt" },
     { name = "pypdf" },
@@ -819,6 +824,7 @@ requires-dist = [
     { name = "pillow", marker = "extra == 'reverse-attempt'", specifier = ">=13,<14" },
     { name = "pillow", marker = "extra == 'server'", specifier = ">=13,<14" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'distributed'", specifier = ">=3.3.4,<4" },
+    { name = "pydantic", marker = "extra == 'packaging'", specifier = ">=2.10,<3" },
     { name = "pydantic-settings", marker = "extra == 'server'", specifier = ">=2.10,<3" },
     { name = "pyjwt", marker = "extra == 'server'", specifier = ">=2.15.1,<3" },
     { name = "pypdf", marker = "extra == 'server'", specifier = ">=6.21.1,<8" },

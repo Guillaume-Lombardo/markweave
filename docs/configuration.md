@@ -102,8 +102,8 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_PRESENTATION_PREVIEW_TIMEOUT_SECONDS` | Positive finite number, defaults to 120 | Deadline for the wait for a preview process and the preview itself. The process is killed and the API returns HTTP 503 with `Retry-After` |
 | `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` | Integer of at least 268435456, defaults to 1073741824 | Address-space cap for each preview process. A preview that reaches it receives HTTP 422. Keep it below the API container's free memory |
 | `MARKWEAVE_CONVERSION_UPLOAD_BODY_TIMEOUT_SECONDS` | Positive finite number, defaults to 120 | Total time allowed to receive the authenticated forward-upload body once it has a slot |
-| `MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS` | Integer from 1 to 65,536, defaults to 256 | Per-line visit cap and control for the total work allowed per Markdown parse during forward job submission, presentation planning, worker jobs, and local conversion |
-| `MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS` | Positive finite number, defaults to 3 | Cumulative CPU time allowed for blockquote lookahead per forward submission, presentation preview, worker job, or local conversion |
+| `MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS` | Integer from 1 to 65,536, defaults to 256 | Per-line visit cap and total work allowance per Markdown parse on the paths below |
+| `MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS` | Positive finite number, defaults to 3 | Cumulative CPU time allowed for blockquote lookahead per operation on the paths below |
 | `MARKWEAVE_CONVERSION_MAX_DECOMPRESSED_BYTES` | Required positive integer | Standard uncompressed archive total and absolute limit for each ZIP member |
 | `MARKWEAVE_CONVERSION_HARD_MAX_DECOMPRESSED_BYTES` | Optional, defaults to four times the standard total | Absolute uncompressed archive total, at least the standard limit |
 | `MARKWEAVE_CONVERSION_PANDOC_HEAP_MAX_BYTES` | Optional integer, at least 128 MiB | Pandoc heap cap (`+RTS -M`) for document writers. Workers default to half the memory budget, clamped between 256 MiB and 640 MiB (384 MiB at the default 768 MiB budget). A configured value is lowered to the budget minus 256 MiB. Local conversion defaults to 1 GiB |
@@ -140,10 +140,12 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_CONVERSION_FONT_MANIFEST_PATH` | Required path | Both; image's locked font manifest |
 | `MARKWEAVE_CONVERSION_RETRY_AFTER_SECONDS` | Required positive integer | API responses in both profiles |
 
-The parser charges each line once per blockquote scan, accounting for both line length and a
-fixed cost per visit. A minimum work allowance lets small documents finish quickly even when
-some lines are revisited often. A configured visit limit below the default applies from the
-first scan. Raise `MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS` above 256 to increase both
+Each parse counts visits to its own physical lines and sets a weighted work allowance from
+the length of its source. The parser charges each line once per blockquote scan, accounting
+for both line length and a fixed cost per visit. A minimum work allowance lets small
+documents finish quickly even when some lines are revisited often. A configured visit limit
+below the default applies from the first scan. Raise
+`MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS` above 256 to increase both
 the per-line cap and the total work allowance proportionally. For example, 512 doubles both
 relative to the defaults.
 
@@ -151,8 +153,11 @@ A cooperative deadline uses the CPU time of the parsing thread. It counts blockq
 lookahead and bookkeeping, pauses while ordinary rules tokenize the quoted body, and
 counts nested blockquote scans. Each scan checks the remaining budget, and a scan that
 consumes the range it examined returns its CPU time to the budget. The budget is shared
-across the Markdown parses of one forward request, worker job, or local conversion. Raise
-`MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS` for more CPU time. The work allowance is
+across the Markdown parses of one forward request (including presentation previews), worker
+job, local conversion, `markweave validate` invocation, or CLI packaging operation for one
+Markdown source before remote upload. When packaging discovers both images and a bibliography,
+both scans use the same CPU budget. Set the CLI's limits in the environment where `markweave`
+runs. Raise `MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS` for more CPU time. The work allowance is
 controlled separately by the visit setting. Documents that exhaust both budgets need both
 settings raised.
 Other callers use the defaults per parse. Exhausting either budget returns a

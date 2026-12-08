@@ -18,6 +18,7 @@ from markweave.broker.operation_deadline import remaining_seconds
 _INSPECT_MAX_BYTES = 64 * 1024
 _MAX_COMMAND_OUTPUT_BYTES = 128 * 1024
 _MIN_OUTPUT_BYTES = 1024
+_EXIT_DIAGNOSTIC_BYTES = 4096
 # Longest wait to reap a killed command group.
 _REAP_SECONDS = 1.0
 # Inside a dispatch budget, this share of the command's remaining time (at most
@@ -31,6 +32,14 @@ class PodmanRuntimeError(RuntimeError):
 
 class PodmanCommandExitError(PodmanRuntimeError):
     """A Podman command ran within its bounds and exited with a refused status."""
+
+    def __init__(self, message: str, *, diagnostic: bytes = b"") -> None:
+        super().__init__(message)
+        self.diagnostic = diagnostic
+
+
+class PodmanCommandOutputLimitError(PodmanRuntimeError):
+    """A command wrote more bytes to stdout than its caller allowed."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +145,7 @@ class BoundedCommandRunner:
             self._terminate(process, reap_deadline)
             raise PodmanRuntimeError("Podman command failed")
         output = bytearray()
+        diagnostic = bytearray()
         selector: selectors.BaseSelector | None = None
         try:
             selector = selectors.DefaultSelector()
@@ -173,20 +183,26 @@ class BoundedCommandRunner:
                     elif key.data:
                         output.extend(chunk)
                         if len(output) > ceiling:
-                            raise OverflowError
+                            raise PodmanCommandOutputLimitError(
+                                "Podman command exceeded its bounds"
+                            )
+                    elif len(diagnostic) <= _EXIT_DIAGNOSTIC_BYTES:
+                        diagnostic.extend(
+                            chunk[: _EXIT_DIAGNOSTIC_BYTES + 1 - len(diagnostic)]
+                        )
             remaining = deadline - self._monotonic()
             if remaining <= 0:
                 raise TimeoutError
             return_code = process.wait(timeout=remaining)
         except BaseException as error:
             self._terminate(process, reap_deadline)
-            if isinstance(
-                error, (OverflowError, subprocess.TimeoutExpired, TimeoutError)
-            ):
+            if isinstance(error, (subprocess.TimeoutExpired, TimeoutError)):
                 raise PodmanRuntimeError(
                     "Podman command exceeded its bounds"
                 ) from error
-            if isinstance(error, (KeyboardInterrupt, SystemExit)):
+            if isinstance(
+                error, (KeyboardInterrupt, SystemExit, PodmanCommandOutputLimitError)
+            ):
                 raise
             raise PodmanRuntimeError("Podman command failed") from error
         finally:
@@ -197,7 +213,12 @@ class BoundedCommandRunner:
             if process.stdin is not None and not process.stdin.closed:
                 process.stdin.close()
         if return_code not in accepted_exit_codes:
-            raise PodmanCommandExitError("Podman command failed")
+            raise PodmanCommandExitError(
+                "Podman command failed",
+                diagnostic=bytes(diagnostic)
+                if len(diagnostic) <= _EXIT_DIAGNOSTIC_BYTES
+                else b"",
+            )
         return return_code, bytes(output)
 
     def _terminate(

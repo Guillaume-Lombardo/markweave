@@ -7,6 +7,7 @@ import json
 import shlex
 import subprocess
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -20,6 +21,7 @@ BRANCH = f"chore/adopt-release-{VERSION}"
 RELEASE_API = f"{public.GITHUB_API}/releases/tags/v{VERSION}"
 ASSET_URL = f"{public.GITHUB_RELEASES}/v{VERSION}"
 ROOT = Path(__file__).resolve().parents[2]
+TEST_TOKEN = "fixture-github-token"  # noqa: S105 - synthetic token
 
 
 @pytest.fixture
@@ -255,11 +257,39 @@ def test_manifest_must_bind_exact_receipt_bytes(checkout, published):
 
 
 @pytest.mark.unit
-def test_dry_run_prints_diff_without_writing_or_pushing(
-    checkout, published, mocker, capsys
+@pytest.mark.parametrize(
+    ("token", "authorization"),
+    [
+        pytest.param(None, None, id="unset"),
+        pytest.param("", None, id="empty"),
+        pytest.param(" \t\n", None, id="whitespace"),
+        pytest.param(TEST_TOKEN, f"Bearer {TEST_TOKEN}", id="set"),
+        pytest.param(f" {TEST_TOKEN}\n", f"Bearer {TEST_TOKEN}", id="padded"),
+    ],
+)
+def test_dry_run_prints_diff_without_writing_or_pushing(  # noqa: PLR0913
+    *, checkout, published, mocker, capsys, monkeypatch, token, authorization
 ):
     transport, digests = published()
-    mocker.patch.object(public, "UrlLibTransport", return_value=transport)
+    if token is None:
+        monkeypatch.delenv("GH_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("GH_TOKEN", token)
+
+    def open_response(request, **_kwargs):
+        reply = transport.request(
+            request.full_url, headers=dict(request.header_items())
+        )
+        response = mocker.MagicMock()
+        response.__enter__.return_value = response
+        response.status = reply.status
+        response.headers = reply.headers
+        response.read.return_value = reply.body
+        return response
+
+    opener = mocker.Mock()
+    opener.open.side_effect = open_response
+    mocker.patch.object(public.urllib.request, "build_opener", return_value=opener)
     mocker.patch.object(
         adoption,
         "_git",
@@ -279,17 +309,63 @@ def test_dry_run_prints_diff_without_writing_or_pushing(
         ]
     )
     assert result == 0
-    diff = capsys.readouterr().out
-    assert "+++ b/compose.yaml" in diff
-    assert f"{VERSION}@{digests['backend']}" in diff
+    captured = capsys.readouterr()
+    assert "+++ b/compose.yaml" in captured.out
+    assert f"{VERSION}@{digests['backend']}" in captured.out
+    assert TEST_TOKEN not in captured.out + captured.err
+    headers = dict(transport.requests)[RELEASE_API]
+    assert headers.get("Authorization") == authorization
     assert (checkout / "compose.yaml").read_bytes() == before
     push.assert_not_called()
+
+
+@pytest.mark.unit
+def test_invalid_github_token_fails_without_exposing_its_value(
+    checkout, mocker, monkeypatch, capsys
+):
+    monkeypatch.setenv("GH_TOKEN", f"{TEST_TOKEN}\ninvalid")
+    summary = checkout / "summary"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    mocker.patch.object(
+        adoption,
+        "_git",
+        side_effect=[mocker.Mock(stdout=SOURCE), mocker.Mock(stdout="")],
+    )
+    opener = mocker.patch.object(public.urllib.request, "build_opener")
+
+    assert (
+        adoption.main(
+            ["--repo", str(checkout), "--version", VERSION, "--source-sha", SOURCE]
+        )
+        == 1
+    )
+
+    captured = capsys.readouterr()
+    assert "GitHub API token contains invalid characters" in captured.out
+    assert TEST_TOKEN not in captured.out + captured.err + summary.read_text()
+    opener.assert_not_called()
 
 
 def git(root: Path, *arguments: str) -> str:
     return subprocess.run(
         ["git", "-C", str(root), *arguments], check=True, capture_output=True, text=True
     ).stdout.strip()
+
+
+@pytest.mark.unit
+def test_dispatch_fails_closed_if_the_public_ci_run_list_is_invalid(mocker):
+    publication = adoption.Publication(VERSION, SOURCE, {})
+    mocker.patch.object(
+        adoption.github_read,
+        "read",
+        return_value=adoption.github_read.Response(200, b"{}"),
+    )
+    dispatch = mocker.patch.object(adoption, "_gh")
+
+    with pytest.raises(public.AlignmentError, match="invalid adoption CI run list"):
+        adoption.dispatch_ci(publication, "b" * 40)
+
+    dispatch.assert_not_called()
 
 
 @pytest.mark.integration
@@ -316,7 +392,15 @@ def test_push_dispatch_retry_and_differing_branch(
     source = git(checkout, "rev-parse", "HEAD")
     transport, digests = published(source)
     mocker.patch.object(public, "UrlLibTransport", return_value=transport)
-    gh = mocker.patch.object(adoption, "_gh", side_effect=["", "", "existing-ci-run"])
+    gh = mocker.patch.object(adoption, "_gh")
+    read = mocker.patch.object(
+        adoption.github_read,
+        "read",
+        side_effect=[
+            adoption.github_read.Response(200, b'{"workflow_runs":[]}'),
+            adoption.github_read.Response(200, b'{"workflow_runs":[{"id":42}]}'),
+        ],
+    )
     monkeypatch.setenv("GITHUB_RUN_ID", "123")
     args = ["--repo", str(checkout), "--version", VERSION, "--source-sha", source]
     ref = f"refs/heads/{BRANCH}"
@@ -329,6 +413,14 @@ def test_push_dispatch_retry_and_differing_branch(
         == adoption.PIN_FILES.keys()
     )
     assert gh.call_args.args == ("workflow", "run", "ci.yml", "--ref", BRANCH)
+    lookup = urlsplit(read.call_args.args[0])
+    assert lookup.path == f"repos/{public.REPOSITORY}/actions/workflows/ci.yml/runs"
+    assert parse_qs(lookup.query) == {
+        "branch": [BRANCH],
+        "head_sha": [commit],
+        "event": ["workflow_dispatch"],
+        "per_page": ["1"],
+    }
     summary = capsys.readouterr().out
     command = shlex.split(summary.split("```sh\n", 1)[1].split("\n```", 1)[0])
     assert command[:3] == ["gh", "pr", "create"]
@@ -341,8 +433,8 @@ def test_push_dispatch_retry_and_differing_branch(
     git(checkout, "reset", "--hard", source)
     assert adoption.main(args) == 0
     assert git(remote, "rev-parse", ref) == commit
-    assert gh.call_count == 3
-    assert gh.call_args.args[:2] == ("run", "list")
+    assert gh.call_count == 1
+    assert read.call_args_list == [mocker.call(lookup.geturl())] * 2
 
     git(checkout, "reset", "--hard", source)
     other = git(
@@ -362,4 +454,5 @@ def test_push_dispatch_retry_and_differing_branch(
     assert adoption.main(args) == 1
     assert "differs from the verified release changes" in capsys.readouterr().out
     assert git(remote, "rev-parse", ref) == other
-    assert gh.call_count == 3
+    assert gh.call_count == 1
+    assert read.call_count == 2

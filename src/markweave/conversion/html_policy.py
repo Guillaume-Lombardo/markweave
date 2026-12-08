@@ -144,6 +144,10 @@ _FORMATS = {
     "mark": "highlight",
     "summary": "strong",
 }
+# Tags that D3 may translate. It renders every other tag literally.
+_TRANSLATABLE = frozenset(
+    {*_CONTAINERS, *_FORMATS, *_LITERAL_CODE, "a", "br", "hr", "img"}
+)
 _ANCHOR = re.compile(r"[\w.:-]+")
 _DIMENSION = re.compile(r"[0-9]+(?:\.[0-9]+)?(?:px|%|cm|mm|in|pt|pc|em)?")
 _TAG_LIKE_LEAD = r"[A-Za-z/!?]"
@@ -1078,23 +1082,39 @@ def _scan_source(
     return source, tokens
 
 
-def escape_unfinished_active_html(text: str) -> str:
-    """Expose Marp comments to its parser while preserving their source lines."""
+def escape_literal_html_starts(text: str) -> str:
+    """Expose Marp comments to its parser while preserving their source lines.
+
+    Escape the ``<`` of each fragment that D3 renders literally in every
+    context, so an unfinished ``<script``, a ``<pre>`` without a closing tag, or
+    a ``<!ELEMENT`` declaration cannot open an HTML block that owns the lines
+    of a later comment. Fragments that D3 translates depending on their context
+    can open only HTML blocks that end at a blank line.
+    """
     source, _ = _scan_source(text, "sanitize", metadata=False)
     # Keep recognized ranges, including whole comments, intact in this view.
     # Apply the same fallback as D3 for block starts inside inline code or math.
     edits = [
-        (markup.start, markup.end, "&lt;" if markup.unfinished_active else "")
+        (markup.start, markup.end, "&lt;" if _always_literal(markup) else "")
         for markup in source.markup
     ]
     _escape_block_starts(source, edits, _Diagnostics())
     cursor = 0
     parts = []
-    for start, end, replacement in sorted(edits):
-        if replacement:
-            parts.extend((text[cursor:start], replacement))
-            cursor = end
+    # Only the opening angle starts an HTML block. Keep the remaining text, so
+    # the view has the same lines as the source.
+    for start in sorted(start for start, _, replacement in edits if replacement):
+        parts.extend((text[cursor:start], "&lt;"))
+        cursor = start + 1
     return "".join((*parts, text[cursor:]))
+
+
+def _always_literal(markup: _Markup) -> bool:
+    """Return whether D3 escapes this fragment regardless of its context."""
+    if markup.comment is not None:
+        return False
+    tag = markup.tag
+    return tag is None or tag.name not in _TRANSLATABLE
 
 
 def _rewrite(

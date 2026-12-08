@@ -240,7 +240,10 @@ class LocalConverter:
             environment=self._environment,
         )
         document, input_warnings, plan, mermaid = self._prepare_sources(
-            request, pipeline
+            request,
+            pipeline,
+            deadline_monotonic=deadline_monotonic,
+            cancelled=cancelled,
         )
         if mermaid:
             engines += self._observe(
@@ -419,7 +422,12 @@ class LocalConverter:
         return validated
 
     def _prepare_sources(
-        self, request: LocalConversionRequest, pipeline: DocumentEngines
+        self,
+        request: LocalConversionRequest,
+        pipeline: DocumentEngines,
+        *,
+        deadline_monotonic: float | None,
+        cancelled: Callable[[], bool],
     ) -> tuple[ApprovedDocument | None, tuple[str, ...], PresentationPlan | None, bool]:
         """Validate the source once per requested pipeline and detect Mermaid."""
         self._check_source(request, pipeline)
@@ -428,6 +436,8 @@ class LocalConverter:
             if request.outputs & _DOCUMENT_OUTPUTS
             else ("", None, ())
         )
+        if LocalOutput.PPTX in request.outputs and request.outputs & _DOCUMENT_OUTPUTS:
+            self._checkpoint(deadline_monotonic, cancelled)
         plan = _plan_presentation(request, pipeline)
         mermaid = contains_mermaid(markdown) or (
             plan is not None and contains_mermaid(plan.document.markdown)

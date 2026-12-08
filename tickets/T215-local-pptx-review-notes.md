@@ -2,7 +2,7 @@
 ticket: T215
 linear_id: G1L-988
 linear_url: https://linear.app/g1lom/issue/G1L-988/t215-address-the-t196-local-pptx-security-review-notes
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -43,7 +43,13 @@ Security review of PR #435, informational notes.
 ## Progress
 
 - 2026-12-08: Created in Linear (G1L-988) from the 2026-12-08 review and CI follow-up list.
-  Not started.
+- 2026-12-08: Started implementation on `fix/t215-local-pptx-review-notes`.
+- 2026-12-08: Added cancellation and deadline checks between the two source preparations, a
+  shared external-relationship message for DOCX and PPTX, and an explanation of the HTML
+  policy used for image discovery. The focused unit and CLI integration tests, Ruff, and ty
+  passed.
+- 2026-12-08: The default Python suite passed 9,372 tests. Two tests affected by the
+  temporary-directory layout passed on replay. Application branch coverage reached 90.60%.
 
 ## Synchronization
 

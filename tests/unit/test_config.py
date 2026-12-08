@@ -317,12 +317,12 @@ def test_forward_recovery_cap_loads_from_environment(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("visits", [512, 65_536])
+@pytest.mark.parametrize(("value", "visits"), [("512.0", 512), ("65536", 65_536)])
 def test_blockquote_visit_limit_can_be_raised_from_environment(
-    monkeypatch: pytest.MonkeyPatch, visits: int
+    monkeypatch: pytest.MonkeyPatch, value: str, visits: int
 ) -> None:
     _set_environment_configuration(
-        monkeypatch, conversion_blockquote_max_line_visits=visits
+        monkeypatch, conversion_blockquote_max_line_visits=value
     )
     assert Settings.load().conversion_blockquote_max_line_visits == visits
 
@@ -331,8 +331,21 @@ def test_blockquote_visit_limit_can_be_raised_from_environment(
 def test_blockquote_cpu_budget_can_be_raised_from_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _set_environment_configuration(monkeypatch, conversion_blockquote_timeout_seconds=6)
-    assert Settings.load().conversion_blockquote_timeout_seconds == 6
+    _set_environment_configuration(
+        monkeypatch, conversion_blockquote_timeout_seconds="5e0"
+    )
+    assert Settings.load().conversion_blockquote_timeout_seconds == 5
+
+
+@pytest.mark.unit
+def test_blockquote_visit_limit_rejects_non_ascii_digits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_environment_configuration(
+        monkeypatch, conversion_blockquote_max_line_visits="\uff15\uff11\uff12"
+    )
+    with pytest.raises(ConfigurationError):
+        Settings.load()
 
 
 MIB = 1024 * 1024
