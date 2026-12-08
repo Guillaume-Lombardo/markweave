@@ -69,11 +69,15 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   content-free `footnote_metadata` category.
 - Validation removes every leading byte-order mark, as Pandoc removes one, so extra marks can no
   longer hide the first footnote definition or the front matter from validation.
-- A line shaped like a footnote definition, indented four or more columns directly after a text
-  line, no longer hides a footnote reference. Pandoc can read such a line as paragraph text, so
-  validation treats its label as a reference: it is kept as literal text inside a footnote and
-  counts toward the `footnote_expansion` budget elsewhere. A 40-byte document could otherwise
-  bypass nested-reference neutralization, and a small one could bypass the expansion budget.
+- A line shaped like a footnote definition directly after a text line no longer hides a footnote
+  reference when it is indented four or more columns or starts with an ordered list marker other
+  than 1, such as `2.`. Pandoc can read such a line as paragraph text, so validation treats its
+  label as a reference: it is kept as literal text inside a footnote and counts toward the
+  `footnote_expansion` budget elsewhere. A `>` indented four or more columns is also paragraph
+  text, so a line holding it no longer ends a quoted footnote or counts as blank. A document of
+  a few dozen bytes could otherwise bypass nested-reference neutralization, and a small one
+  could bypass the expansion budget. The `footnote_nested` warning now reads "A footnote
+  reference or definition inside a footnote was kept as text."
 - Validation converts every carriage return to a line feed before parsing. A lone carriage return
   split a line for validation, but Pandoc deleted it and joined the lines, so it could hide front
   matter or a nested footnote reference from validation.

@@ -562,7 +562,8 @@ HTTP 413 with `ARCHIVE_SIZE_CONFIRMATION_REQUIRED` indicates that confirmation c
 The job response can include `warnings` with original and final image dimensions.
 A footnote reference inside a footnote definition, such as `[^1]: See [^1].`, is kept as literal
 text with a `footnote_nested` warning that gives its source line and column; `strict=true` refuses
-it as a validation error. A document whose repeated references to long footnotes would make the
+it as a validation error. The same warning covers a definition label that validation keeps as text
+because the engine may read its line as a reference. A document whose repeated references to long footnotes would make the
 engine copy more note text than the largest admitted source fails validation with the
 `footnote_expansion` category. Reference each long footnote once. A YAML metadata string whose
 footnote references another footnote fails validation with the `footnote_metadata` category; move

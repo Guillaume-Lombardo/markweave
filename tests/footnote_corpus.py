@@ -180,6 +180,13 @@ LAZY_DEFINITION_CYCLES = {
     "quote-inside-note": "[^a]: x\n\n    > q\n        [^a]: y",
     "quoted-indented": "> [^a]: x\n>     [^a]: y",
     "indented-after-note": "[^a]: x\n    [^a]: y",
+    # T223 security review R2: a ">" indented four or more columns is
+    # paragraph text, so the line holding it is not blank.
+    "indented-gt-line": "> [^a]: x\n    >\n    [^a]: y",
+    "tab-gt-line": "> [^a]: x\n\t>\n\t[^a]: y",
+    "indented-double-gt-line": "> [^a]: x\n    >>\n    [^a]: y",
+    "gt-line-after-nested-quote": "> > [^a]: x\n    >\n    [^a]: y",
+    "gt-line-in-wide-ordered-item": "123456789. [^a]: x\n    >\n    [^a]: y",
 }
 # Pandoc 3.10.2 reads the last line of these forms as a definition, not as
 # text. Escaping its label there is a deliberate, safe over-approximation.
@@ -192,6 +199,8 @@ INDENTED_DEFINITIONS = {
     "after-blank": "a[^2]\n\n[^1]: x\n\n    [^2]: b[^2]\n",
     "after-quoted-blank": "a[^2]\n\n> - x\n>\n>     [^2]: b[^2]\n",
     "three-columns": "a[^2]\n\nx\n  [^2]: b[^2]\n",
+    # An ordered list starting at 1 interrupts the paragraph, even as "01.".
+    "ordered-one-after-text": "a[^2]\n\nx\n01. [^2]: b[^2]\n",
 }
 
 
@@ -207,14 +216,54 @@ def lazy_definition_document(form: str, label: str = "a") -> str:
     return f"Text {references}\n\n{head}[^{label}]{tail}\n"
 
 
-def lazy_definition_bomb(quote: str = "", references: int = 3_000) -> str:
-    """Return about 65 KB of lazy references that once copied nothing.
+# T223 security review R2: an indented ">" line inside a quoted note is text,
+# so it cannot end the note before an unindented lazy line.
+QUOTED_REGION_CYCLES = {
+    "indented-gt-line": "> [^a]: Dad\n    >\nx [^a]\n",
+    "tab-gt-line": "> [^a]: Dad\n\t>\nx [^a]\n",
+    "five-space-gt-line": "> [^a]: Dad\n     >\nx [^a]\n",
+    "nbsp-then-lazy-definition": "> [^a]: Dad\n     >>\n\xa0   1.\n\t\t[^a]: y\n",
+}
 
-    One 20 KB note is referenced from ``references`` paragraphs whose second
-    line looks like a definition. Pandoc reads each as a live reference and
-    exhausts its heap; the scanner sized none of them before T223.
+# Paragraphs whose last line Pandoc reads as text with a live "[^a]"
+# reference, although it looks like a definition.
+LAZY_REFERENCE_PARAGRAPHS = {
+    "indented": "p\n    [^a]: y",
+    "quoted-indented": "> p\n    [^a]: y",
+    # Review R2: an indented ">" line is text, not a blank line.
+    "indented-gt-line": "p\n    >\n    [^a]: y",
+    # Review R2: only an ordered list starting at 1 interrupts a paragraph.
+    "ordered-two": "p\n2. [^a]: y",
+    "ordered-zero": "p\n0. [^a]: y",
+    "ordered-ten-paren": "p\n10) [^a]: y",
+    "listed-ordered-two": "- p\n  2. [^a]: y",
+}
+
+
+def lazy_reference_bomb(
+    paragraph: str, references: int = 3_000, note_words: int = 4_000
+) -> str:
+    """Return a 20 KB note referenced lazily from ``references`` paragraphs.
+
+    Pandoc reads every lazy line as a live reference, copies the note for each
+    and exhausts its heap. The scanner once counted none of them.
     """
 
-    note = "word " * 4_000
-    lazy = f"{quote}p\n    [^a]: y\n\n" * references
-    return f"Start [^a]\n\n[^a]: {note}\n\n{lazy}"
+    note = "word " * note_words
+    return f"Start [^a]\n\n[^a]: {note}\n\n" + f"{paragraph}\n\n" * references
+
+
+def lazy_definition_bomb(quote: str = "", references: int = 3_000) -> str:
+    """Return about 65 KB of lazy references that once copied nothing (R1)."""
+
+    return lazy_reference_bomb(f"{quote}p\n    [^a]: y", references)
+
+
+# Quoted lazy lines open a quoted note region that the next quoted paragraph
+# continues, so the scanner escapes every later lazy reference instead of
+# counting it. Either way Pandoc copies no note.
+QUOTED_LAZY_REFERENCE_PARAGRAPHS = {
+    # Review R2: inside a quote, an indented ">" line is text as well.
+    "quoted-gt-line": "> p\n>     >\n>     [^a]: y",
+    "quoted-ordered-two": "> p\n> 2. [^a]: y",
+}

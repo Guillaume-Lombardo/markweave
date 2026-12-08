@@ -46,12 +46,14 @@ quoted footnote region because it can continue that note. Other block syntax, su
 horizontal rule, may also leave the scanner's region open after Pandoc ends the footnote.
 Insert a blank line before an unindented horizontal rule to keep following references live.
 
-A line such as `    [^note]: text`, indented four or more columns directly after a text line,
-can continue that paragraph instead of starting a footnote definition. Validation therefore
-treats its label as a reference: literal text inside a footnote, and a counted reference
-elsewhere. Where Pandoc would still read a definition, as after a footnote's first line, the
-label becomes literal text with a `footnote_nested` warning. Leave a blank line before an
-indented footnote definition, or indent it by fewer than four columns.
+A line such as `    [^note]: text` or `2. [^note]: text` directly after a text line can
+continue that paragraph instead of starting a footnote definition: four columns of indentation
+cannot start a new block there, and only an ordered list that starts at 1 can interrupt a
+paragraph. Validation therefore treats its label as a reference: literal text inside a footnote,
+and a counted reference elsewhere. A `>` indented four or more columns is paragraph text too, so
+its line is not blank. Where Pandoc would still read a definition, as after a footnote's first
+line, the label becomes literal text with a `footnote_nested` warning. Leave a blank line before
+such a footnote definition, or indent it by fewer than four columns.
 
 Links can target an internal anchor, an absolute HTTP(S) URL, a single email address through
 `mailto:`, or a telephone number through `tel:`. Relative file links and Windows shares are

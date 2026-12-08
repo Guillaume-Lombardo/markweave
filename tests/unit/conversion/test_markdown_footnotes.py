@@ -19,6 +19,7 @@ from markweave.conversion.markdown_footnotes import (
     footnote_expansion_max_bytes,
     footnote_label,
     neutralize_nested_footnotes,
+    scan_footnotes,
 )
 from markweave.conversion.validation import (
     PANDOC_READER,
@@ -32,7 +33,7 @@ from tests.footnote_corpus import (
     repeated_long_note,
 )
 
-WARNING = "A footnote reference inside a footnote was kept as text."
+WARNING = "A footnote reference or definition inside a footnote was kept as text."
 
 
 def neutralized(source: str) -> str:
@@ -188,6 +189,43 @@ def test_lazy_definition_line_outside_a_note_is_a_counted_reference(
     result = neutralize_nested_footnotes(source)
     assert result.text == source
     assert result.copied_bytes == copied
+    assert scan_footnotes(source).counted_references == 2
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("line", "lazy"),
+    [
+        pytest.param("   >", False, id="three-space-quote-marker"),
+        pytest.param("> > \t", False, id="nested-quote-markers"),
+        pytest.param("    >", True, id="four-space-gt"),
+        pytest.param("\t>", True, id="tab-gt"),
+        pytest.param(">     >", True, id="indented-gt-in-quote"),
+    ],
+)
+def test_only_real_quote_markers_make_a_blank_line(line: str, lazy: bool) -> None:
+    source = f"Text [^a]\n\n[^a]: x\n\np\n{line}\n    [^a]: y\n"
+    # After a blank line the indented line is code or a definition; after
+    # text it is a lazy continuation whose reference counts.
+    assert scan_footnotes(source).counted_references == (2 if lazy else 1)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("marker", "lazy"),
+    [
+        pytest.param("1.", False, id="one"),
+        pytest.param("01)", False, id="zero-padded-one"),
+        pytest.param("2.", True, id="two"),
+        pytest.param("0.", True, id="zero"),
+        pytest.param("123456789)", True, id="nine-digits"),
+    ],
+)
+def test_only_an_ordered_list_starting_at_one_interrupts_a_paragraph(
+    marker: str, lazy: bool
+) -> None:
+    source = f"Text [^a]\n\n[^a]: x\n\np\n{marker} [^a]: y\n"
+    assert scan_footnotes(source).counted_references == (2 if lazy else 1)
 
 
 @pytest.mark.unit
@@ -439,6 +477,18 @@ def _scaled(builder: Callable[[int], str]) -> tuple[float, float]:
         pytest.param(
             lambda count: "[^1]: x\n\n" + "p\n    [^1]: y\n\n" * (count // 8),
             id="lazy-definitions",
+        ),
+        pytest.param(
+            lambda count: "> [^1]: x\n" + "   >" * count + " x[^1]\n",
+            id="quote-marker-run",
+        ),
+        pytest.param(
+            lambda count: "> [^1]: x\n" + "   > \t" * (count // 2) + "\n[^1]\n",
+            id="blank-quote-marker-run",
+        ),
+        pytest.param(
+            lambda count: "[^1]: x\n\np\n" + "2. " * count + "[^1]: y\n",
+            id="ordered-marker-run",
         ),
     ],
 )

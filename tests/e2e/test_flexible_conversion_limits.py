@@ -474,8 +474,8 @@ def test_final_image_neutralizes_nested_footnotes_and_bounds_pandoc_memory() -> 
     converted = wait_for_job(client, location, timeout_seconds=60)
     assert converted["state"] == "succeeded", converted.get("error_message")
     assert converted["warnings"] == [
-        "[footnote_nested at 3:19] A footnote reference inside a footnote was kept "
-        "as text."
+        "[footnote_nested at 3:19] A footnote reference or definition inside a "
+        "footnote was kept as text."
     ]
     result = client.request("GET", location + "/result")
     expect(result, 200, "download the nested-footnote DOCX")

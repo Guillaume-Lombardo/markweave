@@ -36,20 +36,25 @@ from tests.footnote_corpus import (
     BOM_NESTED_CYCLE,
     INDENTED_CLOSE_CYCLE,
     LAZY_DEFINITION_CYCLES,
+    LAZY_REFERENCE_PARAGRAPHS,
     METADATA_CYCLES,
     NESTED_REFERENCE_BYPASSES,
+    QUOTED_LAZY_REFERENCE_PARAGRAPHS,
+    QUOTED_REGION_CYCLES,
     aliased_metadata_notes,
     block_inside_footnote,
     bom_expansion_bomb,
     code_span_reference_bomb,
     indented_close_aliases,
-    lazy_definition_bomb,
     lazy_definition_document,
+    lazy_reference_bomb,
     nested_metadata_aliases,
 )
 
 pytestmark = pytest.mark.unit
-NESTED_WARNING = "A footnote reference inside a footnote was kept as text."
+NESTED_WARNING = (
+    "A footnote reference or definition inside a footnote was kept as text."
+)
 
 
 @pytest.mark.parametrize(
@@ -99,15 +104,52 @@ def test_lazy_definition_lines_cannot_hide_a_nested_reference(form: str) -> None
     assert approved.warnings[0].endswith(NESTED_WARNING)
 
 
-@pytest.mark.parametrize("quote", ["", "> "], ids=["paragraph", "quoted-paragraph"])
-def test_lazy_definition_lines_count_toward_the_expansion_budget(quote: str) -> None:
-    source = lazy_definition_bomb(quote)
+@pytest.mark.parametrize(
+    "source", list(QUOTED_REGION_CYCLES.values()), ids=list(QUOTED_REGION_CYCLES)
+)
+def test_indented_quote_markers_cannot_end_a_quoted_note(source: str) -> None:
+    # T223 review R2: Pandoc reads "    >" as text in the note's paragraph, so
+    # the following line still continues the note lazily.
+    result = neutralize_nested_footnotes(source)
+    assert [edit[0] for edit in result.edits] == [source.rfind("[^a]")]
+    approved = validate_markdown(source)
+    assert len(approved.warnings) == 1
+    assert approved.warnings[0].endswith(NESTED_WARNING)
+
+
+@pytest.mark.parametrize(
+    "paragraph",
+    list(LAZY_REFERENCE_PARAGRAPHS.values()),
+    ids=list(LAZY_REFERENCE_PARAGRAPHS),
+)
+def test_lazy_definition_lines_count_toward_the_expansion_budget(
+    paragraph: str,
+) -> None:
+    source = lazy_reference_bomb(paragraph)
     # Every lazy line is a top-level reference that copies the 20 KB note.
-    assert scan_footnotes(source).copied_bytes >= 3_000 * 20_000
+    scan = scan_footnotes(source)
+    assert scan.counted_references == 3_001
+    assert scan.copied_bytes >= 3_000 * 20_000
     with pytest.raises(ConversionError) as raised:
         validate_markdown(source)
     assert raised.value.category == FOOTNOTE_EXPANSION_CATEGORY
     assert "word" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "paragraph",
+    list(QUOTED_LAZY_REFERENCE_PARAGRAPHS.values()),
+    ids=list(QUOTED_LAZY_REFERENCE_PARAGRAPHS),
+)
+def test_quoted_lazy_definition_lines_keep_references_literal(paragraph: str) -> None:
+    # The quoted note region stays open across the repeated quotes: the first
+    # lazy reference counts, and every later one is escaped.
+    source = lazy_reference_bomb(paragraph)
+    scan = scan_footnotes(source)
+    assert scan.counted_references == 2
+    assert len(scan.edits) == 2_999
+    approved = validate_markdown(source)
+    assert approved.text.count("\\[^a]") == 2_999
 
 
 def test_adjacent_blocks_still_count_toward_the_expansion_budget() -> None:

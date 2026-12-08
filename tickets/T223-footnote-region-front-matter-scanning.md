@@ -34,10 +34,12 @@ stopped Pandoc. T223 closes that gap too.
 - The scanner ends a footnote region where Pandoc does, or the remaining difference is documented in
   the scanner and in the user documentation.
 - A document starting with `---` and a blank line converts like Pandoc reads it.
-- A definition-shaped line indented four or more columns directly after a non-blank line keeps
-  its label as a reference: escaped inside a note region and counted outside one. Every form from
-  the PR #456 security review is neutralized, and both of its expansion bombs fail validation
-  with `footnote_expansion`.
+- A definition-shaped line directly after a non-blank line keeps its label as a reference when
+  it is indented four or more columns or holds an ordered marker other than 1: escaped inside a
+  note region and counted outside one. A line holding only `>` counts as blank only when every
+  `>` is a real quote marker. Every reproducer from the PR #456 security reviews is neutralized,
+  and every expansion bomb either fails validation with `footnote_expansion` or has its lazy
+  references escaped.
 - Unit tests and real Pandoc integration tests cover each shape; nested-reference neutralization and
   the expansion budget keep their existing coverage.
 
@@ -68,6 +70,14 @@ Review round 2 (finding F3) and round 4 (nit) of PR #448.
   block YAML for both parsers, and guarded the private `_front_matter_rule` import, verified in
   mdit-py-plugins 0.5.0 through 0.7.0. Fixed the final-image E2E assertion for a job without
   warnings.
+- 2026-12-08: Security review round 2 of PR #456 (score 6/10) found three more lazy-continuation
+  gaps: `    >` or `\t>` lines counted as blank (new in round 1), ordered markers other than 1
+  treated as interrupting a paragraph (since PR #448), and an indented `>` line closing a quoted
+  note region (since T210). Blank quote lines now require real quote markers in both checks,
+  and an ordered marker other than 1 makes a definition-shaped line lazy. Added every reproducer
+  as a security test, real-Pandoc agreement tests, linear-time cases, and a seeded 150-document
+  Pandoc differential fuzz test. Reworded the `footnote_nested` warning to cover definition
+  labels.
 
 ## Synchronization
 

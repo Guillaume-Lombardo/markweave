@@ -13,10 +13,15 @@ of Pandoc 3.10.2:
   blockquote and list markers, and its region extends through lazy
   continuation lines and indented lines after a blank line. A new ATX
   heading, fence, list item or blockquote can close a note without a blank;
-- a definition-shaped line indented four or more columns directly after a
-  non-blank line may be a lazy paragraph continuation, which Pandoc reads as
-  text with a live reference. Its notes are still sized, but its labels stay
-  references: escaped inside an open region and counted outside one;
+- a definition-shaped line directly after a non-blank line may be a lazy
+  paragraph continuation, which Pandoc reads as text with a live reference:
+  when it is indented four or more columns, or when its prefix holds an
+  ordered marker other than 1, which cannot interrupt a paragraph. Its notes
+  are still sized, but its labels stay references: escaped inside an open
+  region and counted outside one;
+- a line holding only quote markers is blank only when every ``>`` is a real
+  quote marker, indented at most three columns. Pandoc reads ``    >`` as
+  paragraph text;
 - labels match as Pandoc matches them: Unicode case folding with whitespace
   collapsed;
 - every reference inside a definition region whose label is defined becomes
@@ -51,7 +56,9 @@ from markweave.conversion.errors import ConversionError, diagnostic, validation_
 
 DEFAULT_FOOTNOTE_EXPANSION_MAX_BYTES = 8 * 1024 * 1024
 FOOTNOTE_NESTED_CATEGORY = "footnote_nested"
-FOOTNOTE_NESTED_MESSAGE = "A footnote reference inside a footnote was kept as text."
+FOOTNOTE_NESTED_MESSAGE = (
+    "A footnote reference or definition inside a footnote was kept as text."
+)
 FOOTNOTE_EXPANSION_CATEGORY = "footnote_expansion"
 FOOTNOTE_EXPANSION_MESSAGE = (
     "Repeated footnote references exceed the configured conversion limits. "
@@ -83,6 +90,11 @@ _NESTED_DEFINITION_INDENT = 2
 # Indented code needs this many columns and cannot interrupt a paragraph, so a
 # definition-shaped line indented this far after text may continue it lazily.
 _LAZY_CONTINUATION_INDENT = 4
+# Only an ordered list that starts at 1 can interrupt a paragraph.
+_ORDERED_MARKER = re.compile(r"([0-9]{1,9})[.)]")
+# Quote markers indented at most three columns, then only spaces and tabs. A
+# ">" indented further is paragraph text, so its line is not blank.
+_QUOTED_BLANK = re.compile(r"(?: {0,3}>)*[ \t]*")
 
 footnote_expansion_max_bytes = ContextVar(
     "footnote_expansion_max_bytes", default=DEFAULT_FOOTNOTE_EXPANSION_MAX_BYTES
@@ -122,6 +134,8 @@ class FootnoteScan:
 
     edits: tuple[tuple[int, int, str], ...]
     copied_bytes: int
+    # References to defined notes outside every note region.
+    counted_references: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,7 +180,7 @@ def scan_footnotes(text: str) -> FootnoteScan:
     copied = sum(
         (count - 1) * scan.note_bytes[label] for label, count in references.items()
     )
-    return FootnoteScan(tuple(edits), copied)
+    return FootnoteScan(tuple(edits), copied, sum(references.values()))
 
 
 def check_footnote_expansion(source_bytes: int, copied_bytes: int) -> None:
@@ -246,7 +260,19 @@ def _indent(prefix: str) -> int:
 def _is_blank(line: str, *, quoted: bool) -> bool:
     # CommonMark counts only spaces and tabs as blank. Treating any other
     # character as blank could end a note region early and miss a reference.
-    return not line.strip(" \t>" if quoted else " \t")
+    if quoted:
+        return _QUOTED_BLANK.fullmatch(line) is not None
+    return not line.strip(" \t")
+
+
+def _may_continue_lazily(prefix: str) -> bool:
+    """Return whether a definition prefix cannot interrupt a paragraph."""
+
+    # Indented code cannot interrupt a paragraph, and neither can an ordered
+    # list that does not start at 1.
+    return _indent(prefix) >= _LAZY_CONTINUATION_INDENT or any(
+        int(number) != 1 for number in _ORDERED_MARKER.findall(prefix)
+    )
 
 
 @dataclass(slots=True)
@@ -286,10 +312,7 @@ class _LineScanner:
                 self.close_region(start)
         definition = _DEFINITION.match(line)
         if definition is not None:
-            lazy = (
-                not previous_blank
-                and _indent(definition["prefix"]) >= _LAZY_CONTINUATION_INDENT
-            )
+            lazy = not previous_blank and _may_continue_lazily(definition["prefix"])
             self.definition(definition, line, start, marker=not lazy)
             return
         if self.region_start is None:
