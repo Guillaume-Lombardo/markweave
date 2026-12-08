@@ -49,6 +49,9 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Fixed
 
+- `markweave validate` and CLI Markdown packaging honor the configured blockquote limits and
+  share the CPU-time budget across all parsing passes in each operation. Both report a
+  blockquote limit refusal as `markdown_blockquote_complexity`.
 - Keep footnote references live in headings, lists, and block quotes that follow a footnote
   definition without a blank line. Fenced code also ends the definition. An initial `---`
   followed by a blank line renders as a horizontal rule, even when the document has later rules.

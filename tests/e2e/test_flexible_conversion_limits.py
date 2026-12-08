@@ -352,6 +352,82 @@ with tempfile.TemporaryDirectory(prefix="blockquote-", dir="/work") as directory
     assert completed.returncode == 0, completed.stderr
 
 
+def test_final_image_configures_cli_validation_and_packaging() -> None:
+    script = """
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from zipfile import ZipFile
+from io import BytesIO
+
+from markweave.cli.markdown_package import (
+    PackageError, open_markdown_directory, package_markdown,
+)
+
+defaults = {
+    name: value
+    for name, value in os.environ.items()
+    if not name.startswith("MARKWEAVE_CONVERSION_BLOCKQUOTE_")
+}
+raised = {
+    "MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS": "1024",
+    "MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS": "20",
+}
+with tempfile.TemporaryDirectory(prefix="blockquote-cli-", dir="/work") as directory:
+    root = Path(directory)
+    source = root / "example.md"
+    content = "---\\nbibliography: refs.bib\\n---\\n\\n" + sys.stdin.read()
+    source.write_text(content, encoding="utf-8")
+    (root / "refs.bib").write_text("@book{x}", encoding="utf-8")
+    command = ["markweave", "--json", "validate", str(source)]
+    refused = subprocess.run(command, env=defaults, capture_output=True, text=True,
+                             check=False, timeout=10)
+    assert refused.returncode == 1, refused.stdout
+    assert "markdown_blockquote_complexity" in refused.stderr, refused.stderr
+    subprocess.run(command, env=defaults | raised, check=True, timeout=20)
+
+    os.environ.clear()
+    os.environ.update(defaults)
+    observed = []
+    descriptor = open_markdown_directory(source)
+    try:
+        try:
+            package_markdown(descriptor, content.encode(), observe_assets=observed.extend)
+        except PackageError as error:
+            assert error.code == "markdown_blockquote_complexity", error.message
+        else:
+            raise AssertionError("Default blockquote budget accepted the document")
+        os.environ.update(raised)
+        assert not observed
+        package = package_markdown(descriptor, content.encode(), observe_assets=observed.extend)
+        assert package is not None
+        assert [path.as_posix() for path in observed] == ["refs.bib"]
+        with ZipFile(BytesIO(package.content)) as archive:
+            assert archive.read("refs.bib") == b"@book{x}"
+    finally:
+        os.close(descriptor)
+"""
+    completed = subprocess.run(
+        [
+            "podman",
+            "exec",
+            "--interactive",
+            os.environ["MARKWEAVE_E2E_CONVERSION_CONTAINER"],
+            "/opt/md-converter/venv/bin/python",
+            "-c",
+            script,
+        ],
+        input=_DEFAULT_REFUSED_QUOTES,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=45,
+    )
+    assert completed.returncode == 0, completed.stderr
+
+
 def test_final_image_applies_blockquote_limits_to_previews_and_jobs() -> None:
     client = ServiceClient(os.environ["MARKWEAVE_E2E_CONVERSION_URL"])
     client.login("e2e-admin", "e2e-admin-password")

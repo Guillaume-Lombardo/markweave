@@ -862,7 +862,9 @@ def test_local_batch_shares_the_cpu_budget_with_packaging(
     report = json.loads(stdout)
     assert (status, err, report["succeeded"], report["failed"]) == (1, "", 1, 1)
     error = report["items"][0]["error"]
-    assert error["code"] == "validation"
+    assert error["code"] == (
+        "validation" if packaging_cost < 0.5 else "markdown_blockquote_complexity"
+    )
     assert error["message"].startswith("[markdown_blockquote_complexity at 1]")
     assert "private quotation" not in error["message"]
     assert render.call_count == (2 if packaging_cost < 0.5 else 1)
