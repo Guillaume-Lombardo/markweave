@@ -49,3 +49,14 @@ test("opaque child has a separate fresh nonce, no network, and classic self-host
     expect(attributes).not.toMatch(/type="module"/);
   }
 });
+
+test("the opaque child keeps a dark mat around white document pages", async () => {
+  const html = await GET().text();
+  const dark = html.match(
+    /@media \(prefers-color-scheme:dark\)\{([\s\S]*?)\n {4}\}/,
+  )?.[1];
+  expect(dark).toBeTruthy();
+  expect(dark).toContain("html,body{background:#20252a;color:#e8e6e1}");
+  expect(dark).not.toMatch(/section\.docx\{[^}]*background/);
+  expect(html).toContain("html,body{margin:0;background:#efede7;");
+});

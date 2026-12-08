@@ -413,9 +413,11 @@ test("the selected native revision stays distinct from the usable preview and un
     target: { value: secondNative.id },
   });
   expect(
-    await screen.findByRole("option", { name: "Revision 2" }),
+    await screen.findByRole("option", {
+      name: "Revision 2 · Document generated",
+    }),
   ).toBeVisible();
-  expect(screen.queryByRole("option", { name: /generate/ })).toBeNull();
+  expect(screen.queryByRole("option", { name: /\bgenerate\b/ })).toBeNull();
   expect(
     await screen.findByRole("button", {
       name: "Restore revision 2 as new revision",
