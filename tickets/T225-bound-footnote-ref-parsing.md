@@ -83,7 +83,8 @@ T223 security review round 4, finding 1 (pre-existing since #448/T210, outside t
   service workflow expired more than its 30-second grace bound late. Every other job of the
   run took at most 15 s. The E2E now converts a 20 KB run, the size of the review reproducer
   that took 23 s with the plugin's rule. The in-process linear-time tests (up to 16 KB) and the
-  slow real-clock tests (up to 32 KB) still cover linearity. The expiration grace bound is unchanged.
+  slow real-clock tests (up to 32 KB) still cover linearity. The expiration grace bound is
+  unchanged.
 - Upstream issue draft for executablebooks/mdit-py-plugins (not filed; for the owner to file):
 
   > **Title:** `footnote_ref` takes quadratic time on a run of `[^` once a footnote is defined
