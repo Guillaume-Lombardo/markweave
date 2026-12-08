@@ -19,6 +19,10 @@ HTTP 401. Release receipt verification should use an unauthenticated read when t
 
 - An empty or whitespace-only `GH_TOKEN` is treated as absent.
 - Unit tests cover unset, empty and set tokens. The token value never appears in logs or errors.
+- Public GitHub reads in release workflows authenticate only when a nonblank token is available.
+  Authenticated mutations keep their existing requirements.
+- A valid token with surrounding whitespace is trimmed before use. Unit tests cover the
+  `GITHUB_API_TOKEN` environment path in the public alignment CLI.
 - Other release scripts that read `GH_TOKEN` or `GITHUB_TOKEN` follow the same rule.
 
 ## Dependencies
@@ -36,6 +40,9 @@ T191 review round 1, finding F6 ([PR #451](https://github.com/Guillaume-Lombardo
   The adoption CLI tests verify the outgoing authorization header and confirm that a malformed
   credential stays out of console output and the job summary. All 279 release tests passed.
   Ruff formatting, Ruff lint, and ty also passed.
+- 2026-12-08: Addressed review feedback on [PR #464]. Public reads in the release workflows,
+  adoption CI lookup, and qualification reporting now support anonymous requests. Added
+  regression coverage for the alignment CLI credential and the workflow validation contracts.
 
 ## Synchronization
 

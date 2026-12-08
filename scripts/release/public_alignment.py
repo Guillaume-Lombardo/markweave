@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import yaml
 from packaging.version import InvalidVersion, Version
 
+from scripts.ci.github_read import GitHubReadError, normalize_token
 from scripts.release.detect_version import ReleaseVersionError, detect_transition
 
 if TYPE_CHECKING:
@@ -133,11 +134,10 @@ class UrlLibTransport:
         self._maximum_bytes = maximum_bytes
         # Use the job token to avoid the anonymous GitHub API rate limit.
         # Only api.github.com gets the token.
-        token = (github_token or "").strip()
-        # Header construction errors can include the rejected value.
-        if token and not (token.isascii() and token.isprintable()):
-            raise AlignmentError("GitHub API token contains invalid characters")
-        self._github_token = token or None
+        try:
+            self._github_token = normalize_token(github_token)
+        except GitHubReadError as error:
+            raise AlignmentError(str(error)) from error
         self._opener = urllib.request.build_opener(_TrustedRedirect)
 
     def request(self, url: str, *, headers: Mapping[str, str]) -> HttpResponse:

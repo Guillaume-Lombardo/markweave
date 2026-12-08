@@ -7,6 +7,7 @@ import json
 import shlex
 import subprocess
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -351,6 +352,22 @@ def git(root: Path, *arguments: str) -> str:
     ).stdout.strip()
 
 
+@pytest.mark.unit
+def test_dispatch_fails_closed_if_the_public_ci_run_list_is_invalid(mocker):
+    publication = adoption.Publication(VERSION, SOURCE, {})
+    mocker.patch.object(
+        adoption.github_read,
+        "read",
+        return_value=adoption.github_read.Response(200, b"{}"),
+    )
+    dispatch = mocker.patch.object(adoption, "_gh")
+
+    with pytest.raises(public.AlignmentError, match="invalid adoption CI run list"):
+        adoption.dispatch_ci(publication, "b" * 40)
+
+    dispatch.assert_not_called()
+
+
 @pytest.mark.integration
 def test_push_dispatch_retry_and_differing_branch(
     checkout, published, mocker, monkeypatch, capsys
@@ -375,7 +392,15 @@ def test_push_dispatch_retry_and_differing_branch(
     source = git(checkout, "rev-parse", "HEAD")
     transport, digests = published(source)
     mocker.patch.object(public, "UrlLibTransport", return_value=transport)
-    gh = mocker.patch.object(adoption, "_gh", side_effect=["", "", "existing-ci-run"])
+    gh = mocker.patch.object(adoption, "_gh")
+    read = mocker.patch.object(
+        adoption.github_read,
+        "read",
+        side_effect=[
+            adoption.github_read.Response(200, b'{"workflow_runs":[]}'),
+            adoption.github_read.Response(200, b'{"workflow_runs":[{"id":42}]}'),
+        ],
+    )
     monkeypatch.setenv("GITHUB_RUN_ID", "123")
     args = ["--repo", str(checkout), "--version", VERSION, "--source-sha", source]
     ref = f"refs/heads/{BRANCH}"
@@ -388,6 +413,14 @@ def test_push_dispatch_retry_and_differing_branch(
         == adoption.PIN_FILES.keys()
     )
     assert gh.call_args.args == ("workflow", "run", "ci.yml", "--ref", BRANCH)
+    lookup = urlsplit(read.call_args.args[0])
+    assert lookup.path == f"repos/{public.REPOSITORY}/actions/workflows/ci.yml/runs"
+    assert parse_qs(lookup.query) == {
+        "branch": [BRANCH],
+        "head_sha": [commit],
+        "event": ["workflow_dispatch"],
+        "per_page": ["1"],
+    }
     summary = capsys.readouterr().out
     command = shlex.split(summary.split("```sh\n", 1)[1].split("\n```", 1)[0])
     assert command[:3] == ["gh", "pr", "create"]
@@ -400,8 +433,8 @@ def test_push_dispatch_retry_and_differing_branch(
     git(checkout, "reset", "--hard", source)
     assert adoption.main(args) == 0
     assert git(remote, "rev-parse", ref) == commit
-    assert gh.call_count == 3
-    assert gh.call_args.args[:2] == ("run", "list")
+    assert gh.call_count == 1
+    assert read.call_args_list == [mocker.call(lookup.geturl())] * 2
 
     git(checkout, "reset", "--hard", source)
     other = git(
@@ -421,4 +454,5 @@ def test_push_dispatch_retry_and_differing_branch(
     assert adoption.main(args) == 1
     assert "differs from the verified release changes" in capsys.readouterr().out
     assert git(remote, "rev-parse", ref) == other
-    assert gh.call_count == 3
+    assert gh.call_count == 1
+    assert read.call_count == 2

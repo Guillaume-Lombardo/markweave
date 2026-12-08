@@ -30,13 +30,17 @@ def test_creates_tracking_issue_through_canonical_repository_after_rename(
     monkeypatch.delenv("CI_TRACKING_SOURCE", raising=False)
     mocker.patch.object(alert.shutil, "which", return_value="/usr/bin/gh")
     issues = "repos/example/current-name/issues"
+    get = mocker.patch.object(
+        alert.github_read,
+        "read",
+        return_value=alert.github_read.Response(
+            200, b'{"full_name":"example/current-name"}'
+        ),
+    )
+    pages = mocker.patch.object(alert.github_read, "read_pages", return_value=[[]])
 
     def gh(command, **options):
         match command[1:]:
-            case ["api", "repositories/123"]:
-                response = {"full_name": "example/current-name"}
-            case ["api", "--paginate", "--slurp", query] if query.startswith(issues):
-                response = [[]]
             case ["label", "create", *args] if args[-2:] == [
                 "--repo",
                 "example/current-name",
@@ -51,13 +55,17 @@ def test_creates_tracking_issue_through_canonical_repository_after_rename(
                 )
                 response = {"number": 17}
             case _:
-                response = [[]]
+                pytest.fail("Expected a GitHub CLI mutation")
         return subprocess.CompletedProcess(command, 0, json.dumps(response))
 
     command = mocker.patch.object(alert.subprocess, "run", side_effect=gh)
 
     alert.main()
 
+    get.assert_called_once_with("repositories/123")
+    pages.assert_called_once_with(
+        f"{issues}?state=all&labels={alert.LABEL}&per_page=100"
+    )
     assert command.call_args.args[0][1:5] == ["api", "--method", "POST", issues]
 
 
