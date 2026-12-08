@@ -149,6 +149,8 @@ ACTION_STEP_FIELDS = frozenset({"name", "uses", "with", "if", "id"})
 RUN_STEP_FIELDS = frozenset({"name", "run", "env", "id", "if"})
 READ_ONLY_ENV_STEPS = frozenset(
     {
+        ("action-smoke", "Require the uploaded artifact ID"),
+        ("action-smoke", "Wait before retrying the artifact download"),
         ("detect", "Select affected domains"),
         ("python-tests", "Run a complementary light test shard"),
         ("python-coverage", "Enforce changed application line coverage"),
@@ -177,6 +179,8 @@ READ_ONLY_ENV_STEPS = frozenset(
 )
 READ_ONLY_ID_STEPS = frozenset(
     {
+        ("action-smoke", "Convert the quickstart fixture"),
+        ("action-smoke", "Download the converted artifact by ID"),
         ("detect", "Select affected domains"),
         ("build-images", "Build, export and verify each selected final image once"),
         ("final-image", "Select required final-image artifacts"),
@@ -186,6 +190,12 @@ READ_ONLY_ID_STEPS = frozenset(
         ),
     }
 )
+# Only the first Action smoke download may fail softly: the next two steps retry it
+# once after a bounded wait, and the retry itself fails the job.
+READ_ONLY_CONTINUE_ON_ERROR_STEPS = frozenset(
+    {("action-smoke", "Download the converted artifact by ID")}
+)
+ACTION_SMOKE_RETRY_CONDITION = "steps.download.outcome == 'failure'"
 
 
 @dataclass(frozen=True)
@@ -254,8 +264,17 @@ READ_ONLY_WORKFLOW_POLICIES = {
             "action-smoke": frozenset({"name", "runs-on", "steps", "timeout-minutes"})
         },
         job_conditions={},
-        step_conditions={},
-        canonical_digest="4c0cd2a11e247b16f3ffe4e922e9aae9a120fb719b9d1697773aca07a102a11a",
+        step_conditions={
+            (
+                "action-smoke",
+                "Wait before retrying the artifact download",
+            ): ACTION_SMOKE_RETRY_CONDITION,
+            (
+                "action-smoke",
+                "Retry the artifact download by ID",
+            ): ACTION_SMOKE_RETRY_CONDITION,
+        },
+        canonical_digest="1297a16be5d4e47422d48906549078b33e51dbd5c5de7bf416efa159cba84740",
         local_references=frozenset({"./"}),
     ),
     "ci.yml": WorkflowPolicy(
@@ -498,7 +517,7 @@ READ_ONLY_WORKFLOW_POLICIES = {
             ),
             ("mutation", "Retain mutation evidence"): "${{ always() }}",
         },
-        canonical_digest="5891ab12a75ea26ff95fb6ee0ddb9ab758f6f214a781722bf0b8cdda7875e86c",
+        canonical_digest="bf2fceaf2c4a0f30d52ed0ed31d87c75a42fc9f4c539ac94d8945c674fc1148e",
     ),
     "mutation.yml": WorkflowPolicy(
         triggers=frozenset({"schedule", "workflow_dispatch"}),
@@ -757,6 +776,14 @@ def _validate_read_only_step(
         expected_fields.add("env")
     if step_identity in READ_ONLY_ID_STEPS:
         expected_fields.add("id")
+    if step_identity in READ_ONLY_CONTINUE_ON_ERROR_STEPS:
+        allowed_fields = allowed_fields | {"continue-on-error"}
+        expected_fields.add("continue-on-error")
+        if step.get("continue-on-error") is not True:
+            errors.append(
+                f"step {step_name!r} in job {job_name!r} must continue on error "
+                "only with the literal value true"
+            )
     expected_condition = policy.step_conditions.get(step_identity)
     if expected_condition is not None:
         expected_fields.add("if")
@@ -997,7 +1024,9 @@ def _validate_public_alignment_credentials(
         "EVENT_NAME": "${{ github.event_name }}",
         "GITHUB_API_TOKEN": (
             f"${{{{ {TRUSTED_REPOSITORY_CONDITION} && (github.event_name == 'push' "
-            "|| (github.event_name == 'pull_request' && "
+            "|| github.event_name == 'release' || github.event_name == 'schedule' "
+            "|| github.event_name == 'workflow_dispatch' || "
+            "(github.event_name == 'pull_request' && "
             "github.event.pull_request.head.repo.full_name == github.repository)) "
             "&& github.token || '' }}"
         ),

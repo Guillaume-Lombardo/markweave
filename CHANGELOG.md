@@ -30,12 +30,16 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   published image with local PPTX conversion; until then a `pptx` request fails before
   conversion with an actionable message.
 - The local traceability manifest records the template `kind` (`docx` or `pptx`).
+- The GitHub Action exposes the uploaded artifact's ID as the `artifact-id` output, so a later
+  step can download that exact upload with `actions/download-artifact` `artifact-ids`.
 
 ### Fixed
 
 - Keep footnote references live in headings, lists, and block quotes that follow a footnote
   definition without a blank line. Fenced code also ends the definition. An initial `---`
   followed by a blank line renders as a horizontal rule, even when the document has later rules.
+- Authenticate GitHub release metadata reads in manual, scheduled, and release CI runs.
+  Retry transient responses with bounded backoff and report the HTTP status when a read fails.
 - Display an unfinished HTML tag, such as `<b onclick=x` without a closing `>`, literally with a
   warning instead of rejecting the document. Complete tags with event handlers or prohibited URIs
   are still rejected.
