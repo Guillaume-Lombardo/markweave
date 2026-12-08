@@ -41,6 +41,8 @@ _EXPECTED_TEXT = (
     "Open the guide",
     "Quoted bold",
     "quoted link",
+    "<b onclick=sample tag stays text",
+    "no-break title",
     "After rule.",
 )
 
@@ -97,7 +99,11 @@ def assert_html_docx(content: bytes) -> None:
     assert {"new-anchor", "old-anchor"} <= {
         node.attrib[w + "name"] for node in root.iter(w + "bookmarkStart")
     }
-    assert {"https://example.com/guide", "https://example.com/quoted"} <= {
+    assert {
+        "https://example.com/guide",
+        "https://example.com/quoted",
+        "https://example.com/no-break",
+    } <= {
         node.attrib.get("Target")
         for node in relationships.iter(f"{{{_RELATIONSHIPS}}}Relationship")
     }

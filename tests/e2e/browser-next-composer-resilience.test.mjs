@@ -430,16 +430,6 @@ test("Composer retains exact owner artifacts through scanner outage and restore"
         );
         assert.equal(tested.status, 200);
         assert.equal(tested.json.status, "ready");
-        const selected = await request(
-          page,
-          "PATCH",
-          backupPath,
-          undefined,
-          { selected_model: "composer-e2e-slow-model" },
-          { "If-Match": backup.json.etag },
-        );
-        assert.equal(selected.status, 200);
-        assert.equal(selected.json.selected_model, "composer-e2e-slow-model");
         const priorProposals = await request(
           page,
           "GET",
@@ -462,8 +452,8 @@ test("Composer retains exact owner artifacts through scanner outage and restore"
           {
             connection_id: backupConnectionId,
             approved_endpoint: backup.json.endpoint,
-            approved_model: "composer-e2e-slow-model",
-            content: "Propose one change to this draft.",
+            approved_model: "composer-e2e-model",
+            content: "E2E hold this model step until cancellation.",
             max_output_tokens: 16,
           },
           {
@@ -484,7 +474,7 @@ test("Composer retains exact owner artifacts through scanner outage and restore"
           {
             connection_id: backupConnectionId,
             approved_endpoint: backup.json.endpoint,
-            approved_model: "composer-e2e-slow-model",
+            approved_model: "composer-e2e-model",
             content: "This request must wait for the occupied model slot.",
             max_output_tokens: 16,
           },
@@ -503,41 +493,6 @@ test("Composer retains exact owner artifacts through scanner outage and restore"
         assert.equal(cancelled.status, 200);
         assert.equal(cancelled.json.status, "cancelled");
         assert.equal(cancelled.json.proposal_id, null);
-        await delay(1_700);
-        const terminal = await request(page, "GET", stepPath);
-        assert.equal(terminal.status, 200);
-        assert.equal(terminal.json.status, "cancelled");
-        assert.equal(terminal.json.proposal_id, null);
-        const afterProposals = await request(
-          page,
-          "GET",
-          `${draftPath}/proposals`,
-        );
-        const afterRevisions = await request(
-          page,
-          "GET",
-          `${draftPath}/revisions`,
-        );
-        assert.equal(afterProposals.status, 200);
-        assert.equal(afterRevisions.status, 200);
-        assert.deepEqual(
-          afterProposals.json.proposals,
-          priorProposals.json.proposals,
-        );
-        assert.deepEqual(
-          afterRevisions.json.revisions,
-          priorRevisions.json.revisions,
-        );
-        const resetModel = await request(
-          page,
-          "PATCH",
-          backupPath,
-          undefined,
-          { selected_model: "composer-e2e-model" },
-          { "If-Match": selected.json.etag },
-        );
-        assert.equal(resetModel.status, 200);
-        assert.equal(resetModel.json.selected_model, "composer-e2e-model");
         const replacement = await request(
           page,
           "POST",
@@ -568,6 +523,10 @@ test("Composer retains exact owner artifacts through scanner outage and restore"
         }
         assert.equal(completed?.json.status, "completed");
         assert.ok(completed.json.proposal_id);
+        const terminal = await request(page, "GET", stepPath);
+        assert.equal(terminal.status, 200);
+        assert.equal(terminal.json.status, "cancelled");
+        assert.equal(terminal.json.proposal_id, null);
         const replacementProposal = await request(
           page,
           "GET",
@@ -593,6 +552,16 @@ test("Composer retains exact owner artifacts through scanner outage and restore"
         const latestDraft = await request(page, "GET", draftPath);
         assert.equal(proposalsWithReplacement.status, 200);
         assert.equal(latestDraft.status, 200);
+        assert.equal(
+          proposalsWithReplacement.json.proposals.length,
+          priorProposals.json.proposals.length + 1,
+        );
+        assert.deepEqual(
+          proposalsWithReplacement.json.proposals.filter(
+            (proposal) => proposal.id !== completed.json.proposal_id,
+          ),
+          priorProposals.json.proposals,
+        );
         const beforeOccupiedCall = await slowCalls(ca);
         const occupyingTest = request(
           page,

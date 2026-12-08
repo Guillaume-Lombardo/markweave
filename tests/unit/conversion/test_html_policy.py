@@ -412,24 +412,49 @@ def test_lexical_code_closing_inside_an_image_title_is_literal() -> None:
 
 
 @pytest.mark.parametrize(
-    ("node", "message"),
+    ("node", "message", "detail"),
     [
-        ({"t": "RawInline", "c": ["html", "sample"]}, "raw HTML"),
-        ({"t": "RawBlock", "c": ["latex", "sample"]}, "raw HTML"),
-        ({"t": "Image", "c": [[], [], ["image.png", ""]]}, "missing or unapproved"),
+        (
+            {"t": "RawInline", "c": ["html", "sample"]},
+            "raw HTML",
+            ConversionErrorDetail.RAW_HTML,
+        ),
+        (
+            {"t": "RawBlock", "c": ["latex", "sample"]},
+            "raw HTML",
+            ConversionErrorDetail.RAW_HTML,
+        ),
+        (
+            {"t": "Image", "c": [[], [], ["image.png", ""]]},
+            "missing or unapproved",
+            None,
+        ),
         (
             {"t": "Image", "c": [[], [], ["https://example.com/image.png", ""]]},
             "remote resource",
+            None,
         ),
-        ({"t": "Link", "c": [[], [], ["ftp://example.com", ""]]}, "remote resource"),
-        ({"t": "Link", "c": [[], []]}, "raw HTML"),
-        ({"t": "Link", "c": [[], [], [0, ""]]}, "raw HTML"),
+        (
+            {"t": "Link", "c": [[], [], ["ftp://example.com", ""]]},
+            "remote resource",
+            None,
+        ),
+        (
+            {"t": "Link", "c": [[], []]},
+            "invalid document structure",
+            ConversionErrorDetail.INVALID_PANDOC_AST,
+        ),
+        (
+            {"t": "Link", "c": [[], [], [0, ""]]},
+            "invalid document structure",
+            ConversionErrorDetail.INVALID_PANDOC_AST,
+        ),
     ],
 )
 def test_final_ast_is_validated_through_metadata(
-    node: dict[str, object], message: str
+    node: dict[str, object], message: str, detail: ConversionErrorDetail | None
 ) -> None:
-    with pytest.raises(ConversionError, match=message):
+    with pytest.raises(ConversionError, match=message) as captured:
         validate_pandoc_ast(
             ijson.basic_parse(
                 json.dumps(
@@ -442,6 +467,7 @@ def test_final_ast_is_validated_through_metadata(
             ),
             ApprovedMarkdown("safe", PurePosixPath("source.md")),
         )
+    assert captured.value.detail is detail
 
 
 @pytest.mark.parametrize(
@@ -455,9 +481,9 @@ def test_final_ast_is_validated_through_metadata(
     ],
 )
 def test_final_ast_requires_pandoc_document_shape(ast: bytes) -> None:
-    with pytest.raises(ConversionError, match="raw HTML") as captured:
+    with pytest.raises(ConversionError, match="invalid document structure") as captured:
         validate_pandoc_ast(ijson.basic_parse(ast), ApprovedMarkdown("safe"))
-    assert captured.value.detail is ConversionErrorDetail.RAW_HTML
+    assert captured.value.detail is ConversionErrorDetail.INVALID_PANDOC_AST
 
 
 def test_raw_html_error_keeps_its_detail_with_any_diagnostic() -> None:
@@ -619,7 +645,7 @@ def test_math_comparisons_are_not_escaped_or_rejected(
             "$$a<x- href=javascript:sample$$ <!---->>",
             "$$a&lt;x- href=javascript:sample$$ >",
         ),
-        ("$a<x- onclick=sample$ <!\n>", "$a&lt;x- onclick=sample$ &lt;!\n>"),
+        ("$a<x- onclick=sample$ <!\nz>", "$a&lt;x- onclick=sample$ &lt;!\nz>"),
         (
             "$$a<x- y=$$ <!---->z onclick=sample>",
             "$$a&lt;x- y=$$ z onclick=sample>",
@@ -799,18 +825,15 @@ def test_a_quoted_tag_without_a_mapped_end_is_escaped() -> None:
 @pytest.mark.parametrize(
     "source",
     [
-        # As outside a blockquote, an unfinished tag's later lines are read.
-        '> <b-\n> "a href=javascript:sample',
-        '> <b\n> "a onclick=sample',
-        "> <b\n> onclick=sample",
-        "> <img\n> onerror=sample",
-        '> <b title=\n> "file:sample"',
-        "> <b- onclick=sample\n> y",
+        # A tag that a ``>`` completes is validated across its lines.
         "> <b\ntitle=x\u00a0/y formaction=sample>",
         "> <b\n> title=x\u00a0/y formaction=sample>",
+        "> <b\n> onclick=sample>",
+        '> <b "x"\n> onclick=sample>',
+        '> <b-\n> "a" href=javascript:sample>',
     ],
 )
-def test_unfinished_quoted_tags_with_active_attributes_are_rejected(
+def test_completed_quoted_tags_with_active_attributes_are_rejected(
     source: str,
 ) -> None:
     with pytest.raises(ConversionError, match="html_active_attribute at 1:3") as caught:
@@ -912,3 +935,351 @@ def test_quoted_math_across_comment_lines_leaves_no_html(source: str) -> None:
         for token in walk(MARKDOWN.parse(sanitized))
         if token.type in {"html_inline", "html_block"}
     ]
+
+
+def _escaped_once(source: str) -> str:
+    return source.replace("<", "&lt;", 1)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # T205: no reader completes these tags, so their text stays inert.
+        '> <b-\n> "a href=javascript:sample',
+        '> <b\n> "a onclick=sample',
+        "> <b\n> onclick=sample",
+        "> <img\n> onerror=sample",
+        '> <b title=\n> "file:sample"',
+        "> <b- onclick=sample\n> y",
+        "<b onclick=sample",
+        "<a href=javascript:sample",
+        '<b-\n"a href=javascript:sample',
+        # The tag cannot continue into a later Markdown block.
+        "a <b\n\nonclick=sample>",
+        "a <b\n- onclick=sample>",
+        "> a <b\n\n> onclick=sample>",
+    ],
+)
+def test_unfinished_tags_with_active_attributes_are_escaped(source: str) -> None:
+    approved = validate_markdown(source)
+
+    assert approved.text == _escaped_once(source)
+    assert len(approved.warnings) == 1
+    assert approved.warnings[0].startswith("html_literal at 1:")
+    assert validate_markdown(approved.text, html_policy="reject").text == approved.text
+
+
+def test_an_unfinished_tag_before_a_complete_tag_is_escaped() -> None:
+    approved = validate_markdown("<img src=x.png onerror=sample <i>y</i>")
+
+    assert (
+        approved.text
+        == "&lt;img src=x.png onerror=sample [y]{.markweave-html-emphasis}"
+    )
+    assert approved.warnings == (
+        "html_literal at 1:1: Tag-like text rendered literally.",
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # A ``>`` completes a malformed tag, so its attributes are still read.
+        '<b "x" onclick=sample>',
+        "<b onclick=sample\nz>",
+        "<b-\n onclick=sample\n/y>",
+        "<b title=x\u00a0onclick=sample>t</b>",
+        "<img src=x.png\u00a0onerror=sample>",
+        "<b title=x\u00a0on\u00a0=sample>t</b>",
+        '<a href="https://example.com/"\u00a0onclick=sample>x</a>',
+    ],
+)
+def test_completed_malformed_tags_with_active_attributes_are_rejected(
+    source: str,
+) -> None:
+    with pytest.raises(ConversionError, match="html_active_attribute at 1:1") as caught:
+        validate_markdown(source)
+    assert "sample" not in str(caught.value)
+
+
+def test_a_tag_markdown_it_completes_is_validated(mocker) -> None:
+    # The service grammar stops at ``<``; markdown-it still decides.
+    complete = mocker.patch.object(html_policy, "is_open_tag", return_value=True)
+
+    with pytest.raises(ConversionError, match="html_active_attribute"):
+        html_policy._parse_tag("<b onclick=sample <", 0, "")
+    complete.assert_called_once_with("<b onclick=sample <", 0)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        # A no-break space continues an unquoted value, as in HTML.
+        ("<b title=x\u00a0only/y>t</b>", "&lt;b title=x\u00a0only/y>t&lt;/b>"),
+        (
+            '<a href="https://example.com/" title=Read\u00a0only>guide</a>',
+            '[guide](https://example.com/ "Read\u00a0only")',
+        ),
+    ],
+)
+def test_unquoted_values_with_a_no_break_space_are_not_rejected(
+    source: str, expected: str
+) -> None:
+    approved = validate_markdown(source)
+
+    assert approved.text == expected
+    assert validate_markdown(expected, html_policy="reject").text == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        # A removed comment-only line joins the quoted lines around it.
+        ("> $$a<b-\n> <!---->\n> c$$", "> $$a<b-\n> c$$"),
+        ("> $$a<b-\n> <!---->\n> <!---->\n> c$$", "> $$a<b-\n> c$$"),
+        ("> > $$a<<!---->b-\n> > <!---->\n> > c$$", "> > $$a<b-\n> > c$$"),
+        # The joined angle is read on its own paragraph only.
+        (
+            '$$a<<!---->b-1$$\n\nAnswer =\n> \u00a0"yes"',
+            '$$a<b-1$$\n\nAnswer =\n> \u00a0"yes"',
+        ),
+        ("> $$a<<!---->b- c$$\n> d", "> $$a<b- c$$\n> d"),
+        ("- $$a<<!---->b- c$$\n  d", "- $$a<b- c$$\n  d"),
+        # Comment removal keeps distinct backtick runs apart.
+        ("$$a<<!---->b-`x`<!---->`y`$$", "$$a<b-`x` `y`$$"),
+        ("$`x`<!---->`y`$", "$`x` `y`$"),
+    ],
+)
+def test_projected_math_paragraphs_are_not_over_escaped(
+    source: str, expected: str
+) -> None:
+    approved = validate_markdown(source, strict=True)
+
+    assert approved.text == expected
+    assert not approved.warnings
+    assert validate_markdown(expected, html_policy="reject").text == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        # A value continued after a removed comment-only line completes a tag.
+        (
+            "> $$a<<!---->b- x=\n> <!---->\n> y onclick=1>c$$",
+            "> $$a&lt;b- x=\n> y onclick=1>c$$",
+        ),
+        (
+            "> $$a<<!---->b- x=\n> <!---->\n> <!---->\n> y onclick=1>c$$",
+            "> $$a&lt;b- x=\n> y onclick=1>c$$",
+        ),
+        ("> $$a<<!---->b- c\n> d onclick=1>$$", "> $$a&lt;b- c\n> d onclick=1>$$"),
+    ],
+)
+def test_joined_math_angles_in_projected_paragraphs_are_escaped(
+    source: str, expected: str
+) -> None:
+    approved = validate_markdown(source)
+
+    assert approved.text == expected
+    assert approved.warnings == (
+        "html_literal at 1:6: Tag-like text rendered literally.",
+    )
+    assert validate_markdown(expected, html_policy="reject").text == expected
+
+
+def test_a_tag_after_math_cannot_end_in_a_later_block() -> None:
+    approved = validate_markdown("$a<x- onclick=sample$ <!\n>")
+
+    assert approved.text == "$a<x- onclick=sample$ &lt;!\n>"
+    assert approved.warnings == (
+        "html_literal at 1:23: Tag-like text rendered literally.",
+    )
+
+
+def test_result_line_starts_follow_removed_comment_lines() -> None:
+    source = html_policy._SourceMarkup([0], metadata=False)
+    # Lines end at 9, 19, and 29; each resumes two characters later.
+    source.math_line_starts.update({9: 12, 19: 22, 29: 32})
+    shifts = html_policy._EditShifts()
+    shifts.add(10, 30, 10)
+
+    assert html_policy._result_line_starts(source, shifts) == {9: 12}
+    assert shifts.surviving(15) == 10
+    assert shifts.surviving(31) == 11
+    assert shifts.surviving(4) == 4
+
+
+def test_result_line_starts_skip_an_unrelated_removed_newline() -> None:
+    source = html_policy._SourceMarkup([0], metadata=False)
+    source.math_line_starts.update({9: 12, 40: 43})
+    shifts = html_policy._EditShifts()
+    shifts.add(11, 13, 11)
+    shifts.add(39, 45, 37)
+
+    assert html_policy._result_line_starts(source, shifts) == {}
+
+
+@pytest.mark.parametrize(
+    ("source", "expected", "location"),
+    [
+        # An edit later in the block could complete a tag after ``](<``.
+        ("[a](<img- <!---->onclick=1<i>x)", "[a](&lt;img- onclick=1&lt;i>x)", "1:27"),
+        ("[a](<x <!---->>)", "[a](&lt;x >)", "1:5"),
+        ("[a](<b <i>x</i>", "[a](&lt;b [x]{.markweave-html-emphasis}", "1:5"),
+        # A line that starts an HTML block for the final validation.
+        ("a `b\n<div>c` d", "a `b\n&lt;div>c` d", "2:1"),
+        ("a `b\n<!--c` d", "a `b\n&lt;!--c` d", "2:1"),
+        ("$$x\n<p\n$$", "$$x\n&lt;p\n$$", "2:1"),
+    ],
+)
+def test_markup_kept_from_the_final_validation_is_escaped(
+    source: str, expected: str, location: str
+) -> None:
+    approved = validate_markdown(source)
+
+    assert approved.text == expected
+    assert approved.warnings[0].startswith(f"html_literal at {location}:")
+    assert validate_markdown(expected, html_policy="reject").text == expected
+
+
+def test_a_broken_destination_without_a_later_edit_is_kept() -> None:
+    approved = validate_markdown("[a](<b", strict=True)
+
+    assert approved.text == "[a](<b"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        # markdown-it strips a leading line of Unicode spaces from a paragraph.
+        ("\u00a0\n<i>x</i>", "\u00a0\n[x]{.markweave-html-emphasis}"),
+        ("\u00a0\n\u00a0\n<i>x</i>", "\u00a0\n\u00a0\n[x]{.markweave-html-emphasis}"),
+    ],
+)
+def test_html_after_a_leading_unicode_space_line_is_translated(
+    source: str, expected: str
+) -> None:
+    assert validate_markdown(source, strict=True).text == expected
+
+
+def test_active_html_after_a_leading_unicode_space_line_is_rejected() -> None:
+    with pytest.raises(ConversionError, match="html_active_attribute at 3:1"):
+        validate_markdown("\u00a0\n\u00a0\n<b onclick=sample>")
+
+
+_T205_PAYLOADS = {
+    "unfinished-tags": "a <b onclick=x title=y\n",
+    "unfinished-quoted-tags": "> <b\n> onclick=x\n",
+    "unfinished-quoted-values": '<b title="x <i title="y\n',
+    "broken-destinations": "[a](<img- <!---->x\n",
+    "html-block-lines": "a `b\n<div>c`\n",
+    "comment-lines-in-math": "> $$a<<!---->b- x=\n> <!---->\n> y$$\n>\n",
+}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("unit", _T205_PAYLOADS.values(), ids=_T205_PAYLOADS)
+def test_t205_paths_scale_linearly(unit: str) -> None:
+    small = min(_quoted_seconds(unit, 1_000) for _ in range(2))
+    large = _quoted_seconds(unit, 8_000)
+
+    assert large < small * 24 + 0.5
+
+
+def _paragraph_seconds(count: int) -> float:
+    source = "> $$a<<!---->b- c$$ " + "x\n> " * count + "d"
+    started = time.perf_counter()
+    validate_markdown(source)
+    return time.perf_counter() - started
+
+
+@pytest.mark.slow
+def test_projected_paragraph_lines_scale_linearly() -> None:
+    small = min(_paragraph_seconds(2_000) for _ in range(2))
+    large = _paragraph_seconds(16_000)
+
+    assert large < small * 24 + 0.5
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("operand", ["$a<script b>$", "$a<script>$"])
+def test_a_complete_active_operand_tag_is_rejected(operand: str) -> None:
+    with pytest.raises(ConversionError, match="html_active_markup"):
+        html_policy._parse_tag(operand, 2, "", operand=True)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("positions", "expected"),
+    [([None, None], 7), ([3, None], 4), ([], 7)],
+)
+def test_a_block_ends_after_its_last_mapped_character(
+    positions: list[int | None], expected: int
+) -> None:
+    assert html_policy._block_end(positions, 7) == expected
+
+
+# Python's ``isspace`` set is larger than markdown-it's trim set: U+001C to
+# U+001F and U+0085 stay in the paragraph text, the others are trimmed.
+_LEADING_SPACES = [
+    "\x1c",
+    "\x1d",
+    "\x1e",
+    "\x1f",
+    "\x85",
+    "\u00a0",
+    "\u2028",
+    "\u2029",
+    "\u3000",
+    "\v",
+    "\f",
+]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("lead", _LEADING_SPACES)
+@pytest.mark.parametrize("underline", ["", "\n===", "\n---"])
+def test_a_leading_space_line_keeps_the_projection(lead: str, underline: str) -> None:
+    translated = validate_markdown(f"{lead}\nT <i>x</i>{underline}", strict=True)
+    escaped = validate_markdown(f"{lead}\nT <b onclick=x{underline}")
+
+    assert translated.text == f"{lead}\nT [x]{{.markweave-html-emphasis}}{underline}"
+    assert escaped.text == f"{lead}\nT &lt;b onclick=x{underline}"
+    assert escaped.warnings == (
+        "html_literal at 2:3: Tag-like text rendered literally.",
+    )
+    with pytest.raises(ConversionError, match="html_active_attribute at 2:3"):
+        validate_markdown(f"{lead}\nT <b onclick=x>{underline}")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("Title `b\n<div>c`\n===", "Title `b\n&lt;div>c`\n==="),
+        ("Title $$x\n<p\n$$\n---", "Title $$x\n&lt;p\n$$\n---"),
+        (
+            "Title\n<!-- a\nb -->\n===",
+            "Title\n[]{.markweave-html-structure}\n===",
+        ),
+        ("Title <i>x\ny</i>\n===", "Title [x\ny]{.markweave-html-emphasis}\n==="),
+    ],
+)
+def test_setext_headings_are_projected_like_paragraphs(
+    source: str, expected: str
+) -> None:
+    assert validate_markdown(source).text == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Title\n<b onclick=x>\n===",
+        "Title <b\nonclick=x>\n---",
+        "> Title\n> <a href=javascript:x>y</a>\n> ===",
+    ],
+)
+def test_active_html_in_setext_headings_is_rejected(source: str) -> None:
+    with pytest.raises(ConversionError, match="html_active_attribute"):
+        validate_markdown(source)

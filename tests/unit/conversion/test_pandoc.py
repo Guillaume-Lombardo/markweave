@@ -59,7 +59,7 @@ def _mock_pandoc(
     ("output_inline", "error"),
     [
         ({"t": "RawInline", "c": ["openxml", "<active/>"]}, "HTML"),
-        ({"t": "Div", "c": []}, "HTML"),
+        ({"t": "Div", "c": []}, "invalid document structure"),
         (
             {"t": "Link", "c": [["", [], []], [], ["file://example.test/ref", ""]]},
             "unsafe file link",
@@ -171,8 +171,10 @@ def test_citeproc_receives_only_local_inputs_and_writer_rechecks_its_ast(
     )
     warnings: list[str] = []
     if error is not None:
-        with pytest.raises(ConversionError, match=error):
+        with pytest.raises(ConversionError, match=error) as caught:
             converter(tmp_path).convert(approved, None, warnings=warnings)
+        if output_inline["t"] == "Div":
+            assert caught.value.detail is ConversionErrorDetail.INVALID_PANDOC_AST
         assert warnings == []
     else:
         assert converter(tmp_path).convert(approved, None, warnings=warnings) == result
@@ -401,14 +403,28 @@ def test_adapter_revalidates_approved_type_before_subprocess(
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "ast",
+    ("ast", "detail"),
     [
-        b"invalid JSON",
-        b'{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"RawBlock","c":["html","sample"]}]}',
+        (b"secret invalid JSON", ConversionErrorDetail.INVALID_PANDOC_AST),
+        (b"[]", ConversionErrorDetail.INVALID_PANDOC_AST),
+        (b'{"blocks":{}}', ConversionErrorDetail.INVALID_PANDOC_AST),
+        (b'{"blocks":[]}', ConversionErrorDetail.INVALID_PANDOC_AST),
+        (
+            b'{"pandoc-api-version":[],"meta":{},"blocks":[{"t":"Para","t":"Para"}]}',
+            ConversionErrorDetail.INVALID_PANDOC_AST,
+        ),
+        (
+            b'{"pandoc-api-version":[],"meta":{},"blocks":[{"t":"Link","c":[]}]}',
+            ConversionErrorDetail.INVALID_PANDOC_AST,
+        ),
+        (
+            b'{"pandoc-api-version":[],"meta":{},"blocks":[{"t":"RawBlock","c":["html","sample"]}]}',
+            ConversionErrorDetail.RAW_HTML,
+        ),
     ],
 )
 def test_adapter_rejects_reader_violations_before_invoking_writer(
-    tmp_path: Path, mocker, ast: bytes
+    tmp_path: Path, mocker, ast: bytes, detail: ConversionErrorDetail
 ) -> None:
     process = mocker.Mock()
     process.wait.return_value = 0
@@ -419,10 +435,11 @@ def test_adapter_rejects_reader_violations_before_invoking_writer(
         return process
 
     popen = _mock_pandoc(mocker, start, ast=ast)
-    with pytest.raises(ConversionError, match="raw HTML") as caught:
+    with pytest.raises(ConversionError) as caught:
         converter(tmp_path).convert(ApprovedMarkdown("# Safe"), None)
     assert caught.value.code is ConversionErrorCode.VALIDATION
-    assert caught.value.detail is ConversionErrorDetail.RAW_HTML
+    assert caught.value.detail is detail
+    assert "secret" not in str(caught.value)
     popen.assert_called_once()
 
 

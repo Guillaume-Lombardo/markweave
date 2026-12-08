@@ -43,15 +43,22 @@ def upgrade() -> None:
         "conversion_jobs",
         sa.Column("error_detail", sa.String(length=64), nullable=True),
     )
+    jobs = sa.table(
+        "conversion_jobs", sa.column("error_code"), sa.column("error_message")
+    )
+    replacements = []
     for code, summary in _TEMPLATE_FAILURE_SUMMARIES.items():
         prefix = f"[{code}] "
-        op.execute(
-            sa.text(
-                "UPDATE conversion_jobs SET error_message = :message "
-                "WHERE error_code = 'template_integrity' "
-                "AND substr(error_message, 1, :length) = :prefix"
-            ).bindparams(message=prefix + summary, length=len(prefix), prefix=prefix)
+        matches = sa.func.substr(jobs.c.error_message, 1, len(prefix)) == prefix
+        replacements.append((matches, prefix + summary))
+    op.execute(
+        jobs.update()
+        .where(
+            jobs.c.error_code == "template_integrity",
+            sa.or_(*(matches for matches, _ in replacements)),
         )
+        .values(error_message=sa.case(*replacements))
+    )
 
 
 def downgrade() -> None:

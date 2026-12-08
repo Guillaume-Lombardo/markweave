@@ -2,7 +2,7 @@
 ticket: T199
 linear_id: G1L-971
 linear_url: https://linear.app/g1lom/issue/G1L-971/t199-address-the-t192-job-error-detail-review-remarks
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -46,6 +46,12 @@ before merge, drop any remark it already resolves.
 
 - 2026-12-07: Created in Linear (G1L-971) from the 2026-12-07 owner-decision and follow-up
   tracking sync. Not started.
+- 2026-12-08: Distinguished malformed Pandoc ASTs from raw HTML and added stable template
+  validation details. Job errors preserve names of missing product-required styles and layouts.
+  The migration scrubs legacy messages in one statement. The SQLite and PostgreSQL contracts
+  verify the backfill and error detail validation, and Composer integration tests cover the
+  durable failure returned by both storage profiles. The existing final-image Composer assertions
+  passed on rootless standalone and distributed deployments.
 
 ## Synchronization
 

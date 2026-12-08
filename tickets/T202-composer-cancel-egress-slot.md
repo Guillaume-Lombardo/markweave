@@ -41,6 +41,16 @@ Source: T178 investigation (2026-12-07 follow-up list).
 
 - 2026-12-07: Created in Linear (G1L-974) from the 2026-12-07 owner-decision and follow-up
   tracking sync. Not started.
+- 2026-12-08: Kept the durable cancellation fence and bounded the wait for local egress release
+  to 500 ms before acknowledging DELETE. The TLS integration scenario now starts a replacement
+  while the cancelled reply is still held in both storage profiles. The final-image scenario
+  submits the replacement directly after DELETE and verifies the stored proposals and revisions.
+- 2026-12-08: Passed both storage integrations and ten standalone repetitions of the T178 TLS
+  regression. Application branch coverage reached 90.37%, with all 29 changed executable lines
+  covered. Reran the broker and CI validator after isolating their temporary fixture paths.
+- 2026-12-08: Passed the restored-backup Composer scenario on the final rootless images for
+  standalone and distributed. The full local E2E shard stopped earlier at the reverse CLI login
+  prompt, so the Composer diagnostic ran the restored-backup scenario directly after seeding.
 
 ## Synchronization
 
