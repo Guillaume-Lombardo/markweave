@@ -78,6 +78,10 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   a few dozen bytes could otherwise bypass nested-reference neutralization, and a small one
   could bypass the expansion budget. The `footnote_nested` warning now reads "A footnote
   reference or definition inside a footnote was kept as text."
+- A footnote label longer than 999 characters no longer hides its footnote from validation.
+  Pandoc accepts labels of any length on one line, so nested references with such labels are
+  kept as literal text and their repeated references count toward the `footnote_expansion`
+  budget. A 3 KB document could otherwise bypass both checks.
 - Validation converts every carriage return to a line feed before parsing. A lone carriage return
   split a line for validation, but Pandoc deleted it and joined the lines, so it could hide front
   matter or a nested footnote reference from validation.

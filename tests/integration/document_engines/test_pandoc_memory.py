@@ -42,6 +42,7 @@ from tests.footnote_corpus import (
     LAZY_DEFINITION_CYCLES,
     LAZY_DEFINITION_OVER_MATCHES,
     LAZY_REFERENCE_PARAGRAPHS,
+    LONG_LABEL_LENGTHS,
     NESTED_REFERENCE_BYPASSES,
     QUOTED_LAZY_REFERENCE_PARAGRAPHS,
     QUOTED_REGION_CYCLES,
@@ -52,6 +53,8 @@ from tests.footnote_corpus import (
     lazy_definition_bomb,
     lazy_definition_document,
     lazy_reference_bomb,
+    long_label_bomb,
+    long_label_cycle,
     nested_metadata_aliases,
     repeated_long_note,
 )
@@ -273,6 +276,14 @@ def test_scanner_and_pandoc_agree_on_indented_definitions(source: str) -> None:
     )
 
 
+def test_pandoc_reads_a_long_footnote_label() -> None:
+    # The scanner's labels have no length cap because Pandoc's have none.
+    label = "a" * 1_200
+    paragraph = _read_pandoc_ast(f"Text [^{label}]\n\n[^{label}]: Dad\n")["blocks"]
+    assert _top_level_notes(paragraph[0]) == 1
+    assert scan_footnotes(f"Text [^{label}]\n\n[^{label}]: Dad\n").edits == ()
+
+
 @pytest.mark.parametrize("line", ["\v", "\xa0"], ids=["vt", "nbsp"])
 def test_pandoc_reads_yaml_after_a_non_blank_whitespace_line(line: str) -> None:
     # Validation keeps checking these blocks as YAML because Pandoc does too:
@@ -330,6 +341,7 @@ def test_nested_note_detector_sees_a_raw_note_inside_a_note() -> None:
         "---\nabstract: |\n  a[^1]\n\n  [^1]: b[^1]\n---\n\nBody\n",
         *map(lazy_definition_document, LAZY_DEFINITION_CYCLES.values()),
         *QUOTED_REGION_CYCLES.values(),
+        long_label_cycle(),
         *(
             lazy_reference_bomb(paragraph, 20, 400)
             for paragraph in QUOTED_LAZY_REFERENCE_PARAGRAPHS.values()
@@ -340,6 +352,7 @@ def test_nested_note_detector_sees_a_raw_note_inside_a_note() -> None:
         "metadata-block-scalar",
         *(f"lazy-{form}" for form in LAZY_DEFINITION_CYCLES),
         *(f"quoted-region-{form}" for form in QUOTED_REGION_CYCLES),
+        "long-label",
         *(f"{form}-references" for form in QUOTED_LAZY_REFERENCE_PARAGRAPHS),
     ],
 )
@@ -399,6 +412,14 @@ def test_double_bom_cycle_converts_with_a_warning(tmp_path: Path) -> None:
         ),
         *(
             pytest.param(
+                long_label_bomb(length),
+                "footnote_expansion",
+                id=f"long-label-{length}-bomb",
+            )
+            for length in LONG_LABEL_LENGTHS
+        ),
+        *(
+            pytest.param(
                 lazy_reference_bomb(LAZY_REFERENCE_PARAGRAPHS[form]),
                 "footnote_expansion",
                 id=f"lazy-{form}-bomb",
@@ -447,6 +468,8 @@ _FUZZ_PREFIXES = (
 )
 _FUZZ_BODIES = ("p", "text", ">", "> >", ">>", "", "", "-", "1.", "# h", "```")
 _FUZZ_HEADS = ("[^a]: Dad", "> [^a]: Dad", "- [^a]: Dad", "[^a]:\n    Dad")
+# Review R3: labels longer than a CommonMark link label.
+_FUZZ_LABELS = ("a", "a", "a", "a" * 1_200)
 
 
 def _fuzz_document(rng: random.Random) -> str:
@@ -456,7 +479,35 @@ def _fuzz_document(rng: random.Random) -> str:
         lines.append(rng.choice(_FUZZ_PREFIXES) + body)
     lines.append(rng.choice(_FUZZ_PREFIXES) + "[^a]: z")
     top = "Top [^a]\n\n" if rng.random() < 0.5 else ""
-    return top + "\n".join(lines) + "\n"
+    source = top + "\n".join(lines) + "\n"
+    return source.replace("[^a]", f"[^{rng.choice(_FUZZ_LABELS)}]")
+
+
+def _text_bytes(node: object) -> int:
+    """Return the UTF-8 size of the text in a Pandoc AST node."""
+
+    if isinstance(node, dict):
+        kind = node.get("t")
+        if kind == "Str":
+            return len(node["c"].encode())
+        if kind in {"Space", "SoftBreak"}:
+            return 1
+        if kind in {"Code", "CodeBlock"}:
+            return len(node["c"][-1].encode())
+        node = list(node.values())
+    if isinstance(node, list):
+        return sum(map(_text_bytes, node))
+    return 0
+
+
+def _note_sizes(node: object) -> list[int]:
+    if isinstance(node, dict):
+        if node.get("t") == "Note":
+            return [_text_bytes(node["c"])]
+        node = list(node.values())
+    if isinstance(node, list):
+        return [size for child in node for size in _note_sizes(child)]
+    return []
 
 
 def _note_counts(node: object, *, inside: bool = False) -> tuple[int, int]:
@@ -493,8 +544,14 @@ def test_seeded_lazy_continuation_fuzz_agrees_with_pandoc() -> None:
             timeout=30,
         )
         assert completed.returncode == 0, repr(source)
-        top, nested = _note_counts(json.loads(completed.stdout)["blocks"])
-        # No live reference stays inside a note, and every top-level copy of
-        # the note is one the expansion budget counted.
+        blocks = json.loads(completed.stdout)["blocks"]
+        top, nested = _note_counts(blocks)
+        scan = scan_footnotes(source)
+        # No live reference stays inside a note, every top-level copy of the
+        # note is one the expansion budget counted, and no note holds more
+        # text than the budget assumed for it.
         assert nested == 0, repr(source)
-        assert top <= max(scan_footnotes(source).counted_references, 1), repr(source)
+        assert top <= max(scan.counted_references, 1), repr(source)
+        assert max(_note_sizes(blocks), default=0) <= scan.largest_note_bytes, repr(
+            source
+        )

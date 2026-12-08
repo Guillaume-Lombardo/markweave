@@ -37,6 +37,7 @@ from tests.footnote_corpus import (
     INDENTED_CLOSE_CYCLE,
     LAZY_DEFINITION_CYCLES,
     LAZY_REFERENCE_PARAGRAPHS,
+    LONG_LABEL_LENGTHS,
     METADATA_CYCLES,
     NESTED_REFERENCE_BYPASSES,
     QUOTED_LAZY_REFERENCE_PARAGRAPHS,
@@ -48,6 +49,8 @@ from tests.footnote_corpus import (
     indented_close_aliases,
     lazy_definition_document,
     lazy_reference_bomb,
+    long_label_bomb,
+    long_label_cycle,
     nested_metadata_aliases,
 )
 
@@ -150,6 +153,27 @@ def test_quoted_lazy_definition_lines_keep_references_literal(paragraph: str) ->
     assert len(scan.edits) == 2_999
     approved = validate_markdown(source)
     assert approved.text.count("\\[^a]") == 2_999
+
+
+@pytest.mark.parametrize("length", LONG_LABEL_LENGTHS)
+def test_long_labels_cannot_hide_a_nested_reference(length: int) -> None:
+    # T223 review R3: a label of 1,000 or more characters hid the definition.
+    source = long_label_cycle(length)
+    result = neutralize_nested_footnotes(source)
+    assert [edit[0] for edit in result.edits] == [source.rfind("[^")]
+    approved = validate_markdown(source)
+    assert len(approved.warnings) == 1
+    assert approved.warnings[0].endswith(NESTED_WARNING)
+
+
+@pytest.mark.parametrize("length", LONG_LABEL_LENGTHS)
+def test_long_labels_count_toward_the_expansion_budget(length: int) -> None:
+    source = long_label_bomb(length)
+    assert scan_footnotes(source).counted_references == 101
+    with pytest.raises(ConversionError) as raised:
+        validate_markdown(source)
+    assert raised.value.category == FOOTNOTE_EXPANSION_CATEGORY
+    assert "word" not in str(raised.value)
 
 
 def test_adjacent_blocks_still_count_toward_the_expansion_budget() -> None:

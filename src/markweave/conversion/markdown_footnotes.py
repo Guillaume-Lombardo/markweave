@@ -22,8 +22,8 @@ of Pandoc 3.10.2:
 - a line holding only quote markers is blank only when every ``>`` is a real
   quote marker, indented at most three columns. Pandoc reads ``    >`` as
   paragraph text;
-- labels match as Pandoc matches them: Unicode case folding with whitespace
-  collapsed;
+- labels match as Pandoc matches them: any length on one line, Unicode case
+  folding with whitespace collapsed;
 - every reference inside a definition region whose label is defined becomes
   literal text (``\\[^label]``). Pandoc already renders such a reference as an
   empty string, so the only visible change is the restored literal text;
@@ -51,6 +51,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import cast
 
 from markweave.conversion.errors import ConversionError, diagnostic, validation_error
 
@@ -70,8 +71,11 @@ FOOTNOTE_METADATA_MESSAGE = (
     "Move the footnote into the document body."
 )
 
-_LABEL = r"\[\^(?P<label>(?:[^\[\]\\\n]|\\[^\n]){1,999})\]"
-_REFERENCE = re.compile(_LABEL)
+# Pandoc 3.10.2 bounds a footnote label only by its brackets and line, unlike
+# the 999 characters of a CommonMark link label.
+_LABEL_TEXT = r"(?:[^\[\]\\\n]|\\[^\n])"
+_LABEL = rf"\[\^(?P<label>{_LABEL_TEXT}+)\]"
+_LABEL_RUN = re.compile(f"{_LABEL_TEXT}*")
 _CONTAINER = r"(?P<prefix>(?:[ \t]*(?:>|[-+*](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*)"
 _DEFINITION = re.compile(_CONTAINER + _LABEL + ":")
 _NESTED_DEFINITION = re.compile(r"[ \t]*" + _LABEL + ":")
@@ -136,6 +140,8 @@ class FootnoteScan:
     copied_bytes: int
     # References to defined notes outside every note region.
     counted_references: int = 0
+    # The largest size, in UTF-8 bytes, assumed for any one note.
+    largest_note_bytes: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,11 +169,10 @@ def scan_footnotes(text: str) -> FootnoteScan:
     references: dict[str, int] = {}
     edits: list[tuple[int, int, str]] = []
     region_index = 0
-    for match in _REFERENCE.finditer(text):
-        start = match.start()
+    for start, raw_label in _references(text):
         if start in scan.markers or _escaped(text, start):
             continue
-        label = footnote_label(match["label"])
+        label = footnote_label(raw_label)
         if label not in scan.note_bytes:
             continue
         region_index = _advance(scan.regions, region_index, start)
@@ -180,7 +185,37 @@ def scan_footnotes(text: str) -> FootnoteScan:
     copied = sum(
         (count - 1) * scan.note_bytes[label] for label, count in references.items()
     )
-    return FootnoteScan(tuple(edits), copied, sum(references.values()))
+    return FootnoteScan(
+        tuple(edits),
+        copied,
+        sum(references.values()),
+        max(scan.note_bytes.values(), default=0),
+    )
+
+
+def _references(text: str) -> Generator[tuple[int, str]]:
+    """Yield the offset and label of every ``[^label]``, in linear time.
+
+    This matches like ``re.finditer`` over ``_LABEL``. A regex search would
+    rescan the rest of the line from each ``[^`` in a run such as
+    ``[^\\[^\\[^``, which is quadratic. Label text starting after any ``[^``
+    in a run ends where the run ends: an unescaped ``[`` ends the run, so
+    every ``[`` inside it is escaped and the ``^`` after it is a whole token.
+    """
+
+    run_end = -1
+    start = text.find("[^")
+    while start >= 0:
+        label_start = start + 2
+        if label_start >= run_end:
+            # The pattern can match empty text, so it always matches.
+            run = cast("re.Match[str]", _LABEL_RUN.match(text, label_start))
+            run_end = run.end()
+        if run_end > label_start and text.startswith("]", run_end):
+            yield start, text[label_start:run_end]
+            start = text.find("[^", run_end + 1)
+        else:
+            start = text.find("[^", start + 1)
 
 
 def check_footnote_expansion(source_bytes: int, copied_bytes: int) -> None:

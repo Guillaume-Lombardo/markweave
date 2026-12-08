@@ -225,6 +225,30 @@ QUOTED_REGION_CYCLES = {
     "nbsp-then-lazy-definition": "> [^a]: Dad\n     >>\n\xa0   1.\n\t\t[^a]: y\n",
 }
 
+# T223 security review R3: Pandoc reads footnote labels of any length, while
+# the scanner once stopped at 999 characters and so saw no definition.
+LONG_LABEL_LENGTHS = (1_000, 50_000)
+
+
+def long_label_cycle(length: int = 1_000) -> str:
+    """Return a note whose long label references the note itself."""
+
+    label = "a" * length
+    return f"Text [^{label}]\n\n[^{label}]: Dad [^{label}]\n"
+
+
+def long_label_bomb(length: int = 1_000, references: int = 100) -> str:
+    """Return about 200 KB whose long-label references copy a 100 KB note.
+
+    The copies add about 10 MB, above the default 8 MiB budget.
+    """
+
+    label = "a" * length
+    note = "word " * 20_000
+    paragraphs = f"p [^{label}]\n\n" * references
+    return f"Start [^{label}]\n\n[^{label}]: {note}\n\n{paragraphs}"
+
+
 # Paragraphs whose last line Pandoc reads as text with a live "[^a]"
 # reference, although it looks like a definition.
 LAZY_REFERENCE_PARAGRAPHS = {

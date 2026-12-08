@@ -33,6 +33,7 @@ from tests.footnote_corpus import (
     repeated_long_note,
 )
 
+LABEL = r"\[\^(?P<label>(?:[^\[\]\\\n]|\\[^\n])+)\]"
 WARNING = "A footnote reference or definition inside a footnote was kept as text."
 
 
@@ -240,6 +241,27 @@ def test_indented_definition_without_lazy_text_stays_a_definition(
     result = neutralize_nested_footnotes(source)
     assert result.text == source.replace("b[^2]", "b\\[^2]")
     assert result.copied_bytes == 0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("[^a\\[^b] [^a\\[^b]", id="escaped-bracket-in-label"),
+        pytest.param("[^\\[^\\[^a] [^a]", id="escaped-bracket-run"),
+        pytest.param("[^a [^b] [^b]]", id="unescaped-bracket-ends-label"),
+        pytest.param("[^a\\\n[^b] [^b]", id="backslash-at-line-end"),
+        pytest.param("[^] [^ ] [^\\]] [^\\]]", id="empty-and-escaped-close"),
+    ],
+)
+def test_reference_scan_matches_the_label_grammar(source: str) -> None:
+    # The linear reference scan must find exactly the labels that a regex
+    # search over Pandoc's label grammar finds.
+    text = f"{source}\n\n" + "".join(
+        f"[^{match['label']}]: note\n\n" for match in re.finditer(LABEL, source)
+    )
+    expected = len(re.findall(LABEL, source))
+    assert scan_footnotes(text).counted_references == expected
 
 
 @pytest.mark.unit
@@ -489,6 +511,18 @@ def _scaled(builder: Callable[[int], str]) -> tuple[float, float]:
         pytest.param(
             lambda count: "[^1]: x\n\np\n" + "2. " * count + "[^1]: y\n",
             id="ordered-marker-run",
+        ),
+        pytest.param(
+            lambda count: f"a[^{'b' * count}]\n\n[^{'b' * count}]: [^{'b' * count}]\n",
+            id="long-labels",
+        ),
+        pytest.param(
+            lambda count: "[^1]: x\n[^" + "\\[^" * count + "\n",
+            id="escaped-bracket-run",
+        ),
+        pytest.param(
+            lambda count: "[^1]: x\n" + f"> [^{'b' * 40}\n" * (count // 40),
+            id="unclosed-label-lines",
         ),
     ],
 )

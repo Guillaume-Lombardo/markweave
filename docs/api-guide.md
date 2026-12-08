@@ -563,9 +563,9 @@ The job response can include `warnings` with original and final image dimensions
 A footnote reference inside a footnote definition, such as `[^1]: See [^1].`, is kept as literal
 text with a `footnote_nested` warning that gives its source line and column; `strict=true` refuses
 it as a validation error. The same warning covers a definition label that validation keeps as text
-because the engine may read its line as a reference. A document whose repeated references to long footnotes would make the
-engine copy more note text than the largest admitted source fails validation with the
-`footnote_expansion` category. Reference each long footnote once. A YAML metadata string whose
+because the engine may read its line as a reference. A document whose repeated references to long
+footnotes would make the engine copy more note text than the largest admitted source fails
+validation with the `footnote_expansion` category. Reference each long footnote once. A YAML metadata string whose
 footnote references another footnote fails validation with the `footnote_metadata` category; move
 the footnote into the document body. Front matter that uses YAML anchors or aliases fails
 validation with the `yaml_front_matter` category; repeat the value instead. So does front matter

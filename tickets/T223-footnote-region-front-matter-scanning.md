@@ -78,6 +78,13 @@ Review round 2 (finding F3) and round 4 (nit) of PR #448.
   as a security test, real-Pandoc agreement tests, linear-time cases, and a seeded 150-document
   Pandoc differential fuzz test. Reworded the `footnote_nested` warning to cover definition
   labels.
+- 2026-12-08: Security review round 3 of PR #456 (score 7/10) accepted the round 2 fixes and
+  found that the scanner capped footnote labels at 999 characters, while Pandoc 3.10.2 reads
+  labels of any length (since PR #448). Removed the cap. A regex search for uncapped labels is
+  quadratic on runs such as `[^\[^\[^`, so references are now found by a linear scan that
+  reuses each label run; it matches the regex on 20,000 random strings. Added long-label cycle
+  and bomb tests with real-Pandoc cases, linear-time cases, and a note-size invariant and long
+  labels in the seeded differential fuzz test.
 
 ## Synchronization
 
