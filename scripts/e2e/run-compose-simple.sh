@@ -40,7 +40,13 @@ if [[ ! -f "$compose_file" || ! -f "$overlay_file" || \
   exit 2
 fi
 
-temporary_directory="$(mktemp -d)"
+# shellcheck source=scripts/e2e/harness.sh
+source "$repository/scripts/e2e/harness.sh"
+port="$(uv run python -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
+temporary_directory=""
+temporary_directory_identity=""
+e2e_initialize_harness_directory temporary_directory temporary_directory_identity
+readonly temporary_directory temporary_directory_identity
 if [[ "$runtime" == podman ]]; then
   runtime_socket="$temporary_directory/podman-compose.sock"
   compose_command=(
@@ -57,7 +63,6 @@ fault_env="$temporary_directory/fault-compose.env"
 port_ready="$temporary_directory/port-blocker.ready"
 port_blocker_pid=""
 password=""
-port="$(uv run python -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
 readonly public_endpoint="http://127.0.0.1:$port"
 readonly public_host="localhost:$port"
 readonly public_base_url="http://$public_host"
@@ -106,14 +111,19 @@ resolve_application_id() {
 
 cleanup() {
   local exit_code=$?
+  local directory_owned=true
   if [[ -n "$port_blocker_pid" ]] && kill -0 "$port_blocker_pid" 2>/dev/null; then
     kill "$port_blocker_pid" || exit_code=1
     wait "$port_blocker_pid" 2>/dev/null || true
   fi
-  if [[ "$succeeded" != true && -f "$fault_env" ]]; then
-    compose logs --no-color >&2 2>/dev/null || true
+  if ! e2e_require_owned_harness_directory "$temporary_directory" "$temporary_directory_identity"; then
+    directory_owned=false
+    exit_code=1
   fi
-  if [[ "$succeeded" != true ]]; then
+  if [[ "$directory_owned" == true && "$succeeded" != true ]]; then
+    if [[ -f "$fault_env" ]]; then
+      compose logs --no-color >&2 2>/dev/null || true
+    fi
     quickstart down >/dev/null 2>&1 || true
     password="$(quickstart password 2>/dev/null)" || true
     write_fault_env
@@ -126,11 +136,10 @@ cleanup() {
     kill "$runtime_service_pid" || exit_code=1
     wait "$runtime_service_pid" 2>/dev/null || true
   fi
-  if [[ "$temporary_directory" == /tmp/tmp.* ]]; then
-    rm -rf -- "$temporary_directory"
+  if [[ "$directory_owned" == true ]]; then
+    e2e_remove_harness_directory "$temporary_directory" "$temporary_directory_identity" || exit_code=1
   else
-    echo "Preserving unexpected simple-E2E directory: $temporary_directory" >&2
-    exit_code=1
+    echo "Preserving harness directory: $temporary_directory" >&2
   fi
   exit "$exit_code"
 }

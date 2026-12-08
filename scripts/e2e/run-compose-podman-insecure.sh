@@ -10,12 +10,16 @@ readonly suffix="${GITHUB_RUN_ID:-local}-$$-$RANDOM"
 readonly project="markweave-insecure-e2e-${suffix,,}"
 readonly work_volume="${project}_markweave-work"
 readonly data_volume="${project}_markweave-data"
-temporary_directory="$(mktemp -d)"
-readonly temporary_directory
-readonly state_home="$temporary_directory/state"
-readonly state_directory="$state_home/markweave-quickstart-simple"
+# shellcheck source=scripts/e2e/harness.sh
+source "$repository/scripts/e2e/harness.sh"
 port="$(uv run python -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
 readonly port
+temporary_directory=""
+temporary_directory_identity=""
+e2e_initialize_harness_directory temporary_directory temporary_directory_identity
+readonly temporary_directory temporary_directory_identity
+readonly state_home="$temporary_directory/state"
+readonly state_directory="$state_home/markweave-quickstart-simple"
 readonly public_endpoint="http://127.0.0.1:$port"
 readonly public_host="localhost:$port"
 succeeded=false
@@ -76,17 +80,21 @@ verify_helper_service_stopped() {
 
 cleanup() {
   local exit_code=$?
-  if [[ "$succeeded" != true ]]; then
+  local directory_owned=true
+  if ! e2e_require_owned_harness_directory "$temporary_directory" "$temporary_directory_identity"; then
+    directory_owned=false
+    exit_code=1
+  fi
+  if [[ "$directory_owned" == true && "$succeeded" != true ]]; then
     quickstart down >/dev/null 2>&1 || true
   fi
   for volume in "$work_volume" "$data_volume"; do
     podman volume rm "$volume" >/dev/null 2>&1 || true
   done
-  if [[ "$temporary_directory" == /tmp/tmp.* ]]; then
-    rm -rf -- "$temporary_directory"
+  if [[ "$directory_owned" == true ]]; then
+    e2e_remove_harness_directory "$temporary_directory" "$temporary_directory_identity" || exit_code=1
   else
-    echo "Preserving unexpected insecure-E2E directory: $temporary_directory" >&2
-    exit_code=1
+    echo "Preserving harness directory: $temporary_directory" >&2
   fi
   exit "$exit_code"
 }

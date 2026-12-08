@@ -114,11 +114,20 @@ COMPOSE_DOMAINS = (
 DOMAIN_PATTERNS: Mapping[str, tuple[str, ...]] = {
     "compose-podman-insecure": (
         *COMPOSE_PATTERNS,
+        "scripts/e2e/harness.sh",
         "scripts/e2e/run-compose-podman-insecure.sh",
     ),
     "compose-secure": (*COMPOSE_PATTERNS, "scripts/e2e/run-compose.sh"),
-    "compose-simple-docker": (*COMPOSE_PATTERNS, "scripts/e2e/run-compose-simple.sh"),
-    "compose-simple-podman": (*COMPOSE_PATTERNS, "scripts/e2e/run-compose-simple.sh"),
+    "compose-simple-docker": (
+        *COMPOSE_PATTERNS,
+        "scripts/e2e/harness.sh",
+        "scripts/e2e/run-compose-simple.sh",
+    ),
+    "compose-simple-podman": (
+        *COMPOSE_PATTERNS,
+        "scripts/e2e/harness.sh",
+        "scripts/e2e/run-compose-simple.sh",
+    ),
     "ci-infrastructure": (
         ".github/ci/**",
         ".github/workflows/**",
