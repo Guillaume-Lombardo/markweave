@@ -82,10 +82,12 @@ checks succeed on the restored previous version.
 ### Webhook delivery indexes
 
 On PostgreSQL, migration `20261207_36` builds the webhook delivery indexes without
-`CONCURRENTLY`. PostgreSQL permits reads but blocks writes to `webhook_deliveries` while the
-index build holds its lock. For a large outbox, measure the migration on a representative backup
-and allow for that time in the maintenance window. Keep all API and worker writers stopped until
-the migration completes.
+`CONCURRENTLY`, blocking writes to `webhook_deliveries`. The final
+`DROP INDEX ix_webhook_deliveries_due` takes an `ACCESS EXCLUSIVE` lock on the table and also
+blocks reads. PostgreSQL holds every lock acquired by the migration until its transaction
+commits. For a large outbox, measure the migration on a representative backup and allow for that
+time in the maintenance window. Keep all API and worker writers stopped until the migration
+completes.
 
 ### Reverse-conversion migration 19
 

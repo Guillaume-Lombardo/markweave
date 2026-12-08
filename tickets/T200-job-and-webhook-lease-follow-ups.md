@@ -2,7 +2,7 @@
 ticket: T200
 linear_id: G1L-972
 linear_url: https://linear.app/g1lom/issue/G1L-972/t200-follow-up-on-job-and-webhook-lease-recovery-and-clocks
-status: Backlog
+status: In Progress
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -67,6 +67,8 @@ Source: 2026-12-07 follow-up list (T184 follow-up and tests; T185 follow-ups).
   build during upgrade. Tested the actual socket destination in the DNS rebinding regression.
 - 2026-12-08: Verified graceful shutdown and completion on the rootless final image in both
   profiles. Verified both PostgreSQL lock races and the distributed final-image smoke workflow.
+- 2026-12-08: Accepted risk. A job that repeatedly causes a worker to receive `SIGTERM` can be
+  handed back indefinitely because graceful releases do not consume the T184 recovery budget.
 
 ## Synchronization
 

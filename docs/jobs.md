@@ -76,11 +76,16 @@ the initial attempt and accepts values from 0 to 1,000. A value of zero disables
 lease loss. A graceful shutdown that stops processing and releases the lease returns the job to the
 queue without using the recovery allowance. A process that leaves its lease to expire uses that
 allowance. Forward processing leases use database time for claim, renewal, fencing, and recovery.
+Distributed workers must synchronize their clocks because worker time still governs result retention
+and cleanup claims.
 After the last allowed attempt loses its lease, recovery ends the job as `failed` with
 `lease_recovery_exhausted` and the message “Conversion could not resume after repeated
 interruptions.” The failed job follows normal result retention. Attempts remain monotonic across
 recovery. Terminal transitions atomically honor a durable cancellation request, including when
 recovery would otherwise fail the job.
+
+**Accepted risk.** A job that repeatedly causes a worker to receive `SIGTERM` can be handed back
+indefinitely because graceful releases do not consume the T184 recovery budget.
 
 Reverse jobs apply the same cap through `MARKWEAVE_REVERSION_WORKER_MAX_LEASE_RECOVERIES`, with the
 same provisional default of three and range of 0 to 1,000. The cap never bypasses the reverse

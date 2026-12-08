@@ -497,18 +497,16 @@ def exercise_graceful_release(
 ) -> None:
     repository = SqlJobRepository(engine)
     service = JobService(repository, objects, JobServicePolicy(60))
-    job, _ = service.submit(
-        JobRequest(
-            owner_id,
-            b"# Graceful shutdown",
-            None,
-            None,
-            JobOutput.DOCX,
-            (("md-converter", "0.1.0"),),
-            NOW,
-        ),
+    request = JobRequest(
+        owner_id,
+        b"# Graceful shutdown",
         None,
+        None,
+        JobOutput.DOCX,
+        (("md-converter", "0.1.0"),),
+        NOW,
     )
+    job, _ = service.submit(request, None)
     shutdown = False
 
     class InterruptedProcessor(_RecoveryProcessor):
@@ -572,6 +570,27 @@ def exercise_graceful_release(
     )
     assert finished.state is JobState.SUCCEEDED and finished.attempt == 3
     assert content == b"converted"
+
+    pending, _ = service.submit(request, None)
+    claimed = repository.claim("graceful", NOW, LEASE_END)
+    assert claimed is not None and claimed.id == pending.id and claimed.lease_token
+    requested = repository.request_cancel(pending.id, owner_id, NOW, RETENTION_END)
+    assert requested is not None and requested.cancel_requested
+    release_count = select(ConversionJobRow.lease_releases).where(
+        ConversionJobRow.id == str(pending.id)
+    )
+    with engine.connect() as database:
+        before_release = database.execute(release_count).scalar_one()
+
+    cancelled = repository.release(
+        pending.id, "graceful", claimed.lease_token, NOW, RETENTION_END
+    )
+    assert cancelled.state is JobState.CANCELLED
+    assert cancelled.lease_token is None and cancelled.lease_owner is None
+    assert cancelled.lease_expires_at is None and cancelled.heartbeat_at is None
+    assert repository.get(pending.id) == cancelled
+    with engine.connect() as database:
+        assert database.execute(release_count).scalar_one() == before_release
 
 
 def _reject_terminal_publication(
