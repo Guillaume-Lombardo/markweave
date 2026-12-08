@@ -2,10 +2,12 @@
 
 import io
 import os
+import subprocess
 import zipfile
 from pathlib import Path, PurePosixPath
 from time import perf_counter, thread_time
 
+import ijson
 import pytest
 from defusedxml.ElementTree import fromstring
 from PIL import Image
@@ -25,7 +27,12 @@ from markweave.conversion.markdown_blockquote import (
 )
 from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter
 from markweave.conversion.service import DocxConversionService
-from markweave.conversion.validation import validate_markdown
+from markweave.conversion.validation import (
+    PANDOC_READER,
+    ApprovedMarkdown,
+    validate_markdown,
+    validate_pandoc_ast,
+)
 from markweave.presentations.models import PresentationOptions
 from markweave.presentations.pandoc import PandocPptxConverter
 from markweave.presentations.preparation import plan_presentation
@@ -537,3 +544,63 @@ def test_a_no_break_space_in_an_unquoted_title_keeps_the_link(tmp_path: Path) ->
 def test_completed_unsafe_markup_is_still_rejected(tmp_path: Path, source: str) -> None:
     with pytest.raises(ConversionError, match="html_active_attribute"):
         _service(tmp_path).convert(source, None)
+
+
+@pytest.mark.parametrize(
+    ("markdown", "node"),
+    [
+        ("x <b onclick=sample>t</b>\n", '"RawInline"'),
+        ("<div onclick=sample>\nx\n</div>\n", '"RawBlock"'),
+    ],
+)
+def test_the_reader_keeps_raw_html_and_the_ast_guard_refuses_it(
+    markdown: str, node: str
+) -> None:
+    # Unsanitized input on purpose: the reader flag alone must not be trusted.
+    ast = subprocess.run(
+        ["pandoc", "--from", PANDOC_READER, "--to", "json"],
+        input=markdown.encode(),
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=30,
+    ).stdout
+
+    assert node.encode() in ast
+    with pytest.raises(ConversionError, match="raw HTML"):
+        validate_pandoc_ast(ijson.basic_parse(io.BytesIO(ast)), ApprovedMarkdown("x"))
+
+
+@pytest.mark.parametrize(
+    "lead",
+    ["\x1c", "\x85", "\u00a0", "\u2028", "\u3000", "\v", "\f"],
+)
+def test_html_after_a_leading_space_line_renders_projected(
+    tmp_path: Path, lead: str
+) -> None:
+    warnings: list[str] = []
+    text = _rendered_text(
+        tmp_path,
+        f"{lead}\nA <i>slanted</i> word and an unfinished <b onclick=sample tag.\n",
+        warnings,
+    )
+
+    assert "A slanted word and an unfinished <b onclick=sample tag." in text
+    assert "&lt;" not in text
+    assert [warning.split()[0] for warning in warnings] == ["html_literal"]
+
+
+def test_html_block_lines_in_a_setext_heading_are_escaped(tmp_path: Path) -> None:
+    warnings: list[str] = []
+    text = _rendered_text(tmp_path, "Title `b\n<div>c`\n===\n", warnings)
+
+    assert "b &lt;div>c" in text
+    assert [warning.split()[0] for warning in warnings] == ["html_literal"]
+
+
+def _rendered_text(tmp_path: Path, source: str, warnings: list[str]) -> str:
+    content = _service(tmp_path).convert(source, None, warnings=warnings)
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        root = fromstring(archive.read("word/document.xml"))
+    rendered = " ".join(node.text or "" for node in root.iter(_WORD + "t"))
+    return " ".join(rendered.split())

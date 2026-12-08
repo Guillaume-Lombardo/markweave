@@ -12,10 +12,12 @@ from urllib.parse import quote
 
 import yaml
 from markdown_it import MarkdownIt
-from markdown_it.rules_block import StateBlock, paragraph
+from markdown_it.common.utils import MD_TRIM_CHARS
+from markdown_it.rules_block import StateBlock, lheading, paragraph
 from markdown_it.rules_core import StateCore
 from markdown_it.rules_inline import StateInline, image, link
 from markdown_it.rules_inline.autolink import AUTOLINK_RE, EMAIL_RE
+from markdown_it.token import Token
 from markdown_it.utils import EnvType
 from mdit_py_plugins.dollarmath.index import math_inline_dollar
 from mdit_py_plugins.footnote import footnote_plugin
@@ -500,18 +502,36 @@ def _mapped_paragraph(state: StateBlock, first: int, last: int, silent: bool) ->
     item = state.tokens[-1] if state.tokens else None
     if not paragraph(state, first, last, silent):
         return False
+    _map_inline_lines(state, item, first)
+    return True
+
+
+def _mapped_heading(state: StateBlock, first: int, last: int, silent: bool) -> bool:
+    """Map a setext heading's text lines like a paragraph's."""
+    item = state.tokens[-1] if state.tokens else None
+    if not lheading(state, first, last, silent):
+        return False
+    _map_inline_lines(state, item, first)
+    return True
+
+
+def _map_inline_lines(state: StateBlock, item: Token | None, first: int) -> None:
+    """Record how the inline token just pushed maps to its document lines."""
     token = state.tokens[-2]
+    end_line = token.map[1] if token.map else state.line
     begin = state.bMarks[first] + state.tShift[first]
-    if state.src[begin : begin + 1].isspace():
-        # The native paragraph strips its content, so a leading line holding
-        # only Unicode spaces, such as U+00A0, is not part of its inline text.
-        content = state.getLines(first, state.line, state.blkIndent, False)
-        lead = len(content) - len(content.lstrip())
+    lead_character = state.src[begin : begin + 1]
+    if lead_character and lead_character in MD_TRIM_CHARS:
+        # The native rule trims its content with markdown-it's own set, so a
+        # leading line holding only such spaces, such as U+00A0, is not part
+        # of its inline text. Python's ``isspace`` set is larger.
+        content = state.getLines(first, end_line, state.blkIndent, False)
+        lead = len(content) - len(content.lstrip(MD_TRIM_CHARS))
         token.meta["skipped_lines"] = content.count("\n", 0, lead)
     if "<" not in token.content:
-        return True
+        return
     tabs = {}
-    for line in range(first, state.line):
+    for line in range(first, end_line):
         begin, end = state.bMarks[line], state.eMarks[line]
         if line > first and interrupts_paragraph(state, line):
             # Final validation, with HTML blocks enabled, ends the paragraph
@@ -545,7 +565,6 @@ def _mapped_paragraph(state: StateBlock, first: int, last: int, silent: bool) ->
                 tabs[line] = (tab, residual)
                 break
     token.meta["partial_tabs"] = tabs
-    return True
 
 
 def _list_marker_indent(prefix: str) -> int:
@@ -710,6 +729,7 @@ def _source_parser(*, metadata: bool) -> MarkdownIt:
     # A CommonMark type-7 block can swallow everything up to the next blank line.
     # Parse block structure without HTML so it cannot hide Markdown code or metadata.
     parser.disable("html_block")
+    parser.block.ruler.at("lheading", _mapped_heading)
     parser.block.ruler.at("paragraph", _mapped_paragraph)
     parser.inline.ruler.at("html_inline", _source_markup)
     parser.inline.ruler.at("link", _track_link)

@@ -68,14 +68,16 @@ The default `MARKWEAVE_CONVERSION_HTML_POLICY=sanitize` accepts a limited HTML s
 - Tags continued on blockquote lines, such as a link whose attributes continue after a `>`
   marker, are read like markdown-it reads them, without the quote markers.
 - A tag that never closes, such as `<b onclick=x` at the end of a paragraph, is displayed
-  literally with a warning instead of failing the conversion, whatever its attributes. A
-  complete tag with an event handler or a prohibited URI still fails validation.
+  literally with a warning instead of failing the conversion, even with an event handler or a
+  prohibited URI. A complete tag with such an attribute still fails validation. Unfinished
+  active elements (`script`, `style`, `iframe`, `svg`, `math`, and similar names), processing
+  instructions (`<?`), CDATA sections, and doctypes also still fail validation.
 - A no-break space (U+00A0) inside an unquoted attribute value, such as a link `title`, stays
   part of the value, as in markdown-it. Only ASCII spaces separate attributes.
-- Each paragraph is read on its own: math, comments, and tags in one paragraph or quoted line do
+- Each paragraph or setext heading is read on its own: math, comments, and tags in one block do
   not change how `<` is read in a later block. A line that would start an HTML block inside a
-  paragraph, such as a multi-line comment, is displayed literally with a warning when it is not
-  removed.
+  paragraph or setext heading, such as a multi-line comment, is displayed literally with a
+  warning when it is not removed.
 - An HTML comment inside a code span in math, such as ``$$`a<!-- x -->b`$$``, stays literal
   text: Pandoc reads it as math and markdown-it as code, so neither reads it as HTML.
 

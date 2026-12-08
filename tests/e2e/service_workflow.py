@@ -1200,6 +1200,7 @@ UNFINISHED_HTML_AND_PROJECTED_MATH = (
     b"> after the equations.\n\n"
     b"An unfinished <b onclick=sample tag stays text.\n"
     b'Read <a href="https://example.com/no-break" title=Read\xc2\xa0only>the guide</a>.\n'
+    b"\n\xc2\xa0\nA <i>slanted</i> heading\n===\n"
 )
 
 
@@ -1229,6 +1230,8 @@ def exercise_unfinished_html_and_projected_math(
         or b"<w:hyperlink" not in document
         or b"https://example.com/no-break" not in relationships
         or b"title=" in document
+        or b"slanted" not in document
+        or b"<i>" in document
     ):
         raise WorkflowFailure(
             "HTML policy: unfinished HTML or projected math rendered incorrectly"

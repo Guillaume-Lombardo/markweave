@@ -1191,3 +1191,69 @@ def test_a_block_ends_after_its_last_mapped_character(
     positions: list[int | None], expected: int
 ) -> None:
     assert html_policy._block_end(positions, 7) == expected
+
+
+# Python's ``isspace`` set is larger than markdown-it's trim set: U+001C to
+# U+001F and U+0085 stay in the paragraph text, the others are trimmed.
+_LEADING_SPACES = [
+    "\x1c",
+    "\x1d",
+    "\x1e",
+    "\x1f",
+    "\x85",
+    "\u00a0",
+    "\u2028",
+    "\u2029",
+    "\u3000",
+    "\v",
+    "\f",
+]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("lead", _LEADING_SPACES)
+@pytest.mark.parametrize("underline", ["", "\n===", "\n---"])
+def test_a_leading_space_line_keeps_the_projection(lead: str, underline: str) -> None:
+    translated = validate_markdown(f"{lead}\nT <i>x</i>{underline}", strict=True)
+    escaped = validate_markdown(f"{lead}\nT <b onclick=x{underline}")
+
+    assert translated.text == f"{lead}\nT [x]{{.markweave-html-emphasis}}{underline}"
+    assert escaped.text == f"{lead}\nT &lt;b onclick=x{underline}"
+    assert escaped.warnings == (
+        "html_literal at 2:3: Tag-like text rendered literally.",
+    )
+    with pytest.raises(ConversionError, match="html_active_attribute at 2:3"):
+        validate_markdown(f"{lead}\nT <b onclick=x>{underline}")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("Title `b\n<div>c`\n===", "Title `b\n&lt;div>c`\n==="),
+        ("Title $$x\n<p\n$$\n---", "Title $$x\n&lt;p\n$$\n---"),
+        (
+            "Title\n<!-- a\nb -->\n===",
+            "Title\n[]{.markweave-html-structure}\n===",
+        ),
+        ("Title <i>x\ny</i>\n===", "Title [x\ny]{.markweave-html-emphasis}\n==="),
+    ],
+)
+def test_setext_headings_are_projected_like_paragraphs(
+    source: str, expected: str
+) -> None:
+    assert validate_markdown(source).text == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Title\n<b onclick=x>\n===",
+        "Title <b\nonclick=x>\n---",
+        "> Title\n> <a href=javascript:x>y</a>\n> ===",
+    ],
+)
+def test_active_html_in_setext_headings_is_rejected(source: str) -> None:
+    with pytest.raises(ConversionError, match="html_active_attribute"):
+        validate_markdown(source)

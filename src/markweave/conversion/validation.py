@@ -49,6 +49,9 @@ from markweave.conversion.source_format import (
     normalize_markdown_source,
 )
 
+# ``-raw_html`` does not stop Pandoc 3.10 from reading inline and block HTML
+# into RawInline and RawBlock nodes. ``validate_pandoc_ast`` refuses those
+# nodes before any writer runs, and is the guard to keep.
 PANDOC_READER = (
     "commonmark_x+pipe_tables+footnotes+attributes+yaml_metadata_block-raw_html"
 )
