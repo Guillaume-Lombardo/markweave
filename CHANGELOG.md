@@ -62,6 +62,22 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 - Translate supported HTML in a setext heading, and after a leading line that holds only
   spaces such as U+00A0, instead of rejecting the document.
 - Reject named pipes (FIFOs) configured as Composer or webhook key files during startup.
+- The web client retries a presentation preview refused with
+  `PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED` up to twice in each open page. Each wait lasts at
+  least `Retry-After`, plus a random delay. All the waits for one preview share a budget of 5
+  seconds, and the client shows the refusal when the next `Retry-After` does not fit in what is
+  left, however large it is. An abandoned preview that the API is still stopping therefore no
+  longer blocks the next preview, provided it ends within those retries.
+- A presentation preview whose outline exceeds the output bound now returns HTTP 422 instead of a
+  retryable HTTP 503. The memory-cap message asks the user to split or shrink the document, and
+  names `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` as the setting an administrator can
+  raise. A `SIGKILL` that the API did not send still returns the retryable HTTP 503, and is now
+  logged with the `killed` preview failure. The output bound of a ZIP preview is now
+  `1 MiB + 8 × max(ZIP size, Markdown entry cap)`, so a highly compressible archive with many
+  slides is no longer refused, and the bound never exceeds the bound for a direct Markdown upload.
+  [Configuration](docs/configuration.md) explains how `RLIMIT_AS` and the container's memory limit
+  differ, and how to size `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` below the
+  container's free memory.
 - Keep the isolation broker ready when a reverse attempt publishes its response while the broker
   copies the response marker. Podman could read the marker size before the replacement and its
   content after it. When that copy command fails, the broker now copies the marker once more
