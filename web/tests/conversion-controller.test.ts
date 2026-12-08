@@ -1255,7 +1255,10 @@ const previewLimit = (retryAfterSeconds?: number) =>
     retryAfterSeconds,
   );
 
-async function previewController(multipart: ReturnType<typeof vi.fn>) {
+async function previewController(
+  multipart: ReturnType<typeof vi.fn>,
+  random: () => number = () => 0,
+) {
   const scheduled: { callback: () => void; delay: number }[] = [];
   const cancelSchedule = vi.fn();
   const transport = api({
@@ -1274,6 +1277,8 @@ async function previewController(multipart: ReturnType<typeof vi.fn>) {
       return scheduled.length as unknown as ReturnType<typeof setTimeout>;
     },
     cancelSchedule,
+    false,
+    random,
   ]);
   controller.setSource([new File(["## Slide"], "slides.md")]);
   return { cancelSchedule, controller, scheduled };
@@ -1315,7 +1320,10 @@ test("preview retries stop after the documented bound with a capped delay", asyn
     .mockRejectedValueOnce(previewLimit())
     .mockRejectedValueOnce(previewLimit(30))
     .mockRejectedValueOnce(previewLimit(1));
-  const { controller, scheduled } = await previewController(multipart);
+  const { controller, scheduled } = await previewController(
+    multipart,
+    () => 0.5,
+  );
 
   const pending = controller.preview();
   await vi.waitFor(() => expect(scheduled).toHaveLength(1));
@@ -1324,8 +1332,9 @@ test("preview retries stop after the documented bound with a capped delay", asyn
   scheduled[1]!.callback();
   await pending;
 
-  // A missing Retry-After waits one second; a long one is capped at five.
-  expect(scheduled.map(({ delay }) => delay)).toEqual([1_000, 5_000]);
+  // A missing Retry-After waits one second plus jitter; a long one is capped
+  // at five seconds, which leaves no room for jitter.
+  expect(scheduled.map(({ delay }) => delay)).toEqual([1_500, 5_000]);
   expect(multipart).toHaveBeenCalledTimes(3);
   expect(controller.snapshot().planning).toBe(false);
   expect(controller.snapshot().error).toBe(
@@ -1349,6 +1358,71 @@ test("changing the presentation options cancels a pending preview retry", async 
   expect(controller.snapshot().planning).toBe(false);
   expect(controller.snapshot().error).toBeUndefined();
   controller.dispose();
+});
+
+test.each([
+  [1, 0, 1_000],
+  [1, 0.999, 1_999],
+  [3, 0.5, 4_000],
+  [3, 0.999, 4_998],
+  [5, 0.999, 5_000],
+])(
+  "preview retry jitter stays within the five-second window (Retry-After %s, random %s)",
+  async (retryAfter, random, delay) => {
+    const multipart = vi.fn().mockRejectedValueOnce(previewLimit(retryAfter));
+    const { controller, scheduled } = await previewController(
+      multipart,
+      () => random,
+    );
+
+    void controller.preview();
+    await vi.waitFor(() => expect(scheduled).toHaveLength(1));
+
+    expect(scheduled[0]!.delay).toBe(delay);
+    controller.dispose();
+  },
+);
+
+test("a new preview replaces a pending retry", async () => {
+  const plan = {
+    dialect: "markdown",
+    slide_level: 2,
+    titles: ["Replacement"],
+    warnings: [],
+    explicit_breaks: false,
+  };
+  const multipart = vi
+    .fn()
+    .mockRejectedValueOnce(previewLimit(1))
+    .mockResolvedValueOnce(plan);
+  const { cancelSchedule, controller, scheduled } =
+    await previewController(multipart);
+
+  const first = controller.preview();
+  await vi.waitFor(() => expect(scheduled).toHaveLength(1));
+  await controller.preview();
+  await first;
+
+  expect(cancelSchedule).toHaveBeenCalledWith(1);
+  expect(multipart).toHaveBeenCalledTimes(2);
+  expect(scheduled).toHaveLength(1);
+  expect(controller.snapshot().plan).toEqual(plan);
+  expect(controller.snapshot().planning).toBe(false);
+  controller.dispose();
+});
+
+test("unmounting during a retry wait cancels it", async () => {
+  const multipart = vi.fn().mockRejectedValueOnce(previewLimit(1));
+  const { cancelSchedule, controller, scheduled } =
+    await previewController(multipart);
+
+  const pending = controller.preview();
+  await vi.waitFor(() => expect(scheduled).toHaveLength(1));
+  controller.dispose();
+  await pending;
+
+  expect(cancelSchedule).toHaveBeenCalledWith(1);
+  expect(multipart).toHaveBeenCalledOnce();
 });
 
 test("other refusals of a preview are not retried", async () => {

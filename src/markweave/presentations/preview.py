@@ -64,8 +64,8 @@ class PreviewFailure(StrEnum):
     OUTPUT_TOO_LARGE = "output_too_large"
     MALFORMED_OUTPUT = "malformed_output"
     DISCONNECTED = "disconnected"
-    # SIGKILL that the API process did not send, normally the kernel stopping
-    # the preview when the container runs out of memory.
+    # SIGKILL that the API process did not send. The cause is unknown: the
+    # kernel's out-of-memory killer and an operator look the same.
     KILLED = "killed"
 
 

@@ -35,6 +35,7 @@ const TERMINAL_STATES = new Set([
 const POLL_START_MS = 1_000;
 const POLL_MAX_MS = 10_000;
 // An abandoned preview can hold the user's only server slot for a moment.
+// The cap applies to each controller, so each open tab retries on its own.
 const PREVIEW_RETRY_LIMIT = 2;
 const PREVIEW_RETRY_DEFAULT_MS = 1_000;
 const PREVIEW_RETRY_MAX_MS = 5_000;
@@ -148,6 +149,7 @@ export class ConversionController {
       timer: ReturnType<typeof setTimeout>,
     ) => void = clearTimeout,
     readonly presentation = false,
+    private readonly random: () => number = Math.random,
   ) {
     this.state = initialState(presentation);
   }
@@ -577,7 +579,10 @@ export class ConversionController {
         if (generation !== this.planGeneration || isAbort(error)) return;
         if (retries < PREVIEW_RETRY_LIMIT && isPreviewUserLimit(error)) {
           if (
-            !(await this.waitToRetry(previewRetryDelay(error), request.signal))
+            !(await this.waitToRetry(
+              previewRetryDelay(error, this.random()),
+              request.signal,
+            ))
           )
             return;
           continue;
@@ -1146,12 +1151,19 @@ function isPreviewUserLimit(error: unknown): error is ApiError {
   );
 }
 
-function previewRetryDelay(error: ApiError): number {
-  return Math.min(
+/**
+ * Wait for `Retry-After`, then up to as long again at random within the cap,
+ * so tabs refused together do not resend their uploads together.
+ */
+function previewRetryDelay(error: ApiError, random: number): number {
+  const base = Math.min(
     error.retryAfterSeconds === undefined
       ? PREVIEW_RETRY_DEFAULT_MS
       : error.retryAfterSeconds * 1_000,
     PREVIEW_RETRY_MAX_MS,
+  );
+  return (
+    base + Math.floor(random * Math.min(base, PREVIEW_RETRY_MAX_MS - base))
   );
 }
 

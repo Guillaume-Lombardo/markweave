@@ -525,10 +525,11 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
             started = monotonic()
             expect(prober.request("GET", "/api/v1/session"), 200, "read session")
             latencies.append(monotonic() - started)
-            if not child_seen and _signal_preview_process("SIGSTOP"):
+            stopped = None if child_seen else _stop_preview_process()
+            if stopped is not None:
                 child_seen = True
-                # The paused child cannot finish, so the first preview is still
-                # in flight and the same user may not start a second one.
+                # The child is confirmed stopped, so it cannot finish and the
+                # same user may not start a second preview meanwhile.
                 try:
                     second_preview = previewer.request(
                         "POST",
@@ -538,7 +539,7 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
                         mutate=True,
                     )
                 finally:
-                    _signal_preview_process("SIGCONT")
+                    _resume_preview_process(stopped)
             sleep(0.2)
         planned = preview.result()
 
@@ -573,41 +574,66 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
 
 
 # Runs inside the API container as the API user, so it may signal the preview.
-_SIGNAL_PREVIEW_PROCESS = """
-import os, signal, sys
+# `stop` prints the PID of a preview process once the kernel reports it stopped
+# (state T), or nothing if no preview process was found or it ended first.
+# `resume PID` continues that same process.
+_PREVIEW_PROCESS_CONTROL = """
+import os, signal, sys, time
 
-found = False
+def state(pid):
+    with open(f"/proc/{pid}/stat", "rb") as stat:
+        return stat.read().rsplit(b")", 1)[1].split()[0]
+
+if sys.argv[1] == "resume":
+    try:
+        os.kill(int(sys.argv[2]), signal.SIGCONT)
+    except ProcessLookupError:
+        pass
+    sys.exit()
 for pid in filter(str.isdigit, os.listdir("/proc")):
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as command:
             arguments = command.read().split(b"\\0")
-    except OSError:
-        continue
-    if b"markweave.presentations.preview_process" in arguments:
-        try:
-            os.kill(int(pid), getattr(signal, sys.argv[1]))
-        except ProcessLookupError:
+        if b"markweave.presentations.preview_process" not in arguments:
             continue
-        found = True
-print("signalled" if found else "absent")
+        os.kill(int(pid), signal.SIGSTOP)
+        deadline = time.monotonic() + 10
+        while state(pid) != b"T":
+            if time.monotonic() > deadline:
+                os.kill(int(pid), signal.SIGCONT)
+                raise SystemExit(f"preview process {pid} did not stop")
+            time.sleep(0.01)
+    except (OSError, IndexError):
+        # The process ended before it could be stopped.
+        continue
+    print(pid)
+    break
 """
 
 
-def _signal_preview_process(signal_name: str) -> bool:
-    """Send ``signal_name`` to the running preview process, if there is one."""
-    signalled = subprocess.run(
+def _control_preview_process(*arguments: str) -> str:
+    return subprocess.run(
         [
             "podman",
             "exec",
             os.environ["MARKWEAVE_E2E_CONVERSION_CONTAINER"],
             "python",
             "-c",
-            _SIGNAL_PREVIEW_PROCESS,
-            signal_name,
+            _PREVIEW_PROCESS_CONTROL,
+            *arguments,
         ],
         check=True,
         capture_output=True,
         text=True,
         timeout=30,
-    )
-    return signalled.stdout.strip() == "signalled"
+    ).stdout.strip()
+
+
+def _stop_preview_process() -> str | None:
+    """Stop the running preview process and return its PID once it is stopped."""
+    return _control_preview_process("stop") or None
+
+
+def _resume_preview_process(pid: str) -> None:
+    """Continue the preview process that ``_stop_preview_process`` stopped."""
+    _control_preview_process("resume", pid)

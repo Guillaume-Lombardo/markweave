@@ -76,9 +76,12 @@ def _record_processes(mocker) -> list[Any]:
 
 # A child that reads its request, then waits until the API process kills it.
 WAIT_FOR_KILL = "import sys, time; sys.stdin.buffer.read(); time.sleep(300)"
-# A child that reads its request, then stops the way the kernel's out-of-memory
-# killer stops it.
-KILLED_BY_KERNEL = "import os, signal, sys; sys.stdin.buffer.read(); os.kill(os.getpid(), signal.SIGKILL)"
+# A child that reads its request, then receives a SIGKILL that the API process
+# did not send. Nothing here says why, as in production.
+KILLED_ELSEWHERE = (
+    "import os, signal, sys; sys.stdin.buffer.read(); "
+    "os.kill(os.getpid(), signal.SIGKILL)"
+)
 
 
 def _gated_child(gate) -> str:
@@ -423,12 +426,13 @@ def test_archive_preview_output_is_bounded_by_its_markdown_limit(mocker) -> None
     assert started[0].returncode == 0
 
 
-def test_preview_killed_by_the_kernel_is_reported_as_killed(mocker) -> None:
-    started = _substitute_child(mocker, KILLED_BY_KERNEL)
+def test_unsignalled_sigkill_is_reported_as_killed(mocker) -> None:
+    started = _substitute_child(mocker, KILLED_ELSEWHERE)
 
     with pytest.raises(PreviewWorkerUnavailable) as raised:
         _plan(_processes())
 
+    # Logs can tell this kill from a crash or from the API's own kills.
     assert raised.value.reason is PreviewFailure.KILLED
     assert raised.value.exit_code == -9
     assert started[0].returncode == -9
@@ -503,20 +507,20 @@ def test_preview_over_its_memory_cap_returns_a_validation_error(
     assert "MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES" in message
 
 
-def test_preview_killed_by_the_kernel_returns_a_validation_error(
-    tmp_path, mocker
-) -> None:
-    started = _substitute_child(mocker, KILLED_BY_KERNEL)
+def test_unsignalled_sigkill_returns_a_retryable_error(tmp_path, mocker) -> None:
+    logged = mocker.spy(preview, "log_event")
+    started = _substitute_child(mocker, KILLED_ELSEWHERE)
     with _client(tmp_path) as client:
         response = _post_preview(client, authenticate(client), b"# One\n")
 
-    assert response.status_code == 422
-    assert "Retry-After" not in response.headers
-    error = response.json()["error"]
-    assert error["code"] == "CONVERSION_VALIDATION"
-    assert error["message"].startswith("The presentation preview ran out of memory.")
-    assert "give the service more memory" in error["message"]
+    # A SIGKILL does not prove the document needs too much memory: the same
+    # preview may succeed once memory pressure falls, so the client may retry.
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "1"
+    assert response.json()["error"]["code"] == "PRESENTATION_PREVIEW_UNAVAILABLE"
     assert started[0].returncode == -9
+    assert logged.call_args.kwargs["preview_failure"] == "killed"
+    assert logged.call_args.kwargs["exit_code"] == -9
 
 
 def test_oversized_preview_output_returns_a_validation_error(tmp_path, mocker) -> None:

@@ -38,18 +38,12 @@ _PREVIEW_MEMORY_MESSAGE = (
     f"{_SPLIT_HINT}, or ask an administrator to raise "
     "MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES."
 )
-_PREVIEW_KILLED_MESSAGE = (
-    "The presentation preview ran out of memory. "
-    f"{_SPLIT_HINT}, or ask an administrator to give the service more memory."
-)
 _PREVIEW_OUTPUT_MESSAGE = (
     f"The presentation outline is too large to preview. {_SPLIT_HINT}."
 )
-# A retry of the same source would normally fail the same way.
-_DETERMINISTIC_FAILURES = {
-    PreviewFailure.KILLED: _PREVIEW_KILLED_MESSAGE,
-    PreviewFailure.OUTPUT_TOO_LARGE: _PREVIEW_OUTPUT_MESSAGE,
-}
+# A retry of the same source would fail the same way. Other failures, including
+# a SIGKILL of unknown cause, stay retryable.
+_DETERMINISTIC_FAILURES = {PreviewFailure.OUTPUT_TOO_LARGE: _PREVIEW_OUTPUT_MESSAGE}
 
 
 def _refusal_message(

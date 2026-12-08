@@ -53,8 +53,8 @@ Security review round 2 of PR #447, low-severity notes.
      disposal cancels the wait. `ApiError` now carries a canonical `Retry-After` from error
      responses. Web unit tests cover the retry, the bound, the cap, cancellation, and refusals
      that are not retried.
-  2. Both fixes are in. A `SIGKILL` that the API process did not send is reported as the new
-     `killed` preview failure and returns HTTP 422 with a memory message. Every kill the parent
+  2. Superseded in review round 1, see below. A `SIGKILL` that the API process did not send is
+     reported as the new `killed` preview failure and returned HTTP 422 with a memory message. Every kill the parent
      sends ends its run with a failure or a cancellation first. `docs/configuration.md` explains
      how to size the cap below the container's free memory in each profile, including
      `memory.oom.group`. The 1 GiB default is unchanged because changing it is an owner decision.
@@ -71,6 +71,32 @@ Security review round 2 of PR #447, low-severity notes.
   6. The `receive is None` fallback returns `anyio.sleep_forever`, so the line after the
      infinite sleep no longer exists. A real-child integration test covers the re-raise of an
      unexpected read failure. `preview.py` and `preview_process.py` have 100 % branch coverage.
+- 2026-12-08: Revised after review round 1 (REQUEST CHANGES, 7/10).
+  - Item 2 decision: item 2 is resolved through documentation and logs, and the status code is
+    unchanged. A `SIGKILL` that the API did not send is logged as the `killed` preview failure
+    but still answers HTTP 503 `PRESENTATION_PREVIEW_UNAVAILABLE` with `Retry-After`. A `SIGKILL`
+    does not prove that the document needs too much memory: an operator, or an out-of-memory kill
+    during a peak shared with the worker, looks the same, and the same document may succeed on
+    retry. A 422 would push users to edit documents that need no change. HTTP 422 stays for the
+    reported `MemoryError` at the address-space cap and for an oversized outline. The sizing
+    documentation covers the container out-of-memory case. The integration test no longer claims
+    to prove an out-of-memory kill: the child sends itself the `SIGKILL`, and the test asserts
+    the retryable 503 and the `killed` log field.
+  - Item 1: the retry cap applies to each controller, which means each open page. The delay is
+    `Retry-After` (1 s by default) plus a random jitter of up to the same length, at most 5 s in
+    total, so independent tabs do not resend together. Tests cover the jitter bounds, a new
+    preview replacing a pending retry, and unmounting (`dispose`) during the wait.
+  - Item 3: the effective output bound is `1 MiB + 8 × max(ZIP size, Markdown entry cap)`. For a
+    small ZIP it is larger than the old bound computed from the compressed size. It never exceeds
+    the bound for a direct Markdown upload at the same confirmation level, so the absolute limit
+    is preserved. The archive entry, ratio, member, total, and decompressed-read limits are
+    unchanged. `docs/configuration.md` states the formula.
+  - Item 5: the E2E helper confirms that the preview process is in state `T` before it sends the
+    second request, and then resumes that same PID in `finally`.
+  - The documentation explains that `RLIMIT_AS` counts the virtual address space of one process,
+    while the cgroup limit counts the memory that the whole container actually uses. It presents
+    640 MiB as an example to validate under load, with memory reserved for the other processes
+    and concurrent previews.
 
 ## Synchronization
 
