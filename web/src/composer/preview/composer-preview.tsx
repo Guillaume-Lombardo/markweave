@@ -367,6 +367,11 @@ export function ComposerPreview({
   const zoom = manualZoom ?? automaticZoom;
   const minimumZoom = Math.min(0.5, automaticZoom);
   const zoomShown = activeForDraft !== null;
+  // At a bound the button stays focusable (aria-disabled) so keyboard focus is not lost.
+  const atMinimumZoom = zoomShown && zoom <= minimumZoom;
+  const atMaximumZoom = zoomShown && zoom >= 2;
+  const boundButton =
+    "max-sm:min-h-10 max-sm:min-w-10 aria-disabled:cursor-default aria-disabled:opacity-60 aria-disabled:hover:bg-surface";
   const changeZoom = (next: number) => {
     const bounded = Math.min(2, Math.max(Math.min(minimumZoom, zoom), next));
     if (bounded === zoom) return;
@@ -445,16 +450,17 @@ export function ComposerPreview({
           <Button
             size="sm"
             type="button"
-            className="max-sm:min-h-10 max-sm:min-w-10"
-            disabled={!zoomShown || zoom <= minimumZoom}
-            onClick={() => changeZoom(zoom - 0.25)}
+            className={boundButton}
+            disabled={!zoomShown}
+            aria-disabled={atMinimumZoom || undefined}
+            onClick={() => !atMinimumZoom && changeZoom(zoom - 0.25)}
             aria-label="Zoom out"
           >
             −
           </Button>
           <span
             aria-live="polite"
-            className="w-12 shrink-0 self-center text-center tabular-nums"
+            className={`w-12 shrink-0 self-center text-center tabular-nums ${zoomShown ? "" : "text-muted"}`}
           >
             {zoomShown ? (
               `${Math.round(zoom * 100)}%`
@@ -468,9 +474,10 @@ export function ComposerPreview({
           <Button
             size="sm"
             type="button"
-            className="max-sm:min-h-10 max-sm:min-w-10"
-            disabled={!zoomShown || zoom >= 2}
-            onClick={() => changeZoom(zoom + 0.25)}
+            className={boundButton}
+            disabled={!zoomShown}
+            aria-disabled={atMaximumZoom || undefined}
+            onClick={() => !atMaximumZoom && changeZoom(zoom + 0.25)}
             aria-label="Zoom in"
           >
             +
@@ -480,39 +487,48 @@ export function ComposerPreview({
             <Button
               size="sm"
               type="button"
-              className="tabular-nums sm:min-w-44"
+              className="tabular-nums max-sm:min-h-10 sm:min-w-44"
               disabled={!downloadable}
               onClick={() => downloadable && void onDownload?.(downloadable)}
             >
-              Download revision {downloadable?.revisionNumber ?? revisionNumber}
+              <span>
+                Download <span className="max-[359px]:sr-only">revision</span>{" "}
+                {downloadable?.revisionNumber ?? revisionNumber}
+              </span>
             </Button>
           ) : (
             <a
               href={downloadable.downloadUrl}
               download
-              className="tabular-nums underline"
+              className="inline-flex items-center tabular-nums underline max-sm:min-h-10"
             >
-              Download revision {downloadable.revisionNumber}
+              <span>
+                Download <span className="max-[359px]:sr-only">revision</span>{" "}
+                {downloadable.revisionNumber}
+              </span>
             </a>
           )}
         </div>
       </div>
-      {/* Name the revisions only while the displayed one differs from the selection. */}
-      <p aria-live="polite" className="mb-2 text-sm text-muted empty:mb-0">
-        {activeForDraft && activeForDraft.revisionId !== revisionId
-          ? `Showing ${activeForDraft.format.toUpperCase()} revision ${activeForDraft.revisionNumber}. Revision ${revisionNumber} is selected.`
-          : null}
-      </p>
-      {failure ? (
-        <p role="alert" className="mb-2 text-sm text-danger">
-          Revision {failure.revisionNumber} can&apos;t be previewed:{" "}
-          {failure.reason}
+      {/* Reserve one message line under a displayed preview to limit layout shift. */}
+      <div className={activeForDraft ? "min-h-7" : undefined}>
+        {/* Name the revisions only while the displayed one differs from the selection. */}
+        <p aria-live="polite" className="mb-2 text-sm text-muted empty:mb-0">
+          {activeForDraft && activeForDraft.revisionId !== revisionId
+            ? `Showing ${activeForDraft.format.toUpperCase()} revision ${activeForDraft.revisionNumber}. Revision ${revisionNumber} is selected.`
+            : null}
         </p>
-      ) : loading ? (
-        <p role="status" className="mb-2 text-sm text-muted">
-          Preparing revision {revisionNumber}…
-        </p>
-      ) : null}
+        {failure ? (
+          <p role="alert" className="mb-2 text-sm text-danger">
+            Revision {failure.revisionNumber} can&apos;t be previewed:{" "}
+            {failure.reason}
+          </p>
+        ) : loading ? (
+          <p role="status" className="mb-2 text-sm text-muted">
+            Preparing revision {revisionNumber}…
+          </p>
+        ) : null}
+      </div>
       {pdfSource && (
         <div aria-hidden={!pdfVisible} className={pdfVisible ? "" : "hidden"}>
           <PdfPreview

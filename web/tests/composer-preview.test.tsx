@@ -5,6 +5,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { ComposerPreview } from "../src/composer/preview/composer-preview";
 import {
   assertRevisionUrl,
@@ -396,12 +397,25 @@ test("download callback receives the displayed artifact while another revision l
   );
   const zoomOut = within(toolbar).getByRole("button", { name: "Zoom out" });
   const zoomIn = within(toolbar).getByRole("button", { name: "Zoom in" });
+  // Before a preview exists, zoom is natively disabled.
   expect(zoomOut).toBeDisabled();
   expect(zoomIn).toBeDisabled();
+  expect(zoomOut).not.toHaveAttribute("aria-disabled");
   expect(zoomOut).toHaveClass("max-sm:min-h-10", "max-sm:min-w-10");
   expect(zoomIn).toHaveClass("max-sm:min-h-10", "max-sm:min-w-10");
-  expect(download).toHaveClass("tabular-nums", "sm:min-w-44");
+  expect(download).toHaveClass(
+    "tabular-nums",
+    "max-sm:min-h-10",
+    "sm:min-w-44",
+  );
+  // Below 360 px only "revision" is visually hidden; the name stays complete.
+  expect(within(download).getByText("revision")).toHaveClass(
+    "max-[359px]:sr-only",
+  );
   expect(within(toolbar).getByText("—")).toHaveAttribute("aria-hidden", "true");
+  expect(within(toolbar).getByText("—").parentElement).toHaveClass(
+    "text-muted",
+  );
   expect(within(toolbar).getByText("Zoom unavailable")).toHaveClass("sr-only");
   expect(within(toolbar).queryByText(/%$/)).toBeNull();
   const frame = (await screen.findByTestId(
@@ -446,12 +460,16 @@ test("download callback receives the displayed artifact while another revision l
     within(toolbar).getByRole("button", { name: "Download revision 3" }),
   ).toBe(download);
   expect(screen.queryByText(/^Showing /)).toBeNull();
-  // The fitted 50% is the lower bound.
-  expect(zoomOut).toBeDisabled();
-  expect(zoomIn).toBeEnabled();
+  expect(within(toolbar).getByText("50%")).not.toHaveClass("text-muted");
+  // The fitted 50% is the lower bound; the button stays focusable there.
+  expect(zoomOut).toBeEnabled();
+  expect(zoomOut).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(zoomOut);
+  expect(within(toolbar).getByText("50%")).toBeVisible();
+  expect(zoomIn).not.toHaveAttribute("aria-disabled");
   fireEvent.click(zoomIn);
   expect(within(toolbar).getByText("75%")).toBeVisible();
-  expect(zoomOut).toBeEnabled();
+  expect(zoomOut).not.toHaveAttribute("aria-disabled");
   rerender(
     <ComposerPreview
       draftId={draftId}
@@ -464,7 +482,10 @@ test("download callback receives the displayed artifact while another revision l
   const identity = await screen.findByText(
     "Showing DOCX revision 3. Revision 7 is selected.",
   );
-  expect(toolbar.nextElementSibling).toBe(identity);
+  // The messages sit in a reserved one-line slot right under the toolbar.
+  expect(toolbar.nextElementSibling).toBe(identity.parentElement);
+  expect(identity.parentElement).toHaveClass("min-h-7");
+  expect(identity.parentElement!.firstElementChild).toBe(identity);
   expect(identity).toHaveClass("text-muted");
   expect(identity.nextElementSibling).toHaveTextContent(
     "Preparing revision 7…",
@@ -740,19 +761,38 @@ test("zoom and position messages apply only to the active Office frame", async (
   ).toBe(true);
   const zoomIn = screen.getByRole("button", { name: "Zoom in" });
   const zoomOut = screen.getByRole("button", { name: "Zoom out" });
+  const user = userEvent.setup();
+  // Keyboard users keep focus on each button when it reaches its bound.
+  zoomIn.focus();
   for (const expected of ["150%", "175%", "200%"]) {
-    expect(zoomIn).toBeEnabled();
-    fireEvent.click(zoomIn);
+    expect(zoomIn).not.toHaveAttribute("aria-disabled");
+    await user.keyboard("{Enter}");
     expect(screen.getByText(expected)).toBeInTheDocument();
   }
-  expect(zoomIn).toBeDisabled();
+  expect(zoomIn).toHaveAttribute("aria-disabled", "true");
+  expect(zoomIn).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByText("200%")).toBeInTheDocument();
+  expect(zoomIn).toHaveFocus();
+  const download = screen.getByRole("link", { name: "Download revision 3" });
+  await user.tab();
+  expect(download).toHaveFocus();
+  await user.tab({ shift: true });
+  await user.tab({ shift: true });
+  expect(zoomOut).toHaveFocus();
   for (const expected of ["175%", "150%", "125%", "100%", "75%", "50%"]) {
-    expect(zoomOut).toBeEnabled();
-    fireEvent.click(zoomOut);
+    expect(zoomOut).not.toHaveAttribute("aria-disabled");
+    await user.keyboard("{Enter}");
     expect(screen.getByText(expected)).toBeInTheDocument();
   }
-  expect(zoomOut).toBeDisabled();
-  expect(zoomIn).toBeEnabled();
+  expect(zoomOut).toHaveAttribute("aria-disabled", "true");
+  expect(zoomOut).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByText("50%")).toBeInTheDocument();
+  expect(zoomOut).toHaveFocus();
+  await user.tab();
+  expect(zoomIn).toHaveFocus();
+  expect(zoomIn).not.toHaveAttribute("aria-disabled");
   fireEvent.click(zoomIn);
   fireEvent.click(zoomIn);
   fireEvent.click(zoomIn);

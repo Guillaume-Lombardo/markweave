@@ -481,17 +481,76 @@ async function assertStableToolbarAcrossDigits(page, draftId, nine, ten) {
   assert.deepEqual(await toolbarGeometry(page), single);
 }
 
+// Keyboard users reach each zoom bound and keep focus there.
 async function assertZoomBounds(page, fittedPercent) {
   const toolbar = page.getByRole("group", { name: "Preview controls" });
   const zoomOut = toolbar.getByRole("button", { name: "Zoom out" });
   const zoomIn = toolbar.getByRole("button", { name: "Zoom in" });
-  const minimum = Math.min(50, fittedPercent);
-  while (!(await zoomOut.isDisabled())) await zoomOut.click();
-  await toolbar.getByText(`${minimum}%`, { exact: true }).waitFor();
+  const download = toolbar.getByRole("button", {
+    name: /^Download revision \d+$/,
+  });
+  const focused = (locator) =>
+    locator.evaluate((element) => element === document.activeElement);
+  const pressToBound = async (button, percent) => {
+    for (let step = 0; step < 12; step += 1) {
+      if ((await button.getAttribute("aria-disabled")) === "true") break;
+      await page.keyboard.press("Enter");
+    }
+    await toolbar.getByText(percent, { exact: true }).waitFor();
+    assert.equal(await button.getAttribute("aria-disabled"), "true");
+    assert.equal(await button.isDisabled(), true);
+    await page.keyboard.press("Enter");
+    await toolbar.getByText(percent, { exact: true }).waitFor();
+    assert.equal(await focused(button), true);
+  };
+  await zoomOut.focus();
+  await pressToBound(zoomOut, `${Math.min(50, fittedPercent)}%`);
+  await page.keyboard.press("Tab");
+  assert.equal(await focused(zoomIn), true);
   assert.equal(await zoomIn.isDisabled(), false);
-  while (!(await zoomIn.isDisabled())) await zoomIn.click();
-  await toolbar.getByText("200%", { exact: true }).waitFor();
+  await pressToBound(zoomIn, "200%");
+  await page.keyboard.press("Tab");
+  assert.equal(await focused(download), true);
   assert.equal(await zoomOut.isDisabled(), false);
+}
+
+// At 320 px the label shortens to "Download N" and the controls keep one row.
+async function assertNarrowToolbar(page, draftId, nine, ten) {
+  await page.setViewportSize({ width: 320, height: 700 });
+  const toolbar = page.getByRole("group", { name: "Preview controls" });
+  const history = page.getByRole("combobox", { name: "Revision history" });
+  for (const [number, revisionId] of [
+    ["9", nine],
+    ["10", ten],
+  ]) {
+    await history.selectOption(revisionId);
+    await assertDisplayed(page, draftId, revisionId, revisionId, "docx");
+    const download = toolbar.getByRole("button", {
+      name: `Download revision ${number}`,
+      exact: true,
+    });
+    const word = await download
+      .getByText("revision", { exact: true })
+      .boundingBox();
+    assert.ok(word && word.width <= 1, `revision ${number} label is not short`);
+    const rows = new Set();
+    for (const control of [
+      toolbar.getByRole("button", { name: "Zoom out" }),
+      toolbar.getByRole("button", { name: "Zoom in" }),
+      download,
+    ]) {
+      const box = await control.boundingBox();
+      assert.ok(box && box.height >= 40, `${number}: ${JSON.stringify(box)}`);
+      rows.add(Math.round(box.y));
+    }
+    assert.equal(rows.size, 1, `revision ${number} toolbar wraps`);
+    assert.equal(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+      true,
+    );
+  }
 }
 
 async function assertFittedDocx(page, draftId, revisionId, width) {
@@ -531,6 +590,10 @@ async function assertFittedDocx(page, draftId, revisionId, width) {
       const target = await toolbar.getByRole("button", { name }).boundingBox();
       assert.ok(target && target.width >= 40 && target.height >= 40, name);
     }
+    const download = await toolbar
+      .getByRole("button", { name: /^Download revision \d+$/ })
+      .boundingBox();
+    assert.ok(download && download.height >= 40, "Download");
   }
   await assertZoomBounds(page, bounds.fittedPercent);
 }
@@ -583,6 +646,7 @@ test(
       await page.setViewportSize({ width: 640, height: 900 });
       await assertFirstToolbar(page, draftId, docxB);
       await assertStableToolbarAcrossDigits(page, draftId, docxNine, docxB);
+      await assertNarrowToolbar(page, draftId, docxNine, docxB);
       for (const width of [390, 1440]) {
         await assertFittedDocx(page, draftId, docxB, width);
       }
