@@ -1,5 +1,6 @@
 """Real HTTP, SQL, and private HTTPS cancellation preserves pending review state."""
 
+import os
 import ssl
 from collections.abc import Iterator
 from contextlib import suppress
@@ -53,9 +54,10 @@ from markweave.persistence.schema import (
 )
 from markweave.persistence.sql import create_database_engine
 from markweave.storage import FilesystemObjectStore
+from tests.integration.postgres.test_postgres_composer_foundations import _store
 from tests.settings import template_settings
 
-pytestmark = [pytest.mark.integration, pytest.mark.light_coverage]
+pytestmark = pytest.mark.integration
 _EVENT_TIMEOUT = 10
 
 
@@ -140,25 +142,42 @@ def _assert_status(client: TestClient, path: str, step_id: UUID, state: str) -> 
     return result
 
 
+@pytest.mark.parametrize(
+    "profile",
+    [
+        pytest.param("standalone", marks=pytest.mark.light_coverage),
+        pytest.param(
+            "distributed",
+            marks=[pytest.mark.requires_postgres, pytest.mark.requires_s3],
+        ),
+    ],
+)
 def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa: PLR0915 - complete boundary lifecycle
     tmp_path: Path,
     provider: tuple[_Provider, bytes],
     mocker: MockerFixture,
+    profile: str,
 ) -> None:
     server, cert = provider
-    engine = create_database_engine(
-        f"sqlite+pysqlite:///{tmp_path / 'metadata.sqlite3'}"
-    )
+    if profile == "distributed":
+        engine = create_database_engine(os.environ["MARKWEAVE_TEST_POSTGRES_URL"])
+        objects = _store()
+    else:
+        engine = create_database_engine(
+            f"sqlite+pysqlite:///{tmp_path / 'metadata.sqlite3'}"
+        )
+        objects = FilesystemObjectStore(tmp_path)
     upgrade_database(engine)
     owner_id, connection_id = uuid4(), uuid4()
+    username = str(owner_id)
     endpoint = f"https://localhost:{server.server_port}/v1"
     cipher = SecretCipher(b"s" * 32)
     with Session(engine) as database, database.begin():
         database.add(
             UserRow(
                 id=str(owner_id),
-                username="owner",
-                normalized_username="owner",
+                username=username,
+                normalized_username=username,
                 password_hash="hash",  # noqa: S106 - isolated fixture
                 role="user",
                 active=True,
@@ -201,7 +220,6 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa:
                 outage=False,
             )
         )
-    objects = FilesystemObjectStore(tmp_path)
     drafts = SqlComposerRepository(engine, objects)
     draft = drafts.create_draft_with_source(
         owner_id,
@@ -241,7 +259,7 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa:
     runner = ComposerStepRunner(
         steps, service, maximum_active=1, lease=timedelta(seconds=40), metrics=metrics
     )
-    owner = User(owner_id, "owner", "owner", "hash", Role.USER)
+    owner = User(owner_id, username, username, "hash", Role.USER)
     authentication = mocker.Mock(spec=AuthenticationService)
     authentication.bootstrap_admin.return_value = owner
     authentication.authenticate.return_value = owner
@@ -282,6 +300,10 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa:
         "content": "Explicitly approved text",
         "max_output_tokens": 2,
     }
+    draft_proposals = select(ComposerProposalRow).where(
+        ComposerProposalRow.draft_id == str(draft.id)
+    )
+    cancelled_reply = server.release
     try:
         with client:
             started = client.post(
@@ -300,15 +322,12 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa:
                 f"{path}/{step_id}", headers={"X-CSRF-Token": "csrf"}
             )
             assert cancelled.status_code == 200, cancelled.text
-            result = _assert_status(client, path, step_id, "cancelled")
-            assert result["proposal_id"] is None
-            # The SQL cancellation is visible before the HTTPS call exits.
-            # Wait for worker teardown with the provider response still held.
-            assert worker_outcomes.get(timeout=_EVENT_TIMEOUT) == "cancelled"
+            assert cancelled.json()["status"] == "cancelled"
+            assert cancelled.json()["proposal_id"] is None
             assert isinstance(egress_chat.spy_exception, EgressCancelledError)
+            # Keep the cancelled reply held while the next call uses the sole slot.
+            server.release = Event()
             server.release.set()
-            with Session(engine) as database:
-                assert database.scalars(select(ComposerProposalRow)).all() == []
             next_call = client.post(
                 path,
                 json=body,
@@ -319,7 +338,10 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa:
                 },
             )
             assert next_call.status_code == 202, next_call.text
-            assert worker_outcomes.get(timeout=_EVENT_TIMEOUT) == "completed"
+            assert sorted(
+                worker_outcomes.get(timeout=_EVENT_TIMEOUT) for _ in range(2)
+            ) == ["cancelled", "completed"]
+            cancelled_reply.set()
             completed = _assert_status(
                 client, path, UUID(next_call.json()["id"]), "completed"
             )
@@ -329,7 +351,7 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa:
                 is None
             )
             with Session(engine) as database:
-                proposals = database.scalars(select(ComposerProposalRow)).all()
+                proposals = database.scalars(draft_proposals).all()
                 assert len(proposals) == 1
                 assert proposals[0].id == completed["proposal_id"]
 
@@ -365,13 +387,14 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(  # noqa:
                 assert exhausted["proposal_id"] is None
                 assert service.availability(actor).state is ConnectionState.READY
                 with Session(engine) as database:
-                    assert len(database.scalars(select(ComposerProposalRow)).all()) == 1
+                    assert len(database.scalars(draft_proposals).all()) == 1
             finally:
                 server.release.set()
                 occupying.join(timeout=_EVENT_TIMEOUT)
             assert not occupying.is_alive()
             assert test_errors == []
     finally:
+        cancelled_reply.set()
         server.release.set()
         runner.close()
         engine.dispose()

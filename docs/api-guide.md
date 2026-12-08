@@ -219,7 +219,14 @@ selected model, then supplies the same `approved_endpoint` and `approved_model` 
 response contains a step ID and content-free state. `GET .../model-steps/{step_id}` reads its
 owner-scoped state from the shared database, including `intent`, a pending `proposal_id`, or
 an assistant `question_id` after completion.
-`DELETE .../model-steps/{step_id}` durably cancels an in-flight step from any replica. A cancelled,
+`DELETE .../model-steps/{step_id}` durably cancels an in-flight step from any replica. If the
+replica is running the call, it waits up to 500 ms for that call to release its egress slot before
+returning success. On timeout it returns `503 COMPOSER_SERVICE_UNAVAILABLE`. The cancellation is
+already durable and the caller can retry the same DELETE after a short delay to confirm release.
+A connection attempt to an unresponsive provider cannot be interrupted, so the 503 can repeat
+until the provider connection timeout. When another replica runs the call, the DELETE returns
+success before that replica frees its slot, which takes about 150 ms; a new step started
+immediately on that replica can still return `COMPOSER_CAPACITY_EXHAUSTED`. A cancelled,
 stale, unauthorized, or invalid result cannot create a proposal; a successful result creates only
 a pending proposal for human review. A pending proposal holds no execution slot while awaiting a
 decision. Running steps abandoned by a process restart expire safely without publishing output.

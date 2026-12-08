@@ -33,6 +33,8 @@ from markweave.persistence.composer import (
 from markweave.persistence.composer.questions import validated_question
 
 _CANCELLATION_POLL_SECONDS = 0.1
+# The transport checks for abandonment every 50 ms, so 500 ms leaves about ten polls of margin.
+_CANCELLATION_EGRESS_WAIT_SECONDS = 0.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +55,14 @@ class ModelStepInput:
     office: OfficeEditContext | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _ActiveStep:
+    step: ComposerModelStep
+    cancel_event: threading.Event
+    egress_done: threading.Event
+    thread: threading.Thread
+
+
 class ComposerStepRunner:
     """Run explicit owner-approved model text without publishing cancelled output."""
 
@@ -71,9 +81,7 @@ class ComposerStepRunner:
         self._lease = lease
         self._metrics = metrics
         self._lock = threading.Lock()
-        self._active: dict[
-            UUID, tuple[ComposerModelStep, threading.Event, threading.Thread]
-        ] = {}
+        self._active: dict[UUID, _ActiveStep] = {}
         self._closed = False
 
     def start(
@@ -109,6 +117,7 @@ class ComposerStepRunner:
                 self._metrics.record_composer_model_step_retry()
             return step
         cancel_event = threading.Event()
+        egress_done = threading.Event()
         thread = threading.Thread(
             target=self._run,
             args=(
@@ -117,6 +126,7 @@ class ComposerStepRunner:
                 input_.content,
                 input_.max_output_tokens,
                 cancel_event,
+                egress_done,
                 input_.office,
             ),
             daemon=True,
@@ -129,11 +139,12 @@ class ComposerStepRunner:
                     actor.id, draft_id, step.id, actor_id=SYSTEM_ACTOR_ID
                 )
                 raise ComposerUnavailableError
-            self._active[step.id] = (step, cancel_event, thread)
+            self._active[step.id] = _ActiveStep(step, cancel_event, egress_done, thread)
             self._record_active_count()
             try:
                 thread.start()
             except RuntimeError:
+                egress_done.set()
                 self._active.pop(step.id, None)
                 self._record_active_count()
                 launch_failed = True
@@ -160,13 +171,15 @@ class ComposerStepRunner:
     def cancel(
         self, owner_id: UUID, draft_id: UUID, step_id: UUID
     ) -> ComposerModelStep:
-        """Commit cancellation before signalling any locally running transport."""
+        """Fence publication, then await the release of any local egress slot."""
 
         step = self._repository.cancel_model_step(owner_id, draft_id, step_id)
         with self._lock:
             local = self._active.get(step_id)
         if local is not None:
-            local[1].set()
+            local.cancel_event.set()
+            if not local.egress_done.wait(_CANCELLATION_EGRESS_WAIT_SECONDS):
+                raise ComposerUnavailableError
         return step
 
     def close(self) -> None:
@@ -176,20 +189,21 @@ class ComposerStepRunner:
             if self._closed:
                 return
             self._closed = True
-            active = tuple(self._active.items())
-        for step_id, (step, cancel_event, _thread) in active:
-            cancel_event.set()
+            active = tuple(self._active.values())
+        for local in active:
+            local.cancel_event.set()
+            step = local.step
             # An unavailable store leaves a fenced row for lease recovery.
             with suppress(Exception):
                 self._repository.cancel_model_step(
                     step.owner_id,
                     step.draft_id,
-                    step_id,
+                    step.id,
                     actor_id=SYSTEM_ACTOR_ID,
                 )
         deadline = monotonic() + min(self._lease.total_seconds(), 2.0)
-        for _step_id, (_step, _event, thread) in active:
-            thread.join(timeout=max(0.0, deadline - monotonic()))
+        for local in active:
+            local.thread.join(timeout=max(0.0, deadline - monotonic()))
 
     def _run(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917 - bounded transport and terminal state handling
         self,
@@ -198,6 +212,7 @@ class ComposerStepRunner:
         content: str,
         max_output_tokens: int,
         cancel_event: threading.Event,
+        egress_done: threading.Event,
         office: OfficeEditContext | None = None,
     ) -> None:
         started_at = self._metrics.timer() if self._metrics is not None else 0.0
@@ -211,23 +226,30 @@ class ComposerStepRunner:
         )
         watcher_started = False
         try:
-            watcher.start()
-            watcher_started = True
-            current = self._repository.get_model_step(actor.id, step.draft_id, step.id)
-            if current.status != "running":
-                outcome = current.status
-                cancel_event.set()
-                return
-            response = self._connections.chat(
-                actor,
-                step.connection_id,
-                [{"role": "user", "content": content}],
-                max_output_tokens=max_output_tokens,
-                cancel_event=cancel_event,
-                before_dispatch=lambda: self._repository.authorize_before_dispatch(
+            try:
+                watcher.start()
+                watcher_started = True
+                current = self._repository.get_model_step(
                     actor.id, step.draft_id, step.id
-                ),
-            )
+                )
+                if current.status != "running":
+                    outcome = current.status
+                    cancel_event.set()
+                    return
+                response = self._connections.chat(
+                    actor,
+                    step.connection_id,
+                    [{"role": "user", "content": content}],
+                    max_output_tokens=max_output_tokens,
+                    cancel_event=cancel_event,
+                    before_dispatch=lambda: self._repository.authorize_before_dispatch(
+                        actor.id, step.draft_id, step.id
+                    ),
+                )
+            finally:
+                # The egress gate releases its connection permit before chat returns or raises.
+                # A blocked DNS lookup keeps its resolver slot until the lookup ends.
+                egress_done.set()
             proposed_value = _completion_content(response)
             if step.intent == "question":
                 try:
