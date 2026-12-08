@@ -33,12 +33,13 @@ from markweave.conversion.validation import (
     validate_markdown,
     validate_pandoc_ast,
 )
-from markweave.presentations.models import PresentationOptions
+from markweave.presentations.models import PresentationDialect, PresentationOptions
 from markweave.presentations.pandoc import PandocPptxConverter
 from markweave.presentations.preparation import plan_presentation
 from tests.blockquote_corpus import alternating_fence_quotes
 from tests.golden.html_policy import (
     HTML_POLICY_SOURCE,
+    UNFINISHED_ACTIVE_TEXT,
     assert_html_docx,
     assert_html_pdf,
     assert_html_pptx,
@@ -80,6 +81,18 @@ def test_html_docx_golden(tmp_path: Path) -> None:
         "html_unwrapped",
         "html_literal",
     ]
+
+
+def test_unfinished_active_html_is_only_text_in_docx(tmp_path: Path) -> None:
+    content = _service(tmp_path).convert("\n\n".join(UNFINISHED_ACTIVE_TEXT), None)
+
+    assert set(UNFINISHED_ACTIVE_TEXT) <= set(_word_texts(content))
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        xml = archive.read("word/document.xml")
+        for fragment in UNFINISHED_ACTIVE_TEXT:
+            assert fragment.replace("<", "&lt;").encode() in xml
+        assert b":altChunk" not in xml
+        assert not any(name.endswith((".html", ".htm")) for name in archive.namelist())
 
 
 def test_blockquote_budget_and_pandoc_conversion(tmp_path: Path, mocker) -> None:
@@ -160,6 +173,59 @@ def test_html_pptx_golden(tmp_path: Path) -> None:
         "html_unwrapped",
         "html_literal",
     )
+
+
+def test_unfinished_active_html_preserves_marp_speaker_notes(tmp_path: Path) -> None:
+    body = "\n\n".join(UNFINISHED_ACTIVE_TEXT)
+    source = f"---\nmarp: true\n---\n\n## Example\n\n{body}\n\n<!-- notes: Speaker says <iframe -->\n"
+    plan = plan_presentation(
+        ApprovedDocument(source, PurePosixPath("slides.md"), ()),
+        PresentationOptions(dialect=PresentationDialect.AUTO),
+    )
+    assert [warning.split()[0] for warning in plan.warnings].count("html_literal") == 1
+    converter = PandocPptxConverter(
+        PandocConfig("pandoc", 30.0, 2.0, tmp_path), os.environ
+    )
+    content = DocxConversionService(converter).convert_document(plan.document, None)
+    drawing = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        slide = fromstring(archive.read("ppt/slides/slide1.xml"))
+        notes = fromstring(archive.read("ppt/notesSlides/notesSlide1.xml"))
+    slide_text = " ".join(node.text or "" for node in slide.iter(drawing + "t"))
+    note_text = " ".join(node.text or "" for node in notes.iter(drawing + "t"))
+    assert all(fragment in slide_text for fragment in UNFINISHED_ACTIVE_TEXT)
+    assert "Speaker says <iframe" in note_text
+    assert "Speaker says" not in slide_text
+
+
+@pytest.mark.parametrize("fragment", ["<pre", "<pre>", "<!ELEMENT"])
+def test_literal_html_block_preserves_marp_speaker_notes(
+    tmp_path: Path, fragment: str
+) -> None:
+    source = (
+        f"---\nmarp: true\n---\n\n## Example\n\nBefore {fragment}\n\n{fragment}\n\n"
+        "<!-- Speaker says <pre> -->\n"
+    )
+    plan = plan_presentation(
+        ApprovedDocument(source, PurePosixPath("slides.md"), ()),
+        PresentationOptions(dialect=PresentationDialect.AUTO),
+    )
+    assert [warning.split()[0] for warning in plan.warnings].count("html_literal") == 1
+    assert not any("marp_note_dropped" in warning for warning in plan.warnings)
+    converter = PandocPptxConverter(
+        PandocConfig("pandoc", 30.0, 2.0, tmp_path), os.environ
+    )
+    content = DocxConversionService(converter).convert_document(plan.document, None)
+    drawing = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        slide = fromstring(archive.read("ppt/slides/slide1.xml"))
+        notes = fromstring(archive.read("ppt/notesSlides/notesSlide1.xml"))
+    slide_text = [node.text or "" for node in slide.iter(drawing + "t")]
+    note_text = " ".join(node.text or "" for node in notes.iter(drawing + "t"))
+    assert f"Before {fragment}" in slide_text
+    assert fragment in slide_text
+    assert "Speaker says <pre>" in note_text
+    assert "Speaker says" not in " ".join(slide_text)
 
 
 def test_pptx_highlighting_continues_across_an_html_rule(tmp_path: Path) -> None:

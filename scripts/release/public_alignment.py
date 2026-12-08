@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import yaml
 from packaging.version import InvalidVersion, Version
 
+from scripts.ci.github_read import GitHubReadError, normalize_token
 from scripts.release.detect_version import ReleaseVersionError, detect_transition
 
 if TYPE_CHECKING:
@@ -133,7 +134,10 @@ class UrlLibTransport:
         self._maximum_bytes = maximum_bytes
         # Use the job token to avoid the anonymous GitHub API rate limit.
         # Only api.github.com gets the token.
-        self._github_token = github_token
+        try:
+            self._github_token = normalize_token(github_token)
+        except GitHubReadError as error:
+            raise AlignmentError(str(error)) from error
         self._opener = urllib.request.build_opener(_TrustedRedirect)
 
     def request(self, url: str, *, headers: Mapping[str, str]) -> HttpResponse:
@@ -820,9 +824,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             project_version=project_version,
             compose=compose,
             event_name=options.event_name,
-            transport=UrlLibTransport(
-                github_token=os.environ.get("GITHUB_API_TOKEN") or None
-            ),
+            transport=UrlLibTransport(github_token=os.environ.get("GITHUB_API_TOKEN")),
             base=base if pending else None,
             frontend=frontend,
         )

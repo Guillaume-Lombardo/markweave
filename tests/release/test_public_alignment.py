@@ -778,6 +778,52 @@ class _UrlLibResponse:
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
+    "token", [None, "", " \t\n", "fixture-token", " fixture-token\n"]
+)
+def test_alignment_cli_uses_optional_github_api_token(
+    tmp_path: Path, mocker, monkeypatch, token: str | None
+) -> None:
+    if token is None:
+        monkeypatch.delenv("GITHUB_API_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("GITHUB_API_TOKEN", token)
+
+    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "0.4.0"\n')
+    (tmp_path / "compose.yaml").write_text(
+        f"services:\n  markweave:\n    image: {public_alignment.IMAGE_REPOSITORY}:0.4.0@{REGISTRY_DIGEST}\n"
+    )
+    transport = _public_transport()
+
+    def open_response(request, **_kwargs):
+        reply = transport.request(
+            request.full_url, headers=dict(request.header_items())
+        )
+        response = _UrlLibResponse(reply.body)
+        response.headers = dict(reply.headers)
+        return response
+
+    opener = mocker.Mock()
+    opener.open.side_effect = open_response
+    mocker.patch.object(
+        public_alignment.urllib.request, "build_opener", return_value=opener
+    )
+
+    assert (
+        public_alignment.main(
+            ["--repository", str(tmp_path), "--event-name", "workflow_dispatch"]
+        )
+        == 0
+    )
+    requests = dict(transport.requests)
+    headers = requests[f"{public_alignment.GITHUB_API}/releases/tags/v0.4.0"]
+    assert headers.get("Authorization") == (
+        "Bearer fixture-token" if token and token.strip() else None
+    )
+    assert "Authorization" not in requests[public_alignment.PYPI_URL]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
     "failure",
     (
         urllib.error.HTTPError(

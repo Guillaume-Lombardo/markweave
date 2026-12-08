@@ -78,7 +78,8 @@ anonymous pull access after every release and grant package access only to the p
    workflows.
 3. After merge, the workflow verifies the exact `github.event.before` and `github.sha` pair. It
    stops if `v<version>` already exists, a GitHub Release already uses that tag, or PyPI already has
-   that exact `markweave` version.
+   that exact `markweave` version. Public GitHub API reads use the job token when present and make
+   anonymous requests when it is absent or blank. GitHub writes still require the job token.
 4. The workflow builds the wheel and sdist once from the reviewed main SHA, validates bounded
    metadata and integrity, and installs the exact wheel in a clean Python 3.14 environment. Only
    those verified files are transferred to the `pypi` environment job.
