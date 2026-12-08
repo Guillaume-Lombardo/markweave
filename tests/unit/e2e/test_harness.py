@@ -2280,7 +2280,7 @@ def test_distributed_worker_stop_requires_a_graceful_sigterm_exit(
 ) -> None:
     runner = _runner_text()
     assert 'podman stop --time 15 "$worker_one_name"' not in runner
-    assert len(re.findall(r"(?m)^ +stop_distributed_workers$", runner)) == 5
+    assert len(re.findall(r"(?m)^ +stop_distributed_workers$", runner)) == 6
     assert '"${worker_reverse_runtime[@]}" --env PYTHONFAULTHANDLER=1' in runner
 
     code, calls, stderr = _run_worker_stop(tmp_path)
