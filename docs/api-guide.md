@@ -123,9 +123,11 @@ filters preserves the complete owner-scoped history. Use `GET /api/v1/conversion
 job. `DELETE` on the job requests cancellation.
 A failed job reports a stable `error_code` and a user-safe `error_message`. When a stable
 sub-code refines the failure, the response also includes `error_detail`. Raw HTML is reported as
-`raw_html` and invalid Pandoc document structure as `invalid_pandoc_ast`. A `pandoc_failure` with
-`memory_limit` means the document engine reached its heap cap. The job fails at once and is not
-retried; resubmitting the same document fails the same way, so split it or reduce repeated content.
+a `validation` failure with `raw_html`. A `pandoc_failure` with `invalid_pandoc_ast` means Pandoc
+produced an invalid document structure; it is an engine fault, not a problem in the Markdown. A
+`pandoc_failure` with `memory_limit` means the document engine reached its heap cap. The job fails
+at once and is not retried; resubmitting the same document fails the same way, so split it or
+reduce repeated content.
 Choose client behavior from `error_code` and `error_detail`. Under `template_integrity`, validation failures have a
 `template_` detail such as `template_required_styles` or `template_font_contract`. A message may
 name a missing product-required style or layout. Template-supplied names are kept private.

@@ -14,7 +14,7 @@ from markweave.conversion.processor import build_production_processor
 from markweave.malware import TrustingUploadScanner
 from tests.composer_generation_contract import (
     FAILURES,
-    assert_generation_validation_failure,
+    assert_generation_failure_detail,
 )
 from tests.functional.test_presentation_api import settings_for
 
@@ -23,7 +23,7 @@ from tests.functional.test_presentation_api import settings_for
 @pytest.mark.light_coverage
 @pytest.mark.parametrize("detail", FAILURES)
 def test_generation_failure_in_standalone_profile(tmp_path, detail, mocker):
-    assert_generation_validation_failure(settings_for(tmp_path), detail, mocker)
+    assert_generation_failure_detail(settings_for(tmp_path), detail, mocker)
 
 
 @pytest.mark.integration

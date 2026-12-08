@@ -9,7 +9,7 @@ from pytest_mock import MockerFixture
 from markweave.config import Settings
 from tests.composer_generation_contract import (
     FAILURES,
-    assert_generation_validation_failure,
+    assert_generation_failure_detail,
 )
 from tests.functional.test_presentation_api import settings_for
 
@@ -34,4 +34,4 @@ def test_generation_failure_in_distributed_profile(
             "s3_secret_access_key": os.environ["MARKWEAVE_TEST_S3_SECRET_ACCESS_KEY"],
         }
     )
-    assert_generation_validation_failure(settings, detail, mocker)
+    assert_generation_failure_detail(settings, detail, mocker)

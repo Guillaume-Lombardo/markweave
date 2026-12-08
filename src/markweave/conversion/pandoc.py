@@ -155,6 +155,8 @@ class _AstBounds:
 
     limit: int
     limit_error: Callable[[], ConversionError] = _ast_limit_error
+    # An unmatched closing delimiter is malformed engine output, not a limit.
+    malformed_error: Callable[[], ConversionError] = invalid_pandoc_ast
     size: int = 0
     depth: int = 0
     quoted: bool = False
@@ -177,7 +179,9 @@ class _AstBounds:
                 self.quoted = True
             else:
                 self.depth += 1 if symbol in {b"[", b"{"} else -1
-                if not 0 <= self.depth <= _AST_MAX_DEPTH:
+                if self.depth < 0:
+                    raise self.malformed_error()
+                if self.depth > _AST_MAX_DEPTH:
                     raise self.limit_error()
         self.size += len(chunk)
 
@@ -630,6 +634,7 @@ class PandocDocxConverter:
                     cancellation_requested=cancellation_requested,
                     bounds=_AstBounds(
                         MAX_NORMALIZED_BIBLIOGRAPHY_BYTES,
+                        bibliography_normalization_limit,
                         bibliography_normalization_limit,
                     ),
                     bibtex_reader=True,
