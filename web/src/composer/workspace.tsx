@@ -11,6 +11,7 @@ import {
 import { Button, AppShell, Alert, FilePick } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import { useAuth } from "../auth/context";
+import { FailureAlert, formatDiagnostic } from "../conversion/warnings";
 import { type ComposerCapabilities, type ComposerConnection } from "./api";
 import { AuthorDirectoryApi, type AuthorEntry } from "./author-directory-api";
 import { ComposerFillPanel } from "./fill-panel";
@@ -44,6 +45,42 @@ import {
 } from "./workspace-api";
 
 const authorDirectoryApi = new AuthorDirectoryApi();
+
+const revisionLabels = new Map([
+  ["capture_source", "Source captured"],
+  ["publish_draft", "Draft published"],
+  ["publish_proposal", "Suggestion applied"],
+  ["restore", "Restored"],
+  ["fill_template", "Template filled"],
+  ["fill_plan_publish", "Template filled"],
+  ["regenerate_fill", "Template regenerated"],
+  ["draft_create", "Draft created"],
+  ["draft_update", "Draft edited"],
+]);
+
+export function revisionLabel(operation: string): string | undefined {
+  return revisionLabels.get(operation.split(":", 1)[0]!);
+}
+
+function generationFailure(generation: ComposerGeneration) {
+  const { text, code, guidance } = formatDiagnostic(
+    generation.error_message ?? "",
+    generation.error_code,
+  );
+  return {
+    message: text || "Generation failed.",
+    code,
+    guidance:
+      code === "markdown_image" || generation.error_code === "markdown_image"
+        ? "Choose a ZIP containing the Markdown file and the image."
+        : (guidance ??
+          (generation.error_code === "validation"
+            ? generation.error_detail === "raw_html"
+              ? "Remove the HTML or put literal angle-bracket text in a code span."
+              : "Review the Markdown and generate again."
+            : undefined)),
+  };
+}
 
 const settled = new Set(["completed", "failed", "cancelled"]);
 const generationSettled = new Set([
@@ -270,12 +307,8 @@ function ComposerWorkspaceInner({
   const [editing, setEditing] = useState<Record<string, string>>({});
   const [step, setStep] = useState<ComposerStep | null>(null);
   const [generation, setGeneration] = useState<ComposerGeneration | null>(null);
-  const [activePreview, setActivePreview] = useState<{
-    draftId: string;
-    revisionId: string;
-    format: "docx" | "pptx" | "pdf";
-    downloadUrl: string;
-  } | null>(null);
+  const [activePreview, setActivePreview] =
+    useState<ActivePreviewRevision | null>(null);
   const [output, setOutput] = useState<"docx" | "pdf" | "pptx">("docx");
   const [templateId, setTemplateId] = useState("");
   const [templates, setTemplates] = useState<ComposerTemplate[]>([]);
@@ -494,18 +527,6 @@ function ComposerWorkspaceInner({
       setAuthorLoading(false);
     }
   }
-  const onActiveRevisionChange = useCallback(
-    (
-      active: {
-        draftId: string;
-        revisionId: string;
-        format: "docx" | "pptx" | "pdf";
-        downloadUrl: string;
-      } | null,
-    ) => setActivePreview(active),
-    [],
-  );
-
   const load = useCallback(
     async (draftId?: string | null, preferredRevisionId?: string) => {
       const request = ++refreshCounter.current;
@@ -995,7 +1016,7 @@ function ComposerWorkspaceInner({
           if (!stillSelected()) return;
           setError(
             failure instanceof ApiError && failure.status === 412
-              ? "The draft changed while generating. Review it before generating again; the previous preview remains available."
+              ? "The draft changed while generating. Review it before generating again."
               : safeError(failure),
           );
         })
@@ -1542,6 +1563,36 @@ function ComposerWorkspaceInner({
   if (authState.phase !== "authenticated") return null;
   const draft = view.draft;
   const revision = view.revision;
+  const draftGeneration =
+    generation?.draft_id === draft?.id ? generation : null;
+  const failure =
+    draftGeneration?.status === "failed"
+      ? generationFailure(draftGeneration)
+      : undefined;
+  const generationCode =
+    failure?.code ??
+    draftGeneration?.error_detail ??
+    draftGeneration?.error_code;
+  const generatedRevisionId = draftGeneration?.result_revision_id;
+  const canOpenGeneratedRevision =
+    generatedRevisionId && revision?.id !== generatedRevisionId;
+  const generationInProgress =
+    draftGeneration && !generationSettled.has(draftGeneration.status);
+  const draftChangedDuringGeneration =
+    draftGeneration?.status === "succeeded" &&
+    !draftGeneration.publishable &&
+    !generatedRevisionId;
+  const hasUnsavedGenerationEdits =
+    draftGeneration?.status === "succeeded" &&
+    draftGeneration.publishable &&
+    (draftContent !== draft?.content || draftTitle !== draft?.title);
+  const awaitingPublication =
+    draftGeneration?.status === "succeeded" &&
+    draftGeneration.publishable &&
+    !generatedRevisionId;
+  const generationStatus = draftGeneration
+    ? `Generation · ${draftGeneration.output.toUpperCase()} · ${draftGeneration.status[0]!.toUpperCase()}${draftGeneration.status.slice(1)}${awaitingPublication ? " · Not published" : ""}`
+    : undefined;
   const publishableMarkdown =
     draft?.source_media_type === "text/markdown" ||
     draft?.source_media_type === "application/zip";
@@ -1557,6 +1608,10 @@ function ComposerWorkspaceInner({
   const format = previewArtifact
     ? fileFormat(previewArtifact.media_type)
     : null;
+  const displayedPreview =
+    format && activePreview?.draftId === draft?.id ? activePreview : null;
+  const previewMismatch =
+    displayedPreview !== null && displayedPreview.revisionId !== revision?.id;
   const officeTokens = Number(requestedTokens);
   const officeModel =
     modelReady &&
@@ -1685,20 +1740,20 @@ function ComposerWorkspaceInner({
             ) : file ? (
               <span className="wrap-anywhere">{file.name}</span>
             ) : null}
+            <Button
+              type="button"
+              disabled={
+                !file ||
+                busy ||
+                capabilities?.status !== "ready" ||
+                readyConnections.length === 0
+              }
+              onClick={() => void createDraft()}
+            >
+              Create draft
+            </Button>
           </div>
         </div>
-        <Button
-          type="button"
-          disabled={
-            !file ||
-            busy ||
-            capabilities?.status !== "ready" ||
-            readyConnections.length === 0
-          }
-          onClick={() => void createDraft()}
-        >
-          Create draft
-        </Button>
       </section>
       {draft && (
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -2642,15 +2697,15 @@ function ComposerWorkspaceInner({
                   Generate from approved content
                 </h3>
                 <p>
-                  Your current edits or approved suggestion become a frozen
-                  source. Generation runs in the background; the current
-                  revision remains available until the new one is ready.
+                  Generation uses a frozen copy of the approved content. The
+                  current revision stays available until the new one is ready.
                 </p>
                 <div className="mt-2 flex flex-wrap items-end gap-2">
-                  <label className="grid gap-1">
+                  <label className="grid gap-1 max-sm:w-full">
                     Output format
                     <select
                       aria-label="Output format"
+                      className="max-sm:w-full"
                       value={output}
                       onChange={(event) => {
                         const next = event.target.value as
@@ -2668,10 +2723,11 @@ function ComposerWorkspaceInner({
                       <option value="pptx">PowerPoint (PPTX)</option>
                     </select>
                   </label>
-                  <label className="grid gap-1">
+                  <label className="grid gap-1 max-sm:w-full">
                     Style template
                     <select
                       aria-label="Style template"
+                      className="max-sm:w-full"
                       disabled={templateLoading}
                       value={templateId}
                       onChange={(event) => {
@@ -2776,119 +2832,102 @@ function ComposerWorkspaceInner({
                       Generating {generation.output.toUpperCase()}…
                     </Alert>
                   )}
-                {generation?.draft_id === draft.id &&
-                  generation.status === "failed" && (
-                    <Alert tone="danger">
-                      <p>{generation.error_message ?? "Generation failed."}</p>
-                      {generation.error_code === "validation" && (
-                        <p>
-                          {generation.error_detail === "raw_html"
-                            ? "Remove the HTML or put literal angle-bracket text in a code span."
-                            : "Review the Markdown and generate again."}
+                {failure && <FailureAlert {...failure} />}
+                {draftGeneration &&
+                  (generationCode ||
+                  canOpenGeneratedRevision ||
+                  draftChangedDuringGeneration ||
+                  hasUnsavedGenerationEdits ||
+                  generationInProgress ? (
+                    <details
+                      className="rounded-card border border-line bg-surface p-3"
+                      open={Boolean(
+                        generationInProgress || hasUnsavedGenerationEdits,
+                      )}
+                    >
+                      <summary>{generationStatus}</summary>
+                      {generationCode && (
+                        <p className="font-mono text-xs text-muted">
+                          Code: {generationCode}
                         </p>
                       )}
-                    </Alert>
-                  )}
-                {generation && generation.draft_id === draft.id && (
-                  <details
-                    className="rounded-card border border-line bg-surface p-3"
-                    open={
-                      !generationSettled.has(generation.status) ||
-                      (generation.status === "succeeded" &&
-                        generation.publishable &&
-                        (draftContent !== draft.content ||
-                          draftTitle !== draft.title))
-                    }
-                  >
-                    <summary>
-                      Generation · {generation.output.toUpperCase()} ·{" "}
-                      {generation.status}
-                    </summary>
-                    <p>Source revision: {generation.source_revision_id}</p>
-                    {generation.result_revision_id && (
-                      <p>Ready revision: {generation.result_revision_id}</p>
-                    )}
-                    {generation.result_revision_id &&
-                      revision?.id !== generation.result_revision_id && (
+                      {canOpenGeneratedRevision && (
                         <Button
                           size="sm"
                           type="button"
                           onClick={() =>
-                            void load(draft.id, generation.result_revision_id!)
+                            void load(draft.id, generatedRevisionId)
                           }
                         >
                           Open generated revision
                         </Button>
                       )}
-                    {generation.status === "succeeded" &&
-                      !generation.publishable &&
-                      !generation.result_revision_id && (
+                      {draftChangedDuringGeneration && (
                         <p>
                           The draft changed during generation. Review its
                           current content before generating again.
                         </p>
                       )}
-                    {generation.status === "succeeded" &&
-                      generation.publishable &&
-                      (draftContent !== draft.content ||
-                        draftTitle !== draft.title) && (
+                      {hasUnsavedGenerationEdits && (
                         <p>
                           You have unsaved document edits. Save and generate
                           again after review; this result will not replace them.
                         </p>
                       )}
-                    {!generationSettled.has(generation.status) && (
-                      <Button
-                        size="sm"
-                        type="button"
-                        disabled={busy}
-                        onClick={() =>
-                          void mutate(async (stillSelected) => {
-                            const cancelled = await api.cancelGeneration(
-                              draft.id,
-                              generation.id,
-                            );
-                            if (stillSelected()) setGeneration(cancelled);
-                          }, "Generation cancellation requested.")
-                        }
-                      >
-                        Cancel generation
-                      </Button>
-                    )}
-                    {generation.status === "succeeded" &&
-                      generation.publishable &&
-                      !generation.result_revision_id &&
-                      draftContent === draft.content &&
-                      draftTitle === draft.title && (
+                      {generationInProgress && (
                         <Button
                           size="sm"
                           type="button"
-                          onClick={() => {
-                            const selectedAtStart = selectionCounter.current;
-                            void api
-                              .generation(draft.id, generation.id)
-                              .then((result) => {
-                                if (
-                                  selectedId.current === draft.id &&
-                                  selectionCounter.current === selectedAtStart
-                                )
-                                  setGeneration(result);
-                              })
-                              .catch((failure) => {
-                                if (expireIfUnauthorized(failure)) return;
-                                if (
-                                  selectedId.current === draft.id &&
-                                  selectionCounter.current === selectedAtStart
-                                )
-                                  setError(safeError(failure));
-                              });
-                          }}
+                          disabled={busy}
+                          onClick={() =>
+                            void mutate(async (stillSelected) => {
+                              const cancelled = await api.cancelGeneration(
+                                draft.id,
+                                draftGeneration.id,
+                              );
+                              if (stillSelected()) setGeneration(cancelled);
+                            }, "Generation cancellation requested.")
+                          }
                         >
-                          Retry publication
+                          Cancel generation
                         </Button>
                       )}
-                  </details>
-                )}
+                    </details>
+                  ) : (
+                    <p className="text-sm text-muted" role="status">
+                      {generationStatus}
+                    </p>
+                  ))}
+                {draftGeneration &&
+                  awaitingPublication &&
+                  !hasUnsavedGenerationEdits && (
+                    <Button
+                      size="sm"
+                      type="button"
+                      onClick={() => {
+                        const selectedAtStart = selectionCounter.current;
+                        void api
+                          .generation(draft.id, draftGeneration.id)
+                          .then((result) => {
+                            if (
+                              selectedId.current === draft.id &&
+                              selectionCounter.current === selectedAtStart
+                            )
+                              setGeneration(result);
+                          })
+                          .catch((failure) => {
+                            if (expireIfUnauthorized(failure)) return;
+                            if (
+                              selectedId.current === draft.id &&
+                              selectionCounter.current === selectedAtStart
+                            )
+                              setError(safeError(failure));
+                          });
+                      }}
+                    >
+                      Retry publication
+                    </Button>
+                  )}
               </div>
             )}
             <label className="grid gap-1">
@@ -2899,14 +2938,16 @@ function ComposerWorkspaceInner({
                 onChange={(event) => void chooseRevision(event.target.value)}
               >
                 <option value="">No revision selected</option>
-                {view.revisions.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    Revision {item.number} ·{" "}
-                    {item.operation === "capture_source"
-                      ? "Source captured"
-                      : item.operation}
-                  </option>
-                ))}
+                {view.revisions.map((item) => {
+                  const label = revisionLabel(item.operation);
+                  return (
+                    <option key={item.id} value={item.id}>
+                      {label
+                        ? `Revision ${item.number} · ${label}`
+                        : `Revision ${item.number}`}
+                    </option>
+                  );
+                })}
               </select>
             </label>
             {pages.revisions.hasMore && (
@@ -2923,33 +2964,16 @@ function ComposerWorkspaceInner({
             )}
             {revision ? (
               <>
-                <p className="font-mono text-xs wrap-anywhere text-muted">
-                  Selected revision {revision.number} · {revision.id} ·{" "}
-                  {revision.provenance}
-                </p>
-                {format &&
-                  activePreview?.draftId === draft.id &&
-                  (activePreview.revisionId === revision.id ? (
-                    <p role="status">
-                      Displaying {activePreview.format.toUpperCase()} revision{" "}
-                      {activePreview.revisionId}.
-                    </p>
-                  ) : (
-                    <p role="status">
-                      Displaying {activePreview.format.toUpperCase()} revision{" "}
-                      {activePreview.revisionId}. Selected revision{" "}
-                      {revision.id} is not displayed.
-                    </p>
-                  ))}
                 {format ? (
                   <ComposerPreview
                     draftId={draft.id}
                     revisionId={revision.id}
+                    revisionNumber={revision.number}
                     format={format}
                     previewSha256={previewArtifact?.sha256}
                     previewUrl={artifactUrl(draft.id, revision.id, "preview")}
                     downloadUrl={artifactUrl(draft.id, revision.id, "download")}
-                    onActiveRevisionChange={onActiveRevisionChange}
+                    onActiveRevisionChange={setActivePreview}
                     onUnauthorized={() => {
                       if (currentOwner()) auth.expire();
                     }}
@@ -2970,7 +2994,6 @@ function ComposerWorkspaceInner({
                     <Button
                       size="sm"
                       type="button"
-                      variant="ghost"
                       onClick={() => {
                         const mediaType = revision.artifacts.find(
                           (item) => item.kind === "download",
@@ -3002,17 +3025,23 @@ function ComposerWorkspaceInner({
                       )
                     }
                   >
-                    Restore as new revision
+                    {previewMismatch
+                      ? `Restore revision ${revision.number} as new revision`
+                      : "Restore as new revision"}
                   </Button>
                 </div>
                 <details className="rounded-card border border-line bg-surface p-3">
                   <summary>Changes and source details</summary>
-                  <p>Operation: {revision.operation}</p>
-                  <p>Source SHA-256: {revision.source_sha256}</p>
-                  <p>
-                    Restored from:{" "}
-                    {revision.restored_from_revision_id ?? "None"}
-                  </p>
+                  <div className="font-mono text-xs break-all text-muted">
+                    <p>Revision ID: {revision.id}</p>
+                    <p>Operation: {revision.operation}</p>
+                    <p>Provenance: {revision.provenance}</p>
+                    <p>Source SHA-256: {revision.source_sha256}</p>
+                    <p>
+                      Restored from:{" "}
+                      {revision.restored_from_revision_id ?? "None"}
+                    </p>
+                  </div>
                   {activeDiff && (
                     <div
                       aria-label="Semantic changes"

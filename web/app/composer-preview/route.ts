@@ -22,11 +22,16 @@ export function GET(): Response {
     "manifest-src 'none'",
   ].join("; ");
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Document preview</title><style>
-    html,body{margin:0;background:#f4f5f7;color:#1d2838;font-family:system-ui,sans-serif}
+    html,body{margin:0;background:#efede7;color:#1d2838;font-family:system-ui,sans-serif}
     #viewport{height:100vh;overflow:auto;overscroll-behavior:contain}
     #document{width:max-content;min-width:100%;margin:0 auto;padding:20px;box-sizing:border-box}
     #document a{pointer-events:none;text-decoration:none;color:inherit}
     #document img{max-width:100%}
+    #document:has(.docx-wrapper){padding:0}
+    #document .docx-wrapper{background:transparent;padding:16px}
+    /* Word defaults for documents that omit section size or margins. */
+    .docx-wrapper>section.docx{width:612pt;min-height:792pt;padding:72pt}
+    #document .docx-wrapper>section.docx{box-shadow:0 1px 2px rgb(27 33 37/.12),0 0 0 1px #dcd8ce;margin-bottom:16px}
     #slide-controls{display:none;align-items:end;justify-content:center;flex-wrap:wrap;gap:8px;padding:12px}
     #slide-controls [data-variant="secondary"]{min-height:32px;border:1px solid #827d70;border-radius:6px;background:#fff;color:#1b2125;padding:4px 10px;font:500 14px/20px system-ui,sans-serif;cursor:pointer}
     #slide-controls [data-variant="secondary"]:hover:not(:disabled){background:#efede7}

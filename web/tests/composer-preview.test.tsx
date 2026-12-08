@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { ComposerPreview } from "../src/composer/preview/composer-preview";
 import {
   assertRevisionUrl,
@@ -6,6 +12,7 @@ import {
   revisionArtifactPath,
   verifySha256,
 } from "../src/composer/preview/bytes";
+import { docxFit } from "../src/composer/preview/docx-fit";
 
 const draftId = "11111111-1111-1111-1111-111111111111";
 const firstRevision = "22222222-2222-2222-2222-222222222222";
@@ -23,7 +30,9 @@ function officeResponse(bytes = new Uint8Array([1, 2, 3]), mime = contentType) {
 test("preview URLs must match the exact draft, revision, kind and origin", () => {
   const preview = revisionArtifactPath(draftId, firstRevision, "preview");
   expect(assertRevisionUrl(preview, preview)).toBe(preview);
-  expect(() => assertRevisionUrl(preview + "?other=1", preview)).toThrow();
+  expect(() => assertRevisionUrl(preview + "?other=1", preview)).toThrow(
+    "file URL does not match the selected revision.",
+  );
   expect(() =>
     assertRevisionUrl(
       revisionArtifactPath(draftId, nextRevision, "preview"),
@@ -33,6 +42,13 @@ test("preview URLs must match the exact draft, revision, kind and origin", () =>
   expect(() =>
     assertRevisionUrl("https://elsewhere.invalid/preview", preview),
   ).toThrow();
+});
+
+test("DOCX fit uses the measured page width, the default width, and the 100% ceiling", () => {
+  expect(docxFit(432, 800)).toBe(0.5);
+  expect(docxFit(440, undefined)).toBe(0.5);
+  expect(docxFit(440, Number.NaN)).toBe(0.5);
+  expect(docxFit(1000, 800)).toBe(1);
 });
 
 test("download reader enforces streamed size and media type", async () => {
@@ -72,15 +88,14 @@ test("old preview stays visible and stale, forged or cross-frame results cannot 
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="docx"
     />,
   );
-  const first = await screen.findByTitle(
-    `DOCX revision ${firstRevision} preview`,
-  );
+  const first = await screen.findByTestId(`preview-${firstRevision}`);
   expect(
     screen.getByRole("link", {
-      name: `Download requested revision ${firstRevision}`,
+      name: "Download revision 3",
     }),
   ).toHaveAttribute(
     "href",
@@ -124,18 +139,17 @@ test("old preview stays visible and stale, forged or cross-frame results cannot 
     <ComposerPreview
       draftId={draftId}
       revisionId={nextRevision}
+      revisionNumber={7}
       format="docx"
     />,
   );
-  const second = await screen.findByTitle(
-    `DOCX revision ${nextRevision} preview`,
-  );
+  const second = await screen.findByTestId(`preview-${nextRevision}`);
   const secondWindow = (second as HTMLIFrameElement).contentWindow!;
   const secondPost = vi.spyOn(secondWindow, "postMessage");
   expect(first).toHaveAttribute("aria-hidden", "false");
   expect(second).toHaveAttribute("aria-hidden", "true");
   expect(
-    screen.getByRole("link", { name: "Download this revision" }),
+    screen.getByRole("link", { name: "Download revision 3" }),
   ).toHaveAttribute(
     "href",
     revisionArtifactPath(draftId, firstRevision, "download"),
@@ -203,14 +217,12 @@ test("old preview stays visible and stale, forged or cross-frame results cannot 
   );
   await waitFor(() => expect(second).toHaveAttribute("aria-hidden", "false"));
   expect(
-    screen.getByRole("link", { name: "Download this revision" }),
+    screen.getByRole("link", { name: "Download revision 7" }),
   ).toHaveAttribute(
     "href",
     revisionArtifactPath(draftId, nextRevision, "download"),
   );
-  expect(
-    screen.queryByTitle(`DOCX revision ${firstRevision} preview`),
-  ).toBeNull();
+  expect(screen.queryByTestId(`preview-${firstRevision}`)).toBeNull();
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
     revisionArtifactPath(draftId, firstRevision, "preview"),
     revisionArtifactPath(draftId, nextRevision, "preview"),
@@ -225,16 +237,20 @@ test("invalid artifact paths never fetch or offer a download", () => {
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="docx"
       previewUrl="https://attacker.invalid/preview"
     />,
   );
-  expect(screen.getByRole("alert")).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "file URL does not match the selected revision.",
+  );
   expect(
-    screen.queryByTitle(`DOCX revision ${firstRevision} preview`),
-  ).toBeNull();
+    screen.getByRole("button", { name: "Download revision 3" }),
+  ).toBeDisabled();
+  expect(screen.queryByTestId(`preview-${firstRevision}`)).toBeNull();
   expect(
-    screen.queryByRole("link", { name: "Download this revision" }),
+    screen.queryByRole("link", { name: "Download revision 3" }),
   ).toBeNull();
   expect(screen.queryByRole("link")).toBeNull();
   expect(fetchMock).not.toHaveBeenCalled();
@@ -252,12 +268,13 @@ test("only the current Office preview fetch reports HTTP 401", async () => {
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="docx"
       onUnauthorized={onUnauthorized}
     />,
   );
-  const first = (await screen.findByTitle(
-    `DOCX revision ${firstRevision} preview`,
+  const first = (await screen.findByTestId(
+    `preview-${firstRevision}`,
   )) as HTMLIFrameElement;
   fireEvent(
     window,
@@ -274,12 +291,13 @@ test("only the current Office preview fetch reports HTTP 401", async () => {
     <ComposerPreview
       draftId={draftId}
       revisionId={nextRevision}
+      revisionNumber={7}
       format="docx"
       onUnauthorized={onUnauthorized}
     />,
   );
-  const second = (await screen.findByTitle(
-    `DOCX revision ${nextRevision} preview`,
+  const second = (await screen.findByTestId(
+    `preview-${nextRevision}`,
   )) as HTMLIFrameElement;
   fireEvent(
     window,
@@ -315,12 +333,13 @@ test.each([
       <ComposerPreview
         draftId={draftId}
         revisionId={firstRevision}
+        revisionNumber={3}
         format="docx"
         onUnauthorized={onUnauthorized}
       />,
     );
-    const first = (await screen.findByTitle(
-      `DOCX revision ${firstRevision} preview`,
+    const first = (await screen.findByTestId(
+      `preview-${firstRevision}`,
     )) as HTMLIFrameElement;
     fireEvent(
       window,
@@ -335,11 +354,12 @@ test.each([
       <ComposerPreview
         draftId={draft}
         revisionId={revision}
+        revisionNumber={revision === firstRevision ? 3 : 7}
         format="docx"
         onUnauthorized={onUnauthorized}
       />,
     );
-    await screen.findByTitle(`DOCX revision ${revision} preview`);
+    await screen.findByTestId(`preview-${revision}`);
     finishFetch(new Response("expired", { status: 401 }));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(onUnauthorized).not.toHaveBeenCalled();
@@ -357,15 +377,16 @@ test("download callback receives the displayed artifact while another revision l
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="docx"
       onDownload={onDownload}
     />,
   );
-  fireEvent.click(
-    screen.getByRole("button", {
-      name: `Download requested revision ${firstRevision}`,
-    }),
-  );
+  const toolbar = screen.getByRole("group", { name: "Preview controls" });
+  const download = within(toolbar).getByRole("button", {
+    name: "Download revision 3",
+  });
+  fireEvent.click(download);
   expect(onDownload).toHaveBeenLastCalledWith(
     expect.objectContaining({
       draftId,
@@ -373,9 +394,10 @@ test("download callback receives the displayed artifact while another revision l
       downloadUrl: revisionArtifactPath(draftId, firstRevision, "download"),
     }),
   );
-  const frame = (await screen.findByTitle(
-    `DOCX revision ${firstRevision} preview`,
+  const frame = (await screen.findByTestId(
+    `preview-${firstRevision}`,
   )) as HTMLIFrameElement;
+  Object.defineProperty(frame, "clientWidth", { value: 432 });
   const post = vi.spyOn(frame.contentWindow!, "postMessage");
   fireEvent(
     window,
@@ -404,25 +426,34 @@ test("download callback receives the displayed artifact while another revision l
         ...renderMessage,
         type: "composer-preview-result",
         status: "ready",
+        pageWidthPx: 800,
       },
     }),
   );
-  await waitFor(() =>
-    expect(
-      screen.getByRole("button", { name: "Download this revision" }),
-    ).toBeInTheDocument(),
-  );
+  expect(await within(toolbar).findByText("50%")).toBeVisible();
+  expect(
+    within(toolbar).getByRole("button", { name: "Download revision 3" }),
+  ).toBe(download);
+  fireEvent.click(within(toolbar).getByRole("button", { name: "Zoom in" }));
+  expect(within(toolbar).getByText("75%")).toBeVisible();
   rerender(
     <ComposerPreview
       draftId={draftId}
       revisionId={nextRevision}
+      revisionNumber={7}
       format="docx"
       onDownload={onDownload}
     />,
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Download this revision" }),
+  const identity = await screen.findByText(
+    "Showing DOCX revision 3. Revision 7 is selected.",
   );
+  expect(toolbar.nextElementSibling).toBe(identity);
+  expect(identity).toHaveClass("text-muted");
+  expect(identity.nextElementSibling).toHaveTextContent(
+    "Preparing revision 7…",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Download revision 3" }));
   expect(onDownload).toHaveBeenLastCalledWith(
     expect.objectContaining({
       draftId,
@@ -432,9 +463,28 @@ test("download callback receives the displayed artifact while another revision l
   );
   expect(
     screen.queryByRole("button", {
-      name: `Download requested revision ${nextRevision}`,
+      name: "Download revision 7",
     }),
   ).toBeNull();
+  const next = (await screen.findByTestId(
+    `preview-${nextRevision}`,
+  )) as HTMLIFrameElement;
+  const nextPost = vi.spyOn(next.contentWindow!, "postMessage");
+  fireEvent(
+    window,
+    new MessageEvent("message", {
+      origin: "null",
+      source: next.contentWindow,
+      data: { type: "composer-preview-ready" },
+    }),
+  );
+  await waitFor(() =>
+    expect(nextPost).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "composer-preview-render", zoom: 0.75 }),
+      "*",
+      expect.any(Array),
+    ),
+  );
   vi.unstubAllGlobals();
 });
 
@@ -447,11 +497,12 @@ test("a child render failure removes only the pending frame", async () => {
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="docx"
     />,
   );
-  const frame = (await screen.findByTitle(
-    `DOCX revision ${firstRevision} preview`,
+  const frame = (await screen.findByTestId(
+    `preview-${firstRevision}`,
   )) as HTMLIFrameElement;
   const post = vi.spyOn(frame.contentWindow!, "postMessage");
   fireEvent(
@@ -489,15 +540,10 @@ test("a child render failure removes only the pending frame", async () => {
       "cannot be shown safely",
     ),
   );
-  expect(
-    screen.queryByTitle(`DOCX revision ${firstRevision} preview`),
-  ).toBeNull();
-  expect(
-    screen.queryByRole("link", { name: "Download this revision" }),
-  ).toBeNull();
+  expect(screen.queryByTestId(`preview-${firstRevision}`)).toBeNull();
   expect(
     screen.getByRole("link", {
-      name: `Download requested revision ${firstRevision}`,
+      name: "Download revision 3",
     }),
   ).toHaveAttribute(
     "href",
@@ -515,11 +561,12 @@ test("failed revision replacement retains the displayed revision's download", as
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="docx"
     />,
   );
-  const first = (await screen.findByTitle(
-    `DOCX revision ${firstRevision} preview`,
+  const first = (await screen.findByTestId(
+    `preview-${firstRevision}`,
   )) as HTMLIFrameElement;
   const firstPost = vi.spyOn(first.contentWindow!, "postMessage");
   fireEvent(
@@ -558,11 +605,12 @@ test("failed revision replacement retains the displayed revision's download", as
     <ComposerPreview
       draftId={draftId}
       revisionId={nextRevision}
+      revisionNumber={7}
       format="docx"
     />,
   );
-  const second = (await screen.findByTitle(
-    `DOCX revision ${nextRevision} preview`,
+  const second = (await screen.findByTestId(
+    `preview-${nextRevision}`,
   )) as HTMLIFrameElement;
   const secondPost = vi.spyOn(second.contentWindow!, "postMessage");
   fireEvent(
@@ -596,20 +644,18 @@ test("failed revision replacement retains the displayed revision's download", as
     }),
   );
   await waitFor(() =>
-    expect(
-      screen.queryByTitle(`DOCX revision ${nextRevision} preview`),
-    ).toBeNull(),
+    expect(screen.queryByTestId(`preview-${nextRevision}`)).toBeNull(),
   );
   expect(first).toHaveAttribute("aria-hidden", "false");
   expect(
-    screen.getByRole("link", { name: "Download this revision" }),
+    screen.getByRole("link", { name: "Download revision 3" }),
   ).toHaveAttribute(
     "href",
     revisionArtifactPath(draftId, firstRevision, "download"),
   );
   expect(
     screen.queryByRole("link", {
-      name: `Download requested revision ${nextRevision}`,
+      name: "Download revision 7",
     }),
   ).toBeNull();
   vi.unstubAllGlobals();
@@ -629,11 +675,12 @@ test("zoom and position messages apply only to the active Office frame", async (
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="pptx"
     />,
   );
-  const frame = (await screen.findByTitle(
-    `PPTX revision ${firstRevision} preview`,
+  const frame = (await screen.findByTestId(
+    `preview-${firstRevision}`,
   )) as HTMLIFrameElement;
   const post = vi.spyOn(frame.contentWindow!, "postMessage");
   fireEvent(

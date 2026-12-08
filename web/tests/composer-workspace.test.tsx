@@ -1063,7 +1063,10 @@ test("a stale draft save preserves the human's unsaved text for review", async (
 
 test("copy-forward restoration references the exact selected revision", async () => {
   const api = setup();
-  await screen.findByText(/Selected revision 1/);
+  await screen.findByRole("option", {
+    name: /^Revision 1(?: ·|$)/,
+    selected: true,
+  });
   fireEvent.click(
     screen.getByRole("button", { name: "Restore as new revision" }),
   );
@@ -1156,7 +1159,7 @@ test("Generate submits the current approved Markdown revision without a model ca
   expect(
     screen.getByRole("button", { name: "Download revision 1" }),
   ).not.toHaveAttribute("href");
-  expect(await screen.findByText(/Generation · DOCX · queued/)).toBeVisible();
+  expect(await screen.findByText(/Generation · DOCX · Queued/)).toBeVisible();
 });
 
 test("Generate publishes a source snapshot before reserving an approved Markdown revision", async () => {
@@ -1185,7 +1188,7 @@ test("Generate publishes a source snapshot before reserving an approved Markdown
   );
   expect(api.startGeneration).toHaveBeenCalledOnce();
   expect(screen.queryByText("Unapproved source revision")).toBeNull();
-  expect(await screen.findByText(/Generation · DOCX · queued/)).toBeVisible();
+  expect(await screen.findByText(/Generation · DOCX · Queued/)).toBeVisible();
 });
 
 test("Generate publishes current content when the Markdown artifact lacks approval metadata", async () => {
@@ -1321,7 +1324,12 @@ test("a lost generation response is recovered by owner list without resubmission
 test("a committed publication with a lost response reopens its exact revision and download", async () => {
   const api = setup({ markdown: true, recoveredPublication: true });
   const generatedId = "00000000-0000-4000-8000-000000000203";
-  expect(await screen.findByText(/Selected revision 2/)).toBeVisible();
+  expect(
+    await screen.findByRole("option", {
+      name: /^Revision 2(?: ·|$)/,
+      selected: true,
+    }),
+  ).toBeVisible();
   expect(api.revision).toHaveBeenCalledWith(draft.id, generatedId);
   expect(screen.getByText(`Native preview for ${generatedId}`)).toBeVisible();
   expect(
@@ -1377,7 +1385,7 @@ test("a human edit made while conversion runs prevents automatic publication ove
   const generate = await screen.findByRole("button", { name: "Generate DOCX" });
   await waitFor(() => expect(generate).toBeEnabled());
   fireEvent.click(generate);
-  await screen.findByText(/Generation · DOCX · queued/);
+  await screen.findByText(/Generation · DOCX · Queued/);
   fireEvent.change(screen.getByRole("textbox", { name: "Editable Markdown" }), {
     target: { value: "# New human edit during conversion" },
   });
@@ -1388,7 +1396,7 @@ test("a human edit made while conversion runs prevents automatic publication ove
   });
   expect(
     await screen.findByText(
-      /Generation · DOCX · succeeded/,
+      /Generation · DOCX · Succeeded/,
       {},
       { timeout: 5000 },
     ),
@@ -1580,7 +1588,7 @@ test("an exactly selected old revision stays in the selector after newest-page r
     screen.getByRole("combobox", { name: "Revision history" }),
   ).toHaveValue(revision.id);
   expect(
-    screen.getByRole("option", { name: "Revision 1 · publish_draft" }),
+    screen.getByRole("option", { name: "Revision 1 · Draft published" }),
   ).toBeInTheDocument();
   expect(
     screen.getByRole("button", { name: "Load older revisions" }),

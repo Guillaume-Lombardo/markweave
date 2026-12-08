@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { ApiError, type ApiTransport } from "../src/api/transport";
 import { AuthController } from "../src/auth/controller";
 import { AuthProvider } from "../src/auth/context";
-import { ComposerWorkspace } from "../src/composer/workspace";
+import { ComposerWorkspace, revisionLabel } from "../src/composer/workspace";
 import type { ComposerWorkspaceApi } from "../src/composer/workspace-api";
 
 const owner = {
@@ -344,7 +344,9 @@ test("a model step poll 403 reports the error but retains the exact human source
   expect(
     screen.getByRole("textbox", { name: "Editable Markdown" }),
   ).toHaveValue(draft.content);
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(
+    screen.getByRole("combobox", { name: "Revision history" }),
+  ).toHaveValue(revision.id);
   expect(api.publishProposal).not.toHaveBeenCalled();
 });
 
@@ -360,7 +362,7 @@ test("a generation poll reaching publishable success protects the old revision o
     ),
   });
   await settleInitial();
-  expect(screen.getByText(/Generation · DOCX · queued/)).toBeVisible();
+  expect(screen.getByText(/Generation · DOCX · Queued/)).toBeVisible();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2000);
   });
@@ -368,7 +370,9 @@ test("a generation poll reaching publishable success protects the old revision o
   expect(
     screen.getByRole("textbox", { name: "Editable Markdown" }),
   ).toHaveValue(draft.content);
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(
+    screen.getByRole("combobox", { name: "Revision history" }),
+  ).toHaveValue(revision.id);
   expect(api.publishGeneration).toHaveBeenCalledOnce();
   expect(api.startGeneration).not.toHaveBeenCalled();
 });
@@ -376,23 +380,95 @@ test("a generation poll reaching publishable success protects the old revision o
 const rawHtmlGuidance =
   "Remove the HTML or put literal angle-bracket text in a code span.";
 const markdownGuidance = "Review the Markdown and generate again.";
+const templateGuidance =
+  "Choose another template or ask its owner to update it.";
 
 test.each([
+  ["capture_source", "Source captured"],
+  ["publish_draft", "Draft published"],
+  ["publish_proposal:old-id", "Suggestion applied"],
+  ["restore", "Restored"],
+  ["fill_template", "Template filled"],
+  ["fill_plan_publish", "Template filled"],
+  ["regenerate_fill", "Template regenerated"],
+  ["draft_create", "Draft created"],
+  ["draft_update", "Draft edited"],
+  ["unknown:source", undefined],
+])("labels History operation %s", (operation, label) => {
+  expect(revisionLabel(operation)).toBe(label);
+});
+
+test.each<
+  [
+    string | null,
+    string | null,
+    string | null,
+    string | null,
+    string | null,
+    string | null,
+  ]
+>([
   [
     "validation",
     "raw_html",
     "Markdown input contains raw HTML. [html_active_markup at 3:1]",
     rawHtmlGuidance,
+    "Markdown input contains raw HTML at line 3, column 1.",
+    "html_active_markup",
   ],
-  // Guidance follows the stable detail, not the wording of the message.
-  ["validation", "raw_html", "Reworded raw markup failure.", rawHtmlGuidance],
-  ["validation", null, "Markdown input contains raw HTML.", markdownGuidance],
-  ["validation", null, "Markdown is empty.", markdownGuidance],
-  ["pandoc_failed", "raw_html", "Pandoc could not convert the document.", null],
-  [null, null, null, null],
+  [
+    "validation",
+    null,
+    "[markdown_image at 1:1] Missing local image. Attach the folder or a ZIP containing the image.",
+    "Choose a ZIP containing the Markdown file and the image.",
+    "Missing local image at line 1, column 1.",
+    "markdown_image",
+  ],
+  [
+    "validation",
+    null,
+    "[source_integrity] The source could not be verified. Choose it again and retry.",
+    "Choose it again and retry.",
+    "The source could not be verified.",
+    "source_integrity",
+  ],
+  [
+    "template_integrity",
+    null,
+    `[limit_exceeded] Template exceeds configured limits. ${templateGuidance}`,
+    templateGuidance,
+    "Template exceeds configured limits.",
+    "limit_exceeded",
+  ],
+  [
+    "validation",
+    "raw_html",
+    "Reworded raw markup failure.",
+    rawHtmlGuidance,
+    null,
+    null,
+  ],
+  [
+    "validation",
+    null,
+    "Markdown input contains raw HTML.",
+    markdownGuidance,
+    null,
+    null,
+  ],
+  ["validation", null, "Markdown is empty.", markdownGuidance, null, null],
+  [
+    "pandoc_failed",
+    "raw_html",
+    "Pandoc could not convert the document.",
+    null,
+    null,
+    null,
+  ],
+  [null, null, null, null, null, null],
 ])(
   "a failed generation (%s, %s) shows its reason and keeps the previous revision",
-  async (code, detail, message, guidance) => {
+  async (code, detail, message, guidance, cleaned, diagnosticCode) => {
     vi.useFakeTimers();
     const api = setup({
       savedGeneration: generation.id,
@@ -412,21 +488,39 @@ test.each([
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-    expect(screen.getByText(/Generation · DOCX · failed/)).toBeVisible();
+    expect(screen.getByText(/Generation · DOCX · Failed/)).toBeVisible();
     expect(screen.queryByText("Generating DOCX…")).toBeNull();
-    const alert = screen
-      .getByText(message ?? "Generation failed.")
-      .closest('[role="alert"]');
+    const reason = screen.getByText(cleaned ?? message ?? "Generation failed.");
+    const alert = reason.closest('[role="alert"]');
     expect(alert).toBeVisible();
-    expect(alert).toHaveTextContent(message ?? "Generation failed.");
-    for (const text of [rawHtmlGuidance, markdownGuidance]) {
-      if (text === guidance) expect(alert).toHaveTextContent(text);
-      else expect(alert).not.toHaveTextContent(text);
+    expect(reason).toHaveClass("font-medium", "text-danger");
+    if (guidance) {
+      expect(reason.nextElementSibling).toHaveTextContent(guidance);
+      expect(reason.nextElementSibling).toHaveClass("text-ink");
+    } else {
+      expect(reason.nextElementSibling).toBeNull();
+    }
+    const summary = screen.getByText("Generation · DOCX · Failed");
+    const disclosedCode = diagnosticCode ?? detail ?? code;
+    if (disclosedCode) {
+      expect(alert).not.toHaveTextContent(disclosedCode);
+      if (diagnosticCode)
+        expect(reason).toHaveAttribute("title", diagnosticCode);
+      const details = summary.closest("details")!;
+      expect(
+        within(details).getByText(`Code: ${disclosedCode}`),
+      ).not.toBeVisible();
+      fireEvent.click(summary);
+      expect(within(details).getByText(`Code: ${disclosedCode}`)).toBeVisible();
+    } else {
+      expect(summary.tagName).toBe("P");
     }
     expect(
       screen.getByRole("textbox", { name: "Editable Markdown" }),
     ).toHaveValue(draft.content);
-    expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+    expect(
+      screen.getByRole("combobox", { name: "Revision history" }),
+    ).toHaveValue(revision.id);
     expect(api.publishGeneration).not.toHaveBeenCalled();
   },
 );
@@ -455,7 +549,9 @@ test.each([false, true])(
         : {}),
     });
     await settleInitial();
-    expect(screen.getByText(/Selected revision 2/)).toBeVisible();
+    expect(
+      screen.getByRole("combobox", { name: "Revision history" }),
+    ).toHaveValue(generatedRevision.id);
     expect(screen.queryByText(failed.error_message)).toBeNull();
     expect(sessionStorage.getItem(generationKey)).toBeNull();
     expect(api.generations).toHaveBeenCalledWith(draft.id);
@@ -508,15 +604,15 @@ test("a successful generation poll publishes and opens only its exact committed 
     publicationResult: generatedRevision,
   });
   await settleInitial();
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(
+    screen.getByRole("combobox", { name: "Revision history" }),
+  ).toHaveValue(revision.id);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2000);
   });
   expect(
-    screen.getByText(
-      new RegExp(`Selected revision 2 · ${generatedRevision.id}`),
-    ),
-  ).toBeVisible();
+    screen.getByRole("combobox", { name: "Revision history" }),
+  ).toHaveValue(generatedRevision.id);
   expect(api.publishGeneration).toHaveBeenCalledWith(
     draft,
     generation.id,
@@ -553,7 +649,9 @@ test.each([
       expect(
         screen.getByRole("textbox", { name: "Editable Markdown" }),
       ).toHaveValue(draft.content);
-      expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+      expect(
+        screen.getByRole("combobox", { name: "Revision history" }),
+      ).toHaveValue(revision.id);
     }
     expect(api.publishGeneration).not.toHaveBeenCalled();
   },
@@ -619,10 +717,8 @@ test("a saved result already displayed clears its resume handle without republis
   });
   await settleInitial();
   expect(
-    screen.getByText(
-      new RegExp(`Selected revision 2 · ${generatedRevision.id}`),
-    ),
-  ).toBeVisible();
+    screen.getByRole("combobox", { name: "Revision history" }),
+  ).toHaveValue(generatedRevision.id);
   expect(sessionStorage.getItem(generationKey)).toBeNull();
   expect(api.publishGeneration).not.toHaveBeenCalled();
   expect(api.startGeneration).not.toHaveBeenCalled();
@@ -640,7 +736,9 @@ test("a publish 403 keeps the old revision and retries with the original request
   });
   await settleInitial();
   expect(screen.getByText("Publication was revoked.")).toBeVisible();
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(
+    screen.getByRole("combobox", { name: "Revision history" }),
+  ).toHaveValue(revision.id);
   expect(
     screen.getByRole("textbox", { name: "Editable Markdown" }),
   ).toHaveValue(draft.content);
@@ -653,10 +751,8 @@ test("a publish 403 keeps the old revision and retries with the original request
   expect(api.publishGeneration).toHaveBeenCalledTimes(2);
   expect(api.publishGeneration.mock.calls[1]?.[2]).toBe(firstKey);
   expect(
-    screen.getByText(
-      new RegExp(`Selected revision 2 · ${generatedRevision.id}`),
-    ),
-  ).toBeVisible();
+    screen.getByRole("combobox", { name: "Revision history" }),
+  ).toHaveValue(generatedRevision.id);
   expect(api.startGeneration).not.toHaveBeenCalled();
 });
 
@@ -675,7 +771,9 @@ test("a delayed exact result fetch cannot displace a draft selected while it was
   });
   await settleInitial();
   expect(api.revision).toHaveBeenCalledWith(draft.id, generatedRevision.id);
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(
+    screen.getByRole("combobox", { name: "Revision history" }),
+  ).toHaveValue(revision.id);
   expect(screen.queryByText("Generating DOCX…")).toBeNull();
   fireEvent.change(screen.getByRole("combobox", { name: "Saved drafts" }), {
     target: { value: secondDraft.id },
@@ -692,7 +790,7 @@ test("a delayed exact result fetch cannot displace a draft selected while it was
     screen.getByRole("textbox", { name: "Editable Markdown" }),
   ).toHaveValue(secondDraft.content);
   expect(
-    screen.getByText(new RegExp(`Selected revision 1 · ${secondRevision.id}`)),
-  ).toBeVisible();
+    screen.getByRole("combobox", { name: "Revision history" }),
+  ).toHaveValue(secondRevision.id);
   expect(api.publishGeneration).not.toHaveBeenCalled();
 });

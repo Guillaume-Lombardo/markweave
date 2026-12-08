@@ -325,7 +325,7 @@ async function docxTextEdits(alice, bob, suffix) {
     .getByRole("combobox", { name: "Saved drafts" })
     .selectOption(draft.id);
   await alice
-    .frameLocator(`iframe[title="DOCX revision ${edited.id} preview"]`)
+    .frameLocator(`iframe[data-testid="preview-${edited.id}"]`)
     .getByText(expectedTitle, { exact: true })
     .waitFor();
 
@@ -480,7 +480,7 @@ async function pptxTextEdits(alice, bob, suffix) {
     .getByRole("combobox", { name: "Saved drafts" })
     .selectOption(draft.id);
   await alice
-    .frameLocator(`iframe[title="PPTX revision ${edited.id} preview"]`)
+    .frameLocator(`iframe[data-testid="preview-${edited.id}"]`)
     .locator("#document")
     .getByText(editedTitle, { exact: true })
     .waitFor();

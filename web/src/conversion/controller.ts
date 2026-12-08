@@ -24,6 +24,7 @@ import { ApiError, ApiTransport, type JsonResult } from "../api/transport";
 import { appendDocumentOptions } from "./document-options";
 import type { SavedConversionInputs } from "./persistence";
 import { PackageError, prepareSelection, type SelectedFile } from "./packaging";
+import { formatDiagnostic } from "./warnings";
 
 const TERMINAL_STATES = new Set([
   "succeeded",
@@ -33,8 +34,31 @@ const TERMINAL_STATES = new Set([
 ]);
 const POLL_START_MS = 1_000;
 const POLL_MAX_MS = 10_000;
+const RECENT_LIMIT = 8;
 export const SOURCE_REQUIRED = "Choose a Markdown file, ZIP, or folder.";
 const SAFE_FAILURE = "The request could not be completed. Try again.";
+
+export const outputLabels = {
+  docx: "DOCX",
+  pdf: "PDF",
+  html: "HTML",
+  odt: "ODT",
+  both: "DOCX + PDF",
+  pptx: "PPTX",
+  "pptx-bundle": "PPTX + source ZIP",
+} satisfies Record<JobOutput, string>;
+
+const documentProgress: Partial<Record<JobOutput, string>> = {
+  docx: "Creating the DOCX file",
+  pdf: "Creating the PDF file",
+  html: "Creating the HTML file",
+  odt: "Creating the ODT file",
+  both: "Creating the DOCX and PDF files",
+};
+
+export function supportsPdfProfile(output: JobOutput): boolean {
+  return output === "pdf" || output === "both";
+}
 
 export type TemplateSelection = {
   id: string;
@@ -170,11 +194,11 @@ export class ConversionController {
   private async loadRecent(signal: AbortSignal): Promise<ConversionResponse[]> {
     const family = this.presentation ? "presentation" : "document";
     const page = await this.api.json(
-      `/api/v1/conversions?offset=0&limit=10&output_family=${family}&expired=false`,
+      `/api/v1/conversions?offset=0&limit=${RECENT_LIMIT}&output_family=${family}&expired=false`,
       vListConversionsApiV1ConversionsGetResponse,
       { signal },
     );
-    return page.items;
+    return page.items.slice(0, RECENT_LIMIT);
   }
 
   async refreshInactiveJobs(signal: AbortSignal): Promise<void> {
@@ -613,9 +637,9 @@ export class ConversionController {
     } else {
       appendDocumentOptions(
         form,
-        this.state.output === "docx"
-          ? { ...this.state.documentOptions, pdf_profile: undefined }
-          : this.state.documentOptions,
+        supportsPdfProfile(this.state.output)
+          ? this.state.documentOptions
+          : { ...this.state.documentOptions, pdf_profile: undefined },
       );
     }
     if (this.state.selection) {
@@ -972,12 +996,20 @@ export function nextPollDelay(currentMilliseconds: number): number {
   return Math.min(Math.ceil(currentMilliseconds * 1.6), POLL_MAX_MS);
 }
 
+export function conversionFailure(job: ConversionResponse) {
+  const { text, guidance } = formatDiagnostic(
+    job.error_code === "source_integrity"
+      ? "Couldn't verify the uploaded file. Choose it again and retry."
+      : (job.error_message ?? ""),
+    job.error_code,
+  );
+  return { message: text || "The conversion failed.", guidance };
+}
+
 export function statusPresentation(job: ConversionResponse): string {
   if (job.state === "failed") {
-    if (job.error_code === "source_integrity") {
-      return "Couldn't verify the uploaded file. Choose it again and retry.";
-    }
-    return job.error_message || "The conversion failed.";
+    const { message, guidance } = conversionFailure(job);
+    return guidance ? `${message} ${guidance}` : message;
   }
   if (job.state === "cancelled") return "The conversion was cancelled.";
   if (job.state === "expired")
@@ -989,7 +1021,7 @@ export function statusPresentation(job: ConversionResponse): string {
   const steps: Record<string, string> = {
     validating: "Validating the package",
     rendering: "Rendering diagrams and images",
-    docx: "Creating the DOCX file",
+    docx: documentProgress[job.output] ?? "Creating the DOCX file",
     pptx: "Creating the PowerPoint file",
     pdf: "Creating the PDF file",
     publishing: "Publishing the result",
@@ -1060,7 +1092,7 @@ function upsertRecent(
 ): ConversionResponse[] {
   return [job, ...recent.filter((candidate) => candidate.id !== job.id)]
     .filter((candidate) => candidate.state !== "expired")
-    .slice(0, 10);
+    .slice(0, RECENT_LIMIT);
 }
 
 function errorMessage(error: unknown, fallback = SAFE_FAILURE): string {

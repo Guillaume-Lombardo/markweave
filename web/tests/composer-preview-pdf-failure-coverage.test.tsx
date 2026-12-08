@@ -185,31 +185,37 @@ test("a broken thumbnail encoder does not hide pages or prevent nearby thumbnail
   view.unmount();
 });
 
-test("a later page render failure is local to navigation and leaves the committed PDF usable", async () => {
-  const loaded = documentTask();
-  let rejectSecondPage = false;
-  loaded.getPage.mockImplementation(async (number: number) => {
-    if (number === 2 && rejectSecondPage)
-      throw new Error("Page two cannot be rendered");
-    return loaded.page;
-  });
-  pdf.getDocument.mockReturnValue(loaded.task);
-  const onReady = vi.fn();
-  const onError = vi.fn();
-  const view = render(preview("A", { onReady, onError }));
-  await waitFor(() => expect(onReady).toHaveBeenCalledWith("A"));
-  rejectSecondPage = true;
-  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Page two cannot be rendered",
-  );
-  expect(onError).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
-  expect(await screen.findByText("Page 1 of 3")).toBeVisible();
-  expect(screen.getByLabelText("PDF page 1")).toBeVisible();
-  view.unmount();
-  expect(loaded.destroy).toHaveBeenCalledOnce();
-});
+test.each([
+  [new Error("Page two cannot be rendered"), "Page two cannot be rendered"],
+  ["unexpected rejection", "rendering failed."],
+])(
+  "a later page render failure (%s) leaves the committed PDF usable",
+  async (failure, reason) => {
+    const loaded = documentTask();
+    let rejectSecondPage = false;
+    loaded.getPage.mockImplementation(async (number: number) => {
+      if (number === 2 && rejectSecondPage) throw failure;
+      return loaded.page;
+    });
+    pdf.getDocument.mockReturnValue(loaded.task);
+    const onReady = vi.fn();
+    const onError = vi.fn();
+    const view = render(preview("A", { onReady, onError }));
+    await waitFor(() => expect(onReady).toHaveBeenCalledWith("A"));
+    rejectSecondPage = true;
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(`Page 2 can't be shown: ${reason}`);
+    expect(alert).toHaveClass("mb-2", "text-sm", "text-danger");
+    expect(onError).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+    expect(await screen.findByText("Page 1 of 3")).toBeVisible();
+    expect(screen.getByLabelText("PDF page 1")).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    view.unmount();
+    expect(loaded.destroy).toHaveBeenCalledOnce();
+  },
+);
 
 test("a non-Error PDF fetch failure reports a safe message, then a later revision becomes usable", async () => {
   const fetchMock = vi.mocked(fetch);
@@ -217,13 +223,10 @@ test("a non-Error PDF fetch failure reports a safe message, then a later revisio
   const onReady = vi.fn();
   const onError = vi.fn();
   const view = render(preview("A", { onReady, onError }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "The PDF preview failed.",
+  await waitFor(() =>
+    expect(onError).toHaveBeenCalledExactlyOnceWith("A", "PDF preview failed."),
   );
-  expect(onError).toHaveBeenCalledExactlyOnceWith(
-    "A",
-    "The PDF preview failed.",
-  );
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(pdf.getDocument).not.toHaveBeenCalled();
 
   view.rerender(preview("B", { onReady, onError }));
@@ -260,6 +263,7 @@ test("an invalid replacement identity keeps the committed PDF and its exact down
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="pdf"
       onActiveRevisionChange={onActiveRevisionChange}
     />,
@@ -271,22 +275,23 @@ test("an invalid replacement identity keeps the committed PDF and its exact down
   );
   const oldDownload = revisionArtifactPath(draftId, firstRevision, "download");
   expect(
-    screen.getByRole("link", { name: "Download this revision" }),
+    screen.getByRole("link", { name: "Download revision 3" }),
   ).toHaveAttribute("href", oldDownload);
   view.rerender(
     <ComposerPreview
       draftId={draftId}
       revisionId="not-a-revision"
+      revisionNumber={7}
       format="pdf"
       onActiveRevisionChange={onActiveRevisionChange}
     />,
   );
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Invalid revision identity.",
+    "revision identity is invalid.",
   );
   expect(screen.getByLabelText("PDF page 1")).toBeVisible();
   expect(
-    screen.getByRole("link", { name: "Download this revision" }),
+    screen.getByRole("link", { name: "Download revision 3" }),
   ).toHaveAttribute("href", oldDownload);
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(onActiveRevisionChange).toHaveBeenLastCalledWith(
@@ -316,11 +321,12 @@ test("malformed Office frame messages cannot start a fetch, and a failed render 
     <ComposerPreview
       draftId={draftId}
       revisionId={firstRevision}
+      revisionNumber={3}
       format="docx"
     />,
   );
-  const first = (await screen.findByTitle(
-    `DOCX revision ${firstRevision} preview`,
+  const first = (await screen.findByTestId(
+    `preview-${firstRevision}`,
   )) as HTMLIFrameElement;
   const send = (frame: HTMLIFrameElement, data: unknown) =>
     fireEvent(
@@ -336,22 +342,19 @@ test("malformed Office frame messages cannot start a fetch, and a failed render 
   send(first, 42);
   expect(fetchMock).not.toHaveBeenCalled();
   send(first, { type: "composer-preview-ready" });
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "The preview failed.",
-  );
-  expect(
-    screen.queryByTitle(`DOCX revision ${firstRevision} preview`),
-  ).toBeNull();
+  expect(await screen.findByRole("alert")).toHaveTextContent("preview failed.");
+  expect(screen.queryByTestId(`preview-${firstRevision}`)).toBeNull();
 
   view.rerender(
     <ComposerPreview
       draftId={draftId}
       revisionId={nextRevision}
+      revisionNumber={7}
       format="docx"
     />,
   );
-  const next = (await screen.findByTitle(
-    `DOCX revision ${nextRevision} preview`,
+  const next = (await screen.findByTestId(
+    `preview-${nextRevision}`,
   )) as HTMLIFrameElement;
   const post = vi.spyOn(next.contentWindow!, "postMessage");
   send(next, { type: "composer-preview-ready" });
@@ -368,7 +371,7 @@ test("malformed Office frame messages cannot start a fetch, and a failed render 
   send(next, { ...request, type: "composer-preview-result", status: "ready" });
   await waitFor(() =>
     expect(
-      screen.getByRole("link", { name: "Download this revision" }),
+      screen.getByRole("link", { name: "Download revision 7" }),
     ).toHaveAttribute(
       "href",
       revisionArtifactPath(draftId, nextRevision, "download"),
@@ -383,11 +386,12 @@ test("malformed Office frame messages cannot start a fetch, and a failed render 
     <ComposerPreview
       draftId={draftId}
       revisionId={lastRevision}
+      revisionNumber={9}
       format="docx"
     />,
   );
-  const last = (await screen.findByTitle(
-    `DOCX revision ${lastRevision} preview`,
+  const last = (await screen.findByTestId(
+    `preview-${lastRevision}`,
   )) as HTMLIFrameElement;
   const lastPost = vi.spyOn(last.contentWindow!, "postMessage");
   send(last, { type: "composer-preview-ready" });

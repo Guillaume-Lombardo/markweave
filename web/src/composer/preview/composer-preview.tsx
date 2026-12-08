@@ -11,11 +11,13 @@ import {
   verifySha256,
 } from "./bytes";
 import { PdfPreview } from "./pdf-preview";
+import { docxFit } from "./docx-fit";
 
 type PreviewFormat = "docx" | "pptx" | "pdf";
 export type ActivePreviewRevision = {
   draftId: string;
   revisionId: string;
+  revisionNumber: number;
   format: PreviewFormat;
   downloadUrl: string;
 };
@@ -29,15 +31,24 @@ type OfficeFrame = {
   token: string;
   draftId: string;
   revisionId: string;
+  revisionNumber: number;
   format: "docx" | "pptx";
   previewUrl: string;
   downloadUrl: string;
   previewSha256?: string;
 };
 
+type PreviewFailure = {
+  draftId: string;
+  revisionNumber: number;
+  reason: string;
+};
+const unsafePreview = "document cannot be shown safely in the native preview.";
+
 export interface ComposerPreviewProps {
   draftId: string;
   revisionId: string;
+  revisionNumber: number;
   format: PreviewFormat;
   previewUrl?: string;
   downloadUrl?: string;
@@ -58,6 +69,7 @@ const MIME: Record<"docx" | "pptx", string> = {
 export function ComposerPreview({
   draftId,
   revisionId,
+  revisionNumber,
   format,
   previewUrl,
   downloadUrl,
@@ -71,9 +83,10 @@ export function ComposerPreview({
 }: ComposerPreviewProps) {
   const [frames, setFrames] = useState<OfficeFrame[]>([]);
   const [activeToken, setActiveToken] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<PreviewFailure | null>(null);
   const [loading, setLoading] = useState(false);
-  const [zoom, setZoom] = useState(1);
+  const [manualZoom, setManualZoom] = useState<number>();
+  const [fittedZoom, setFittedZoom] = useState(1);
   const [activeArtifact, setActiveArtifact] = useState<PreviewArtifact | null>(
     null,
   );
@@ -88,10 +101,7 @@ export function ComposerPreview({
   const unauthorizedRef = useRef(onUnauthorized);
   const reportedActiveRef = useRef<ActivePreviewRevision | null>(null);
   const position = useRef(0);
-  const zoomRef = useRef(zoom);
-  useEffect(() => {
-    zoomRef.current = zoom;
-  }, [zoom]);
+  const manualZoomRef = useRef<number | undefined>(undefined);
   useEffect(() => {
     activeChangeRef.current = onActiveRevisionChange;
   }, [onActiveRevisionChange]);
@@ -100,6 +110,7 @@ export function ComposerPreview({
       const active = {
         draftId: activeForDraft.draftId,
         revisionId: activeForDraft.revisionId,
+        revisionNumber: activeForDraft.revisionNumber,
         format: activeForDraft.format,
         downloadUrl: activeForDraft.downloadUrl,
       };
@@ -133,7 +144,7 @@ export function ComposerPreview({
       revisionArtifactPath(draftId, revisionId, "download"),
     );
   } catch (caught) {
-    pathError = caught instanceof Error ? caught.message : "Invalid revision.";
+    pathError = caught instanceof Error ? caught.message : "invalid revision.";
   }
 
   const requestKey = `${draftId}:${revisionId}:${format}:${expectedPreview}:${expectedDownload}:${previewSha256 ?? ""}:${maxSerializedMarkupBytes ?? "default"}`;
@@ -145,6 +156,7 @@ export function ComposerPreview({
   const requested: PreviewArtifact = {
     draftId,
     revisionId,
+    revisionNumber,
     format,
     requestKey,
     previewUrl: expectedPreview,
@@ -170,6 +182,7 @@ export function ComposerPreview({
       token: crypto.randomUUID(),
       draftId,
       revisionId,
+      revisionNumber,
       format,
       previewUrl: expectedPreview,
       downloadUrl: expectedDownload,
@@ -246,7 +259,7 @@ export function ComposerPreview({
                 format: pending.format,
                 bytes,
                 maxSerializedMarkupBytes,
-                zoom: zoomRef.current,
+                zoom: manualZoomRef.current,
                 position: position.current,
               },
               "*",
@@ -259,9 +272,12 @@ export function ComposerPreview({
             )
               return;
             setLoading(false);
-            setError(
-              caught instanceof Error ? caught.message : "The preview failed.",
-            );
+            setError({
+              draftId: pending.draftId,
+              revisionNumber: pending.revisionNumber,
+              reason:
+                caught instanceof Error ? caught.message : "preview failed.",
+            });
             setFrames((current) =>
               current.filter((item) => item.token !== pending.token),
             );
@@ -293,7 +309,11 @@ export function ComposerPreview({
         data.type === "composer-preview-runtime-error" &&
         matching.token === activeRef.current
       ) {
-        setError("This document cannot be shown safely in the native preview.");
+        setError({
+          draftId: matching.draftId,
+          revisionNumber: matching.revisionNumber,
+          reason: unsafePreview,
+        });
         return;
       }
       if (
@@ -305,11 +325,20 @@ export function ComposerPreview({
       pendingRef.current = null;
       controllers.current.delete(matching.token);
       if (data.status === "ready") {
+        if (matching.format === "docx") {
+          setFittedZoom(
+            docxFit(
+              frameElements.current.get(matching.token)?.clientWidth ?? 0,
+              data.pageWidthPx,
+            ),
+          );
+        }
         activeRef.current = matching.token;
         setActiveToken(matching.token);
         setActiveArtifact({
           draftId: matching.draftId,
           revisionId: matching.revisionId,
+          revisionNumber: matching.revisionNumber,
           format: matching.format,
           requestKey,
           previewUrl: matching.previewUrl,
@@ -323,16 +352,25 @@ export function ComposerPreview({
         setFrames((current) =>
           current.filter((item) => item.token !== matching.token),
         );
-        setError("This document cannot be shown safely in the native preview.");
+        setError({
+          draftId: matching.draftId,
+          revisionNumber: matching.revisionNumber,
+          reason: unsafePreview,
+        });
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [frames, maxBytes, maxSerializedMarkupBytes, requestKey]);
 
+  const automaticZoom = activeForDraft?.format === "docx" ? fittedZoom : 1;
+  const zoom = manualZoom ?? automaticZoom;
   const changeZoom = (next: number) => {
-    const bounded = Math.min(2, Math.max(0.5, next));
-    setZoom(bounded);
+    const minimum = Math.min(0.5, automaticZoom, zoom);
+    const bounded = Math.min(2, Math.max(minimum, next));
+    if (bounded === zoom) return;
+    manualZoomRef.current = bounded;
+    setManualZoom(bounded);
     for (const frame of frames) {
       frameElements.current.get(frame.token)?.contentWindow?.postMessage(
         {
@@ -370,10 +408,10 @@ export function ComposerPreview({
     setError(null);
   };
 
-  const onPdfError = (key: string, message: string) => {
-    if (format !== "pdf" || pathError || key !== requestKey) return;
+  const onPdfError = (key: string, reason: string) => {
+    if (format !== "pdf" || pathError || key !== requestKeyRef.current) return;
     setLoading(false);
-    setError(message);
+    setError({ draftId, revisionNumber, reason });
   };
 
   const onPdfUnauthorized = (key: string) => {
@@ -382,20 +420,27 @@ export function ComposerPreview({
     unauthorizedRef.current?.();
   };
 
+  const failure = pathError
+    ? { revisionNumber, reason: pathError }
+    : error?.draftId === draftId
+      ? error
+      : null;
+  const downloadable = activeForDraft ?? (pathError ? null : requested);
+
   return (
-    <section className={className} aria-label="Revision preview">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
-        <div className="flex items-center gap-2">
-          <strong className="text-sm">
-            {displayFormat.toUpperCase()}
-            {activeForDraft
-              ? ` revision ${activeForDraft.revisionId}`
-              : ""}{" "}
-            preview
-          </strong>
-          {loading && <span role="status">Preparing revision…</span>}
-        </div>
-        <div className="mt-2 flex min-w-0 flex-wrap items-end gap-2">
+    <section
+      className={`relative ${className ?? ""}`}
+      aria-label="Revision preview"
+    >
+      <div
+        role="group"
+        aria-label="Preview controls"
+        className="flex flex-wrap items-center justify-between gap-2 pb-3 sm:flex-nowrap"
+      >
+        <strong className="shrink-0 text-sm">
+          {displayFormat.toUpperCase()} preview
+        </strong>
+        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
           <Button
             size="sm"
             type="button"
@@ -404,7 +449,10 @@ export function ComposerPreview({
           >
             −
           </Button>
-          <span aria-live="polite" className="self-center">
+          <span
+            aria-live="polite"
+            className="w-12 shrink-0 self-center text-center tabular-nums"
+          >
             {Math.round(zoom * 100)}%
           </span>
           <Button
@@ -415,44 +463,39 @@ export function ComposerPreview({
           >
             +
           </Button>
-          {activeForDraft &&
-            (onDownload ? (
-              <Button
-                size="sm"
-                type="button"
-                onClick={() => void onDownload(activeForDraft)}
-                className="underline"
-              >
-                Download this revision
-              </Button>
-            ) : (
-              <a
-                href={activeForDraft.downloadUrl}
-                download
-                className="underline"
-              >
-                Download this revision
-              </a>
-            ))}
+          {onDownload || !downloadable ? (
+            <Button
+              size="sm"
+              type="button"
+              disabled={!downloadable}
+              onClick={() => downloadable && void onDownload?.(downloadable)}
+            >
+              Download revision {downloadable?.revisionNumber ?? revisionNumber}
+            </Button>
+          ) : (
+            <a href={downloadable.downloadUrl} download className="underline">
+              Download revision {downloadable.revisionNumber}
+            </a>
+          )}
         </div>
       </div>
-      {(pathError || error) && <p role="alert">{pathError || error}</p>}
-      {!pathError &&
-        !activeForDraft &&
-        (onDownload ? (
-          <Button
-            size="sm"
-            type="button"
-            onClick={() => void onDownload(requested)}
-            className="underline"
-          >
-            Download requested revision {revisionId}
-          </Button>
-        ) : (
-          <a href={expectedDownload} download className="underline">
-            Download requested revision {revisionId}
-          </a>
-        ))}
+      {activeForDraft && (
+        <p aria-live="polite" className="mb-2 text-sm text-muted">
+          {`Showing ${activeForDraft.format.toUpperCase()} revision ${activeForDraft.revisionNumber}.`}
+          {activeForDraft.revisionId !== revisionId &&
+            ` Revision ${revisionNumber} is selected.`}
+        </p>
+      )}
+      {failure ? (
+        <p role="alert" className="mb-2 text-sm text-danger">
+          Revision {failure.revisionNumber} can&apos;t be previewed:{" "}
+          {failure.reason}
+        </p>
+      ) : loading ? (
+        <p role="status" className="mb-2 text-sm text-muted">
+          Preparing revision {revisionNumber}…
+        </p>
+      ) : null}
       {pdfSource && (
         <div aria-hidden={!pdfVisible} className={pdfVisible ? "" : "hidden"}>
           <PdfPreview
@@ -461,19 +504,20 @@ export function ComposerPreview({
             maxBytes={pdfSource.maxBytes}
             revisionKey={pdfSource.requestKey}
             sha256={pdfSource.previewSha256}
-            zoom={zoom}
+            zoom={manualZoom ?? 1}
             onReady={onPdfReady}
             onError={onPdfError}
             onUnauthorized={onPdfUnauthorized}
           />
         </div>
       )}
+      {/* Keep the pending Office frame at the preview width behind a displayed PDF. */}
       <div
         aria-hidden={!officeVisible}
         className={
           officeVisible
-            ? "relative min-h-[34rem] overflow-hidden rounded border border-slate-300 bg-slate-100"
-            : "hidden"
+            ? "relative min-h-[34rem] overflow-hidden rounded-card border border-line bg-subtle"
+            : "pointer-events-none invisible absolute inset-x-0 top-0 border border-transparent"
         }
       >
         {frames
@@ -485,7 +529,8 @@ export function ComposerPreview({
                 if (element) frameElements.current.set(frame.token, element);
                 else frameElements.current.delete(frame.token);
               }}
-              title={`${frame.format.toUpperCase()} revision ${frame.revisionId} preview`}
+              data-testid={`preview-${frame.revisionId}`}
+              title={`${frame.format.toUpperCase()} revision preview`}
               src="/composer-preview"
               sandbox="allow-scripts"
               aria-hidden={frame.token !== activeToken || !officeVisible}
@@ -504,14 +549,14 @@ export function ComposerPreview({
           ))}
       </div>
       {displayFormat === "docx" && (
-        <p className="pt-2 text-xs text-slate-600">
+        <p className="pt-2 text-xs/[16px] text-muted">
           Native Word preview shows explicit page breaks. Natural Word
           pagination, some lists, footnotes, and fonts may differ. Download the
           revision for final review.
         </p>
       )}
       {displayFormat === "pptx" && (
-        <p className="pt-2 text-xs text-slate-600">
+        <p className="pt-2 text-xs/[16px] text-muted">
           Native PowerPoint preview may differ for grouped shapes, unsupported
           effects, and fonts. Download the revision for final review.
         </p>

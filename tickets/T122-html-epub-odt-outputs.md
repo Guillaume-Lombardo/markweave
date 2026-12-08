@@ -54,6 +54,9 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
   fits beside the workspace switcher and menu within the header row.
 - 2026-12-07: Merged in PR #411 (`f62d4acc`) after required checks and an approved security re-review; released in 0.10.0. Done in Linear. Remaining nits are tracked as follow-ups: the ODT validator should allow only empty directories under `Configurations2/` and inspect members without a manifest type, and the `lang` example should use `en-US`.
 
+- 2026-12-08: [T206](T206-browser-html-odt-and-round9-ui-fixes.md) delivers the browser-selection
+  criterion with HTML and ODT choices in 2docx and browser download coverage.
+
 ## Synchronization
 
 Keep status, scope, acceptance criteria, dependencies, and progress aligned with G1L-653.

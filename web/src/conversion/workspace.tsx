@@ -31,7 +31,9 @@ import { useAuth } from "../auth/context";
 import {
   ConversionController,
   isJobPending,
+  outputLabels,
   SOURCE_REQUIRED,
+  supportsPdfProfile,
 } from "./controller";
 import { droppedFiles, selectedFiles } from "./packaging";
 import {
@@ -118,6 +120,7 @@ export function ConversionWorkspace({
   const displayedJobId = active?.id;
   const sourceId = useId();
   const sourceErrorId = useId();
+  const templateHintId = useId();
   const jobPanelId = useId();
   const outlineId = useId();
   const sourceRequired = state.error === SOURCE_REQUIRED;
@@ -128,6 +131,7 @@ export function ConversionWorkspace({
       : selection?.source === "system_fallback"
         ? "System fallback"
         : undefined;
+  const showTemplateHint = output === "html" && Boolean(selection);
   const [query, setQuery] = useState("");
   const [dragging, setDragging] = useState(false);
   const [restored, setRestored] = useState(false);
@@ -151,13 +155,14 @@ export function ConversionWorkspace({
     ((selectedConversion && active.state === "succeeded") ||
       (!inputsChanged &&
         ["queued", "running", "succeeded"].includes(active.state)));
-  const submitLabel = selectedConversion
-    ? presentation
-      ? "Create slides from current source"
-      : "Convert current source"
-    : presentation
-      ? "Create slides"
-      : "Convert";
+  const submitLabel =
+    selectedConversion && source
+      ? presentation
+        ? "Create slides from current source"
+        : "Convert current source"
+      : presentation
+        ? "Create slides"
+        : "Convert";
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const recentRequest = useRef(0);
   const queryVersion = useRef(0);
@@ -358,9 +363,10 @@ export function ConversionWorkspace({
       ? Number(dialect !== "auto") + Number(slideLevel !== 2)
       : Object.entries(documentOptions ?? {}).filter(
           ([name, value]) =>
-            value != null && (name !== "pdf_profile" || output !== "docx"),
+            value != null &&
+            (name !== "pdf_profile" || supportsPdfProfile(output)),
         ).length) + Number(state.strict ?? false);
-  const recent = state.recent.slice(0, 8);
+  const recent = state.recent;
   const actionError = state.actionError;
   const errorInJobCard =
     actionError &&
@@ -563,17 +569,17 @@ export function ConversionWorkspace({
               </legend>
               <div className="segmented flex-wrap">
                 {(presentation
-                  ? ([
-                      ["pptx", "PPTX"],
-                      ["pptx-bundle", "PPTX + source ZIP"],
-                    ] as const)
-                  : ([
-                      ["docx", "DOCX"],
-                      ["pdf", "PDF"],
-                      ["both", "DOCX + PDF"],
-                    ] as const)
-                ).map(([format, label]) => (
-                  <label className="cursor-pointer" key={format}>
+                  ? (["pptx", "pptx-bundle"] as const)
+                  : (["docx", "pdf", "html", "odt", "both"] as const)
+                ).map((format) => (
+                  <label
+                    className={
+                      presentation
+                        ? "cursor-pointer"
+                        : "inline-flex cursor-pointer items-center justify-center whitespace-nowrap max-[359px]:px-1.5 max-sm:min-h-10"
+                    }
+                    key={format}
+                  >
                     <input
                       checked={output === format}
                       className="sr-only"
@@ -582,7 +588,7 @@ export function ConversionWorkspace({
                       type="radio"
                       value={format}
                     />
-                    {label}
+                    {outputLabels[format]}
                   </label>
                 ))}
               </div>
@@ -609,6 +615,9 @@ export function ConversionWorkspace({
                 ref={templatePicker}
               >
                 <summary
+                  aria-describedby={
+                    showTemplateHint ? templateHintId : undefined
+                  }
                   aria-label={
                     templateProvenance
                       ? `${templateName}, ${templateProvenance}`
@@ -714,6 +723,14 @@ export function ConversionWorkspace({
                   </ul>
                 </div>
               </details>
+              {showTemplateHint && (
+                <p
+                  className="text-[13px]/[18px] text-muted"
+                  id={templateHintId}
+                >
+                  Template styles don&apos;t apply to HTML.
+                </p>
+              )}
               <span className="sr-only" aria-live="polite">
                 {templateProvenance
                   ? `${templateProvenance} template`
@@ -750,7 +767,7 @@ export function ConversionWorkspace({
                         controller.setDocumentOptions(options)
                       }
                       options={documentOptions}
-                      showPdfProfile={output !== "docx"}
+                      showPdfProfile={supportsPdfProfile(output)}
                     />
                   )}
                   <label className="flex items-center gap-2 text-sm">
@@ -864,19 +881,22 @@ export function ConversionWorkspace({
                     >
                       <Button
                         aria-controls={jobPanelId}
-                        aria-label={`${jobFilename(job)} · ${job.state} · ${formatRecent(job.created_at)}`}
+                        aria-label={`${jobFilename(job)}, ${outputLabels[job.output]}, ${job.state}, ${formatRecent(job.created_at)}`}
                         aria-pressed={job.id === displayedJobId}
                         className="col-span-2 grid min-w-0 grid-cols-subgrid items-center px-0 text-left hover:bg-transparent max-lg:h-auto max-lg:min-h-11 max-lg:self-stretch"
                         onClick={() => void openRecent(job.id)}
                         size="sm"
-                        title={job.id}
+                        data-job-id={job.id}
+                        title={jobFilename(job)}
                         variant="ghost"
                       >
-                        <span
-                          className="line-clamp-2 min-w-0 font-mono text-[13px]/[18px] font-normal wrap-anywhere"
-                          title={jobFilename(job)}
-                        >
-                          {jobFilename(job)}
+                        <span className="grid min-w-0 font-mono font-normal">
+                          <span className="truncate text-[13px]/[18px]">
+                            {jobFilename(job)}
+                          </span>
+                          <span className="truncate text-xs/[16px] text-muted">
+                            {outputLabels[job.output]}
+                          </span>
                         </span>
                         <span className="grid justify-items-end gap-0.5">
                           <StatusPill compact state={job.state} />
@@ -890,7 +910,7 @@ export function ConversionWorkspace({
                       </Button>
                       {job.state === "succeeded" ? (
                         <Button
-                          aria-label={`Download ${jobFilename(job)}`}
+                          aria-label={`Download ${jobFilename(job)} (${outputLabels[job.output]})`}
                           className="self-center px-0 hover:bg-transparent max-lg:h-auto max-lg:min-h-11 max-lg:self-stretch"
                           onClick={() => void download(job.id)}
                           size="sm"

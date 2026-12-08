@@ -99,6 +99,22 @@ test("no application route duplicates the FastAPI API", async () => {
   assert.doesNotMatch(nextConfig, /rewrites|redirects|headers\s*\(/);
 });
 
+test("application styles do not use Tailwind slate utilities", async () => {
+  for (const root of ["src", "app", "components"]) {
+    const files = await readdir(root, { recursive: true });
+    for (const file of files.filter((name) =>
+      /\.(?:tsx?|jsx?|css)$/.test(name),
+    )) {
+      const path = join(root, file);
+      assert.doesNotMatch(
+        await readFile(path, "utf8"),
+        /\bslate-\d{2,3}\b/,
+        path,
+      );
+    }
+  }
+});
+
 test("shell links target only delivered application routes", async () => {
   const shell = await readFile("components/primitives.tsx", "utf8");
   const destinations = [

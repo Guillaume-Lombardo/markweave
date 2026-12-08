@@ -468,8 +468,12 @@
     @apply inline-flex min-h-10 w-fit max-w-full items-center gap-0.5 rounded-control bg-subtle p-0.5 text-sm/5 font-medium text-muted;
   }
 
+  .segmented:not(:has([data-active="true"], :checked)) {
+    @apply bg-transparent;
+  }
+
   .segmented > :is(a, span, label) {
-    @apply relative rounded-control px-2 py-1 whitespace-nowrap;
+    @apply relative inline-flex min-h-9 items-center justify-center rounded-control px-2 py-1 whitespace-nowrap;
   }
 
   .segmented > :is(a:hover, label:hover) {
@@ -477,7 +481,11 @@
   }
 
   .segmented > :is([data-active="true"], label:has(:checked)) {
-    @apply bg-surface text-ink;
+    @apply bg-surface text-ink shadow-[inset_0_0_0_1px_var(--line)];
+
+    @media (prefers-color-scheme: dark) {
+      background-color: color-mix(in oklab, var(--surface) 88%, var(--ink));
+    }
   }
 
   .segmented > :is([data-active="true"], label:has(:checked))::after {

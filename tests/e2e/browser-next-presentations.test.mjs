@@ -34,7 +34,7 @@ test(
         const url = new URL(request.url());
         return (
           url.pathname === "/api/v1/conversions" &&
-          url.searchParams.get("limit") === "10" &&
+          url.searchParams.get("limit") === "8" &&
           url.searchParams.get("output_family") === "presentation" &&
           url.searchParams.get("expired") === "false"
         );
@@ -190,7 +190,7 @@ test(
         const url = new URL(request.url());
         return (
           url.pathname === "/api/v1/conversions" &&
-          url.searchParams.get("limit") === "10" &&
+          url.searchParams.get("limit") === "8" &&
           url.searchParams.get("output_family") === "document" &&
           url.searchParams.get("expired") === "false"
         );
