@@ -14,7 +14,11 @@ from markweave.conversion.errors import (
     ConversionErrorCode,
     ConversionErrorDetail,
 )
-from markweave.conversion.html_policy import raw_html_error, sanitize_html
+from markweave.conversion.html_policy import (
+    escape_literal_html_starts,
+    raw_html_error,
+    sanitize_html,
+)
 from markweave.conversion.image_references import MARKDOWN, walk
 from markweave.conversion.validation import (
     ApprovedMarkdown,
@@ -1533,3 +1537,52 @@ def test_setext_headings_are_projected_like_paragraphs(
 def test_active_html_in_setext_headings_is_rejected(source: str) -> None:
     with pytest.raises(ConversionError, match="html_active_attribute"):
         validate_markdown(source)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("<pre\n\n<!-- note -->", "&lt;pre\n\n<!-- note -->"),
+        ("<pre>\n\n<!-- note -->", "&lt;pre>\n\n<!-- note -->"),
+        ("<pre>\nx\n</pre>", "&lt;pre>\nx\n&lt;/pre>"),
+        ("<!ELEMENT\n\n<!-- note -->", "&lt;!ELEMENT\n\n<!-- note -->"),
+        ("<script\n\n<!-- note -->", "&lt;script\n\n<!-- note -->"),
+        ("<!DOCTYPE\n<?x", "&lt;!DOCTYPE\n&lt;?x"),
+        ("`a\n<pre>b`", "`a\n&lt;pre>b`"),
+        # D3 translates complete `div` and `b` tags depending on their context.
+        # They open only HTML blocks that end at a blank line, so the view
+        # keeps them. D3 always escapes an unfinished tag.
+        (
+            "<div>\n<b>x</b> <i\n\n<!-- note -->",
+            "<div>\n<b>x</b> &lt;i\n\n<!-- note -->",
+        ),
+        ("<!-- <pre --> <!-- x\n", "<!-- <pre --> <!-- x\n"),
+    ],
+)
+def test_marp_view_escapes_what_d3_always_renders_literally(
+    source: str, expected: str
+) -> None:
+    assert escape_literal_html_starts(source) == expected
+
+
+@pytest.mark.unit
+def test_marp_view_keeps_the_rejections_of_d3() -> None:
+    with pytest.raises(ConversionError, match="html_active_markup at 1:1"):
+        escape_literal_html_starts("<script>x</script>")
+
+
+def _view_seconds(count: int) -> float:
+    source = "<pre a=b>\n<!ELEMENT x\n\n<!-- note -->\n\n" * count
+    started = time.perf_counter()
+    escape_literal_html_starts(source)
+    return time.perf_counter() - started
+
+
+@pytest.mark.slow
+@pytest.mark.unit
+def test_marp_view_scales_linearly() -> None:
+    small = min(_view_seconds(1_000) for _ in range(2))
+    large = _view_seconds(8_000)
+
+    assert large < small * 24 + 0.5

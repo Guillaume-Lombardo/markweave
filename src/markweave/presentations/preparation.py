@@ -30,7 +30,7 @@ from markweave.conversion.errors import (
 from markweave.conversion.html_policy import (
     _STRUCTURE_SPAN,
     HtmlPolicy,
-    escape_unfinished_active_html,
+    escape_literal_html_starts,
     sanitize_html,
 )
 from markweave.conversion.image_references import (
@@ -357,34 +357,21 @@ def _apply_marp(
     )
     if dialect is PresentationDialect.AUTO:
         dialect = PresentationDialect.MARKDOWN
-    if dialect is PresentationDialect.MARP and any(
-        token.type == "html_block" and not token.content.lstrip().startswith("<!--")
-        for token in tokens
-    ):
-        try:
-            # An unfinished HTML block can own the lines of a later note.
-            # Change only the parser's view. D3 still sees the submitted text
-            # and produces its warning or rejection at the original location.
-            visible = escape_unfinished_active_html(markdown)
-        except ConversionError as error:
-            if (
-                not allow_invalid_html
-                or error.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
-            ):
-                raise
-        else:
-            if visible != markdown:
-                tokens = _PARSER.parse(visible)
+    if dialect is PresentationDialect.MARP:
+        tokens = _marp_view_tokens(
+            markdown, tokens, allow_invalid_html=allow_invalid_html
+        )
     note_locations: dict[tuple[int, int], tuple[int, ...]] = {}
     for token in tokens:
         if token.type != "html_block" or token.map is None:
             continue
         comment = token.content.strip()
-        if dialect is not PresentationDialect.MARP or not (
-            comment.startswith("<!--") and comment.endswith("-->")
-        ):
+        if dialect is not PresentationDialect.MARP:
             continue
         start, end = token.map
+        if not (comment.startswith("<!--") and comment.endswith("-->")):
+            _warn_hidden_comment(token.content, start, lines, warnings)
+            continue
         body = comment[4:-3]
         note = body.lstrip()
         directive = _DIRECTIVE.match(note)
@@ -412,6 +399,50 @@ def _apply_marp(
     source_lines = list(range(1, len(lines) + 1))
     _apply_edits(lines, source_lines, edits, locations=note_locations)
     return "".join(lines), dialect, warnings, tuple(source_lines), metadata_locations
+
+
+def _marp_view_tokens(
+    markdown: str, tokens: list[Token], *, allow_invalid_html: bool
+) -> list[Token]:
+    """Parse Marp comments as they remain after D3's literal escapes."""
+    if not any(
+        token.type == "html_block" and not token.content.lstrip().startswith("<!--")
+        for token in tokens
+    ):
+        return tokens
+    try:
+        # An HTML block that D3 renders literally, such as an unfinished
+        # `<script`, a `<pre>` without a closing tag, or `<!ELEMENT`, can own
+        # the lines of a later note. Change only the parser's view. D3 still
+        # sees the submitted text and produces its warning or rejection at the
+        # original location.
+        visible = escape_literal_html_starts(markdown)
+    except ConversionError as error:
+        if (
+            not allow_invalid_html
+            or error.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+        ):
+            raise
+        return tokens
+    return tokens if visible == markdown else _PARSER.parse(visible)
+
+
+def _warn_hidden_comment(
+    content: str, start: int, lines: list[str], warnings: list[str]
+) -> None:
+    """Name a complete comment that another HTML block keeps from being a note."""
+    opening = content.find("<!--")
+    if opening < 0 or content.find("-->", opening + 4) < 0:
+        return
+    line = start + 1 + content.count("\n", 0, opening)
+    column = lines[line - 1].find("<!--") + 1 if line <= len(lines) else 0
+    warnings.append(
+        diagnostic(
+            "marp_note_dropped",
+            "HTML comment that shares an HTML block with other content is not used as a speaker note.",
+            (line, column or 1),
+        )
+    )
 
 
 def _metadata_edits(
