@@ -1396,6 +1396,18 @@ def test_runner_invokes_next_administration_with_restored_policy_evidence(
 
 
 @pytest.mark.unit
+def test_reverse_lease_cap_is_verified_before_its_short_retention_can_expire() -> None:
+    runtime = _function(_runner_text(), "e2e_phase_browser_runtime")
+    prepare = runtime.index("prepare-reverse-lease-recovery-cap")
+    restart = runtime.index("\nuse_browser_runtime\n", prepare)
+    verify = runtime.index("verify-reverse-lease-recovery-cap", restart)
+    stability = runtime.index("wait_for_reverse_worker_broker", restart)
+
+    assert runtime.index("use_held_runtime") < prepare < restart < verify < stability
+    assert "--timeout-seconds 180" in runtime[verify:stability]
+
+
+@pytest.mark.unit
 def test_next_conversion_admission_phase_holds_workers_and_restores_runtime() -> None:
     runner = _runner_text()
     probe_function = runner.index("wait_for_embedded_worker_idle()")

@@ -61,6 +61,9 @@ Source: G1L-957 (T186) "Separate follow-up" note and the 2026-12-07 follow-up li
   principal whatever its reconciliation state, since a restarted worker can hold an incomplete
   reconciliation. Its test covers the takeover. The shared contract now drives two rejected
   publications through the cap and keeps the missing-proof case as a separate scenario.
+- 2026-12-08: Applied round-2 review feedback. The final-image harness now polls the reverse
+  failure right after the restart, within 180 seconds, before the 60-second retention can expire
+  it. The broker stability check runs only afterwards.
 
 ## Synchronization
 

@@ -2529,11 +2529,15 @@ e2e_phase_browser_runtime() {
     --base-url "$(application_base_url)" --profile "$profile" \
     --state-file "$lease_cap_state" --timeout-seconds 30 \
     --artifact-dir "$temporary_directory/browser-artifacts"
-  wait_for_reverse_worker_broker
+  # Poll the reverse failure from the restart onward: it is retained for only
+  # 60 seconds, while the deadline leaves room for broker startup and the
+  # reconciliation takeover that precedes recovery. Prove broker stability only
+  # afterwards, for the later reverse steps.
   uv run python -m tests.e2e.service_workflow verify-reverse-lease-recovery-cap \
     --base-url "$(application_base_url)" --profile "$profile" \
-    --state-file "$reverse_lease_cap_state" --timeout-seconds 60 \
+    --state-file "$reverse_lease_cap_state" --timeout-seconds 180 \
     --artifact-dir "$temporary_directory/browser-artifacts"
+  wait_for_reverse_worker_broker
 
   run_browser_test "$application_name" /e2e/browser-next-conversion-restart-prepare.test.mjs \
     --env MARKWEAVE_E2E_PROFILE="$profile" \
