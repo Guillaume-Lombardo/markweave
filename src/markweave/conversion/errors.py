@@ -110,8 +110,9 @@ def validation_error(
 
 
 def invalid_pandoc_ast() -> ConversionError:
-    return validation_error(
+    """Report Pandoc output that breaks the AST contract as an engine fault."""
+    return ConversionError(
+        ConversionErrorCode.PANDOC_FAILURE,
         "Pandoc produced an invalid document structure.",
-        category="pandoc_ast",
         detail=ConversionErrorDetail.INVALID_PANDOC_AST,
     )

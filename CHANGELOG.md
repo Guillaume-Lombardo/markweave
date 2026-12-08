@@ -33,6 +33,20 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 - The GitHub Action exposes the uploaded artifact's ID as the `artifact-id` output, so a later
   step can download that exact upload with `actions/download-artifact` `artifact-ids`.
 
+### Changed
+
+- Failed conversion jobs and Composer generations report more `error_detail` values.
+  `invalid_pandoc_ast` identifies Pandoc output with an invalid document structure. It is reported
+  under `pandoc_failure` with the message "Pandoc produced an invalid document structure." because
+  it is an engine fault, not a problem in the Markdown. Earlier builds reported it as raw HTML
+  under `validation`.
+  Template failures under `template_integrity` carry one detail per validation code:
+  `template_invalid_package`, `template_limit_exceeded`, `template_active_content`,
+  `template_external_relationship`, `template_required_styles`, `template_font_contract`,
+  `template_engine_unavailable`, `template_engine_timeout`, and `template_engine_failure`. A
+  `template_required_styles` message names the missing product-required Word style or PowerPoint
+  layout; names taken from the template are never included.
+
 ### Fixed
 
 - Authenticate GitHub release metadata reads in manual, scheduled, and release CI runs.

@@ -15,6 +15,7 @@ import pytest
 from PIL import Image
 
 from markweave.conversion.archive import ApprovedResource
+from markweave.conversion.bibliography import bibliography_normalization_limit
 from markweave.conversion.citations import CitationInputs
 from markweave.conversion.document_options import DocumentOptions
 from markweave.conversion.engine_launcher import (
@@ -28,11 +29,13 @@ from markweave.conversion.errors import (
 )
 from markweave.conversion.images import ImageLimits, normalize_image
 from markweave.conversion.pandoc import (
+    _AST_MAX_DEPTH,
     GHC_HEAP_EXHAUSTED_STATUSES,
     MIB,
     PandocConfig,
     PandocDocxConverter,
     _AstBounds,
+    _citation_ast_limit_error,
     pandoc_heap_arguments,
 )
 from markweave.conversion.validation import PANDOC_READER, ApprovedMarkdown
@@ -182,6 +185,7 @@ def test_citeproc_receives_only_local_inputs_and_writer_rechecks_its_ast(
         with pytest.raises(ConversionError, match=error) as caught:
             converter(tmp_path).convert(approved, None, warnings=warnings)
         if output_inline["t"] == "Div":
+            assert caught.value.code is ConversionErrorCode.PANDOC_FAILURE
             assert caught.value.detail is ConversionErrorDetail.INVALID_PANDOC_AST
         assert warnings == []
     else:
@@ -425,6 +429,8 @@ def test_adapter_revalidates_approved_type_before_subprocess(
         (b"[]", ConversionErrorDetail.INVALID_PANDOC_AST),
         (b'{"blocks":{}}', ConversionErrorDetail.INVALID_PANDOC_AST),
         (b'{"blocks":[]}', ConversionErrorDetail.INVALID_PANDOC_AST),
+        (b"]", ConversionErrorDetail.INVALID_PANDOC_AST),
+        (b'{"blocks": []}}', ConversionErrorDetail.INVALID_PANDOC_AST),
         (
             b'{"pandoc-api-version":[],"meta":{},"blocks":[{"t":"Para","t":"Para"}]}',
             ConversionErrorDetail.INVALID_PANDOC_AST,
@@ -453,7 +459,12 @@ def test_adapter_rejects_reader_violations_before_invoking_writer(
     popen = _mock_pandoc(mocker, start, ast=ast)
     with pytest.raises(ConversionError) as caught:
         converter(tmp_path).convert(ApprovedMarkdown("# Safe"), None)
-    assert caught.value.code is ConversionErrorCode.VALIDATION
+    # Raw HTML comes from the source; a malformed AST is an engine fault.
+    assert caught.value.code is (
+        ConversionErrorCode.VALIDATION
+        if detail is ConversionErrorDetail.RAW_HTML
+        else ConversionErrorCode.PANDOC_FAILURE
+    )
     assert caught.value.detail is detail
     assert "secret" not in str(caught.value)
     popen.assert_called_once()
@@ -482,8 +493,10 @@ def test_adapter_bounds_ast_read_before_invoking_writer(
     adapter = PandocDocxConverter(
         PandocConfig("pandoc", 5.0, 0.5, tmp_path, ast_max_bytes=limit), {}
     )
-    with pytest.raises(ConversionError, match="configured conversion limits"):
+    with pytest.raises(ConversionError, match="configured conversion limits") as caught:
         adapter.convert(ApprovedMarkdown("# Safe"), None)
+    assert caught.value.code is ConversionErrorCode.VALIDATION
+    assert caught.value.detail is None
     popen.assert_called_once()
     killpg.assert_called_once_with(4321, 15)
 
@@ -535,6 +548,46 @@ def test_citation_marking_checks_cancellation_before_pandoc(
             cancellation_requested=lambda: True,
         )
     launch.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("citations", "message"),
+    [(False, "configured conversion limits"), (True, "citation rendering limits")],
+    ids=["reader", "citeproc"],
+)
+def test_ast_bounds_tell_malformed_output_from_depth_overrun(
+    citations: bool, message: str
+) -> None:
+    def bounds() -> _AstBounds:
+        if citations:
+            return _AstBounds(8192, _citation_ast_limit_error)
+        return _AstBounds(8192)
+
+    deepest = bounds()
+    deepest.consume(b"[" * _AST_MAX_DEPTH)
+    with pytest.raises(ConversionError, match=message) as overrun:
+        deepest.consume(b"[")
+    assert overrun.value.code is ConversionErrorCode.VALIDATION
+    assert overrun.value.detail is None
+
+    unmatched = bounds()
+    unmatched.consume(b"[]")
+    with pytest.raises(ConversionError, match="invalid document structure") as caught:
+        unmatched.consume(b"]")
+    assert caught.value.code is ConversionErrorCode.PANDOC_FAILURE
+    assert caught.value.detail is ConversionErrorDetail.INVALID_PANDOC_AST
+
+
+@pytest.mark.unit
+def test_bibliography_bounds_keep_their_error_for_unmatched_delimiters() -> None:
+    bounds = _AstBounds(
+        8192, bibliography_normalization_limit, bibliography_normalization_limit
+    )
+    with pytest.raises(ConversionError, match="normalized BibTeX") as caught:
+        bounds.consume(b"[]]")
+    assert caught.value.category == "bibliography"
+    assert caught.value.detail is None
 
 
 @pytest.mark.unit
