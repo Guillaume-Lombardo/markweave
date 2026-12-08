@@ -213,12 +213,14 @@ def test_every_required_pandoc_style_and_type_is_enforced(
 ) -> None:
     style_id = required.style_id
     for styles in (_styles(omit=style_id), _styles(wrong_type=style_id)):
-        _assert_code(
-            _docx({"word/styles.xml": styles}),
-            TemplateValidationErrorCode.REQUIRED_STYLES,
-            limits,
-            declaration,
-            font_policy,
+        with pytest.raises(TemplateValidationError) as caught:
+            validate_template(
+                _docx({"word/styles.xml": styles}), declaration, limits, font_policy
+            )
+        assert caught.value.code is TemplateValidationErrorCode.REQUIRED_STYLES
+        assert caught.value.safe_for_job
+        assert str(caught.value) == (
+            f"Word template is missing required {required.style_type} style {required.name!r}."
         )
 
 

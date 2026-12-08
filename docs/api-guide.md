@@ -112,10 +112,11 @@ them. Filters apply before `offset` and `limit`, and `total` counts only matchin
 filters preserves the complete owner-scoped history. Use `GET /api/v1/conversions/{job_id}` for one
 job. `DELETE` on the job requests cancellation.
 A failed job reports a stable `error_code` and a user-safe `error_message`. When a stable
-sub-code refines the failure, the response also includes `error_detail`; it is `raw_html` when
-Markdown validation rejected raw HTML. Choose client behavior from `error_code` and
-`error_detail`, never from the message text. Template failures report only the template
-validation category, never template content such as font or style names.
+sub-code refines the failure, the response also includes `error_detail`. Raw HTML is reported as
+`raw_html` and invalid Pandoc document structure as `invalid_pandoc_ast`. Choose client behavior
+from `error_code` and `error_detail`. Under `template_integrity`, validation failures have a
+`template_` detail such as `template_required_styles` or `template_font_contract`. A message may
+name a missing product-required style or layout. Template-supplied names are kept private.
 Completed output is available from `/result`; `/result/manifest` returns its traceability manifest.
 Word and PDF jobs expose the effective `document_options` in the job response and traceability
 manifest. PDF/A-2b and tagged PDF use a version 4 manifest with a `pdf_profile_applied` boolean.

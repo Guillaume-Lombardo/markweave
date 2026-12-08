@@ -29,6 +29,7 @@ from markweave.conversion.libreoffice import (
     PdfTraceabilityManifest,
 )
 from markweave.conversion.processor import (
+    TEMPLATE_FAILURE_DETAILS,
     ProcessorTraceability,
     ProductionTemplateAwareProcessor,
     build_production_processor,
@@ -310,7 +311,40 @@ def test_template_failure_job_message_contains_no_template_content(
     assert message.startswith(f"[{code.value}] Template ")
     assert font not in message
     assert error.value.code is ConversionErrorCode.TEMPLATE_INTEGRITY
-    assert error.value.detail is None
+    assert error.value.detail is ConversionErrorDetail(f"template_{code.value}")
+
+
+def test_every_template_failure_code_has_a_detail() -> None:
+    assert set(TEMPLATE_FAILURE_DETAILS) == set(TemplateValidationErrorCode)
+
+
+def test_presentation_missing_layout_message_reaches_the_job(mocker) -> None:
+    job = _job(JobOutput.DOCX)
+    reason = (
+        "PowerPoint template is missing required Pandoc layouts: Comparison, "
+        "Title Slide."
+    )
+    mocker.patch(
+        "markweave.conversion.processor.validate_template",
+        side_effect=TemplateValidationError(
+            TemplateValidationErrorCode.REQUIRED_STYLES, reason, safe_for_job=True
+        ),
+    )
+    processor, *_ = _processor(
+        mocker, b"# Frozen\n", reference_limits=mocker.Mock(spec=TemplateLimits)
+    )
+    with pytest.raises(ConversionError) as error:
+        processor.process_with_template(
+            job,
+            _template(job, b"template"),
+            b"template",
+            cancelled=_Cancellation(),
+            deadline_monotonic=None,
+            progress=mocker.Mock(),
+        )
+    message = str(error.value)
+    assert message.startswith(f"[required_styles] {reason} ")
+    assert error.value.detail is ConversionErrorDetail.TEMPLATE_REQUIRED_STYLES
 
 
 def test_processor_uses_configured_blockquote_time_budget(mocker) -> None:

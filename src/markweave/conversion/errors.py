@@ -49,6 +49,16 @@ class ConversionErrorDetail(StrEnum):
 
     RAW_HTML = "raw_html"
     BLOCKQUOTE_COMPLEXITY = "markdown_blockquote_complexity"
+    INVALID_PANDOC_AST = "invalid_pandoc_ast"
+    TEMPLATE_INVALID_PACKAGE = "template_invalid_package"
+    TEMPLATE_LIMIT_EXCEEDED = "template_limit_exceeded"
+    TEMPLATE_ACTIVE_CONTENT = "template_active_content"
+    TEMPLATE_EXTERNAL_RELATIONSHIP = "template_external_relationship"
+    TEMPLATE_REQUIRED_STYLES = "template_required_styles"
+    TEMPLATE_FONT_CONTRACT = "template_font_contract"
+    TEMPLATE_ENGINE_UNAVAILABLE = "template_engine_unavailable"
+    TEMPLATE_ENGINE_TIMEOUT = "template_engine_timeout"
+    TEMPLATE_ENGINE_FAILURE = "template_engine_failure"
 
 
 class ConversionError(RuntimeError):
@@ -96,3 +106,11 @@ def validation_error(
     error.category = category
     error.location = location
     return error
+
+
+def invalid_pandoc_ast() -> ConversionError:
+    return validation_error(
+        "Pandoc produced an invalid document structure.",
+        category="pandoc_ast",
+        detail=ConversionErrorDetail.INVALID_PANDOC_AST,
+    )
