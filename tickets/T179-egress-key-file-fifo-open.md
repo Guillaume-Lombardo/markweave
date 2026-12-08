@@ -2,7 +2,7 @@
 ticket: T179
 linear_id: G1L-950
 linear_url: https://linear.app/g1lom/issue/G1L-950/t179-open-egress-key-files-without-blocking-on-fifos
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -43,6 +43,12 @@ opened descriptor and check `stat.S_ISREG` before reading.
 
 - 2026-12-07: Created in Linear (G1L-950) from the post-merge follow-up review of the
   2026-12-06/07 deliveries. Not started.
+- 2026-12-08: Started implementation on `fix/t179-egress-key-fifo`.
+  The shared reader now opens key files without waiting for a FIFO writer and rejects
+  non-regular descriptors before reading. Added a unit test for the open flags and descriptor
+  checks, a bounded filesystem test with a regular file and a FIFO with no writer, and a
+  rootless final-image startup check that expects readiness and disables Composer connections
+  and webhook delivery when both configured keys are FIFOs.
 
 ## Synchronization
 

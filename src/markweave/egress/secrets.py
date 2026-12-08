@@ -64,15 +64,14 @@ class SecretScope:
 def read_key_file(path: str | Path, label: str) -> bytes:
     """Load 32 key bytes as 64 hex characters from a 0400/0600/0440/0640 file."""
 
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
     try:
         descriptor = os.open(path, flags)
         try:
             metadata = os.fstat(descriptor)
-            if (
-                not stat.S_ISREG(metadata.st_mode)
-                or stat.S_IMODE(metadata.st_mode) & ~_PRIVATE_KEY_FILE_MODE_MASK
-            ):
+            if not stat.S_ISREG(metadata.st_mode):
+                raise SecretError(f"{label} secret key file must be a regular file")
+            if stat.S_IMODE(metadata.st_mode) & ~_PRIVATE_KEY_FILE_MODE_MASK:
                 raise SecretError(f"{label} secret key file is not private")
             raw = os.read(descriptor, _HEX_KEY_BYTES + 2)
         finally:
