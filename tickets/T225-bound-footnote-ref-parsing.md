@@ -57,7 +57,8 @@ T223 security review round 4, finding 1 (pre-existing since #448/T210, outside t
   differential fuzz against the plugin's rule restricted to bracket-free labels, a check that
   every module parser uses the new rule, in-process linear-time tests on seven run shapes with and
   without a definition, a real-clock child-process regression through `validate_markdown`,
-  `sanitize_html`, and the image, metadata, and Mermaid parsers, and Pandoc integration tests.
+  `sanitize_html`, and the image, metadata, and Mermaid parsers, Pandoc integration tests, and a
+  final-image E2E conversion of a 100 KB run.
   Restoring the plugin's rule fails the linear-time tests and stops the real-clock test at its
   deadline. The web client's packaging step uses markdown-it-footnote 4.0.0, whose reference rule
   has the same shape; it runs only in the user's own browser tab and is left for a separate

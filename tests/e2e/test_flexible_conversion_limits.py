@@ -31,7 +31,7 @@ from tests.e2e.service_workflow import (
     submit_conversion,
     wait_for_job,
 )
-from tests.footnote_corpus import repeated_long_note
+from tests.footnote_corpus import reference_run, repeated_long_note
 from tests.golden.readme_inputs import (
     assert_readme_docx,
     assert_readme_pdf,
@@ -464,6 +464,26 @@ def test_final_image_keeps_footnotes_in_blocks_after_a_definition() -> None:
     expect(result, 200, "download the DOCX with adjacent footnote references")
     with zipfile.ZipFile(io.BytesIO(result.body)) as docx:
         assert docx.read("word/document.xml").count(b"<w:footnoteReference ") == 3
+
+
+def test_final_image_converts_a_reference_run_in_bounded_time() -> None:
+    client = ServiceClient(os.environ["MARKWEAVE_E2E_CONVERSION_URL"])
+    client.login("e2e-admin", "e2e-admin-password")
+    # T225: markdown-it's footnote reference rule once needed about ten minutes
+    # of validation for these 100 KB; the linear rule needs a few seconds.
+    source = (
+        "Body[^1].\n\n[^1]: Note text.\n\n"
+        + reference_run("[^", 100_000, definition=False)
+    ).encode("utf-8")
+    started = monotonic()
+    _, location = submit_conversion(client, None, "docx", source)
+    converted = wait_for_job(client, location, timeout_seconds=90)
+    assert converted["state"] == "succeeded", converted.get("error_message")
+    assert monotonic() - started < 90
+    result = client.request("GET", location + "/result")
+    expect(result, 200, "download the reference-run DOCX")
+    with zipfile.ZipFile(io.BytesIO(result.body)) as docx:
+        assert docx.read("word/document.xml").count(b"<w:footnoteReference ") == 1
 
 
 def test_final_image_neutralizes_nested_footnotes_and_bounds_pandoc_memory() -> None:
