@@ -54,6 +54,11 @@ Observed during the partial rerun of CI run 48071862772 on `main` (`10fcec9f`).
   listing filenames without executions, and line-only coverage.
 - 2026-12-08: The combiner verifies that the result retains every input's measured lines and arcs.
   The workflow tests cover silently dropped arcs and an invalid branch-coverage metadata value.
+- 2026-12-08: The comparison uses the same path mappings as the merge, including configured
+  paths and relative filenames. The guard covers accidental measurement loss in artifacts
+  produced by this repository's CI jobs in the same run. Adversarial database validation and
+  per-shard context integrity are outside this scope. An overlapping measurement can be
+  supplied by another shard.
 
 ## Synchronization
 

@@ -16,6 +16,32 @@ from coverage import CoverageData
 from scripts.ci.validate_ci import WorkflowLoader
 
 
+def _run_coverage_step(directory: Path) -> subprocess.CompletedProcess[str]:
+    repository = Path(__file__).resolve().parents[3]
+    workflow = yaml.load(
+        (repository / ".github/workflows/ci.yml").read_text(encoding="utf-8"),
+        Loader=WorkflowLoader,  # noqa: S506 - WorkflowLoader extends SafeLoader.
+    )
+    combine = next(
+        step["run"]
+        for step in workflow["jobs"]["python-coverage"]["steps"]
+        if step["name"] == "Combine complete Python coverage"
+    )
+    return subprocess.run(
+        ["bash", "-c", combine],
+        cwd=directory,
+        env={
+            **os.environ,
+            "UV_PROJECT": str(repository),
+            "PYTHONPATH": str(repository),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+
 def _write_coverage_report(
     artifact: Path, source: Path, kind: str, arcs: list[tuple[int, int]]
 ) -> None:
@@ -73,17 +99,6 @@ def _write_coverage_report(
 def test_coverage_step_preserves_measured_branch_data(
     tmp_path: Path, kind: str, error: str | None
 ) -> None:
-    repository = Path(__file__).resolve().parents[3]
-    workflow = yaml.load(
-        (repository / ".github/workflows/ci.yml").read_text(encoding="utf-8"),
-        Loader=WorkflowLoader,  # noqa: S506 - WorkflowLoader extends SafeLoader.
-    )
-    combine = next(
-        step["run"]
-        for step in workflow["jobs"]["python-coverage"]["steps"]
-        if step["name"] == "Combine complete Python coverage"
-    )
-
     producers = ("light-coverage/0", "light-coverage/1", "distributed-coverage")
     for index, producer in enumerate(producers):
         source = tmp_path / f"shard_{index}.py"
@@ -105,19 +120,7 @@ def test_coverage_step_preserves_measured_branch_data(
             source = tmp_path / "shard_0.py"
         _write_coverage_report(artifact, source, report_kind, arcs)
 
-    result = subprocess.run(
-        ["bash", "-c", combine],
-        cwd=tmp_path,
-        env={
-            **os.environ,
-            "UV_PROJECT": str(repository),
-            "PYTHONPATH": str(repository),
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
+    result = _run_coverage_step(tmp_path)
     report = tmp_path / "coverage.json"
     if error is not None:
         assert result.returncode != 0
@@ -128,3 +131,43 @@ def test_coverage_step_preserves_measured_branch_data(
         assert result.returncode == 0, result.stderr
         payload = json.loads(report.read_text(encoding="utf-8"))
         assert set(payload["files"]) == {"shard_0.py", "shard_1.py", "shard_2.py"}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("configured_aliases", [True, False], ids=["paths", "relative"])
+def test_coverage_step_keeps_both_branches_when_paths_are_remapped(
+    tmp_path: Path, configured_aliases: bool
+) -> None:
+    relative_source = Path("pkg/branch.py")
+    local_source = tmp_path / relative_source
+    local_source.parent.mkdir()
+    local_source.write_text(
+        "if __name__ == '__main__':\n    value = 1\nelse:\n    value = 0\n",
+        encoding="utf-8",
+    )
+    if configured_aliases:
+        remote_source = tmp_path / "other-checkout" / relative_source
+        configuration = f"[paths]\nsource =\n    {local_source.parent}\n    {remote_source.parent}\n"
+        shared_source = local_source
+        remapped_source = remote_source
+    else:
+        configuration = "[run]\nrelative_files = true\n"
+        shared_source = relative_source
+        remapped_source = local_source
+    (tmp_path / ".coveragerc").write_text(configuration, encoding="utf-8")
+
+    first_branch = [(-1, 1), (1, 2), (2, -1)]
+    second_branch = [(-1, 1), (1, 4), (4, -1)]
+    for producer, source, arcs in (
+        ("light-coverage/0", shared_source, first_branch),
+        ("light-coverage/1", remapped_source, second_branch),
+        ("distributed-coverage", shared_source, first_branch),
+    ):
+        artifact = tmp_path / "artifacts" / producer / ".coverage"
+        _write_coverage_report(artifact, source, "complete", arcs)
+
+    result = _run_coverage_step(tmp_path)
+    assert result.returncode == 0, result.stderr
+    report = json.loads((tmp_path / "coverage.json").read_text(encoding="utf-8"))
+    assert set(report["files"]) == {"pkg/branch.py"}
+    assert report["files"]["pkg/branch.py"]["executed_branches"] == [[1, 2], [1, 4]]

@@ -7,10 +7,22 @@ import sys
 from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 from coverage import Coverage, CoverageData
 from coverage.exceptions import CoverageException, CoverageWarning
+from coverage.files import PathAliases
+
+
+class _CoverageWithCachedAliases(Coverage):
+    def _make_aliases(self) -> PathAliases:
+        aliases = super()._make_aliases()
+        # Share the exact mapping decisions made during the merge. Relative aliases
+        # can grow as files are encountered, so remember the first result for each path.
+        self.map_path = cache(aliases.map)
+        aliases.map = self.map_path
+        return aliases
 
 
 @dataclass(frozen=True)
@@ -52,13 +64,15 @@ def _read_report(report: Path) -> dict[str, FileMeasurements]:
 def _combine_reports(reports: list[Path]) -> None:
     # Coverage.py removes the inputs as it combines them.
     inputs = [(report, _read_report(report)) for report in reports]
-    coverage = Coverage(messages=True)
+    coverage = _CoverageWithCachedAliases(messages=True)
     with closing(coverage.get_data()) as data:
         coverage.combine(data_paths=[str(report) for report in reports], strict=True)
         combined = _measurements(data)
+        # Trust context provenance in artifacts from this CI run. This guard catches
+        # accidental losses in aggregate coverage, where shards may overlap.
         for report, files in inputs:
             for filename, expected in files.items():
-                actual = combined.get(filename)
+                actual = combined.get(coverage.map_path(filename))
                 if (
                     actual is None
                     or not expected.lines.issubset(actual.lines)
