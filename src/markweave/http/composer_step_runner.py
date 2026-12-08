@@ -33,6 +33,7 @@ from markweave.persistence.composer import (
 from markweave.persistence.composer.questions import validated_question
 
 _CANCELLATION_POLL_SECONDS = 0.1
+# The transport checks for abandonment every 50 ms, so 500 ms leaves about ten polls of margin.
 _CANCELLATION_EGRESS_WAIT_SECONDS = 0.5
 
 
@@ -143,6 +144,7 @@ class ComposerStepRunner:
             try:
                 thread.start()
             except RuntimeError:
+                egress_done.set()
                 self._active.pop(step.id, None)
                 self._record_active_count()
                 launch_failed = True
@@ -245,7 +247,8 @@ class ComposerStepRunner:
                     ),
                 )
             finally:
-                # The egress gate releases its permit before chat returns or raises.
+                # The egress gate releases its connection permit before chat returns or raises.
+                # A blocked DNS lookup keeps its resolver slot until the lookup ends.
                 egress_done.set()
             proposed_value = _completion_content(response)
             if step.intent == "question":
