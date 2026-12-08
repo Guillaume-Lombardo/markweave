@@ -39,6 +39,7 @@ def inspect_layouts(roots: dict[str, Element]) -> None:
             "PowerPoint template is missing required Pandoc layouts: "
             + ", ".join(sorted(missing))
             + ".",
+            safe_for_job=True,
         )
 
 

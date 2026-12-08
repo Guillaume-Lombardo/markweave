@@ -8,6 +8,7 @@ from enum import StrEnum
 from uuid import UUID, uuid5
 
 from markweave.conversion.document_options import DocumentOptions
+from markweave.conversion.errors import ConversionErrorDetail
 from markweave.conversion.size_policy import SizeLimit
 from markweave.conversion.source_format import MARKDOWN_SUFFIXES
 from markweave.observability import require_correlation_id
@@ -344,6 +345,11 @@ class ConversionJob:
         if self.state is JobState.FAILED:
             if self.error_code is None or self.error_message is None:
                 raise ValueError("Failed jobs require a safe error")
+            if (
+                self.error_detail is not None
+                and self.error_detail not in ConversionErrorDetail
+            ):
+                raise ValueError("Job error detail is invalid")
         elif (
             self.error_code is not None
             or self.error_message is not None

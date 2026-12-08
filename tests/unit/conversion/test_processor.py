@@ -310,7 +310,7 @@ def test_template_failure_job_message_contains_no_template_content(
     assert message.startswith(f"[{code.value}] Template ")
     assert font not in message
     assert error.value.code is ConversionErrorCode.TEMPLATE_INTEGRITY
-    assert error.value.detail is None
+    assert error.value.detail is ConversionErrorDetail(f"template_{code.value}")
 
 
 def test_processor_uses_configured_blockquote_time_budget(mocker) -> None:

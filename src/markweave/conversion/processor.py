@@ -17,6 +17,7 @@ from markweave.conversion.citations import StyleResolver
 from markweave.conversion.errors import (
     ConversionError,
     ConversionErrorCode,
+    ConversionErrorDetail,
     validation_error,
 )
 from markweave.conversion.html_output import HTML_TEMPLATE_WARNING, PandocHtmlConverter
@@ -83,9 +84,8 @@ from markweave.templates.validation import (
 from markweave.version import VERSION
 
 CONVERSION_CONTRACT_VERSION = "2"
-# Job errors are shown to conversion and Composer authors who need not own the
-# template, so they carry fixed summaries rather than template-derived names,
-# plus the action those authors can take.
+# Conversion and Composer authors need not own the template. Use these summaries
+# whenever a validator's diagnostic can include template content.
 _REPLACE_TEMPLATE = "Choose another template or ask its owner to update it."
 _RETRY = "Retry later."
 _TEMPLATE_FAILURE_SUMMARIES: dict[TemplateValidationErrorCode, str] = {
@@ -180,9 +180,15 @@ class ProductionTemplateAwareProcessor:
                     APPROVED_FONT_POLICY,
                 )
             except TemplateValidationError as error:
+                message = (
+                    f"{error} {_REPLACE_TEMPLATE}"
+                    if error.safe_for_job
+                    else _TEMPLATE_FAILURE_SUMMARIES[error.code]
+                )
                 raise ConversionError(
                     ConversionErrorCode.TEMPLATE_INTEGRITY,
-                    f"[{error.code.value}] {_TEMPLATE_FAILURE_SUMMARIES[error.code]}",
+                    f"[{error.code.value}] {message}",
+                    detail=ConversionErrorDetail(f"template_{error.code.value}"),
                 ) from None
             template_content = validated.engine_content or template_content
             warnings = validated.warnings
