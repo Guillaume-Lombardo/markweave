@@ -40,6 +40,10 @@ def test_action_uploads_only_its_generated_directory_from_the_adopted_image():
     assert len(upload["uses"].split("@", 1)[1]) == 40
     assert upload["with"]["path"] == "${{ steps.convert.outputs.directory }}/"
     assert upload["with"]["if-no-files-found"] == "error"
+    assert upload["id"] == "upload"
+    assert action["outputs"]["artifact-id"]["value"] == (
+        "${{ steps.upload.outputs.artifact-id }}"
+    )
 
 
 @pytest.mark.parametrize(

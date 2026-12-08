@@ -15,6 +15,11 @@ allow the [document-engine sandbox](conversion-cli.md#run-it-with-the-bundled-en
 | `formats` | A comma-separated list of `docx` (default), `pdf`, and `pptx`, each at most once, such as `docx,pdf` or `pptx`. |
 | `artifact-name` | The upload name. Defaults to `markweave-documents`. |
 
+The Action sets one output, `artifact-id`, the numeric ID of the uploaded artifact. To use the
+documents in a later step of the same job, give the Action an `id` and pass
+`${{ steps.<id>.outputs.artifact-id }}` to the `artifact-ids` input of
+`actions/download-artifact`. A download by ID always fetches this exact upload.
+
 For a single document with local images, give the Action a ZIP in the [approved archive
 layout](archive-images.md). Directory and glob selections use `convert --local --batch`, which
 can package referenced assets alongside the Markdown automatically.
