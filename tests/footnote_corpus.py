@@ -360,3 +360,41 @@ BRACKET_LABEL_NOTES = {
     "trailing-open": ("a[^y][\n\n[^y]: n\n", 1),
     "caret-bracket": ("a^[^y]\n\n[^y]: n\n", 1),
 }
+
+# T225 review R1: mdit-py-plugins read an unescaped "[" inside a label, so a
+# definition such as "[^a[x]:" let a matching reference swallow a link or
+# image opener. Validation then never saw the destination, while Pandoc reads
+# no such definition and renders the link or image. Each entry holds the
+# source, the Pandoc element, and its target.
+HIDDEN_LINK_LABELS = {
+    "javascript-link": (
+        "[^a[x]: n\n\nText [^a[x](javascript:alert(1)) end\n",
+        "Link",
+        "javascript:alert(1)",
+    ),
+    "file-url-link": (
+        "[^a[x]: n\n\nT [^a[x](file:///etc/passwd)\n",
+        "Link",
+        "file:///etc/passwd",
+    ),
+    "relative-file-link": (
+        "[^a[x]: n\n\nT [^a[x](../../secret.png)\n",
+        "Link",
+        "../../secret.png",
+    ),
+    "absolute-image": (
+        "[^a![x]: n\n\nText [^a![x](/etc/passwd) end\n",
+        "Image",
+        "/etc/passwd",
+    ),
+    "escaping-image": (
+        "[^a![x]: n\n\nText [^a![x](../../secret.png) end\n",
+        "Image",
+        "../../secret.png",
+    ),
+    "remote-image": (
+        "[^a![x]: n\n\nText [^a![x](https://example.com/x.png) end\n",
+        "Image",
+        "https://example.com/x.png",
+    ),
+}

@@ -63,6 +63,19 @@ T223 security review round 4, finding 1 (pre-existing since #448/T210, outside t
   deadline. The web client's packaging step uses markdown-it-footnote 4.0.0, whose reference rule
   has the same shape; it runs only in the user's own browser tab and is left for a separate
   ticket.
+- 2026-12-08: Security review round 1 of PR #468 (score 8/10, request changes for tests only)
+  found that the change also closes a link and image policy bypass present on `main`. The
+  mdit-py-plugins rule read an unescaped `[` inside a label. With a definition such as
+  `[^a[x]: n`, the reference `[^a[x](javascript:alert(1))` swallowed the link opener, so
+  validation accepted `javascript:` and `file:` links, file links escaping the archive, and
+  absolute, escaping, or remote images. Pandoc reads no such definition and renders the link or
+  image. With the new rule, validation refuses those links and images or rewrites them as it
+  rewrites the direct forms. Added security tests for six shapes, which fail with the
+  plugin's rule restored. Also added an `image_destinations` check and real-Pandoc tests that
+  show Pandoc renders each link or image. Recorded under Security in the changelog. The review's
+  other notes stay open: filing the upstream issue (acceptance criterion 4, for the owner), a
+  separate ticket for the web client's markdown-it-footnote rule, and an optional
+  per-request validation CPU budget.
 - Upstream issue draft for executablebooks/mdit-py-plugins (not filed; for the owner to file):
 
   > **Title:** `footnote_ref` takes quadratic time on a run of `[^` once a footnote is defined
