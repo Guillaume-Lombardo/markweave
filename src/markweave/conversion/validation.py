@@ -613,11 +613,15 @@ def _refuse_metadata_footnotes(
     double-quoted scalar, so only those are refused here.
     """
 
+    if positions is not None:
+        # HTML translation may re-emit the whole front matter as one edit, so
+        # scan the original text, which also gives exact original locations.
+        while positions.previous is not None:
+            positions = positions.previous
+        normalized, source_lines = positions.original, positions.source_lines
     if not normalized.startswith("---"):
         return
-    with blockquote_error_locations(
-        positions.original_line if positions else source_lines
-    ):
+    with blockquote_error_locations(source_lines):
         tokens = _MARKDOWN.parse(normalized)
     for token in tokens:
         if token.type != "front_matter" or token.map is None:
@@ -633,14 +637,9 @@ def _refuse_metadata_footnotes(
             mark = scalar.start_mark
             line, column = (mark.line, mark.column + 1) if mark else (0, 1)
             row = token.map[0] + 1 + line
-            if positions is not None:
-                location = positions.locate(row, column)
-            else:
-                location = (
-                    source_lines[row] if row < len(source_lines) else row + 1,
-                    column,
-                )
-            raise metadata_footnote_error(location)
+            raise metadata_footnote_error(
+                (source_lines[row] if row < len(source_lines) else row + 1, column)
+            )
 
 
 def _neutralize_footnotes(

@@ -6,8 +6,11 @@ The Pandoc differential for the same inputs runs under a 200 MiB heap cap in
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
+
 import pytest
 
+from markweave.conversion.archive import ApprovedDocument
 from markweave.conversion.errors import ConversionError
 from markweave.conversion.image_references import YAML_ALIAS_MESSAGE
 from markweave.conversion.markdown_footnotes import (
@@ -19,7 +22,7 @@ from markweave.conversion.source_format import (
     decode_markdown,
     normalize_markdown_source,
 )
-from markweave.conversion.validation import validate_markdown
+from markweave.conversion.validation import validate_document, validate_markdown
 from tests.footnote_corpus import (
     BOM,
     BOM_METADATA_CYCLE,
@@ -145,6 +148,17 @@ def test_front_matter_anchors_and_aliases_are_refused(
             (3, 11),
             id="after-sanitized-html",
         ),
+        pytest.param(
+            '---\nabstract: "a[^1]\n\n  [^1]: b[^1]"\n---\n\nIntro <b>x</b>\n',
+            (2, 11),
+            id="before-sanitized-body-html",
+        ),
+        pytest.param(
+            '---\nabstract: "a[^1]\n\n  [^1]: b[^1]"\n---\n\n'
+            "Intro <b>x</b> ![a](https://example.com/x.png)\n",
+            (2, 11),
+            id="before-html-and-remote-image-rewrites",
+        ),
     ],
 )
 def test_multiline_double_quoted_metadata_cycles_get_their_category(
@@ -154,6 +168,20 @@ def test_multiline_double_quoted_metadata_cycles_get_their_category(
         validate_markdown(source)
     assert raised.value.category == FOOTNOTE_METADATA_CATEGORY
     assert raised.value.location == location
+
+
+@pytest.mark.parametrize("body", ["Intro\n", "Intro <b>x</b>\n"])
+def test_double_quoted_metadata_cycles_map_to_package_lines(body: str) -> None:
+    document = ApprovedDocument(
+        f'---\nabstract: "a[^1]\n\n  [^1]: b[^1]"\n---\n\n{body}',
+        PurePosixPath("docs/input.md"),
+        (),
+        source_lines=tuple(range(10, 17)),
+    )
+    with pytest.raises(ConversionError) as raised:
+        validate_document(document)
+    assert raised.value.category == FOOTNOTE_METADATA_CATEGORY
+    assert raised.value.location == (11, 11)
 
 
 def test_multiline_single_quoted_metadata_cycles_are_neutralized() -> None:
