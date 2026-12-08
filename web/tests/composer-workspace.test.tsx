@@ -1063,7 +1063,10 @@ test("a stale draft save preserves the human's unsaved text for review", async (
 
 test("copy-forward restoration references the exact selected revision", async () => {
   const api = setup();
-  await screen.findByText(/Selected revision 1/);
+  await screen.findByRole("option", {
+    name: /^Revision 1(?: ·|$)/,
+    selected: true,
+  });
   fireEvent.click(
     screen.getByRole("button", { name: "Restore as new revision" }),
   );
@@ -1321,7 +1324,12 @@ test("a lost generation response is recovered by owner list without resubmission
 test("a committed publication with a lost response reopens its exact revision and download", async () => {
   const api = setup({ markdown: true, recoveredPublication: true });
   const generatedId = "00000000-0000-4000-8000-000000000203";
-  expect(await screen.findByText(/Selected revision 2/)).toBeVisible();
+  expect(
+    await screen.findByRole("option", {
+      name: /^Revision 2(?: ·|$)/,
+      selected: true,
+    }),
+  ).toBeVisible();
   expect(api.revision).toHaveBeenCalledWith(draft.id, generatedId);
   expect(screen.getByText(`Native preview for ${generatedId}`)).toBeVisible();
   expect(
@@ -1580,7 +1588,7 @@ test("an exactly selected old revision stays in the selector after newest-page r
     screen.getByRole("combobox", { name: "Revision history" }),
   ).toHaveValue(revision.id);
   expect(
-    screen.getByRole("option", { name: "Revision 1 · publish_draft" }),
+    screen.getByRole("option", { name: "Revision 1 · Draft published" }),
   ).toBeInTheDocument();
   expect(
     screen.getByRole("button", { name: "Load older revisions" }),

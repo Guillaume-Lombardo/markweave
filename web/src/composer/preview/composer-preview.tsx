@@ -388,10 +388,7 @@ export function ComposerPreview({
         <div className="flex items-center gap-2">
           <strong className="text-sm">
             {displayFormat.toUpperCase()}
-            {activeForDraft
-              ? ` revision ${activeForDraft.revisionId}`
-              : ""}{" "}
-            preview
+            {activeForDraft ? " revision preview" : " preview"}
           </strong>
           {loading && <span role="status">Preparing revision…</span>}
         </div>
@@ -446,11 +443,11 @@ export function ComposerPreview({
             onClick={() => void onDownload(requested)}
             className="underline"
           >
-            Download requested revision {revisionId}
+            Download requested revision
           </Button>
         ) : (
           <a href={expectedDownload} download className="underline">
-            Download requested revision {revisionId}
+            Download requested revision
           </a>
         ))}
       {pdfSource && (
@@ -485,7 +482,8 @@ export function ComposerPreview({
                 if (element) frameElements.current.set(frame.token, element);
                 else frameElements.current.delete(frame.token);
               }}
-              title={`${frame.format.toUpperCase()} revision ${frame.revisionId} preview`}
+              data-testid={`preview-${frame.revisionId}`}
+              title={`${frame.format.toUpperCase()} revision preview`}
               src="/composer-preview"
               sandbox="allow-scripts"
               aria-hidden={frame.token !== activeToken || !officeVisible}

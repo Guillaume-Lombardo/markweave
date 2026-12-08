@@ -75,12 +75,10 @@ test("old preview stays visible and stale, forged or cross-frame results cannot 
       format="docx"
     />,
   );
-  const first = await screen.findByTitle(
-    `DOCX revision ${firstRevision} preview`,
-  );
+  const first = await screen.findByTestId(`preview-${firstRevision}`);
   expect(
     screen.getByRole("link", {
-      name: `Download requested revision ${firstRevision}`,
+      name: "Download requested revision",
     }),
   ).toHaveAttribute(
     "href",
@@ -127,9 +125,7 @@ test("old preview stays visible and stale, forged or cross-frame results cannot 
       format="docx"
     />,
   );
-  const second = await screen.findByTitle(
-    `DOCX revision ${nextRevision} preview`,
-  );
+  const second = await screen.findByTestId(`preview-${nextRevision}`);
   const secondWindow = (second as HTMLIFrameElement).contentWindow!;
   const secondPost = vi.spyOn(secondWindow, "postMessage");
   expect(first).toHaveAttribute("aria-hidden", "false");
@@ -208,9 +204,7 @@ test("old preview stays visible and stale, forged or cross-frame results cannot 
     "href",
     revisionArtifactPath(draftId, nextRevision, "download"),
   );
-  expect(
-    screen.queryByTitle(`DOCX revision ${firstRevision} preview`),
-  ).toBeNull();
+  expect(screen.queryByTestId(`preview-${firstRevision}`)).toBeNull();
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
     revisionArtifactPath(draftId, firstRevision, "preview"),
     revisionArtifactPath(draftId, nextRevision, "preview"),
@@ -230,9 +224,7 @@ test("invalid artifact paths never fetch or offer a download", () => {
     />,
   );
   expect(screen.getByRole("alert")).toBeInTheDocument();
-  expect(
-    screen.queryByTitle(`DOCX revision ${firstRevision} preview`),
-  ).toBeNull();
+  expect(screen.queryByTestId(`preview-${firstRevision}`)).toBeNull();
   expect(
     screen.queryByRole("link", { name: "Download this revision" }),
   ).toBeNull();
@@ -256,8 +248,8 @@ test("only the current Office preview fetch reports HTTP 401", async () => {
       onUnauthorized={onUnauthorized}
     />,
   );
-  const first = (await screen.findByTitle(
-    `DOCX revision ${firstRevision} preview`,
+  const first = (await screen.findByTestId(
+    `preview-${firstRevision}`,
   )) as HTMLIFrameElement;
   fireEvent(
     window,
@@ -278,8 +270,8 @@ test("only the current Office preview fetch reports HTTP 401", async () => {
       onUnauthorized={onUnauthorized}
     />,
   );
-  const second = (await screen.findByTitle(
-    `DOCX revision ${nextRevision} preview`,
+  const second = (await screen.findByTestId(
+    `preview-${nextRevision}`,
   )) as HTMLIFrameElement;
   fireEvent(
     window,
@@ -319,8 +311,8 @@ test.each([
         onUnauthorized={onUnauthorized}
       />,
     );
-    const first = (await screen.findByTitle(
-      `DOCX revision ${firstRevision} preview`,
+    const first = (await screen.findByTestId(
+      `preview-${firstRevision}`,
     )) as HTMLIFrameElement;
     fireEvent(
       window,
@@ -339,7 +331,7 @@ test.each([
         onUnauthorized={onUnauthorized}
       />,
     );
-    await screen.findByTitle(`DOCX revision ${revision} preview`);
+    await screen.findByTestId(`preview-${revision}`);
     finishFetch(new Response("expired", { status: 401 }));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(onUnauthorized).not.toHaveBeenCalled();
@@ -363,7 +355,7 @@ test("download callback receives the displayed artifact while another revision l
   );
   fireEvent.click(
     screen.getByRole("button", {
-      name: `Download requested revision ${firstRevision}`,
+      name: "Download requested revision",
     }),
   );
   expect(onDownload).toHaveBeenLastCalledWith(
@@ -373,8 +365,8 @@ test("download callback receives the displayed artifact while another revision l
       downloadUrl: revisionArtifactPath(draftId, firstRevision, "download"),
     }),
   );
-  const frame = (await screen.findByTitle(
-    `DOCX revision ${firstRevision} preview`,
+  const frame = (await screen.findByTestId(
+    `preview-${firstRevision}`,
   )) as HTMLIFrameElement;
   const post = vi.spyOn(frame.contentWindow!, "postMessage");
   fireEvent(
@@ -432,7 +424,7 @@ test("download callback receives the displayed artifact while another revision l
   );
   expect(
     screen.queryByRole("button", {
-      name: `Download requested revision ${nextRevision}`,
+      name: "Download requested revision",
     }),
   ).toBeNull();
   vi.unstubAllGlobals();
@@ -450,8 +442,8 @@ test("a child render failure removes only the pending frame", async () => {
       format="docx"
     />,
   );
-  const frame = (await screen.findByTitle(
-    `DOCX revision ${firstRevision} preview`,
+  const frame = (await screen.findByTestId(
+    `preview-${firstRevision}`,
   )) as HTMLIFrameElement;
   const post = vi.spyOn(frame.contentWindow!, "postMessage");
   fireEvent(
@@ -489,15 +481,13 @@ test("a child render failure removes only the pending frame", async () => {
       "cannot be shown safely",
     ),
   );
-  expect(
-    screen.queryByTitle(`DOCX revision ${firstRevision} preview`),
-  ).toBeNull();
+  expect(screen.queryByTestId(`preview-${firstRevision}`)).toBeNull();
   expect(
     screen.queryByRole("link", { name: "Download this revision" }),
   ).toBeNull();
   expect(
     screen.getByRole("link", {
-      name: `Download requested revision ${firstRevision}`,
+      name: "Download requested revision",
     }),
   ).toHaveAttribute(
     "href",
@@ -518,8 +508,8 @@ test("failed revision replacement retains the displayed revision's download", as
       format="docx"
     />,
   );
-  const first = (await screen.findByTitle(
-    `DOCX revision ${firstRevision} preview`,
+  const first = (await screen.findByTestId(
+    `preview-${firstRevision}`,
   )) as HTMLIFrameElement;
   const firstPost = vi.spyOn(first.contentWindow!, "postMessage");
   fireEvent(
@@ -561,8 +551,8 @@ test("failed revision replacement retains the displayed revision's download", as
       format="docx"
     />,
   );
-  const second = (await screen.findByTitle(
-    `DOCX revision ${nextRevision} preview`,
+  const second = (await screen.findByTestId(
+    `preview-${nextRevision}`,
   )) as HTMLIFrameElement;
   const secondPost = vi.spyOn(second.contentWindow!, "postMessage");
   fireEvent(
@@ -596,9 +586,7 @@ test("failed revision replacement retains the displayed revision's download", as
     }),
   );
   await waitFor(() =>
-    expect(
-      screen.queryByTitle(`DOCX revision ${nextRevision} preview`),
-    ).toBeNull(),
+    expect(screen.queryByTestId(`preview-${nextRevision}`)).toBeNull(),
   );
   expect(first).toHaveAttribute("aria-hidden", "false");
   expect(
@@ -609,7 +597,7 @@ test("failed revision replacement retains the displayed revision's download", as
   );
   expect(
     screen.queryByRole("link", {
-      name: `Download requested revision ${nextRevision}`,
+      name: "Download requested revision",
     }),
   ).toBeNull();
   vi.unstubAllGlobals();
@@ -632,8 +620,8 @@ test("zoom and position messages apply only to the active Office frame", async (
       format="pptx"
     />,
   );
-  const frame = (await screen.findByTitle(
-    `PPTX revision ${firstRevision} preview`,
+  const frame = (await screen.findByTestId(
+    `preview-${firstRevision}`,
   )) as HTMLIFrameElement;
   const post = vi.spyOn(frame.contentWindow!, "postMessage");
   fireEvent(

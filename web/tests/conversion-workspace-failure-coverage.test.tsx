@@ -294,7 +294,7 @@ test("a recent unnamed result can hand off once despite browser storage failure"
       jsonWithMetadata as unknown as ApiTransport["jsonWithMetadata"],
   });
   const recent = await screen.findByRole("button", {
-    name: /^Untitled document · succeeded · /,
+    name: /^Untitled document, DOCX, succeeded, /,
   });
   fireEvent.click(recent);
   const open = await screen.findByRole("button", {

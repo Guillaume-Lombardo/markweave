@@ -155,19 +155,16 @@ function artifact(draftId, revisionId, kind) {
 }
 
 async function assertDisplayed(page, draftId, selectedId, visibleId, format) {
-  await page
-    .getByText(new RegExp(`Selected revision \\d+ · ${selectedId}`))
-    .waitFor();
-  await page
-    .getByText(
-      new RegExp(`Displaying ${format.toUpperCase()} revision ${visibleId}`),
-    )
-    .waitFor();
-  await page
-    .getByText(`${format.toUpperCase()} revision ${visibleId} preview`, {
-      exact: true,
-    })
-    .waitFor();
+  const history = page.getByRole("combobox", { name: "Revision history" });
+  await history.locator(`option[value="${selectedId}"]:checked`).waitFor({ state: "attached" });
+  const status = selectedId === visibleId
+    ? new RegExp(`^Displaying ${format.toUpperCase()} revision [0-9]+\\.$`)
+    : new RegExp(`^Displaying the previous ${format.toUpperCase()} preview while revision [0-9]+ is selected\\.$`);
+  await page.getByText(status).waitFor();
+  await page.getByText(`${format.toUpperCase()} revision preview`, { exact: true }).waitFor();
+  if (format !== "pdf") {
+    await page.getByTestId(`preview-${visibleId}`).waitFor();
+  }
   const visibleDownloads = page
     .locator("a:visible, button:visible")
     .filter({ hasText: /Download.*revision/i });

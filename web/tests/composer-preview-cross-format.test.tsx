@@ -55,7 +55,7 @@ function preview(
 
 function expectActive(revisionId: string, format: Format) {
   expect(
-    screen.getByText(`${format.toUpperCase()} revision ${revisionId} preview`),
+    screen.getByText(`${format.toUpperCase()} revision preview`),
   ).toBeVisible();
   expect(
     screen.getByRole("link", { name: "Download this revision" }),
@@ -63,9 +63,13 @@ function expectActive(revisionId: string, format: Format) {
 }
 
 async function readyOffice(revisionId: string, format: "docx" | "pptx") {
-  const frame = (await screen.findByTitle(
-    `${format.toUpperCase()} revision ${revisionId} preview`,
+  const frame = (await screen.findByTestId(
+    `preview-${revisionId}`,
   )) as HTMLIFrameElement;
+  expect(frame).toHaveAttribute(
+    "title",
+    `${format.toUpperCase()} revision preview`,
+  );
   const frameWindow = frame.contentWindow!;
   const post = vi.spyOn(frameWindow, "postMessage");
   fireEvent(
@@ -159,7 +163,7 @@ test("same-format replacement keeps A visible and bound until B renders", async 
   expectActive(firstRevision, "docx");
 
   rerender(preview(nextRevision, "docx", onActiveRevisionChange));
-  await screen.findByTitle(`DOCX revision ${nextRevision} preview`);
+  await screen.findByTestId(`preview-${nextRevision}`);
   expect(screen.getByText(/Preparing revision/)).toBeVisible();
   expect(first.frame).toHaveAttribute("aria-hidden", "false");
   expectActive(firstRevision, "docx");
@@ -174,9 +178,7 @@ test("same-format replacement keeps A visible and bound until B renders", async 
     ),
   );
   expectActive(nextRevision, "docx");
-  expect(
-    screen.queryByTitle(`DOCX revision ${firstRevision} preview`),
-  ).toBeNull();
+  expect(screen.queryByTestId(`preview-${firstRevision}`)).toBeNull();
 });
 
 test("callback starts only after a usable render and clears committed identity on draft switch and unmount", async () => {
@@ -189,7 +191,7 @@ test("callback starts only after a usable render and clears committed identity o
   );
   const otherDraftId = "55555555-5555-5555-5555-555555555555";
   const view = render(preview(firstRevision, "docx", onActiveRevisionChange));
-  await screen.findByTitle(`DOCX revision ${firstRevision} preview`);
+  await screen.findByTestId(`preview-${firstRevision}`);
   expect(onActiveRevisionChange).not.toHaveBeenCalled();
   await readyOffice(firstRevision, "docx");
   await waitFor(() =>
@@ -208,7 +210,7 @@ test("callback starts only after a usable render and clears committed identity o
   await waitFor(() =>
     expect(onActiveRevisionChange).toHaveBeenLastCalledWith(null),
   );
-  await screen.findByTitle(`DOCX revision ${lastRevision} preview`);
+  await screen.findByTestId(`preview-${lastRevision}`);
   expect(onActiveRevisionChange).toHaveBeenLastCalledWith(null);
   await readyOffice(lastRevision, "docx");
   await waitFor(() =>
@@ -271,9 +273,7 @@ test.each(["pdf", "pptx"] as const)(
       ),
     );
     expectActive(nextRevision, nextFormat);
-    expect(
-      screen.queryByTitle(`DOCX revision ${firstRevision} preview`),
-    ).toBeNull();
+    expect(screen.queryByTestId(`preview-${firstRevision}`)).toBeNull();
   },
 );
 
@@ -303,9 +303,7 @@ test.each(["docx", "pptx"] as const)(
       ),
     );
     rerender(preview(nextRevision, nextFormat, onActiveRevisionChange));
-    await screen.findByTitle(
-      `${nextFormat.toUpperCase()} revision ${nextRevision} preview`,
-    );
+    await screen.findByTitle(`${nextFormat.toUpperCase()} revision preview`);
     expect(screen.getByText(/Preparing revision/)).toBeVisible();
     expect(screen.getByText("Page 1 of 1")).toBeVisible();
     expectActive(firstRevision, "pdf");
@@ -342,8 +340,8 @@ test("failed and stale replacement results cannot displace the committed revisio
   );
   await readyOffice(firstRevision, "docx");
   rerender(preview(nextRevision, "pptx", onActiveRevisionChange));
-  const second = (await screen.findByTitle(
-    `PPTX revision ${nextRevision} preview`,
+  const second = (await screen.findByTestId(
+    `preview-${nextRevision}`,
   )) as HTMLIFrameElement;
   const secondWindow = second.contentWindow!;
   const post = vi.spyOn(secondWindow, "postMessage");
@@ -386,7 +384,7 @@ test("failed and stale replacement results cannot displace the committed revisio
   );
 
   rerender(preview(lastRevision, "pptx", onActiveRevisionChange));
-  await screen.findByTitle(`PPTX revision ${lastRevision} preview`);
+  await screen.findByTestId(`preview-${lastRevision}`);
   fireEvent(
     window,
     new MessageEvent("message", {

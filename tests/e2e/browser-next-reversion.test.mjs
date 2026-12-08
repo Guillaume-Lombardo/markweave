@@ -128,18 +128,11 @@ async function exerciseStructuredPptx(page) {
   await page.getByRole("heading", { name: "Composer", exact: true }).waitFor();
   await page.getByRole("button", { name: "Capture source revision" }).click();
   await page.getByText(/Original source captured/).waitFor();
-  // The label reads "PPTX preview" only until the captured revision becomes
-  // active, then "PPTX revision <id> preview". Wait for the active state and
-  // require the native preview frame to show that exact captured revision.
-  const previewLabelPattern = /^PPTX revision ([0-9a-f-]{36}) preview$/;
-  const previewLabel = page.getByText(previewLabelPattern);
-  await previewLabel.waitFor();
-  const capturedRevision = previewLabelPattern.exec(
-    ((await previewLabel.textContent()) ?? "").trim(),
-  )?.[1];
+  await page.getByText("PPTX revision preview", { exact: true }).waitFor();
+  const capturedRevision = await page.getByRole("combobox", { name: "Revision history" }).inputValue();
   assert.ok(capturedRevision);
   const nativePreview = page.frameLocator(
-    `iframe[title="PPTX revision ${capturedRevision} preview"]`,
+    `iframe[data-testid="preview-${capturedRevision}"]`,
   );
   await nativePreview.getByText("Slide 1 of 2").waitFor();
   await nativePreview.getByRole("button", { name: "Next slide" }).click();

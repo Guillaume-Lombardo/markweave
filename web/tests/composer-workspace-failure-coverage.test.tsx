@@ -265,11 +265,13 @@ test("an older revision 403 keeps the owned draft and exact selected revision av
     await screen.findByText("Older revisions are unavailable."),
   ).toBeVisible();
   expect(history).toHaveValue(revision.id);
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(
+    screen.getByRole("option", { name: /^Revision 1(?: ·|$)/, selected: true }),
+  ).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Load older revisions" }));
   expect(
     await within(history).findByRole("option", {
-      name: "Revision 101 · restore",
+      name: "Revision 101 · Restored",
     }),
   ).toBeVisible();
   expect(history).toHaveValue(revision.id);
@@ -314,7 +316,10 @@ test("a late older-draft page cannot enter a newly selected draft", async () => 
 
 test("an expired session during older revision paging removes private draft content", async () => {
   const api = setup({ revisions: initialRevisions });
-  await screen.findByText(/Selected revision 1/);
+  await screen.findByRole("option", {
+    name: /^Revision 1(?: ·|$)/,
+    selected: true,
+  });
   api.revisions.mockRejectedValueOnce(
     new ApiError(401, "AUTHENTICATION_REQUIRED", "Session expired."),
   );
@@ -323,7 +328,12 @@ test("an expired session during older revision paging removes private draft cont
     expect(screen.queryByRole("heading", { name: "Composer" })).toBeNull(),
   );
   expect(screen.queryByDisplayValue(draft.content)).toBeNull();
-  expect(screen.queryByText(/Selected revision 1/)).toBeNull();
+  expect(
+    screen.queryByRole("option", {
+      name: /^Revision 1(?: ·|$)/,
+      selected: true,
+    }),
+  ).toBeNull();
 });
 
 test("conversation labels assistant output separately from human messages", async () => {
@@ -379,9 +389,7 @@ test("the selected native revision stays distinct from the usable preview and un
     name: "Commit native preview",
   });
   fireEvent.click(commit);
-  expect(
-    await screen.findByText(`Displaying DOCX revision ${firstNative.id}.`),
-  ).toBeVisible();
+  expect(await screen.findByText("Displaying DOCX revision 1.")).toBeVisible();
 
   api.revision.mockImplementation(async (_draftId: string, id: string) =>
     id === secondNative.id ? secondNative : firstNative,
@@ -398,13 +406,21 @@ test("the selected native revision stays distinct from the usable preview and un
   fireEvent.change(screen.getByRole("combobox", { name: "Revision history" }), {
     target: { value: secondNative.id },
   });
-  expect(await screen.findByText(/Selected revision 2/)).toBeVisible();
   expect(
-    screen.getByText(
-      `Displaying DOCX revision ${firstNative.id}. Selected revision ${secondNative.id} is not displayed.`,
+    await screen.findByRole("option", { name: "Revision 2" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("option", { name: /generate/ })).toBeNull();
+  expect(
+    await screen.findByText(
+      "Displaying the previous DOCX preview while revision 2 is selected.",
     ),
   ).toBeVisible();
+  expect(screen.getByText(`Revision ID: ${secondNative.id}`)).not.toBeVisible();
   fireEvent.click(screen.getByText("Changes and source details"));
+  expect(screen.getByText(`Revision ID: ${secondNative.id}`)).toBeVisible();
+  expect(
+    screen.getByText(`Provenance: ${secondNative.provenance}`),
+  ).toBeVisible();
   expect(
     await screen.findByText("Artifact text changes from previous revision"),
   ).toBeInTheDocument();
@@ -416,9 +432,7 @@ test("the selected native revision stays distinct from the usable preview and un
   fireEvent.click(
     screen.getByRole("button", { name: "Commit native preview" }),
   );
-  expect(
-    await screen.findByText(`Displaying DOCX revision ${secondNative.id}.`),
-  ).toBeVisible();
+  expect(await screen.findByText("Displaying DOCX revision 2.")).toBeVisible();
 });
 
 test("failed generation publication can be retried and reports a changed draft without replacing the source", async () => {
@@ -455,7 +469,9 @@ test("failed generation publication can be retried and reports a changed draft w
   expect(
     await screen.findByText(/The draft changed during generation/),
   ).toBeInTheDocument();
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(
+    screen.getByRole("option", { name: /^Revision 1(?: ·|$)/, selected: true }),
+  ).toBeVisible();
   expect(
     screen.getByRole("textbox", { name: "Editable Markdown" }),
   ).toHaveValue(draft.content);

@@ -1,12 +1,14 @@
 import type {
   ConversionOptionsResponse,
   ConversionResponse,
+  JobOutput,
   TemplateResponse,
 } from "../src/api/generated/types.gen";
 import { ApiError, type ApiTransport } from "../src/api/transport";
 import {
   ConversionController,
   nextPollDelay,
+  outputLabels,
   statusPresentation,
   validateSource,
 } from "../src/conversion/controller";
@@ -125,6 +127,90 @@ test("source validation and status presentation preserve all user-visible states
   );
 });
 
+test.each<{
+  output: JobOutput;
+  label: string;
+  progress: string;
+  profile: boolean;
+}>([
+  { output: "docx", label: "DOCX", progress: "the DOCX file", profile: false },
+  { output: "pdf", label: "PDF", progress: "the PDF file", profile: true },
+  { output: "html", label: "HTML", progress: "the HTML file", profile: false },
+  { output: "odt", label: "ODT", progress: "the ODT file", profile: false },
+  {
+    output: "both",
+    label: "DOCX + PDF",
+    progress: "the DOCX and PDF files",
+    profile: true,
+  },
+])(
+  "document progress, format label and submitted profile for $output",
+  async ({ output, label, progress, profile }) => {
+    expect(outputLabels[output]).toBe(label);
+    expect(
+      statusPresentation(
+        job({ output, state: "running", step: "docx", progress: 70 }),
+      ),
+    ).toBe(`Creating ${progress} (70%).`);
+    const multipartWithMetadata = vi
+      .fn()
+      .mockResolvedValue(
+        accepted(
+          job({ output, state: "succeeded", step: "complete", progress: 100 }),
+        ),
+      );
+    const controller = await loadedController(
+      api({
+        json: vi
+          .fn()
+          .mockResolvedValueOnce(options())
+          .mockResolvedValueOnce({ items: [] }),
+        multipartWithMetadata,
+      }),
+    );
+    controller.setSource([new File(["# Report"], "report.md")]);
+    controller.chooseTemplate(template());
+    controller.setDocumentOptions({ pdf_profile: "tagged", toc: true });
+    controller.setOutput(output);
+    await controller.submit();
+
+    const [, form] = multipartWithMetadata.mock.calls[0]!;
+    expect(form.get("output")).toBe(output);
+    expect(form.get("pdf_profile")).toBe(profile ? "tagged" : null);
+    expect(form.get("toc")).toBe("true");
+    expect(form.get("template_version_id")).toBe(template().current_version_id);
+    controller.dispose();
+  },
+);
+
+test("presentation format labels distinguish portable source bundles", () => {
+  expect(outputLabels.pptx).toBe("PPTX");
+  expect(outputLabels["pptx-bundle"]).toBe("PPTX + source ZIP");
+});
+
+test("a submitted conversion evicts the ninth Recent item", async () => {
+  const previous = Array.from({ length: 8 }, (_, index) =>
+    job({ id: `previous-${index}`, state: "succeeded" }),
+  );
+  const fresh = job({ state: "succeeded" });
+  const controller = await loadedController(
+    api({
+      json: vi
+        .fn()
+        .mockResolvedValueOnce(options())
+        .mockResolvedValueOnce({ items: previous }),
+      multipartWithMetadata: vi.fn().mockResolvedValue(accepted(fresh)),
+    }),
+  );
+  controller.setSource([new File(["# Report"], "report.md")]);
+  await controller.submit();
+  expect(controller.snapshot().recent).toEqual([
+    fresh,
+    ...previous.slice(0, 7),
+  ]);
+  controller.dispose();
+});
+
 test("request-defining input edge cases are explicit and subscribers can detach", async () => {
   const transport = api({
     json: vi
@@ -181,7 +267,7 @@ test("load applies authoritative Pandoc, preferred, and fallback snapshots with 
     recent: [{ state: "queued" }],
   });
   expect(json).toHaveBeenCalledWith(
-    "/api/v1/conversions?offset=0&limit=10&output_family=document&expired=false",
+    "/api/v1/conversions?offset=0&limit=8&output_family=document&expired=false",
     expect.anything(),
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   );
@@ -1186,9 +1272,9 @@ test.each([false, true])(
       presentation,
     );
     await controller.load();
-    expect(controller.snapshot().recent).toEqual(matching);
+    expect(controller.snapshot().recent).toEqual(matching.slice(0, 8));
     expect(json.mock.calls.map(([url]) => url).slice(1)).toEqual([
-      `/api/v1/conversions?offset=0&limit=10&output_family=${presentation ? "presentation" : "document"}&expired=false`,
+      `/api/v1/conversions?offset=0&limit=8&output_family=${presentation ? "presentation" : "document"}&expired=false`,
     ]);
     controller.dispose();
   },

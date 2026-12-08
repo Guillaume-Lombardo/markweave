@@ -241,7 +241,9 @@ test("a 403 on model settings retains the owned draft while a 401 closes its pri
   expect(
     screen.getByText(/Model connection details could not be loaded/),
   ).toBeVisible();
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(
+    screen.getByRole("option", { name: /^Revision 1(?: ·|$)/, selected: true }),
+  ).toBeVisible();
   expect(screen.queryByText("Private policy detail")).toBeNull();
   expect(forbidden.startGeneration).not.toHaveBeenCalled();
 });
@@ -337,8 +339,8 @@ test("a late successful generation lookup cannot publish into a different select
   );
   expect(selection).toHaveValue(secondDraft.id);
   expect(
-    screen.getByText(new RegExp(`Selected revision 1 · ${secondRevision.id}`)),
-  ).toBeVisible();
+    screen.getByRole("combobox", { name: "Revision history" }),
+  ).toHaveValue(secondRevision.id);
   expect(api.revision).not.toHaveBeenCalledWith(draft.id, generatedRevision.id);
   expect(api.publishGeneration).not.toHaveBeenCalled();
   expect(api.startGeneration).not.toHaveBeenCalled();
@@ -353,7 +355,9 @@ test("a saved model step 403 clears only its resume handle and leaves the owned 
   expect(
     screen.getByRole("textbox", { name: "Editable Markdown" }),
   ).toHaveValue(draft.content);
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(
+    screen.getByRole("option", { name: /^Revision 1(?: ·|$)/, selected: true }),
+  ).toBeVisible();
   expect(screen.queryByText("Old step no longer available")).toBeNull();
   expect(api.startStep).not.toHaveBeenCalled();
 });

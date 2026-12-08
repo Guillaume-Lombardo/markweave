@@ -64,8 +64,8 @@ function sendFrame(
 }
 
 async function renderOffice(revisionId: string) {
-  const frame = (await screen.findByTitle(
-    `DOCX revision ${revisionId} preview`,
+  const frame = (await screen.findByTestId(
+    `preview-${revisionId}`,
   )) as HTMLIFrameElement;
   const post = vi.spyOn(frame.contentWindow!, "postMessage");
   sendFrame(frame, { type: "composer-preview-ready" });
@@ -223,8 +223,8 @@ test("late Office bytes cannot render an obsolete frame or replace the selected 
       onActiveRevisionChange={active}
     />,
   );
-  const second = (await screen.findByTitle(
-    `DOCX revision ${revisionB} preview`,
+  const second = (await screen.findByTestId(
+    `preview-${revisionB}`,
   )) as HTMLIFrameElement;
   const secondPost = vi.spyOn(second.contentWindow!, "postMessage");
   sendFrame(

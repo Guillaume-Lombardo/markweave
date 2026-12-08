@@ -69,7 +69,7 @@ export function Wordmark({ version = false }: { version?: boolean }) {
         {version && (
           <sub
             aria-label={`Version ${process.env.NEXT_PUBLIC_MARKWEAVE_VERSION}`}
-            className="font-mono text-[11px] font-normal text-muted max-sm:static max-sm:block max-sm:leading-3 sm:ml-1"
+            className="ml-0.5 font-mono text-[11px] font-normal text-muted max-[374px]:static max-[374px]:block max-[374px]:leading-3 sm:ml-1"
           >
             v{process.env.NEXT_PUBLIC_MARKWEAVE_VERSION}
           </sub>
@@ -170,7 +170,7 @@ export function AppShell({
         )}
         <nav
           aria-label="Primary"
-          className="relative z-30 mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-1.5 gap-y-1 bg-surface px-4 py-1.5 text-sm/5 min-[360px]:max-[375px]:px-2 lg:gap-x-5 lg:px-8 lg:py-0"
+          className="relative z-30 mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-1.5 gap-y-1 bg-surface px-4 py-1.5 text-sm/5 min-[360px]:max-[390px]:px-2 lg:gap-x-5 lg:px-8 lg:py-0"
           onBlur={(event) => {
             if (
               mobileOpen &&
@@ -498,7 +498,7 @@ export function ListRow({
       <div className="flex max-w-full flex-wrap items-center justify-between gap-2 sm:justify-end">
         {tag && <div className="flex flex-wrap items-center gap-2">{tag}</div>}
         <div
-          className={`ml-auto grid max-w-full items-center gap-2 ${menu || reserveMenuSlot ? "grid-cols-[5.5rem_2rem]" : ""}`}
+          className={`ml-auto grid max-w-full items-center gap-2 ${menu || reserveMenuSlot ? "grid-cols-[minmax(5.5rem,max-content)_2rem]" : ""}`}
         >
           <div className="min-w-0 justify-self-end">{actions}</div>
           {menu ??

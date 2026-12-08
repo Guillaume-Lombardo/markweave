@@ -319,8 +319,8 @@ test("malformed Office frame messages cannot start a fetch, and a failed render 
       format="docx"
     />,
   );
-  const first = (await screen.findByTitle(
-    `DOCX revision ${firstRevision} preview`,
+  const first = (await screen.findByTestId(
+    `preview-${firstRevision}`,
   )) as HTMLIFrameElement;
   const send = (frame: HTMLIFrameElement, data: unknown) =>
     fireEvent(
@@ -339,9 +339,7 @@ test("malformed Office frame messages cannot start a fetch, and a failed render 
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "The preview failed.",
   );
-  expect(
-    screen.queryByTitle(`DOCX revision ${firstRevision} preview`),
-  ).toBeNull();
+  expect(screen.queryByTestId(`preview-${firstRevision}`)).toBeNull();
 
   view.rerender(
     <ComposerPreview
@@ -350,8 +348,8 @@ test("malformed Office frame messages cannot start a fetch, and a failed render 
       format="docx"
     />,
   );
-  const next = (await screen.findByTitle(
-    `DOCX revision ${nextRevision} preview`,
+  const next = (await screen.findByTestId(
+    `preview-${nextRevision}`,
   )) as HTMLIFrameElement;
   const post = vi.spyOn(next.contentWindow!, "postMessage");
   send(next, { type: "composer-preview-ready" });
@@ -386,8 +384,8 @@ test("malformed Office frame messages cannot start a fetch, and a failed render 
       format="docx"
     />,
   );
-  const last = (await screen.findByTitle(
-    `DOCX revision ${lastRevision} preview`,
+  const last = (await screen.findByTestId(
+    `preview-${lastRevision}`,
   )) as HTMLIFrameElement;
   const lastPost = vi.spyOn(last.contentWindow!, "postMessage");
   send(last, { type: "composer-preview-ready" });

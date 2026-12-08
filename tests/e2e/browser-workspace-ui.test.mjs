@@ -359,7 +359,9 @@ test(
             await page.getByText(`dropped-${filename}`, { exact: true }).waitFor();
           }
           const history = page.getByTitle(job.id, { exact: true });
-          const statusName = `${name} · succeeded`;
+          const statusName = reverseRoute
+            ? `${name} · succeeded`
+            : `${name}, ${job.output.toUpperCase()}, succeeded`;
           await history
             .and(
               page.getByRole("button", {
@@ -371,7 +373,7 @@ test(
           if (!reverseRoute) {
             assert.ok(
               (await history.getAttribute("aria-label"))?.startsWith(
-                `${statusName} · `,
+                `${statusName}, `,
               ),
             );
           }

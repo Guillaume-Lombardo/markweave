@@ -11,6 +11,7 @@ import {
 import { Button, AppShell, Alert, FilePick } from "../../components/primitives";
 import { ApiError } from "../api/transport";
 import { useAuth } from "../auth/context";
+import { formatDiagnostic } from "../conversion/warnings";
 import { type ComposerCapabilities, type ComposerConnection } from "./api";
 import { AuthorDirectoryApi, type AuthorEntry } from "./author-directory-api";
 import { ComposerFillPanel } from "./fill-panel";
@@ -44,6 +45,50 @@ import {
 } from "./workspace-api";
 
 const authorDirectoryApi = new AuthorDirectoryApi();
+
+const revisionLabels = new Map([
+  ["capture_source", "Source captured"],
+  ["publish_draft", "Draft published"],
+  ["publish_proposal", "Suggestion applied"],
+  ["restore", "Restored"],
+  ["fill_template", "Template filled"],
+  ["fill_plan_publish", "Template filled"],
+  ["regenerate_fill", "Template regenerated"],
+  ["draft_create", "Draft created"],
+  ["draft_update", "Draft edited"],
+]);
+
+export function revisionLabel(operation: string): string | undefined {
+  return revisionLabels.get(operation.split(":", 1)[0]!);
+}
+
+const templateGuidance = [
+  "Choose another template or ask its owner to update it.",
+  "Retry later.",
+  "Retry later or choose another template.",
+];
+
+function generationFailure(generation: ComposerGeneration) {
+  const { text, code } = formatDiagnostic(generation.error_message ?? "");
+  const templateAction =
+    generation.error_code === "template_integrity"
+      ? templateGuidance.find((action) => text.endsWith(` ${action}`))
+      : undefined;
+  const guidance =
+    generation.error_code === "validation"
+      ? generation.error_detail === "raw_html"
+        ? "Remove the HTML or put literal angle-bracket text in a code span."
+        : "Review the Markdown and generate again."
+      : templateAction;
+  return {
+    text:
+      (templateAction
+        ? text.slice(0, -templateAction.length).trimEnd()
+        : text) || "Generation failed.",
+    code,
+    guidance,
+  };
+}
 
 const settled = new Set(["completed", "failed", "cancelled"]);
 const generationSettled = new Set([
@@ -1542,6 +1587,10 @@ function ComposerWorkspaceInner({
   if (authState.phase !== "authenticated") return null;
   const draft = view.draft;
   const revision = view.revision;
+  const failure =
+    generation?.draft_id === draft?.id && generation?.status === "failed"
+      ? generationFailure(generation)
+      : undefined;
   const publishableMarkdown =
     draft?.source_media_type === "text/markdown" ||
     draft?.source_media_type === "application/zip";
@@ -2776,19 +2825,16 @@ function ComposerWorkspaceInner({
                       Generating {generation.output.toUpperCase()}…
                     </Alert>
                   )}
-                {generation?.draft_id === draft.id &&
-                  generation.status === "failed" && (
-                    <Alert tone="danger">
-                      <p>{generation.error_message ?? "Generation failed."}</p>
-                      {generation.error_code === "validation" && (
-                        <p>
-                          {generation.error_detail === "raw_html"
-                            ? "Remove the HTML or put literal angle-bracket text in a code span."
-                            : "Review the Markdown and generate again."}
-                        </p>
-                      )}
-                    </Alert>
-                  )}
+                {failure && (
+                  <Alert tone="danger">
+                    <div className="grid gap-1">
+                      <p className="font-medium" title={failure.code}>
+                        {failure.text}
+                      </p>
+                      {failure.guidance && <p>{failure.guidance}</p>}
+                    </div>
+                  </Alert>
+                )}
                 {generation && generation.draft_id === draft.id && (
                   <details
                     className="rounded-card border border-line bg-surface p-3"
@@ -2804,9 +2850,10 @@ function ComposerWorkspaceInner({
                       Generation · {generation.output.toUpperCase()} ·{" "}
                       {generation.status}
                     </summary>
-                    <p>Source revision: {generation.source_revision_id}</p>
-                    {generation.result_revision_id && (
-                      <p>Ready revision: {generation.result_revision_id}</p>
+                    {failure?.code && (
+                      <p className="font-mono text-xs text-muted">
+                        Code: {failure.code}
+                      </p>
                     )}
                     {generation.result_revision_id &&
                       revision?.id !== generation.result_revision_id && (
@@ -2899,14 +2946,16 @@ function ComposerWorkspaceInner({
                 onChange={(event) => void chooseRevision(event.target.value)}
               >
                 <option value="">No revision selected</option>
-                {view.revisions.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    Revision {item.number} ·{" "}
-                    {item.operation === "capture_source"
-                      ? "Source captured"
-                      : item.operation}
-                  </option>
-                ))}
+                {view.revisions.map((item) => {
+                  const label = revisionLabel(item.operation);
+                  return (
+                    <option key={item.id} value={item.id}>
+                      {label
+                        ? `Revision ${item.number} · ${label}`
+                        : `Revision ${item.number}`}
+                    </option>
+                  );
+                })}
               </select>
             </label>
             {pages.revisions.hasMore && (
@@ -2923,22 +2972,18 @@ function ComposerWorkspaceInner({
             )}
             {revision ? (
               <>
-                <p className="font-mono text-xs wrap-anywhere text-muted">
-                  Selected revision {revision.number} · {revision.id} ·{" "}
-                  {revision.provenance}
-                </p>
                 {format &&
                   activePreview?.draftId === draft.id &&
                   (activePreview.revisionId === revision.id ? (
                     <p role="status">
                       Displaying {activePreview.format.toUpperCase()} revision{" "}
-                      {activePreview.revisionId}.
+                      {revision.number}.
                     </p>
                   ) : (
                     <p role="status">
-                      Displaying {activePreview.format.toUpperCase()} revision{" "}
-                      {activePreview.revisionId}. Selected revision{" "}
-                      {revision.id} is not displayed.
+                      Displaying the previous{" "}
+                      {activePreview.format.toUpperCase()} preview while
+                      revision {revision.number} is selected.
                     </p>
                   ))}
                 {format ? (
@@ -3007,12 +3052,16 @@ function ComposerWorkspaceInner({
                 </div>
                 <details className="rounded-card border border-line bg-surface p-3">
                   <summary>Changes and source details</summary>
-                  <p>Operation: {revision.operation}</p>
-                  <p>Source SHA-256: {revision.source_sha256}</p>
-                  <p>
-                    Restored from:{" "}
-                    {revision.restored_from_revision_id ?? "None"}
-                  </p>
+                  <div className="font-mono text-xs break-all text-muted">
+                    <p>Revision ID: {revision.id}</p>
+                    <p>Operation: {revision.operation}</p>
+                    <p>Provenance: {revision.provenance}</p>
+                    <p>Source SHA-256: {revision.source_sha256}</p>
+                    <p>
+                      Restored from:{" "}
+                      {revision.restored_from_revision_id ?? "None"}
+                    </p>
+                  </div>
                   {activeDiff && (
                     <div
                       aria-label="Semantic changes"

@@ -203,7 +203,9 @@ test("a stale saved generation lookup chooses the unfinished owner job, not a co
   expect(
     screen.getByRole("textbox", { name: "Editable Markdown" }),
   ).toHaveValue(draft.content);
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(
+    screen.getByRole("option", { name: /^Revision 1(?: ·|$)/, selected: true }),
+  ).toBeVisible();
   expect(api.publishGeneration).not.toHaveBeenCalled();
   expect(api.startGeneration).not.toHaveBeenCalled();
 });
@@ -225,7 +227,9 @@ test("a failed saved step and an unavailable generation list leave the human sou
   expect(
     screen.getByRole("textbox", { name: "Editable Markdown" }),
   ).toHaveValue(draft.content);
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(
+    screen.getByRole("option", { name: /^Revision 1(?: ·|$)/, selected: true }),
+  ).toBeVisible();
   expect(
     screen.getByRole("button", { name: "Download revision 1" }),
   ).toBeVisible();
@@ -247,12 +251,19 @@ test("a committed result refresh retains the old revision until the exact new re
   await waitFor(() =>
     expect(api.revision).toHaveBeenCalledWith(draft.id, generatedRevision.id),
   );
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(
+    screen.getByRole("option", { name: /^Revision 1(?: ·|$)/, selected: true }),
+  ).toBeVisible();
   expect(
     screen.getByRole("textbox", { name: "Editable Markdown" }),
   ).toHaveValue(draft.content);
   next.resolve(generatedRevision);
-  expect(await screen.findByText(/Selected revision 2/)).toBeVisible();
+  expect(
+    await screen.findByRole("option", {
+      name: /^Revision 2(?: ·|$)/,
+      selected: true,
+    }),
+  ).toBeVisible();
   await waitFor(() => expect(sessionStorage.getItem(generationKey)).toBeNull());
   expect(api.publishGeneration).not.toHaveBeenCalled();
 });
@@ -268,7 +279,9 @@ test("a publication precondition failure preserves source and reuses its retry i
   expect(
     screen.getByRole("textbox", { name: "Editable Markdown" }),
   ).toHaveValue(draft.content);
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(
+    screen.getByRole("option", { name: /^Revision 1(?: ·|$)/, selected: true }),
+  ).toBeVisible();
   expect(
     screen.getByRole("button", { name: "Download revision 1" }),
   ).toBeVisible();
@@ -284,7 +297,12 @@ test("a publication precondition failure preserves source and reuses its retry i
   fireEvent.click(screen.getByRole("button", { name: "Retry publication" }));
   await waitFor(() => expect(api.publishGeneration).toHaveBeenCalledTimes(2));
   expect(api.publishGeneration.mock.calls[1]?.[2]).toBe(firstKey);
-  expect(await screen.findByText(/Selected revision 2/)).toBeVisible();
+  expect(
+    await screen.findByRole("option", {
+      name: /^Revision 2(?: ·|$)/,
+      selected: true,
+    }),
+  ).toBeVisible();
   expect(api.startGeneration).not.toHaveBeenCalled();
 });
 
@@ -315,6 +333,8 @@ test("session storage denial does not prevent an owned draft from opening and be
   expect(editor).toHaveValue(draft.content);
   fireEvent.change(editor, { target: { value: "# Still in memory" } });
   expect(editor).toHaveValue("# Still in memory");
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(
+    screen.getByRole("option", { name: /^Revision 1(?: ·|$)/, selected: true }),
+  ).toBeVisible();
   expect(api.startGeneration).not.toHaveBeenCalled();
 });
