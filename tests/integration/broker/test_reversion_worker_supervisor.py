@@ -106,6 +106,14 @@ pytestmark = [
     pytest.mark.usefixtures("broker_peer_identity"),
 ]
 
+# These tests verify supervisor proof and reconciliation semantics, not the
+# transport watchdog, which test_unix_broker_transport.py covers with tight
+# bounds. One dispatch here takes under 0.2 s even with every core saturated
+# and a concurrent fsync writer (T213), yet a hosted runner once stalled two
+# xdist workers past a 2 s deadline at the same moment, so the fatal watchdog
+# stopped both servers. The deadline only needs to exceed such host stalls.
+TRANSPORT_OPERATION_SECONDS = 10
+
 
 class _SuccessfulRuntime(FakeIsolationRuntime):
     """Publish one deterministic child result immediately after real CREATE."""
@@ -272,14 +280,14 @@ def _server(
         expected_client_uid=os.geteuid(),
         principal=PRINCIPAL,
         dispatcher=BrokerDispatcher(service),
-        limits=UnixTransportLimits(2, 4, 4, 8),
+        limits=UnixTransportLimits(TRANSPORT_OPERATION_SECONDS, 4, 4, 8),
         workspace_limits=BROKER_POLICY.channel_limits,
     )
     client = UnixBrokerClient(
         path,
         expected_server_uid=os.geteuid(),
         expected_principal=PRINCIPAL,
-        operation_timeout_seconds=2,
+        operation_timeout_seconds=TRANSPORT_OPERATION_SECONDS,
         workspace_limits=BROKER_POLICY.channel_limits,
     )
     return server, client, service, runtime
@@ -395,8 +403,10 @@ def test_real_unix_reconciliation_restores_ready_before_draining_durable_ack(
     recovery_runtime = _runtime(repository, objects, client, clock)
     try:
         with server:
-            with pytest.raises(BrokerError):
+            with pytest.raises(BrokerError) as lost:
                 ReversionWorker(losing_runtime).run_once()
+            # Only the injected loss, never a transport failure, may end the run.
+            assert lost.value.category is BrokerErrorCategory.RECONCILIATION_INCOMPLETE
             first_attempt = repository.list_attempts(acknowledged_job.id)[0]
             assert first_attempt.proof_acknowledged_at is None
 

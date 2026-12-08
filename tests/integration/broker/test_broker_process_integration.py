@@ -1682,28 +1682,52 @@ def test_real_process_rejects_bad_config_and_key_modes_content_free(
     assert str(config).encode() not in rejected.stderr
 
 
+# One workspace collect runs up to seven sequential rootless Podman commands
+# (discovery, inspections, and copies) inside one dispatch. Each dispatch keeps
+# a tenth of the operation timeout in reserve, and the broker refuses a collect
+# whose budget runs out with a runtime failure. A collect took 0.58 s locally
+# with every core saturated, but a 2 s timeout (1.8 s budget) still expired on
+# a hosted runner (T213). Both transports get the same generous bound because
+# these tests verify the workspace exchange, not the transport deadline.
+SYSTEMD_TRANSPORT_OPERATION_SECONDS = 10
+
+
 def _systemd_transport(
     root: Path, image: tuple[str, str], transport_kind: str
 ) -> tuple[Path, UnixBrokerClient | MtlsBrokerClient, Path | None]:
     if transport_kind == "unix":
         config, socket_path = _write_configuration(root, *image)
-        return config, _client(socket_path), socket_path
-    config, endpoint, client_local, server_peer = _write_mtls_configuration(
-        root, *image
-    )
+    else:
+        config, endpoint, client_local, server_peer = _write_mtls_configuration(
+            root, *image
+        )
     value = json.loads(config.read_text(encoding="ascii"))
-    value["transport"]["operation_timeout_seconds"] = 10
+    value["transport"]["operation_timeout_seconds"] = (
+        SYSTEMD_TRANSPORT_OPERATION_SECONDS
+    )
     config.write_text(
         json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n",
         encoding="ascii",
     )
+    if transport_kind == "unix":
+        return (
+            config,
+            UnixBrokerClient(
+                socket_path,
+                expected_server_uid=os.geteuid(),
+                expected_principal=PRINCIPAL,
+                operation_timeout_seconds=SYSTEMD_TRANSPORT_OPERATION_SECONDS,
+                workspace_limits=CHANNEL_LIMITS,
+            ),
+            socket_path,
+        )
     return (
         config,
         MtlsBrokerClient(
             endpoint,
             local_identity=client_local,
             server_identity=server_peer,
-            operation_timeout_seconds=10,
+            operation_timeout_seconds=SYSTEMD_TRANSPORT_OPERATION_SECONDS,
             workspace_limits=CHANNEL_LIMITS,
         ),
         None,

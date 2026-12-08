@@ -2,7 +2,7 @@
 ticket: T213
 linear_id: G1L-986
 linear_url: https://linear.app/g1lom/issue/G1L-986/t213-stabilize-the-broker-integration-tests-under-ci-load
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -18,6 +18,9 @@ Broker integration tests failed intermittently on `main` at `10fcec9f` (CI run 4
 - Attempt 3:
   `tests/integration/broker/test_broker_process_integration.py::test_systemd_user_service_runs_workspace_success_and_failure[unix]`
   failed with a `RUNTIME_FAILURE` on collect.
+- PR #453, CI run 48094481796, job "Python tests (0)":
+  `tests/integration/sqlite/test_sqlite_webhooks.py::test_delivery_to_real_receivers` found the
+  plain delivery not `succeeded` after `dispatcher.stop()` (added to scope on 2026-12-08).
 
 Reruns passed. Flaky checks on `main` block all work under the red-main rule, so the cause must be
 found and fixed rather than retried.
@@ -48,6 +51,29 @@ CI run 48071862772 on `main` (`10fcec9f`).
 
 - 2026-12-08: Created in Linear (G1L-986) from the 2026-12-08 review and CI follow-up list.
   Not started.
+- 2026-12-08: Root causes identified; all three are test timing assumptions, with no product race.
+  - Supervisor tests ("Broker dispatch deadline expired"): the fatal dispatch watchdog fired after
+    the test bodies completed, on two xdist workers (gw0, gw2) at the same moment, which points to
+    a host-wide stall. Measured locally, the slowest dispatch was 0.175 s with four CPU burners and
+    a concurrent fsync writer, against a 2 s deadline. The tests verify supervisor semantics, while
+    `test_unix_broker_transport.py` covers the watchdog with tight bounds, so their transport
+    deadline is now 10 s with the justification in the test. The lost-acknowledgement test now
+    requires `RECONCILIATION_INCOMPLETE` instead of any `BrokerError`, so a transport failure can no
+    longer pass silently.
+  - Systemd workspace test `[unix]` (collect `RUNTIME_FAILURE`): one collect runs up to seven
+    sequential rootless Podman commands in a 1.8 s budget (2 s minus the 10 % response reserve).
+    The broker refuses a collect whose budget expires with `RUNTIME_FAILURE`, as documented in
+    `docs/reverse-broker-deployment.md`. A collect took 0.17-0.25 s idle and up to 0.58 s under
+    load locally. The `[mtls]` variant already used 10 s; both variants now share a 10 s bound.
+  - Webhook delivery test: the receiver records a request before it answers, and the test stopped
+    the dispatcher on receipt. A stop that interrupts the exchange returns the delivery to the
+    queue without consuming an attempt, as `docs/webhooks.md` documents (at-least-once delivery).
+    The test now waits for the persisted `succeeded` state before it stops the dispatcher.
+  - Stress evidence under four CPU burners and a concurrent fsync writer: the supervisor and
+    webhook files (20 tests) passed 20 of 20 iterations with `-n 4`; the systemd workspace test
+    `[unix]` passed 5 of 5 iterations at the original 2 s bound, and both variants passed 5 of 5
+    iterations after the change (slowest collect 0.40 s).
+    Markers are unchanged.
 
 ## Synchronization
 

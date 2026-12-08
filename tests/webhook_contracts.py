@@ -707,8 +707,14 @@ def delivery_contract(  # noqa: PLR0915 - one ordered scenario
         )
         dispatcher.start()
         try:
+            # Wait for the recorded outcome, not for receipt: the receiver logs
+            # the request before it answers, and a stop that interrupts the
+            # exchange returns the delivery to the queue by contract.
             deadline = time.monotonic() + 10
-            while not plain.received and time.monotonic() < deadline:
+            while (
+                deliveries(engine, plain_id)[-1].state != "succeeded"
+                and time.monotonic() < deadline
+            ):
                 time.sleep(0.05)
         finally:
             dispatcher.stop()
