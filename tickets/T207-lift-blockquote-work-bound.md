@@ -34,13 +34,21 @@ a way to accept legitimate documents that need more parsing work.
 The security review of PR #437 records the workloads and measurements. Follow T182's private
 disclosure policy for those inputs.
 
+Follow-up for the optional CLI scope: `markweave validate` and the bibliography path in remote
+packaging still use per-parse defaults. Share a configured blockquote budget across each
+operation in separate work.
+
 ## Progress
 
 - 2026-12-08: Started implementation from the T198 squash commit on `main`.
 - 2026-12-08: Linked the work allowance to the visit limit above 256 and documented the two
   settings. Unit tests check the default allowance and the larger allowance at 512 visits.
   Pandoc integration verifies rejection and successful DOCX conversion with a calibrated
-  allowance and ordinary Markdown. The measured-input regression still requires an exception.
+  allowance and ordinary Markdown.
+- 2026-12-08: Capped the visit setting at 65,536, documented sizing, and restored standalone
+  final-image coverage at defaults. Added real-clock coverage for ordinary Markdown with
+  configured limits and a raised-limit CLI check inside the final image. The exact review
+  inputs still require qualification.
 
 ## Synchronization
 

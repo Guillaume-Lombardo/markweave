@@ -1,5 +1,7 @@
 """Ordinary, quote-rich Markdown for forward-conversion regression tests."""
 
+NESTED_QUOTATION = "## Example\n\n" + "> " * 18 + "<em>Private quotation</em>\n"
+
 _EXCERPTS = {
     "technical": b"""> The following measurements use the production configuration.
 >

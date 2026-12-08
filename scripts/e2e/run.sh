@@ -1829,10 +1829,9 @@ reverse_worker_runtime=(
 )
 
 e2e_runtime_settings
+blockquote_line_visits=""
 if [[ "$profile" == standalone ]]; then
-  blockquote_line_visits=512
   E2E_SETTINGS+=(
-    --env "MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS=$blockquote_line_visits"
     --env MARKWEAVE_STORAGE_PROFILE=standalone
     --env MARKWEAVE_STANDALONE_DATA_DIRECTORY=/data
     --env MARKWEAVE_PUBLIC_ORIGIN=http://127.0.0.1:8080
@@ -2108,6 +2107,7 @@ e2e_phase_service() {
     --api-metrics-url "$base_url/metrics" "${worker_metrics[@]}"
 
   MARKWEAVE_E2E_CONVERSION_URL="$base_url" \
+    MARKWEAVE_E2E_CONVERSION_CONTAINER="$application_name" \
     MARKWEAVE_E2E_BLOCKQUOTE_LINE_VISITS="$blockquote_line_visits" uv run pytest --no-cov \
     tests/e2e/test_flexible_conversion_limits.py
 

@@ -4,7 +4,7 @@ import io
 import os
 import zipfile
 from pathlib import Path, PurePosixPath
-from time import perf_counter
+from time import perf_counter, thread_time
 
 import pytest
 from defusedxml.ElementTree import fromstring
@@ -29,6 +29,7 @@ from markweave.conversion.validation import validate_markdown
 from markweave.presentations.models import PresentationOptions
 from markweave.presentations.pandoc import PandocPptxConverter
 from markweave.presentations.preparation import plan_presentation
+from tests.blockquote_corpus import NESTED_QUOTATION
 from tests.golden.html_policy import (
     HTML_POLICY_SOURCE,
     assert_html_docx,
@@ -119,6 +120,24 @@ def test_raised_blockquote_work_allowance_reaches_pandoc(
         result = service.convert(source, None)
     with zipfile.ZipFile(io.BytesIO(result)) as docx:
         assert b"Quoted example" in docx.read("word/document.xml")
+
+
+def test_blockquote_visit_settings_with_a_real_clock_and_pandoc(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    started = thread_time()
+    with (
+        blockquote_limits(16, DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS),
+        pytest.raises(ConversionError) as raised,
+    ):
+        service.convert(NESTED_QUOTATION, None)
+    assert thread_time() - started < DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS
+    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    assert not list(tmp_path.iterdir())
+
+    with blockquote_limits(512, 6):
+        result = service.convert(NESTED_QUOTATION, None)
+    with zipfile.ZipFile(io.BytesIO(result)) as docx:
+        assert b"Private quotation" in docx.read("word/document.xml")
 
 
 def test_html_pptx_golden(tmp_path: Path) -> None:

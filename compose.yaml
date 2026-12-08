@@ -26,7 +26,7 @@ x-markweave-settings: &markweave-settings
   MARKWEAVE_CONVERSION_CITATION_AST_MAX_BYTES: "${MARKWEAVE_CONVERSION_CITATION_AST_MAX_BYTES:-}"
   MARKWEAVE_CONVERSION_IMAGE_OVERSIZE_POLICY: "${MARKWEAVE_CONVERSION_IMAGE_OVERSIZE_POLICY:-resize}"
   MARKWEAVE_CONVERSION_HTML_POLICY: "${MARKWEAVE_CONVERSION_HTML_POLICY:-sanitize}"
-  # Values above 256 raise both the per-line visit cap and the total work per parse.
+  # Values from 257 to 65536 raise both the per-line visit cap and total work per parse.
   MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS: "${MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS:-256}"
   # Controls the separate blockquote CPU-time budget shared across an operation.
   MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS: "${MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS:-3}"

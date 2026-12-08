@@ -91,6 +91,7 @@ class ConversionLimitSettings(BaseSettings):
     conversion_blockquote_max_line_visits: int = Field(
         default=DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
         gt=0,
+        le=65_536,
     )
     conversion_blockquote_timeout_seconds: float = Field(
         default=DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,

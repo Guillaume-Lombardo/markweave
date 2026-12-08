@@ -312,13 +312,14 @@ def test_forward_recovery_cap_loads_from_environment(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("visits", [512, 65_536])
 def test_blockquote_visit_limit_can_be_raised_from_environment(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, visits: int
 ) -> None:
     _set_environment_configuration(
-        monkeypatch, conversion_blockquote_max_line_visits=512
+        monkeypatch, conversion_blockquote_max_line_visits=visits
     )
-    assert Settings.load().conversion_blockquote_max_line_visits == 512
+    assert Settings.load().conversion_blockquote_max_line_visits == visits
 
 
 @pytest.mark.unit
@@ -458,6 +459,7 @@ def test_public_origin_rejects_non_origin_urls(public_origin: str) -> None:
         {"conversion_upload_body_timeout_seconds": float("inf")},
         {"conversion_blockquote_max_line_visits": 0},
         {"conversion_blockquote_max_line_visits": -1},
+        {"conversion_blockquote_max_line_visits": 65_537},
         {"conversion_blockquote_timeout_seconds": 0},
         {"conversion_blockquote_timeout_seconds": float("inf")},
         {"conversion_request_max_bytes": 1_000_000},

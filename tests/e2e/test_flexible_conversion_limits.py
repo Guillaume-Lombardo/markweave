@@ -4,6 +4,7 @@ import http.client
 import io
 import json
 import os
+import subprocess
 import zipfile
 from contextlib import ExitStack
 from time import monotonic
@@ -14,7 +15,7 @@ from PIL import Image
 
 from markweave.conversion.markdown_blockquote import DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS
 from scripts.container.api_workflow_smoke import multipart
-from tests.blockquote_corpus import quoted_document
+from tests.blockquote_corpus import NESTED_QUOTATION, quoted_document
 from tests.e2e.service_workflow import (
     ServiceClient,
     decode_object,
@@ -279,17 +280,57 @@ def test_final_image_refuses_protocol_relative_links() -> None:
     expect(client.request("GET", location + "/result"), 409, "refuse unsafe URI result")
 
 
+def _convert_quotation_with_raised_limit() -> None:
+    # Execute the installed CLI in the existing rootless image with its own limits.
+    script = """
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from zipfile import ZipFile
+
+with tempfile.TemporaryDirectory(prefix="blockquote-", dir="/work") as directory:
+    root = Path(directory)
+    source = root / "example.md"
+    source.write_text(sys.argv[1], encoding="utf-8")
+    subprocess.run(["markweave", "convert", str(source), "--local", "--to", "docx",
+                    "-o", directory], check=True, timeout=30)
+    with ZipFile(root / "example.docx") as docx:
+        assert b"Private quotation" in docx.read("word/document.xml")
+"""
+    completed = subprocess.run(
+        [
+            "podman",
+            "exec",
+            "--env",
+            "MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS=512",
+            "--env",
+            "MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS=6",
+            os.environ["MARKWEAVE_E2E_CONVERSION_CONTAINER"],
+            "/opt/md-converter/venv/bin/python",
+            "-c",
+            script,
+            NESTED_QUOTATION,
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=45,
+    )
+    assert completed.returncode == 0, completed.stderr
+
+
 def test_final_image_applies_blockquote_limits_to_previews_and_jobs() -> None:
     client = ServiceClient(os.environ["MARKWEAVE_E2E_CONVERSION_URL"])
     client.login("e2e-admin", "e2e-admin-password")
 
-    # Standalone uses a raised visit limit. Distributed uses a reduced limit
-    # to exercise both API and worker diagnostics.
+    # Standalone uses defaults. Distributed uses a reduced limit to exercise
+    # both API and worker diagnostics.
     visits = int(
         os.environ.get("MARKWEAVE_E2E_BLOCKQUOTE_LINE_VISITS")
         or DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS
     )
-    text = b"## Example\n\n" + b"> " * 18 + b"<em>Private quotation</em>\n"
+    text = NESTED_QUOTATION.encode("utf-8")
     body, media_type = multipart([], [("source", "example.md", text)])
     started = monotonic()
     response = client.request(
@@ -314,6 +355,7 @@ def test_final_image_applies_blockquote_limits_to_previews_and_jobs() -> None:
         assert failed["error_detail"] == "markdown_blockquote_complexity"
         assert "Private quotation" not in failed["error_message"]
 
+        _convert_quotation_with_raised_limit()
         text = b"> An ordinary quotation.\n"
     else:
         expect(response, 200, "plan nested quotation")
