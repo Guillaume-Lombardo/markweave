@@ -2,7 +2,7 @@
 ticket: T218
 linear_id: G1L-991
 linear_url: https://linear.app/g1lom/issue/G1L-991/t218-tighten-the-composer-cancellation-egress-tests-from-the-t202
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -40,6 +40,12 @@ Review round 1 of PR #446, nits 6 to 8.
 
 - 2026-12-08: Created in Linear (G1L-991) from the 2026-12-08 review and CI follow-up list.
   Not started.
+- 2026-12-08: Started the T202 cancellation-test follow-up on
+  `fix/t218-composer-cancel-egress-tests`.
+- 2026-12-08: Shared the two-profile HTTP test fixture and verified that DELETE releases the
+  egress slot before success. Added coverage for the 503 retry response and durable cancellation
+  with the slot held. Passed 47 targeted tests, five runs of each TLS case in both profiles,
+  and the Ruff and ty checks.
 
 ## Synchronization
 
