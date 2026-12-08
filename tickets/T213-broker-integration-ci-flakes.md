@@ -106,6 +106,10 @@ CI run 48071862772 on `main` (`10fcec9f`).
   - Stress evidence under four CPU burners and a concurrent fsync writer: the supervisor and
     SQLite webhook files (21 tests) passed 5 of 5 iterations with `-n 4`, and both systemd
     workspace variants passed 3 of 3 iterations. Markers are unchanged.
+- 2026-12-08: Review r2 approved PR #454. Follow-ups applied: only a `podman cp` that exits with
+  a refused status (`PodmanCommandExitError`) triggers the second marker copy, while exceeded
+  bounds, an expired budget and a rejected archive fail at once. `response.json` and
+  `result.bin` are copied exactly once, with tests for each case.
 
 ## Synchronization
 

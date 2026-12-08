@@ -115,6 +115,8 @@ BoundedCommandRunner = _command_runner.BoundedCommandRunner
 
 PodmanCommandLimits = _command_runner.PodmanCommandLimits
 
+PodmanCommandExitError = _command_runner.PodmanCommandExitError
+
 
 class PodmanIsolationRuntime:
     """Rootless Podman backend implementing the shared isolation-runtime port."""
@@ -322,11 +324,13 @@ class PodmanIsolationRuntime:
         The attempt replaces ``response.state`` exactly once, atomically, from the
         pending to the complete marker, which is one byte longer. ``podman cp``
         sizes the TAR header from an ``lstat`` of the path and opens the path
-        afterwards, so a copy that straddles the rename fails on the size
-        mismatch. A copy that failed this way has already observed the rename,
-        so one more copy of the now final marker is enough. It runs only after
-        the exact live incarnation is revalidated, and any failure of that
-        second copy stays fatal.
+        afterwards, so a copy that straddles the rename makes the command exit
+        with an error on the size mismatch. Such a copy has already observed the
+        rename, so one more copy of the now final marker is enough. Only a
+        command that exited with an error is copied again: exceeded bounds, an
+        expired budget, and a rejected archive fail at once. The second copy
+        runs only after the exact live incarnation is revalidated, and any
+        failure of it stays fatal.
         """
 
         return self._copy_workspace_file(
@@ -349,7 +353,7 @@ class PodmanIsolationRuntime:
                     max_output_bytes=_tar_output_ceiling(maximum),
                 )
                 content = _read_single_file_archive(output, leaf, maximum)
-            except PodmanRuntimeError:
+            except PodmanCommandExitError:
                 self._workspace_context(runtime_unit)
                 if attempts < copies:
                     attempts += 1

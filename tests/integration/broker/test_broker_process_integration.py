@@ -1685,13 +1685,14 @@ def test_real_process_rejects_bad_config_and_key_modes_content_free(
 # One workspace collect runs up to seven sequential rootless Podman commands
 # (discovery, inspections, and copies) inside one dispatch. Each dispatch keeps
 # a tenth of the operation timeout in reserve, and the broker refuses a collect
-# whose budget runs out with a runtime failure. A Unix collect failed that way
-# under a 2 s timeout (1.8 s budget) on a hosted runner. The copy race with the
-# marker replacement, fixed in the runtime (T213), produces the same failure,
-# and the job log cannot tell the two apart. A collect took 0.58 s locally with
-# every core saturated, which leaves too little margin for rootless Podman on a
-# shared runner. Both transports get the same bound because these tests verify
-# the workspace exchange, not the transport deadline.
+# whose budget runs out with a runtime failure. A Unix collect failed with a
+# runtime failure under a 2 s timeout (1.8 s budget) on a hosted runner. Either
+# budget exhaustion or the copy race with the marker replacement, fixed in the
+# runtime (T213), produces that failure, and the job log cannot tell them
+# apart. A collect took 0.58 s locally with every core saturated, which leaves
+# too little margin for rootless Podman on a shared runner. Both transports get
+# the same bound because these tests verify the workspace exchange, not the
+# transport deadline.
 SYSTEMD_TRANSPORT_OPERATION_SECONDS = 10
 
 
