@@ -28,6 +28,7 @@ from markweave.conversion.errors import (
 )
 from markweave.conversion.images import ImageLimits, normalize_image
 from markweave.conversion.pandoc import (
+    GHC_HEAP_EXHAUSTED_STATUSES,
     MIB,
     PandocConfig,
     PandocDocxConverter,
@@ -632,6 +633,22 @@ def test_heap_exhaustion_is_a_terminal_content_free_memory_limit(
         "Split it or reduce repeated content."
     )
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.unit
+def test_interrupted_pandoc_is_not_a_memory_limit(tmp_path: Path, mocker) -> None:
+    # GHC exits with 252 when interrupted, which says nothing about memory.
+    def start(arguments, **_options):
+        process = mocker.Mock()
+        process.wait.return_value = 252 if "--to=docx" in arguments else 0
+        return process
+
+    _mock_pandoc(mocker, start)
+    with pytest.raises(ConversionError) as captured:
+        converter(tmp_path).convert(ApprovedMarkdown("secret document"), None)
+    assert captured.value.code is ConversionErrorCode.PANDOC_FAILURE
+    assert captured.value.detail is not ConversionErrorDetail.MEMORY_LIMIT
+    assert frozenset({251}) == GHC_HEAP_EXHAUSTED_STATUSES
 
 
 @pytest.mark.unit
