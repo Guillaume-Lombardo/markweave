@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import os
+import stat
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from pytest_mock import MockerFixture
 
 from markweave.egress.secrets import (
     ScopedSecretCipher,
@@ -143,6 +147,30 @@ def test_shared_or_executable_key_file_is_refused(tmp_path: Path, mode: int) -> 
         read_key_file(path, "Webhook")
 
 
+def test_fifo_key_file_is_opened_without_blocking_and_rejected_before_read(
+    mocker: MockerFixture,
+) -> None:
+    path = Path("key.fifo")
+    file_os = mocker.patch("markweave.egress.secrets.os")
+    file_os.O_RDONLY = os.O_RDONLY
+    file_os.O_NOFOLLOW = os.O_NOFOLLOW
+    file_os.O_NONBLOCK = os.O_NONBLOCK
+    file_os.open.return_value = 42
+    file_os.fstat.return_value = SimpleNamespace(st_mode=stat.S_IFIFO | 0o600)
+
+    with pytest.raises(
+        SecretError, match=r"^Webhook secret key file must be a regular file$"
+    ):
+        read_key_file(path, "Webhook")
+
+    file_os.open.assert_called_once_with(
+        path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    )
+    file_os.fstat.assert_called_once_with(42)
+    file_os.read.assert_not_called()
+    file_os.close.assert_called_once_with(42)
+
+
 def test_missing_linked_directory_and_malformed_key_files(tmp_path: Path) -> None:
     with pytest.raises(SecretError, match="file is unavailable"):
         read_key_file(tmp_path / "missing", "Webhook")
@@ -152,7 +180,7 @@ def test_missing_linked_directory_and_malformed_key_files(tmp_path: Path) -> Non
         read_key_file(tmp_path / "link", "Webhook")
     directory = tmp_path / "directory"
     directory.mkdir(mode=0o700)
-    with pytest.raises(SecretError):
+    with pytest.raises(SecretError, match="must be a regular file"):
         read_key_file(directory, "Webhook")
     for content in (
         "short",

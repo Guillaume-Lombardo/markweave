@@ -2,7 +2,7 @@
 ticket: T211
 linear_id: G1L-984
 linear_url: https://linear.app/g1lom/issue/G1L-984/t211-serve-the-application-under-a-configurable-path-prefix
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -103,3 +103,4 @@ Code: `src/markweave/public_base_path.py`, `web/src/runtime/base-path.mjs`, `web
   - A prefix containing the build placeholder in any segment is rejected by both validators.
   - The OIDC E2E scenario also runs behind the prefix-stripping proxy. The deployment guide
     explains how to keep the callback `code` and `state` out of Caddy and nginx access logs.
+- 2026-12-08: Merged in PR #449 (`f71c72b3`) after required checks; Done in Linear.

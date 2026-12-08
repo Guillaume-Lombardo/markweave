@@ -45,6 +45,7 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 - Keep two code runs apart in display math when an HTML comment between them is removed.
 - Translate supported HTML in a setext heading, and after a leading line that holds only
   spaces such as U+00A0, instead of rejecting the document.
+- Reject named pipes (FIFOs) configured as Composer or webhook key files during startup.
 
 ### Security
 

@@ -2,7 +2,7 @@
 ticket: T207
 linear_id: G1L-979
 linear_url: https://linear.app/g1lom/issue/G1L-979/t207-let-operators-lift-the-blockquote-work-bound-and-add-real-payload
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -56,6 +56,8 @@ operation in separate work.
   it to DOCX at 1,024 visits and 20 s. The final-image CLI refuses that input at defaults in
   under 10 s and converts it with raised limits. The standalone API preview refuses it at
   defaults.
+- 2026-12-08: Merged in PR #439 (`715a2115`) after required checks; Done in Linear. The optional
+  shared budget for `markweave validate` and remote packaging is tracked in T224.
 
 ## Synchronization
 

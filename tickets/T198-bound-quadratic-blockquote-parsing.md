@@ -2,7 +2,7 @@
 ticket: T198
 linear_id: G1L-970
 linear_url: https://linear.app/g1lom/issue/G1L-970/t198-bound-quadratic-markdown-it-py-blockquote-parsing-in-the-service
-status: In Progress
+status: Done
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -85,6 +85,9 @@ upstream, coordinate any upstream report with T182's private advisory channel; d
   discovery in batch and watch mode through conversion. Added regression coverage for
   concurrent previews, a quote-rich 1 MB preview and DOCX/PPTX jobs, batch budget sharing,
   and a confirmed 4 MB email archive converted locally with Pandoc.
+- 2026-12-08: Merged in PR #437 (`572afc49`) after required checks; Done in Linear. T207 followed up
+  on the work bound; the remaining per-operation budget for `markweave validate` and remote
+  packaging is tracked in T224.
 
 ## Synchronization
 
