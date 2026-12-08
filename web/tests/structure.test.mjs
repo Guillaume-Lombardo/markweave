@@ -61,6 +61,14 @@ test("tooling and runtime preserve the reviewed production configuration", async
     /COPY --from=build --chown=0:0[^\n]+web\/\.next \.\/\.next/,
   );
   assert.match(container, /COPY --chown=0:0 web\/router\.mjs \.\/router\.mjs/);
+  // Sharp's whole @img family, not only its native builds, leaves the image.
+  for (const pruned of [
+    "node_modules/.pnpm/sharp@*",
+    "node_modules/.pnpm/@img+*",
+    "node_modules/.pnpm/node_modules/@img",
+    "node_modules/@img",
+  ])
+    assert.ok(container.includes(`/opt/markweave-web-production/${pruned} `));
   const generator = await readFile("scripts/generate-openapi.mjs", "utf8");
   assert.doesNotMatch(generator, /process\.exit\s*\(/);
   assert.match(generator, /result\.error/);
