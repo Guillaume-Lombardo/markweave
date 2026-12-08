@@ -2525,18 +2525,23 @@ e2e_phase_browser_runtime() {
     --application-container "$application_name" --state-file "$reverse_lease_cap_state" \
     --artifact-dir "$temporary_directory/browser-artifacts"
   use_browser_runtime
+  # Cleanup may expire either failed job and clear its error after the 60-second
+  # retention, before its verifier reads it (the router probe alone can take
+  # longer). Each verifier therefore also proves exhaustion from the job-scoped
+  # log of the runtimes that recover that family and from the unchanged attempt
+  # number, which both outlive cleanup. Either distributed worker can recover a
+  # forward job; only the first one runs reverse jobs.
+  local -a forward_log_containers=(--log-container "$application_name")
+  local reverse_log_container="$application_name"
+  if [[ "$profile" == distributed ]]; then
+    forward_log_containers=(--log-container "$worker_one_name" --log-container "$worker_two_name")
+    reverse_log_container="$worker_one_name"
+  fi
   uv run python -m tests.e2e.service_workflow verify-lease-recovery-cap \
     --base-url "$(application_base_url)" --profile "$profile" \
     --state-file "$lease_cap_state" --timeout-seconds 30 \
+    "${forward_log_containers[@]}" \
     --artifact-dir "$temporary_directory/browser-artifacts"
-  # Cleanup may expire the failed reverse job and clear its error after the
-  # 60-second retention, before the verifier reads it. The verifier therefore
-  # also proves exhaustion from the recovering worker's job-scoped log and the
-  # unchanged attempt number, which both outlive cleanup.
-  local reverse_log_container="$application_name"
-  if [[ "$profile" == distributed ]]; then
-    reverse_log_container="$worker_one_name"
-  fi
   uv run python -m tests.e2e.service_workflow verify-reverse-lease-recovery-cap \
     --base-url "$(application_base_url)" --profile "$profile" \
     --state-file "$reverse_lease_cap_state" --timeout-seconds 180 \

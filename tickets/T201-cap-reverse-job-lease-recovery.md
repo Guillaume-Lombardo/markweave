@@ -76,6 +76,13 @@ Source: G1L-957 (T186) "Separate follow-up" note and the 2026-12-07 follow-up li
   container log. A requeue never emits that record. The concurrent verification hook is removed,
   and both verifiers run sequentially after the runtime switch again. Unit tests cover a failed
   job, an expired job and each rejected outcome.
+- 2026-12-08: Applied round-5 review feedback. The forward (T184) lease-cap verifier now matches
+  the reverse one, so a slow router readiness probe can no longer abort the shard. Its seed records
+  the seeded attempt. It accepts an expired job only with that attempt unchanged and exactly one
+  job-scoped `lease_recovery_exhausted` record. In distributed mode the record is counted across
+  the logs of both forward workers. A missing record reports that the container log may have been
+  rotated. A test-owned log sink was not added: the owner judged log eviction not credible for a
+  record read within minutes in a fresh CI container.
 
 ## Synchronization
 
