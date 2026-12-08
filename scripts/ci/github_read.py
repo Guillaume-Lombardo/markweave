@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from http import HTTPStatus
+from http.client import HTTPException
 from typing import Any
 
 API_ORIGIN = "https://api.github.com/"
@@ -64,7 +65,7 @@ def read(endpoint: str, *, status_only: bool = False) -> Response:
         if status_only:
             return Response(error.code)
         raise GitHubReadError(f"GitHub API returned HTTP {error.code}") from None
-    except OSError, ValueError:
+    except HTTPException, OSError, ValueError:
         raise GitHubReadError("GitHub API request failed") from None
     if len(body) > MAX_RESPONSE_BYTES:
         raise GitHubReadError("GitHub API response exceeds the size limit")

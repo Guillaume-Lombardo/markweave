@@ -43,7 +43,12 @@ T191 review round 1, finding F6 ([PR #451](https://github.com/Guillaume-Lombardo
 - 2026-12-08: Addressed review feedback on [PR #464]. Public reads in the release workflows,
   adoption CI lookup, and qualification reporting now support anonymous requests. Added
   regression coverage for the alignment CLI credential and the workflow validation contracts.
+- 2026-12-08: Added reader tests for redirect refusal, status-only reads, connection and
+  response failures, response size limits, and malformed credentials. Reader branch coverage
+  reached 95%. Interrupted HTTP responses now produce a fixed diagnostic.
 
 ## Synchronization
 
 Keep status, scope, acceptance criteria, dependencies, and progress aligned with G1L-1000.
+
+[PR #464]: https://github.com/Guillaume-Lombardo/markweave/pull/464
