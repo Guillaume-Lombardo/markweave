@@ -51,7 +51,11 @@ Review rounds 1 and 2 of PR #444, informational notes.
      invalid document structure." and keeps the `invalid_pandoc_ast` detail. Unit tests in
      `tests/unit/conversion/test_pandoc.py` and `test_html_policy.py` assert the code for every
      malformed AST case, and the shared Composer failure contract checks it end to end on SQLite
-     and PostgreSQL. `docs/api-guide.md` documents the pairing.
+     and PostgreSQL. `docs/api-guide.md` documents the pairing. Review round 2 found that an
+     unmatched closing bracket in the reader or citeproc output still tripped the streaming depth
+     check as a Markdown limit error. The bounds check now reports negative depth as
+     `invalid_pandoc_ast`, keeps the size and maximum-depth limit errors, and keeps the BibTeX
+     normalization error for the bibliography reader.
   2. Fixed. `CHANGELOG.md` lists `invalid_pandoc_ast` and every `template_` detail under
      Unreleased.
   3. Declined. Migration `20261207_37_job_error_detail` shipped in v0.10.0, so most databases
