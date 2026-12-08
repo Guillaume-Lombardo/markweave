@@ -2,10 +2,12 @@
 
 import io
 import os
+import subprocess
 import zipfile
 from pathlib import Path, PurePosixPath
 from time import perf_counter, thread_time
 
+import ijson
 import pytest
 from defusedxml.ElementTree import fromstring
 from PIL import Image
@@ -25,7 +27,12 @@ from markweave.conversion.markdown_blockquote import (
 )
 from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter
 from markweave.conversion.service import DocxConversionService
-from markweave.conversion.validation import validate_markdown
+from markweave.conversion.validation import (
+    PANDOC_READER,
+    ApprovedMarkdown,
+    validate_markdown,
+    validate_pandoc_ast,
+)
 from markweave.presentations.models import PresentationOptions
 from markweave.presentations.pandoc import PandocPptxConverter
 from markweave.presentations.preparation import plan_presentation
@@ -448,3 +455,152 @@ def test_html_link_continued_on_a_blockquote_line_renders(tmp_path: Path) -> Non
 def test_unsafe_quoted_or_math_markup_is_rejected(tmp_path: Path, source: str) -> None:
     with pytest.raises(ConversionError, match="html_active_attribute"):
         _service(tmp_path).convert(source, None)
+
+
+_MATH = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+_WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+@pytest.mark.parametrize(
+    ("source", "equation"),
+    [
+        # T205: a removed comment-only line inside quoted math.
+        ("> Compare $$a<b-\n> <!-- note -->\n> c$$.", "a<b\u2212c"),
+        # A quote marker or a later block after the equation.
+        ("> Compare $$a<<!-- note -->b- c$$\n> and more.", "a<b\u2212c"),
+        ('Compare $$a<<!-- note -->b-1$$.\n\nAnswer =\n> \u00a0"yes"', "a<b\u22121"),
+    ],
+)
+def test_projected_math_renders_without_escaping(
+    tmp_path: Path, source: str, equation: str
+) -> None:
+    warnings: list[str] = []
+    content = _service(tmp_path).convert(source, None, strict=True, warnings=warnings)
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        root = fromstring(archive.read("word/document.xml"))
+    assert [
+        "".join(node.text or "" for node in found.iter(_MATH + "t"))
+        for found in root.iter(_MATH + "oMath")
+    ] == [equation]
+    assert not warnings
+
+
+def test_math_comment_between_backticks_keeps_the_runs_apart(tmp_path: Path) -> None:
+    # texmath cannot read backticks, so Pandoc keeps the TeX source as text.
+    content = _service(tmp_path).convert(
+        "Compare $$a<b-`x`<!-- note -->`y`$$.", None, strict=True
+    )
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        root = fromstring(archive.read("word/document.xml"))
+    rendered = "".join(node.text or "" for node in root.iter(_WORD + "t"))
+    assert "$$a<b-`x` `y`$$" in rendered
+
+
+@pytest.mark.parametrize(
+    ("source", "text"),
+    [
+        ("Use <b onclick=sample to bold.", "Use <b onclick=sample to bold."),
+        ("> Use <img\n> onerror=sample here.", "Use <img onerror=sample here."),
+        ("Use <b\n\nonclick=sample> later.", "onclick=sample> later."),
+        ("[a](<img- <!-- note -->onclick=sample)", "[a](<img- onclick=sample)"),
+        # The code span keeps the escape that the final validation needs.
+        ("Use `b\n<div>c` here.", "b &lt;div>c"),
+    ],
+)
+def test_unfinished_or_hidden_markup_renders_as_text(
+    tmp_path: Path, source: str, text: str
+) -> None:
+    warnings: list[str] = []
+    content = _service(tmp_path).convert(source, None, warnings=warnings)
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        root = fromstring(archive.read("word/document.xml"))
+    rendered = " ".join(node.text or "" for node in root.iter(_WORD + "t"))
+    assert text in " ".join(rendered.split())
+    assert [warning.split()[0] for warning in warnings] == ["html_literal"]
+
+
+def test_a_no_break_space_in_an_unquoted_title_keeps_the_link(tmp_path: Path) -> None:
+    content = _service(tmp_path).convert(
+        '<a href="https://example.com/no-break" title=Read\u00a0only>guide</a>',
+        None,
+        strict=True,
+    )
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        xml = archive.read("word/document.xml")
+        relationships = archive.read("word/_rels/document.xml.rels")
+    assert b"<w:hyperlink" in xml
+    assert b"https://example.com/no-break" in relationships
+    assert b"title=" not in xml
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "<b title=x\u00a0onclick=sample>t</b>",
+        "> <b\n> onclick=sample>t</b>",
+        '<b "x" onclick=sample>t</b>',
+    ],
+)
+def test_completed_unsafe_markup_is_still_rejected(tmp_path: Path, source: str) -> None:
+    with pytest.raises(ConversionError, match="html_active_attribute"):
+        _service(tmp_path).convert(source, None)
+
+
+@pytest.mark.parametrize(
+    ("markdown", "node"),
+    [
+        ("x <b onclick=sample>t</b>\n", '"RawInline"'),
+        ("<div onclick=sample>\nx\n</div>\n", '"RawBlock"'),
+    ],
+)
+def test_the_reader_keeps_raw_html_and_the_ast_guard_refuses_it(
+    markdown: str, node: str
+) -> None:
+    # Unsanitized input on purpose: the reader flag alone must not be trusted.
+    ast = subprocess.run(
+        ["pandoc", "--from", PANDOC_READER, "--to", "json"],
+        input=markdown.encode(),
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=30,
+    ).stdout
+
+    assert node.encode() in ast
+    with pytest.raises(ConversionError, match="raw HTML"):
+        validate_pandoc_ast(ijson.basic_parse(io.BytesIO(ast)), ApprovedMarkdown("x"))
+
+
+@pytest.mark.parametrize(
+    "lead",
+    ["\x1c", "\x85", "\u00a0", "\u2028", "\u3000", "\v", "\f"],
+)
+def test_html_after_a_leading_space_line_renders_projected(
+    tmp_path: Path, lead: str
+) -> None:
+    warnings: list[str] = []
+    text = _rendered_text(
+        tmp_path,
+        f"{lead}\nA <i>slanted</i> word and an unfinished <b onclick=sample tag.\n",
+        warnings,
+    )
+
+    assert "A slanted word and an unfinished <b onclick=sample tag." in text
+    assert "&lt;" not in text
+    assert [warning.split()[0] for warning in warnings] == ["html_literal"]
+
+
+def test_html_block_lines_in_a_setext_heading_are_escaped(tmp_path: Path) -> None:
+    warnings: list[str] = []
+    text = _rendered_text(tmp_path, "Title `b\n<div>c`\n===\n", warnings)
+
+    assert "b &lt;div>c" in text
+    assert [warning.split()[0] for warning in warnings] == ["html_literal"]
+
+
+def _rendered_text(tmp_path: Path, source: str, warnings: list[str]) -> str:
+    content = _service(tmp_path).convert(source, None, warnings=warnings)
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        root = fromstring(archive.read("word/document.xml"))
+    rendered = " ".join(node.text or "" for node in root.iter(_WORD + "t"))
+    return " ".join(rendered.split())

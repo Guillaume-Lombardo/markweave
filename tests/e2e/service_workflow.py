@@ -13,6 +13,7 @@ import http.client
 import io
 import json
 import os
+import re
 import secrets
 import struct
 import subprocess
@@ -1142,10 +1143,12 @@ def exercise_html_policy(client: ServiceClient, template: dict[str, Any]) -> Non
         else:
             validate_docx(result.body, "standalone HTML policy")
     exercise_quoted_html_and_math(client, template)
+    exercise_unfinished_html_and_projected_math(client, template)
     for markdown, strict in (
         (plain, True),
         (b"<script>sample</script>", False),
         (b'> <img src="figure.png"\n> onerror="sample">', False),
+        (b"<b title=x\xc2\xa0onclick=sample>t</b>", False),
     ):
         _, location = submit_conversion(
             client, template, "docx", markdown, strict=strict
@@ -1191,6 +1194,55 @@ def exercise_quoted_html_and_math(
         or b"title=" in document
     ):
         raise WorkflowFailure("HTML policy: quoted HTML or math rendered incorrectly")
+
+
+UNFINISHED_HTML_AND_PROJECTED_MATH = (
+    b"> Compare $$a<b-\n> <!-- note -->\n> c$$ and $$a<<!-- note -->b- d$$\n"
+    b"> after the equations.\n\n"
+    b"An unfinished <b onclick=sample tag stays text.\n"
+    b'Read <a href="https://example.com/no-break" title=Read\xc2\xa0only>the guide</a>.\n'
+    b"\n\xc2\xa0\nA <i>slanted</i> heading\n===\n"
+)
+
+
+def exercise_unfinished_html_and_projected_math(
+    client: ServiceClient, template: dict[str, Any]
+) -> None:
+    """Convert the T205 cases that the sanitizer used to reject or over-escape."""
+    _, location = submit_conversion(
+        client, template, "docx", UNFINISHED_HTML_AND_PROJECTED_MATH
+    )
+    job = wait_for_job(client, location)
+    warnings = job.get("warnings", [])
+    if job.get("state") != "succeeded" or [
+        warning.split()[0] for warning in warnings
+    ] != ["html_literal"]:
+        raise WorkflowFailure("HTML policy: unfinished HTML conversion failed")
+    result = client.request("GET", f"{location}/result")
+    expect(result, 200, "download unfinished HTML and projected math")
+    validate_docx(result.body, "unfinished HTML and projected math")
+    with zipfile.ZipFile(io.BytesIO(result.body)) as archive:
+        document = archive.read("word/document.xml")
+        relationships = archive.read("word/_rels/document.xml.rels")
+    if (
+        document.count(b"<m:oMath>") != 2
+        or b"&amp;lt;" in document
+        or b"&lt;b onclick=sample tag stays text." not in document
+        or b"<w:hyperlink" not in document
+        or b"https://example.com/no-break" not in relationships
+        or b"title=" in document
+        or b"&lt;i&gt;" in document
+        or _ITALIC_SLANTED_RUN.search(document) is None
+    ):
+        raise WorkflowFailure(
+            "HTML policy: unfinished HTML or projected math rendered incorrectly"
+        )
+
+
+# The translated <i> must reach Word as an italic run, not as escaped tag text.
+_ITALIC_SLANTED_RUN = re.compile(
+    rb"<w:r>(?:(?!</w:r>).)*?<w:i ?/>(?:(?!</w:r>).)*?slanted", re.DOTALL
+)
 
 
 def validate_docx(content: bytes, operation: str) -> None:
