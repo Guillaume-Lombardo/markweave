@@ -88,3 +88,18 @@ Code: `src/markweave/public_base_path.py`, `web/src/runtime/base-path.mjs`, `web
     replacement, build materialization, readiness, router prefix handling, the transport, and
     protected redirects. The final-image E2E shard 1 adds a `browser-base-path` phase behind Caddy
     under `/markweave`, with forward and strip modes and an OIDC journey, in both profiles.
+- 2026-12-08: Security review round 1.
+  - The session and SSO flow cookies are read from the first occurrence of their name in the
+    `Cookie` header. The browser lists the cookie with the longest path first, so a stale or
+    foreign `Path=/` cookie of the same name no longer shadows the prefixed one. Starlette kept
+    the last duplicate. The web client already used the first CSRF cookie.
+  - Isolation limit: "no cookie leaks" holds only for requests to other applications. A path
+    prefix is not a security boundary, because the same-origin policy ignores paths: scripts of
+    any application on the same origin can act as the signed-in user. Under a prefix,
+    `__Secure-` cookies can also be planted from a sibling subdomain, which allows SSO login
+    CSRF. The deployment guide now says to share a host only with equally trusted applications
+    and recommends `MARKWEAVE_SESSION_COOKIE_NAME=__Secure-md_converter_session`. The root
+    deployment keeps `__Host-` CSRF and SSO flow cookies.
+  - A prefix containing the build placeholder in any segment is rejected by both validators.
+  - The OIDC E2E scenario also runs behind the prefix-stripping proxy. The deployment guide
+    explains how to keep the callback `code` and `state` out of Caddy and nginx access logs.

@@ -83,7 +83,8 @@ no-store cache policy. Page text and errors are announced through accessible liv
 Successful jobs show a warning with the original and final dimensions for each resized image.
 
 If the session expires, sign in again. Browser mutations send the session-bound CSRF value from the
-Secure, SameSite=Lax `__Host-md_converter_csrf` cookie as `X-CSRF-Token`. The opaque session cookie
+Secure, SameSite=Lax `__Host-md_converter_csrf` cookie (`__Secure-md_converter_csrf` below
+`MARKWEAVE_PUBLIC_BASE_PATH`) as `X-CSRF-Token`. The opaque session cookie
 remains HttpOnly, and all ownership and permission decisions remain server-side.
 
 ## Frontend verification

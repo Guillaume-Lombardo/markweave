@@ -2503,9 +2503,13 @@ http://localhost:3100 {
 CADDYFILE
   chmod a+r "$configuration"
   e2e_podman rm --force "$base_path_proxy_name" >/dev/null 2>&1 || true
+  # The image gives /usr/bin/caddy the cap_net_bind_service file capability,
+  # and no-new-privileges refuses to exec a file whose capabilities exceed the
+  # bounding set. Keep only that capability; the proxy still binds port 3100.
   e2e_podman run --detach --pull=never --name "$base_path_proxy_name" \
     --network "container:$application_name" --user "$runtime_uid:0" \
-    --read-only --cap-drop=all --security-opt=no-new-privileges \
+    --read-only --cap-drop=all --cap-add=NET_BIND_SERVICE \
+    --security-opt=no-new-privileges \
     --pids-limit=64 --memory=128m --cpus=0.5 \
     --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
     --env XDG_CONFIG_HOME=/tmp/config --env XDG_DATA_HOME=/tmp/data \
@@ -2832,8 +2836,8 @@ e2e_phase_browser_runtime() {
 }
 
 # Serve both final images below /markweave behind a reverse proxy that
-# forwards the prefix, then one that strips it, then through OIDC single
-# sign-on. The root frontend and API runtime are restored for later phases.
+# forwards the prefix, then one that strips it, then OIDC single sign-on
+# through both. The root frontend and API runtime are restored for later phases.
 e2e_phase_browser_base_path() {
   e2e_selects_phase service || e2e_seed_browser_prerequisites
   bash scripts/ci/pull-immutable-image.sh \
@@ -2871,6 +2875,11 @@ e2e_phase_browser_base_path() {
   wait_for_oidc_discovery http://localhost:8181
   start_base_path_router
   start_base_path_proxy forward
+  run_browser_test "$application_name" /e2e/browser-next-base-path.test.mjs \
+    --env MARKWEAVE_E2E_PROFILE="$profile" \
+    --env MARKWEAVE_E2E_BASE_PATH_SCENARIO=oidc
+  # The callback also arrives without the prefix behind a stripping proxy.
+  start_base_path_proxy strip
   run_browser_test "$application_name" /e2e/browser-next-base-path.test.mjs \
     --env MARKWEAVE_E2E_PROFILE="$profile" \
     --env MARKWEAVE_E2E_BASE_PATH_SCENARIO=oidc

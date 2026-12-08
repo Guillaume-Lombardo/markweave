@@ -143,15 +143,31 @@ Under a prefix:
 
 - every page, asset, API call, redirect, `Location` header, OpenAPI document, and health path is
   served and emitted below the prefix; OpenAPI lists the prefix as its server URL;
-- the session, CSRF, and SSO flow cookies carry `Path=<prefix>`, so other applications on the
-  same host never receive them. The CSRF and SSO flow cookies become
+- the session, CSRF, and SSO flow cookies carry `Path=<prefix>`, so the browser does not send
+  them in requests to other applications on the same host. The CSRF and SSO flow cookies become
   `__Secure-md_converter_csrf` and `__Secure-markweave_oidc`, because `__Host-` cookies
-  require `Path=/`. A `__Host-` `MARKWEAVE_SESSION_COOKIE_NAME` is rejected with a prefix;
+  require `Path=/`. A `__Host-` `MARKWEAVE_SESSION_COOKIE_NAME` is rejected with a prefix.
+  When the browser also holds a same-name cookie with `Path=/`, for example from an earlier root
+  deployment, Markweave uses the one scoped to the prefix, which the browser sends first;
 - the OIDC redirect URI becomes `<public origin><prefix>/api/v1/auth/oidc/callback`. Register
   that exact URI with the identity provider.
 
 Changing the prefix of a running deployment changes the cookie names and paths. Users sign in
 again, and the identity provider needs the new redirect URI.
+
+A path prefix is not a security boundary. The browser's same-origin policy ignores paths, so a
+script from any application on the same origin can call Markweave's API with the user's session,
+open a Markweave page, and read its cookies, including the CSRF cookie. `Path` only keeps the
+cookies out of the other applications' server requests. Share a host only with applications that
+you trust as much as Markweave, and use a dedicated host otherwise.
+
+`__Secure-` cookies, unlike `__Host-` cookies, can be set by a sibling subdomain with a parent
+`Domain`. Under a prefix, a sibling subdomain can therefore plant the SSO flow cookie and sign a
+victim in as the attacker's account (login CSRF). A planted CSRF cookie is harmless, because the
+server compares the header with a digest bound to the session. Do not run untrusted sibling
+subdomains under the same parent domain, and set
+`MARKWEAVE_SESSION_COOKIE_NAME=__Secure-md_converter_session` so that the session cookie
+requires a secure origin. A root deployment keeps the `__Host-` CSRF and SSO flow cookies.
 
 The reverse proxy may either forward the prefix or strip it. The router accepts both forms of
 every request and forwards the prefixed path to the frontend and to FastAPI. Route only the
@@ -254,6 +270,30 @@ location ~ ^/markweave(/|$) {
 
 Keep `client_max_body_size` at or above the router's `ROUTER_REQUEST_MAX_BYTES`. The nginx
 examples are not exercised by the automated tests.
+
+### Proxy access logs
+
+Markweave removes the query of the OIDC callback from its own access log, but the reverse proxy
+logs the full request, including the single-use authorization `code` and the `state`. Omit that
+query from the proxy log. In Caddy, add a `log` directive with a filter to the site:
+
+```caddyfile
+log {
+	format filter {
+		request>uri query {
+			delete code
+			delete state
+		}
+	}
+}
+```
+
+In nginx, log `$uri`, which has no query, instead of `$request` or `$request_uri`:
+
+```nginx
+log_format markweave '$remote_addr [$time_local] "$request_method $uri" $status';
+access_log /var/log/nginx/markweave.log markweave;
+```
 
 ## Immutable rollout
 

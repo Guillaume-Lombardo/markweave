@@ -56,7 +56,12 @@ test.each([
   ["/api", "must not start with the application path /api"],
   ["/Convert/tools", "must not start with the application path /convert"],
   ["/_next", "must not start with the application path /_next"],
-  [BASE_PATH_PLACEHOLDER, "must not be the build placeholder"],
+  [BASE_PATH_PLACEHOLDER, "must not contain the build placeholder"],
+  [`${BASE_PATH_PLACEHOLDER}/x`, "must not contain the build placeholder"],
+  [
+    `/x/a${placeholderName.toUpperCase()}b`,
+    "must not contain the build placeholder",
+  ],
   [`/${"a".repeat(128)}`, "must be at most 128 characters"],
 ])("the public base path rejects %j", (value, reason) => {
   expect(() => parsePublicBasePath(value)).toThrow(

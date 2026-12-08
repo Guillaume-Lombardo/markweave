@@ -184,3 +184,37 @@ def test_prefixed_bearer_tokens_keep_their_route_scopes(
     assert issued.status_code == 201
     assert whoami.status_code == conversions.status_code == 200
     assert admin.status_code == 403
+
+
+def test_the_prefixed_session_cookie_wins_over_a_root_cookie_of_the_same_name(
+    tmp_path: Path,
+) -> None:
+    with (
+        running_server(_settings(tmp_path)) as origin,
+        httpx.Client(base_url=origin) as client,
+    ):
+        login = client.post(
+            f"{PREFIX}/api/v1/login",
+            headers={"Origin": origin},
+            json={"username": "admin", "password": PASSWORD},
+        )
+        session = _cookies(login)["md_converter_session"]["value"]
+        # The browser sends the Path=/markweave cookie before a stale or foreign
+        # Path=/ cookie of the same name (RFC 6265 section 5.4).
+        prefixed_first = client.get(
+            f"{PREFIX}/api/v1/session",
+            headers={
+                "Cookie": f"md_converter_session={session}; "
+                "md_converter_session=stale-root-session"
+            },
+        )
+        stale_first = client.get(
+            f"{PREFIX}/api/v1/session",
+            headers={
+                "Cookie": "md_converter_session=stale-root-session; "
+                f"md_converter_session={session}"
+            },
+        )
+
+    assert prefixed_first.status_code == 200
+    assert stale_first.status_code == 401

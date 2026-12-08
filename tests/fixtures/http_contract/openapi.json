@@ -5266,7 +5266,7 @@
         "description": "Successful login response containing the session-bound CSRF token once.",
         "properties": {
           "csrf_token": {
-            "description": "Send as X-CSRF-Token for authenticated mutations. Browser clients also receive the same value in the Secure, SameSite=Lax __Host-md_converter_csrf cookie.",
+            "description": "Send as X-CSRF-Token for authenticated mutations. Browser clients also receive the same value in the Secure, SameSite=Lax __Host-md_converter_csrf cookie, or __Secure-md_converter_csrf below MARKWEAVE_PUBLIC_BASE_PATH.",
             "title": "Csrf Token",
             "type": "string"
           },

@@ -7,8 +7,10 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from pydantic import SecretStr, ValidationError
+from starlette.requests import Request
 
 from markweave.config import Settings
+from markweave.http.dependencies import first_cookie
 from markweave.http.middleware import PublicBasePath, route_path
 from markweave.public_base_path import (
     PREFIXED_CSRF_COOKIE_NAME,
@@ -71,7 +73,18 @@ def test_valid_public_base_paths_are_returned_unchanged(value: str) -> None:
         ("/marké", "may contain only"),
         ("/api", "must not start with the application path /api"),
         ("/Convert/tools", "must not start with the application path /convert"),
-        ("/__markweave_base_path_placeholder__", "must not be the build placeholder"),
+        (
+            "/__markweave_base_path_placeholder__",
+            "must not contain the build placeholder",
+        ),
+        (
+            "/__markweave_base_path_placeholder__/x",
+            "must not contain the build placeholder",
+        ),
+        (
+            "/x/a__MARKWEAVE_BASE_PATH_PLACEHOLDER__b",
+            "must not contain the build placeholder",
+        ),
         ("/" + "a" * 128, "must be at most 128 characters"),
     ],
 )
@@ -246,3 +259,26 @@ def test_settings_reject_a_host_session_cookie_below_a_prefix() -> None:
         ).session_cookie_name
         == "__Secure-session"
     )
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("session=prefixed; session=root", "prefixed"),
+        ("other=1; session=prefixed; session=root", "prefixed"),
+        ("bare; session=prefixed", "prefixed"),
+        ('session="quoted"', "quoted"),
+        ("other=1", None),
+        ("", None),
+    ],
+)
+def test_first_cookie_keeps_the_most_specific_path(
+    header: str, expected: str | None
+) -> None:
+    headers = [(b"cookie", header.encode())] if header else []
+    request = Request({"type": "http", "headers": headers})
+
+    assert first_cookie(request, "session") == expected
+    if header.count("session=") == 2:
+        # Starlette keeps the last duplicate, which a Path=/ cookie would win.
+        assert request.cookies["session"] == "root"

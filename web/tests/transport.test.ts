@@ -354,10 +354,12 @@ test("a prefixed transport sends public paths and returns application locations"
       },
     }),
   );
+  // The browser lists the cookie with the longest path first; a same-name
+  // cookie from a shorter path must not shadow it.
   const api = new ApiTransport(
     fetcher,
     () =>
-      "__Host-md_converter_csrf=root; __Secure-md_converter_csrf=prefixed%20token",
+      "__Host-md_converter_csrf=root; __Secure-md_converter_csrf=prefixed%20token; __Secure-md_converter_csrf=shadow",
     "/markweave",
   );
   const created = await api.jsonWithMetadata("/api/v1/jobs?x=1", okSchema, {

@@ -79,8 +79,9 @@ export function parsePublicBasePath(value) {
   const first = value.split("/", 2)[1].toLowerCase();
   if (RESERVED_BASE_PATH_SEGMENTS.includes(first))
     throw invalid(`must not start with the application path /${first}`);
-  if (value === BASE_PATH_PLACEHOLDER)
-    throw invalid("must not be the build placeholder");
+  // Any segment holding the placeholder would survive the build rewrite.
+  if (value.toLowerCase().includes(BASE_PATH_PLACEHOLDER.slice(1)))
+    throw invalid("must not contain the build placeholder");
   return value;
 }
 

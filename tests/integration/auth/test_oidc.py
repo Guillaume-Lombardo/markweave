@@ -237,9 +237,17 @@ def test_prefixed_flow_uses_the_public_callback_and_cookie_path(
             "redirect_uri"
         ] == [idp.callback]
         state = idp.open(started.headers["location"])
+        browser = flow_cookie.split(";", 1)[0].split("=", 1)[1]
+        client.cookies.clear()
+        # A stale or foreign Path=/ flow cookie, listed after the prefixed one,
+        # does not shadow it.
         signed_in = client.get(
             prefix + CALLBACK_PATH,
             params={"state": state, "code": "fixture"},
+            headers={
+                "Cookie": f"__Secure-markweave_oidc={browser}; "
+                f"__Secure-markweave_oidc={'A' * 43}"
+            },
             follow_redirects=False,
         )
         cookies = signed_in.headers.get_list("set-cookie")

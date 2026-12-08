@@ -123,7 +123,8 @@ class LoginResponse(BaseModel):
         description=(
             "Send as X-CSRF-Token for authenticated mutations. Browser clients also "
             "receive the same value in the Secure, SameSite=Lax "
-            "__Host-md_converter_csrf cookie."
+            "__Host-md_converter_csrf cookie, or __Secure-md_converter_csrf below "
+            "MARKWEAVE_PUBLIC_BASE_PATH."
         )
     )
 

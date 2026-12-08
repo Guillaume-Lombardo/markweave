@@ -15,7 +15,7 @@ from markweave.auth.models import User, normalize_username
 from markweave.auth.oidc_models import OidcFlow, OidcLink, OidcLoginError
 from markweave.auth.oidc_provider import CALLBACK_PATH
 from markweave.auth.security import digest_token
-from markweave.http.dependencies import HttpDependencies
+from markweave.http.dependencies import HttpDependencies, first_cookie
 from markweave.http.errors import error_responses
 from markweave.http.responses import set_csrf_cookie, set_session_cookie
 from markweave.public_base_path import (
@@ -168,7 +168,7 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:  # noqa: PLR0915
         )
         query = request.query_params
         state = query.get("state", "")
-        browser = request.cookies.get(flow_cookie, "")
+        browser = first_cookie(request, flow_cookie) or ""
         try:
             if len(query.getlist("state")) != 1 or not (
                 FLOW_HANDLE.fullmatch(state) and FLOW_HANDLE.fullmatch(browser)

@@ -69,8 +69,10 @@ def validate_public_base_path(value: str) -> str:
     if first in RESERVED_SEGMENTS:
         message = f"{SETTING_NAME} must not start with the application path /{first}"
         raise ValueError(message + example)
-    if value == _PLACEHOLDER:
-        raise ValueError(f"{SETTING_NAME} must not be the build placeholder{example}")
+    # Any segment holding the placeholder would survive the frontend build rewrite.
+    if _PLACEHOLDER[1:] in value.lower():
+        message = f"{SETTING_NAME} must not contain the build placeholder"
+        raise ValueError(message + example)
     return value
 
 
