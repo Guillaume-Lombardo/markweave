@@ -2,7 +2,7 @@
 ticket: T217
 linear_id: G1L-990
 linear_url: https://linear.app/g1lom/issue/G1L-990/t217-address-the-t199-job-error-detail-review-notes
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -46,6 +46,25 @@ Review rounds 1 and 2 of PR #444, informational notes.
 
 - 2026-12-08: Created in Linear (G1L-990) from the 2026-12-08 review and CI follow-up list.
   Not started.
+- 2026-12-08: Started on branch `fix/t217-job-error-detail-notes`. Resolution per item:
+  1. Fixed. `invalid_pandoc_ast()` now raises `pandoc_failure` with the message "Pandoc produced an
+     invalid document structure." and keeps the `invalid_pandoc_ast` detail. Unit tests in
+     `tests/unit/conversion/test_pandoc.py` and `test_html_policy.py` assert the code for every
+     malformed AST case, and the shared Composer failure contract checks it end to end on SQLite
+     and PostgreSQL. `docs/api-guide.md` documents the pairing.
+  2. Fixed. `CHANGELOG.md` lists `invalid_pandoc_ast` and every `template_` detail under
+     Unreleased.
+  3. Declined. Migration `20261207_37_job_error_detail` shipped in v0.10.0, so most databases
+     have already applied it and a further edit reaches only databases still upgrading from an
+     earlier release. Its update already touches only `template_integrity` rows whose message
+     starts with a known code prefix. The guard would skip only rows that already hold the target
+     summary, and rewriting such a row to the same value has no visible effect: no trigger fires
+     on `error_message` and no other column changes. Editing a released migration again carries
+     more risk than the saved no-op writes are worth.
+  4. Fixed. The missing-layout processor test builds a PPTX job, takes its error from
+     `inspect_layouts`, and checks the full job message and error code, and that the source is never read.
+  5. Fixed. `JobFailure` detail validation is unit-tested in `tests/unit/jobs/test_job_models.py`;
+     the SQL contract no longer repeats it.
 
 ## Synchronization
 

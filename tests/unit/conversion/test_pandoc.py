@@ -182,6 +182,7 @@ def test_citeproc_receives_only_local_inputs_and_writer_rechecks_its_ast(
         with pytest.raises(ConversionError, match=error) as caught:
             converter(tmp_path).convert(approved, None, warnings=warnings)
         if output_inline["t"] == "Div":
+            assert caught.value.code is ConversionErrorCode.PANDOC_FAILURE
             assert caught.value.detail is ConversionErrorDetail.INVALID_PANDOC_AST
         assert warnings == []
     else:
@@ -453,7 +454,12 @@ def test_adapter_rejects_reader_violations_before_invoking_writer(
     popen = _mock_pandoc(mocker, start, ast=ast)
     with pytest.raises(ConversionError) as caught:
         converter(tmp_path).convert(ApprovedMarkdown("# Safe"), None)
-    assert caught.value.code is ConversionErrorCode.VALIDATION
+    # Raw HTML comes from the source; a malformed AST is an engine fault.
+    assert caught.value.code is (
+        ConversionErrorCode.VALIDATION
+        if detail is ConversionErrorDetail.RAW_HTML
+        else ConversionErrorCode.PANDOC_FAILURE
+    )
     assert caught.value.detail is detail
     assert "secret" not in str(caught.value)
     popen.assert_called_once()
