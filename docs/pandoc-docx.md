@@ -102,6 +102,9 @@ The default `MARKWEAVE_CONVERSION_HTML_POLICY=sanitize` accepts a limited HTML s
   not change how `<` is read in a later block. A line that would start an HTML block inside a
   paragraph or setext heading, such as a multi-line comment, is displayed literally with a
   warning when it is not removed.
+- A standalone tag on a line that drops a quotation or list prefix can end a block in Pandoc.
+  Sanitization keeps that boundary when it translates or escapes the tag. Use the same quotation
+  or list prefix on each line to keep a multiline code span inside its container.
 - An HTML comment inside a code span in math, such as ``$$`a<!-- x -->b`$$``, stays literal
   text: Pandoc reads it as math and markdown-it as code, so neither reads it as HTML.
 

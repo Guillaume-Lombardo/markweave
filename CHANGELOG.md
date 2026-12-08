@@ -49,6 +49,9 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Fixed
 
+- Convert Markdown with HTML after spaced bullet markers, inside footnotes or definition lists,
+  and at the edge of a quotation or list. Supported formatting is kept and unknown tags are
+  displayed as text with a located warning. Complete active markup still fails validation.
 - Invalid 2md attempt output fails that conversion while the isolation broker continues
   serving other attempts. Runtime and inventory faults still require reconciliation.
 - Stop combined local document and PowerPoint conversion before preparing the slides when the

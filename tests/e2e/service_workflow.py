@@ -65,6 +65,10 @@ from tests.golden.document_structure import (  # noqa: E402 - executable path bo
     assert_populated_pdf_toc,
     assert_structure_docx,
 )
+from tests.golden.html_block_boundaries import (  # noqa: E402 - executable path bootstrap
+    BOUNDARY_CASES,
+    assert_boundary_docx,
+)
 from tests.golden.html_odt import (  # noqa: E402 - executable path bootstrap
     assert_self_contained_html,
     odt_parts,
@@ -1145,11 +1149,13 @@ def exercise_html_policy(client: ServiceClient, template: dict[str, Any]) -> Non
             validate_docx(result.body, "standalone HTML policy")
     exercise_quoted_html_and_math(client, template)
     exercise_unfinished_html_and_projected_math(client, template)
+    exercise_html_block_boundaries(client, template)
     for markdown, strict in (
         (plain, True),
         (b"<script>sample</script>", False),
         (b'> <img src="figure.png"\n> onerror="sample">', False),
         (b"<b title=x\xc2\xa0onclick=sample>t</b>", False),
+        (b"> Quote `\n<sample onclick=sample>\nend`", False),
     ):
         _, location = submit_conversion(
             client, template, "docx", markdown, strict=strict
@@ -1244,6 +1250,23 @@ def exercise_unfinished_html_and_projected_math(
 _ITALIC_SLANTED_RUN = re.compile(
     rb"<w:r>(?:(?!</w:r>).)*?<w:i ?/>(?:(?!</w:r>).)*?slanted", re.DOTALL
 )
+
+
+def exercise_html_block_boundaries(
+    client: ServiceClient, template: dict[str, Any]
+) -> None:
+    source = "\n\n".join(case.source().rstrip() for case in BOUNDARY_CASES)
+    _, location = submit_conversion(client, template, "docx", source.encode())
+    job = wait_for_job(client, location)
+    if job.get("state") != "succeeded" or not {"html_unwrapped", "html_literal"} <= {
+        warning.split()[0] for warning in job.get("warnings", [])
+    }:
+        raise WorkflowFailure(
+            "HTML policy: block boundary conversion or warnings missing"
+        )
+    result = client.request("GET", f"{location}/result")
+    expect(result, 200, "download HTML block boundaries")
+    assert_boundary_docx(result.body, BOUNDARY_CASES)
 
 
 def validate_docx(content: bytes, operation: str) -> None:
