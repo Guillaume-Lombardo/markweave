@@ -19,6 +19,7 @@ import {
   selectedFiles,
   type SelectedFile,
 } from "../src/conversion/packaging";
+import { openTagEnd } from "../src/conversion/markdown-html";
 
 type References = {
   markdown: {
@@ -33,6 +34,24 @@ type References = {
     error?: string;
     remote?: boolean;
   }[];
+  whitespace: {
+    service: string[];
+    client: string[];
+    divergences: {
+      character: string;
+      tag_whitespace: { service: boolean; client: boolean };
+      tag: {
+        source: string;
+        service_end: number | null;
+        client_end: number | null;
+      };
+      cases: {
+        markdown: string;
+        service_destinations: string[];
+        client_destinations: string[];
+      }[];
+    }[];
+  };
 };
 
 // The service's own answers, shared with the Python client and service tests.
@@ -81,6 +100,64 @@ describe.each(references.resolutions)(
     });
   },
 );
+
+// Every code point, outside the BMP included, that `accepts`, as U+XXXX.
+function codePoints(accepts: (character: string) => boolean): string[] {
+  const points: string[] = [];
+  for (let code = 0; code <= 0x10ffff; code++)
+    if ((code < 0xd800 || code > 0xdfff) && accepts(String.fromCodePoint(code)))
+      points.push(`U+${code.toString(16).toUpperCase().padStart(4, "0")}`);
+  return points;
+}
+
+describe("HTML whitespace divergences (T216)", () => {
+  const { service, client, divergences } = references.whitespace;
+
+  it("records the client's tag whitespace", () => {
+    // Probe the client's own open-tag matcher, not only the engine's \s, so a
+    // matching change on any code point, divergent or shared, fails.
+    expect(
+      codePoints((character) => {
+        const tag = `<b${character}a=x>`;
+        return openTagEnd(tag, 0) === tag.length;
+      }),
+    ).toEqual(client);
+    // markdown-it's other HTML patterns use JavaScript's \s, which must agree.
+    expect(codePoints((character) => /^\s$/.test(character))).toEqual(client);
+  });
+
+  it("records every code point where the two sides disagree", () => {
+    const divergent = [
+      ...service.filter((point) => !client.includes(point)),
+      ...client.filter((point) => !service.includes(point)),
+    ].sort();
+    expect(divergences.map(({ character }) => character)).toEqual(divergent);
+    for (const { character, tag_whitespace } of divergences) {
+      expect(tag_whitespace.service).toBe(service.includes(character));
+      expect(tag_whitespace.client).toBe(client.includes(character));
+      // Exactly one side treats the character as tag whitespace.
+      expect(tag_whitespace.service).not.toBe(tag_whitespace.client);
+    }
+  });
+
+  describe.each(divergences)("$character", ({ tag, cases }) => {
+    it("ends the tag where the recorded client behavior says", () => {
+      expect(openTagEnd(tag.source, 0) ?? null).toBe(tag.client_end);
+      expect(tag.client_end).not.toBe(tag.service_end);
+    });
+
+    it.each(cases)(
+      "finds the recorded client destinations in case %#",
+      ({ markdown, service_destinations, client_destinations }) => {
+        expect(imageReferences(markdown)).toEqual({
+          required: client_destinations,
+          optional: [],
+        });
+        expect(client_destinations).not.toEqual(service_destinations);
+      },
+    );
+  });
+});
 
 test.each([
   [
