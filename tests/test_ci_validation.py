@@ -40,8 +40,7 @@ MISSING_LIGHT_SHARD_COMMAND = (
     "-n auto --dist loadgroup"
 )
 MISSING_COVERAGE_COMBINE_COMMAND = (
-    "missing required workflow command: 'set -euo pipefail\\n"
-    "test -s artifacts/light-coverage/0/.coverage\\n"
+    "missing required workflow command: 'set -euo pipefail\\nreports=(\\n"
 )
 MISSING_CHANGED_COVERAGE_COMMAND = (
     "missing required workflow command: "
@@ -2900,13 +2899,13 @@ def test_python_source_discovery_excludes_installed_package_managers(
             "light sharding contract mismatch: Download second shard coverage",
         ),
         (
-            "test -s artifacts/light-coverage/1/.coverage",
-            "true",
+            "            artifacts/light-coverage/1/.coverage\n",
+            "",
             MISSING_COVERAGE_COMBINE_COMMAND,
         ),
         (
-            "test -s artifacts/distributed-coverage/.coverage",
-            "true",
+            "            artifacts/distributed-coverage/.coverage\n",
+            "",
             MISSING_COVERAGE_COMBINE_COMMAND,
         ),
         (
@@ -2916,9 +2915,13 @@ def test_python_source_discovery_excludes_installed_package_managers(
             "light sharding contract mismatch: Download first shard coverage",
         ),
         (
-            "artifacts/distributed-coverage/.coverage\n"
-            "          uv run python -W error -m coverage combine",
-            "artifacts/distributed-coverage/.coverage\n          uv run coverage json",
+            'uv run python -m scripts.ci.check_coverage_data "${reports[@]}"\n',
+            "true\n",
+            MISSING_COVERAGE_COMBINE_COMMAND,
+        ),
+        (
+            'uv run python -W error -m coverage combine "${reports[@]}"\n',
+            "true\n",
             MISSING_COVERAGE_COMBINE_COMMAND,
         ),
         (
@@ -3003,6 +3006,7 @@ def test_python_source_discovery_excludes_installed_package_managers(
         "second-shard-check",
         "distributed-check",
         "cross-run-coverage-download",
+        "coverage-data-check-skipped",
         "combine-skipped",
         "unreadable-coverage-warning-ignored",
         "coverage-threshold",

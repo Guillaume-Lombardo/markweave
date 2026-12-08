@@ -517,7 +517,7 @@ READ_ONLY_WORKFLOW_POLICIES = {
             ),
             ("mutation", "Retain mutation evidence"): "${{ always() }}",
         },
-        canonical_digest="198b54e96aea1fca089f40f467ffbce73dfaece86f198abb6267218a70766454",
+        canonical_digest="30532d64996adc9b73c3e9c6a699f0aeb55f878814d36676ddfb633bb232e06a",
     ),
     "mutation.yml": WorkflowPolicy(
         triggers=frozenset({"schedule", "workflow_dispatch"}),
@@ -1430,12 +1430,13 @@ def _validate_ci_contract(workflow: Mapping[str, Any]) -> list[str]:
         ),
         ("python-coverage", "Combine complete Python coverage"): (
             "set -euo pipefail\n"
-            "test -s artifacts/light-coverage/0/.coverage\n"
-            "test -s artifacts/light-coverage/1/.coverage\n"
-            "test -s artifacts/distributed-coverage/.coverage\n"
-            "uv run python -W error -m coverage combine artifacts/light-coverage/0/.coverage "
-            "artifacts/light-coverage/1/.coverage "
-            "artifacts/distributed-coverage/.coverage\n"
+            "reports=(\n"
+            "  artifacts/light-coverage/0/.coverage\n"
+            "  artifacts/light-coverage/1/.coverage\n"
+            "  artifacts/distributed-coverage/.coverage\n"
+            ")\n"
+            'uv run python -m scripts.ci.check_coverage_data "${reports[@]}"\n'
+            'uv run python -W error -m coverage combine "${reports[@]}"\n'
             "uv run coverage json -o coverage.json --fail-under=90\n"
         ),
         ("python-coverage", "Enforce application branch-only coverage"): (

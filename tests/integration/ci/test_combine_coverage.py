@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -14,10 +16,50 @@ from coverage import CoverageData
 from scripts.ci.validate_ci import WorkflowLoader
 
 
+def _write_coverage_report(artifact: Path, source: Path, kind: str) -> None:
+    artifact.parent.mkdir(parents=True)
+    if kind == "missing":
+        return
+    if kind == "unreadable":
+        artifact.write_text("not a coverage database\n", encoding="utf-8")
+        return
+    if kind == "foreign-sqlite":
+        with closing(sqlite3.connect(artifact)) as database:
+            database.execute("CREATE TABLE unrelated (id INTEGER PRIMARY KEY)")
+        return
+
+    data = CoverageData(basename=str(artifact))
+    match kind:
+        case "empty-coverage":
+            data.add_arcs({})
+        case "only-filenames":
+            data.add_arcs({})
+            data.touch_file(str(source))
+        case "line-only":
+            data.add_lines({str(source): [1]})
+        case "complete":
+            data.add_arcs({str(source): [(-1, 1), (1, -1)]})
+        case _:
+            raise ValueError(f"Unknown test report kind: {kind}")
+    data.write()
+    data.close()
+
+
 @pytest.mark.integration
-@pytest.mark.parametrize("unreadable", [False, True], ids=["complete", "unreadable"])
-def test_coverage_step_requires_readable_reports(
-    tmp_path: Path, unreadable: bool
+@pytest.mark.parametrize(
+    ("kind", "error"),
+    [
+        ("complete", None),
+        ("missing", "coverage data file is missing"),
+        ("unreadable", "file is not a database"),
+        ("foreign-sqlite", "no measured branch coverage data"),
+        ("empty-coverage", "no measured branch coverage data"),
+        ("only-filenames", "no measured branch coverage data"),
+        ("line-only", "no measured branch coverage data"),
+    ],
+)
+def test_coverage_step_requires_measured_branch_data(
+    tmp_path: Path, kind: str, error: str | None
 ) -> None:
     repository = Path(__file__).resolve().parents[3]
     workflow = yaml.load(
@@ -35,27 +77,29 @@ def test_coverage_step_requires_readable_reports(
         source = tmp_path / f"shard_{index}.py"
         source.write_text("value = 1\n", encoding="utf-8")
         artifact = tmp_path / "artifacts" / producer / ".coverage"
-        artifact.parent.mkdir(parents=True)
-        if unreadable and producer == "light-coverage/1":
-            artifact.write_text("not a coverage database\n", encoding="utf-8")
-        else:
-            data = CoverageData(basename=str(artifact))
-            data.add_arcs({str(source): [(-1, 1), (1, -1)]})
-            data.write()
+        report_kind = kind if producer == "light-coverage/1" else "complete"
+        if report_kind == "only-filenames":
+            source = tmp_path / "shard_0.py"
+        _write_coverage_report(artifact, source, report_kind)
 
     result = subprocess.run(
         ["bash", "-c", combine],
         cwd=tmp_path,
-        env={**os.environ, "UV_PROJECT": str(repository)},
+        env={
+            **os.environ,
+            "UV_PROJECT": str(repository),
+            "PYTHONPATH": str(repository),
+        },
         capture_output=True,
         text=True,
         check=False,
         timeout=30,
     )
     report = tmp_path / "coverage.json"
-    if unreadable:
+    if error is not None:
         assert result.returncode != 0
         assert "artifacts/light-coverage/1/.coverage" in result.stderr
+        assert error in result.stderr
         assert not report.exists()
     else:
         assert result.returncode == 0, result.stderr

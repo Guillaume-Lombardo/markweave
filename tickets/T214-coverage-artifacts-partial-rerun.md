@@ -23,7 +23,8 @@ the coverage gate, and only a full rerun recovers.
   every shard and passes or fails on the real coverage.
 - The coverage job never combines a shard's coverage from a different commit, and never silently
   combines stale coverage from a superseded attempt when a newer one exists.
-- A missing shard artifact or unreadable report fails the job with a message identifying it.
+- A missing shard artifact, unreadable report, or report without executed branch-coverage data
+  fails the job with a message identifying it.
 - The approach is documented in the workflow, and the workflow checks pass. The behavior is verified
   with an actual partial rerun on a pull request, recorded in the ticket.
 
@@ -46,6 +47,9 @@ Observed during the partial rerun of CI run 48071862772 on `main` (`10fcec9f`).
 - 2026-12-08: The combine step fails on warnings from the coverage tool. A real-process regression
   verifies that two valid reports and one unreadable report fail before the coverage JSON is
   written. The same step succeeds with three valid reports.
+- 2026-12-08: The workflow requires executed branch-coverage data in each report before combining.
+  The regression covers an unrelated SQLite database, an empty coverage database, a database
+  listing filenames without executions, and line-only coverage.
 
 ## Synchronization
 
