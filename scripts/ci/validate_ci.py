@@ -498,7 +498,7 @@ READ_ONLY_WORKFLOW_POLICIES = {
             ),
             ("mutation", "Retain mutation evidence"): "${{ always() }}",
         },
-        canonical_digest="5891ab12a75ea26ff95fb6ee0ddb9ab758f6f214a781722bf0b8cdda7875e86c",
+        canonical_digest="bf2fceaf2c4a0f30d52ed0ed31d87c75a42fc9f4c539ac94d8945c674fc1148e",
     ),
     "mutation.yml": WorkflowPolicy(
         triggers=frozenset({"schedule", "workflow_dispatch"}),
@@ -997,7 +997,9 @@ def _validate_public_alignment_credentials(
         "EVENT_NAME": "${{ github.event_name }}",
         "GITHUB_API_TOKEN": (
             f"${{{{ {TRUSTED_REPOSITORY_CONDITION} && (github.event_name == 'push' "
-            "|| (github.event_name == 'pull_request' && "
+            "|| github.event_name == 'release' || github.event_name == 'schedule' "
+            "|| github.event_name == 'workflow_dispatch' || "
+            "(github.event_name == 'pull_request' && "
             "github.event.pull_request.head.repo.full_name == github.repository)) "
             "&& github.token || '' }}"
         ),

@@ -22,6 +22,12 @@ main pushes, Release events, scheduled and manual runs, and candidates that chan
 Other pull requests and merge-group candidates check local release metadata and image pins
 without contacting PyPI, GitHub Releases, or GHCR for alignment. A candidate that carries an
 unchanged pending release must adopt the published images before other changes can proceed.
+The alignment step uses its job's read-only token for GitHub API requests on main pushes,
+manual dispatches, schedules, Release events, and same-repository pull requests. Fork pull
+requests and merge-group candidates use anonymous release reads when live verification is
+required. GitHub API reads retry HTTP 403, 429, server errors, and malformed JSON up to twice,
+with waits of one and two seconds. A failed HTTP read reports its status and endpoint.
+
 For pull requests, CI compares the synthetic merge commit with its first parent. The backend and
 frontend defaults in both quickstarts must match the Compose image pair. Keep each quickstart
 default on a standalone `readonly` declaration with a contiguous image reference so receipt

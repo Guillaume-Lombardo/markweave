@@ -743,7 +743,8 @@ def test_http_redirects_are_limited_to_the_fixed_github_release_cdn() -> None:
 class _UrlLibResponse:
     status = 200
 
-    def __init__(self) -> None:
+    def __init__(self, body: bytes = b"{}") -> None:
+        self.body = body
         self.headers: dict[str, str] = {}
 
     def __enter__(self) -> _UrlLibResponse:
@@ -753,7 +754,7 @@ class _UrlLibResponse:
         return None
 
     def read(self, _: int) -> bytes:
-        return b"{}"
+        return self.body
 
 
 @pytest.mark.unit
@@ -788,11 +789,85 @@ def test_url_lib_transport_retries_only_transient_http_or_network_failures(
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
+    ("status", "body", "message"),
+    [
+        (403, b'{"message":"private response body"}', "HTTP 403"),
+        (429, b'{"message":"private response body"}', "HTTP 429"),
+        (504, b"private response body", "HTTP 504"),
+        (599, b"private response body", "HTTP 599"),
+        (200, b"<html>private response body", "invalid JSON"),
+        (200, b"\xff", "invalid JSON"),
+    ],
+)
+@pytest.mark.parametrize("recovers", [True, False])
+def test_github_api_retries_transient_responses_with_one_backoff_budget(
+    mocker, status: int, body: bytes, message: str, recovers: bool
+) -> None:
+    url = f"{public_alignment.GITHUB_API}/releases/tags/v1.0.0"
+    transport = public_alignment.UrlLibTransport(github_token="job-token")  # noqa: S106
+    opener = mocker.patch.object(transport._opener, "open")
+    pause = mocker.patch.object(public_alignment, "sleep")
+    failures = [
+        _UrlLibResponse(body)
+        if status == 200
+        else urllib.error.HTTPError(url, status, "", Message(), io.BytesIO(body))
+        for _ in range(2 if recovers else 3)
+    ]
+    if recovers:
+        failures.append(_UrlLibResponse(b'{"tag_name":"v1.0.0"}'))
+    opener.side_effect = failures
+
+    if recovers:
+        assert public_alignment._json_response(transport, url) == {"tag_name": "v1.0.0"}
+    else:
+        with pytest.raises(AlignmentError, match=message) as error:
+            public_alignment._json_response(transport, url)
+        assert url in str(error.value)
+        assert "private response body" not in str(error.value)
+        assert "job-token" not in str(error.value)
+
+    assert opener.call_count == 3
+    assert pause.call_args_list == [mocker.call(1.0), mocker.call(2.0)]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("url", "body", "message"),
+    [
+        (
+            f"{public_alignment.GITHUB_API}/git/ref/tags/v1.0.0",
+            b"[]",
+            "JSON must be an object",
+        ),
+        (public_alignment.PYPI_URL, b"<html>", "invalid JSON"),
+    ],
+)
+def test_json_reads_fail_immediately_on_invalid_shape_or_unrelated_payload(
+    mocker, url: str, body: bytes, message: str
+) -> None:
+    transport = public_alignment.UrlLibTransport()
+    opener = mocker.patch.object(
+        transport._opener, "open", return_value=_UrlLibResponse(body)
+    )
+    pause = mocker.patch.object(public_alignment, "sleep")
+
+    with pytest.raises(AlignmentError, match=message):
+        public_alignment._json_response(transport, url)
+
+    opener.assert_called_once()
+    pause.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
     ("url", "expected"),
     (
         (f"{public_alignment.GITHUB_API}/releases/tags/v1.0.0", "Bearer job-token"),
+        (f"{public_alignment.GITHUB_API}/git/ref/tags/v1.0.0", "Bearer job-token"),
         (public_alignment.PYPI_URL, None),
         ("https://github.com/owner/repo/releases/download/v1/a.json", None),
+        ("https://release-assets.githubusercontent.com/receipts/a.json", None),
+        (public_alignment.GHCR_TOKEN_URL, None),
     ),
 )
 def test_url_lib_transport_authenticates_only_github_api_requests(
@@ -816,15 +891,16 @@ def test_url_lib_transport_does_not_retry_auth_or_not_found_response(
 ) -> None:
     transport = public_alignment.UrlLibTransport()
     opener = mocker.Mock()
+    url = f"{public_alignment.GITHUB_API}/releases/tags/v1.0.0"
     opener.open.side_effect = urllib.error.HTTPError(
-        "https://example.test", status, "Permanent failure", Message(), io.BytesIO()
+        url, status, "Permanent failure", Message(), io.BytesIO()
     )
     transport._opener = opener
     pause = mocker.patch("scripts.release.public_alignment.sleep")
 
-    response = transport.request("https://example.test", headers={})
+    with pytest.raises(AlignmentError, match=f"HTTP {status}"):
+        public_alignment._json_response(transport, url)
 
-    assert response.status == status
     opener.open.assert_called_once()
     pause.assert_not_called()
 
@@ -848,7 +924,7 @@ def test_url_lib_transport_does_not_retry_auth_or_not_found_response(
                 )
                 for _ in range(3)
             ],
-            "public endpoint returned an invalid response",
+            "public endpoint returned HTTP 504",
         ),
     ),
 )
