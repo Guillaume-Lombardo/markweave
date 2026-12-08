@@ -334,6 +334,7 @@ def test_nextjs_cutover_renders_one_public_router_and_isolated_frontend() -> Non
     assert frontend["environment"] == {
         "HOSTNAME": "0.0.0.0",  # noqa: S104 - rendered container binding
         "MARKWEAVE_FRONTEND_KEY": frontend_key,
+        "MARKWEAVE_PUBLIC_BASE_PATH": "",
     }
     assert frontend["depends_on"]["markweave"]["condition"] == "service_healthy"
     assert "volumes" not in frontend
@@ -344,6 +345,7 @@ def test_nextjs_cutover_renders_one_public_router_and_isolated_frontend() -> Non
     assert router["environment"] == {
         "BACKEND_ORIGIN": "http://markweave:8080",
         "FRONTEND_ORIGIN": "http://frontend:3000",
+        "MARKWEAVE_PUBLIC_BASE_PATH": "",
         "PUBLIC_HOSTS": "localhost:11279",
         "ROUTER_HOST": "0.0.0.0",  # noqa: S104 - rendered deployment binding
         "ROUTER_PORT": "8080",

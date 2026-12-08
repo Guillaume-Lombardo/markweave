@@ -7,6 +7,7 @@ import {
   createServer as createHttpsServer,
   request as sendHttps,
 } from "node:https";
+import { parsePublicBasePath, stripBasePath } from "./base-path.mjs";
 
 export const HSTS = "max-age=31536000";
 export const PERMISSIONS_POLICY =
@@ -53,7 +54,29 @@ export function normalizeRequestTarget(requestTarget) {
   }
   const path = `/${parts.join("/")}`;
   const encodedPath = `/${parts.map((part) => encodeURIComponent(part)).join("/")}`;
-  return { path, requestTarget: `${encodedPath}${query}` };
+  return { encodedPath, path, query, requestTarget: `${encodedPath}${query}` };
+}
+
+/**
+ * Map a normalized request to its application path and upstream target.
+ *
+ * A reverse proxy may forward the public prefix or strip it, so a path inside
+ * the prefix loses it and any other path is already an application path.
+ * Both upstreams then receive the prefixed form: Next.js serves the prefix as
+ * its base path, and FastAPI uses it as the ASGI root path.
+ */
+export function prefixedTarget(normalized, basePath) {
+  if (!basePath)
+    return { path: normalized.path, requestTarget: normalized.requestTarget };
+  const path = stripBasePath(normalized.path, basePath) ?? normalized.path;
+  const encodedPath =
+    stripBasePath(normalized.encodedPath, basePath) ?? normalized.encodedPath;
+  // Next.js redirects the prefix with a trailing slash to the bare prefix.
+  const upstreamPath = encodedPath === "/" ? "" : encodedPath;
+  return {
+    path,
+    requestTarget: `${basePath}${upstreamPath}${normalized.query}`,
+  };
 }
 
 export function selectUpstream(path) {
@@ -133,6 +156,7 @@ function rejectMalformedRequest(socket, secure) {
 /**
  * @param {{
  *   backend: string,
+ *   basePath?: string,
  *   frontend: string,
  *   maxRequestBytes?: number,
  *   publicHosts: string[],
@@ -142,6 +166,7 @@ function rejectMalformedRequest(socket, secure) {
  */
 export function createProductionRouter({
   backend,
+  basePath = "",
   frontend,
   maxRequestBytes = Number.MAX_SAFE_INTEGER,
   publicHosts,
@@ -156,6 +181,8 @@ export function createProductionRouter({
     throw new Error("maxRequestBytes must be a positive safe integer");
   if (!Number.isSafeInteger(upstreamTimeoutMs) || upstreamTimeoutMs < 1)
     throw new Error("upstreamTimeoutMs must be a positive safe integer");
+  if (parsePublicBasePath(basePath) !== basePath)
+    throw new Error("basePath must be a valid public base path");
   if (!Array.isArray(publicHosts) || publicHosts.length === 0)
     throw new Error("at least one public host is required");
   const allowedHosts = new Set(
@@ -175,7 +202,10 @@ export function createProductionRouter({
     }
     let normalized;
     try {
-      normalized = normalizeRequestTarget(clientRequest.url);
+      normalized = prefixedTarget(
+        normalizeRequestTarget(clientRequest.url),
+        basePath,
+      );
     } catch {
       empty(clientResponse, 400, secure);
       return;

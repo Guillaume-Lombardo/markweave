@@ -37,7 +37,7 @@ readonly e2e_shard="${MARKWEAVE_E2E_SHARD:-all}"
 # re-seeds, through `e2e_seed_*` functions, the state that a phase of another
 # shard would otherwise have produced. Unset or `all` runs every shard in order
 # on one deployment; CI and releases run each shard as a separate job.
-readonly -a e2e_shard_1_phases=(reverse-api service browser-session browser-oidc)
+readonly -a e2e_shard_1_phases=(reverse-api service browser-session browser-oidc browser-base-path)
 readonly -a e2e_shard_2_phases=(reverse-lifecycle browser-workspaces browser-runtime)
 case "$e2e_shard" in
   all) selected_phases=("${e2e_shard_1_phases[@]}" "${e2e_shard_2_phases[@]}") ;;
@@ -147,6 +147,9 @@ readonly webhook_receiver_name="$prefix-webhook-receiver"
 readonly keycloak_name="$prefix-keycloak"
 readonly oidc_claims_name="$prefix-oidc-claims"
 readonly keycloak_image=quay.io/keycloak/keycloak:26.6.1@sha256:6b64906150cbf6b95f4033eb378eb3e71a9026173cafec6002e6e9208d0ac2d9
+readonly base_path_proxy_name="$prefix-base-path-proxy"
+readonly base_path_proxy_image=docker.io/library/caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+readonly e2e_base_path=/markweave
 readonly postgres_name="$prefix-postgres"
 readonly rustfs_name="$prefix-rustfs"
 readonly postgres_image=docker.io/library/postgres:18-alpine@sha256:63bdc97d67b5133bf0e5ebd500bec6d046fa851dc81340d838f0347e616107e8
@@ -713,7 +716,7 @@ start_frontend() {
     --network-alias frontend --user "$runtime_uid:0" --read-only --cap-drop=all \
     --security-opt=no-new-privileges --pids-limit=64 --memory=256m --cpus=0.5 \
     --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m --env HOSTNAME=0.0.0.0 \
-    "$frontend_image" >/dev/null
+    "$@" "$frontend_image" >/dev/null
   for _ in $(seq 1 120); do
     if e2e_podman exec "$frontend_name" node -e \
       'fetch("http://127.0.0.1:3001/_frontend/health/ready",{signal:AbortSignal.timeout(1000)}).then(r => process.exit(r.status === 200 ? 0 : 1)).catch(() => process.exit(1))' \
@@ -2462,6 +2465,116 @@ reject_oidc_query_in_logs() {
   fi
 }
 
+# Publish the production router below the public base path behind a real
+# reverse proxy on the browser origin. `forward` keeps the prefix and `strip`
+# removes it before the router; /other/* stands for another application on
+# the same host and echoes the cookies the browser sends it.
+start_base_path_proxy() {
+  local mode="$1"
+  local rewrite=""
+  local configuration="$temporary_directory/base-path-proxy.caddyfile"
+  if [[ "$mode" == strip ]]; then
+    rewrite="uri strip_prefix $e2e_base_path"
+  elif [[ "$mode" != forward ]]; then
+    echo "Unknown base path proxy mode $mode." >&2
+    return 1
+  fi
+  cat >"$configuration" <<CADDYFILE
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+http://localhost:3100 {
+	bind 127.0.0.1
+	@markweave path $e2e_base_path $e2e_base_path/*
+	handle @markweave {
+		$rewrite
+		reverse_proxy 127.0.0.1:3101
+	}
+	handle /other/* {
+		header Content-Type "text/plain; charset=utf-8"
+		respond "cookie=[{http.request.header.Cookie}]" 200
+	}
+	handle {
+		respond 404
+	}
+}
+CADDYFILE
+  chmod a+r "$configuration"
+  e2e_podman rm --force "$base_path_proxy_name" >/dev/null 2>&1 || true
+  # The image gives /usr/bin/caddy the cap_net_bind_service file capability,
+  # and no-new-privileges refuses to exec a file whose capabilities exceed the
+  # bounding set. Keep only that capability; the proxy still binds port 3100.
+  e2e_podman run --detach --pull=never --name "$base_path_proxy_name" \
+    --network "container:$application_name" --user "$runtime_uid:0" \
+    --read-only --cap-drop=all --cap-add=NET_BIND_SERVICE \
+    --security-opt=no-new-privileges \
+    --pids-limit=64 --memory=128m --cpus=0.5 \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
+    --env XDG_CONFIG_HOME=/tmp/config --env XDG_DATA_HOME=/tmp/data \
+    --volume "$configuration:/etc/caddy/Caddyfile:ro,z" \
+    "$base_path_proxy_image" \
+    caddy run --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
+  for _ in $(seq 1 120); do
+    if e2e_podman exec "$application_name" node -e \
+      'const o={signal:AbortSignal.timeout(1000)}; const u="http://localhost:3100"; Promise.all([fetch(u+"/markweave/login",o),fetch(u+"/markweave/api/v1/session",o),fetch(u+"/login",o)]).then(([p,a,r]) => process.exit(p.status === 200 && a.status === 401 && r.status === 404 ? 0 : 1)).catch(() => process.exit(1))' \
+      >/dev/null 2>&1; then
+      return 0
+    fi
+    if [[ "$(podman inspect "$base_path_proxy_name" --format '{{.State.Running}}' 2>/dev/null)" != true ]]; then
+      e2e_podman logs "$base_path_proxy_name" >&2 || true
+      return 1
+    fi
+    sleep 0.25
+  done
+  echo "Timed out waiting for the base path reverse proxy." >&2
+  e2e_podman logs "$base_path_proxy_name" >&2 || true
+  e2e_podman logs "$router_name" >&2 || true
+  e2e_podman logs "$frontend_name" >&2 || true
+  return 1
+}
+
+start_base_path_router() {
+  e2e_podman rm --force "$router_name" >/dev/null 2>&1 || true
+  e2e_podman run --detach --name "$router_name" \
+    --network "container:$application_name" --user "$runtime_uid:0" \
+    --read-only --cap-drop=all --security-opt=no-new-privileges \
+    --pids-limit=64 --memory=128m --cpus=0.5 \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
+    --env ROUTER_HOST=127.0.0.1 --env ROUTER_PORT=3101 \
+    --env BACKEND_ORIGIN=http://127.0.0.1:8080 \
+    --env "FRONTEND_ORIGIN=$(admission_frontend_origin)" \
+    --env PUBLIC_HOSTS=localhost:3100 \
+    --env "MARKWEAVE_PUBLIC_BASE_PATH=$e2e_base_path" \
+    --env ROUTER_REQUEST_MAX_BYTES=4100000 \
+    --env ROUTER_UPSTREAM_TIMEOUT_MS=30000 \
+    "$frontend_image" node router.mjs >/dev/null
+}
+
+# The proxy, the test provider and the router share the application's network
+# namespace. Podman refuses to remove a namespace parent in the same call as its
+# dependents, so they go first, and every removal tolerates a missing container.
+remove_base_path_runtime() {
+  podman rm --force --ignore "$base_path_proxy_name" "$oidc_claims_name" >/dev/null
+  podman rm --force --ignore "$router_name" >/dev/null
+  podman rm --force --ignore "$application_name" >/dev/null
+}
+
+# Replace the application with one served below the public base path. The
+# frontend must already run with the same prefix.
+start_base_path_application() {
+  remove_base_path_runtime
+  start_application --env MARKWEAVE_PUBLIC_ORIGIN=http://localhost:3100 \
+    --env "MARKWEAVE_PUBLIC_BASE_PATH=$e2e_base_path" "$@"
+  if [[ "$profile" == distributed ]]; then
+    podman start "$worker_one_name" "$worker_two_name" >/dev/null
+  fi
+  wait_for_url "$(application_base_url)/health/ready" \
+    "$application_name" '"status":"ready"'
+  application_runtime=base-path
+}
+
 e2e_phase_browser_oidc() {
   local keycloak_issuer=http://localhost:8180/realms/markweave-e2e
   local claims_issuer=http://localhost:8181
@@ -2727,6 +2840,61 @@ e2e_phase_browser_runtime() {
     --artifact-dir "$temporary_directory/browser-artifacts"
   podman logs "$insecure_application_name" 2>&1 | \
     grep '"event":"insecure_evaluation_mode_enabled"' >/dev/null
+}
+
+# Serve both final images below /markweave behind a reverse proxy that
+# forwards the prefix, then one that strips it, then OIDC single sign-on
+# through both. The root frontend and API runtime are restored for later phases.
+e2e_phase_browser_base_path() {
+  e2e_selects_phase service || e2e_seed_browser_prerequisites
+  bash scripts/ci/pull-immutable-image.sh \
+    "$base_path_proxy_image" "${base_path_proxy_image##*@}"
+  created=("$base_path_proxy_name" "$oidc_claims_name" "$router_name" "$frontend_name" "${created[@]}")
+  start_frontend --env "MARKWEAVE_PUBLIC_BASE_PATH=$e2e_base_path"
+  start_base_path_application
+  start_base_path_router
+  start_base_path_proxy forward
+  run_browser_test "$application_name" /e2e/browser-next-base-path.test.mjs \
+    --env MARKWEAVE_E2E_PROFILE="$profile" \
+    --env MARKWEAVE_E2E_BASE_PATH_SCENARIO=forward
+  start_base_path_proxy strip
+  run_browser_test "$application_name" /e2e/browser-next-base-path.test.mjs \
+    --env MARKWEAVE_E2E_PROFILE="$profile" \
+    --env MARKWEAVE_E2E_BASE_PATH_SCENARIO=strip
+
+  # The test provider accepts only the prefixed callback.
+  start_base_path_application \
+    --env MARKWEAVE_INSECURE_EVALUATION_MODE=true \
+    --env MARKWEAVE_LOCAL_LOGIN=all \
+    --env MARKWEAVE_OIDC_ISSUER=http://localhost:8181 \
+    --env MARKWEAVE_OIDC_CLIENT_ID=markweave \
+    --env MARKWEAVE_OIDC_CLIENT_SECRET=oidc-e2e-client-secret \
+    --env 'MARKWEAVE_OIDC_ADMIN_GROUPS=["markweave-admins"]' \
+    --env MARKWEAVE_OIDC_ALLOW_OPEN_ADMISSION=true
+  e2e_podman rm --force "$oidc_claims_name" >/dev/null 2>&1 || true
+  e2e_podman run --detach --name "$oidc_claims_name" \
+    --network "container:$application_name" --user "$runtime_uid:0" \
+    --read-only --memory=128m --pids-limit=32 \
+    --cap-drop=all --security-opt=no-new-privileges \
+    --env "MARKWEAVE_E2E_OIDC_CALLBACK=http://localhost:3100$e2e_base_path/api/v1/auth/oidc/callback" \
+    --volume "$browser_runtime_directory/oidc_claims_provider.py:/oidc-claims.py:ro,z" \
+    --entrypoint /opt/md-converter/venv/bin/python "$image" /oidc-claims.py >/dev/null
+  wait_for_oidc_discovery http://localhost:8181
+  start_base_path_router
+  start_base_path_proxy forward
+  run_browser_test "$application_name" /e2e/browser-next-base-path.test.mjs \
+    --env MARKWEAVE_E2E_PROFILE="$profile" \
+    --env MARKWEAVE_E2E_BASE_PATH_SCENARIO=oidc
+  # The callback also arrives without the prefix behind a stripping proxy.
+  start_base_path_proxy strip
+  run_browser_test "$application_name" /e2e/browser-next-base-path.test.mjs \
+    --env MARKWEAVE_E2E_PROFILE="$profile" \
+    --env MARKWEAVE_E2E_BASE_PATH_SCENARIO=oidc
+  reject_oidc_query_in_logs
+
+  remove_base_path_runtime
+  start_frontend
+  use_api_runtime
 }
 
 for phase in "${selected_phases[@]}"; do

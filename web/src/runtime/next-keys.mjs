@@ -8,8 +8,8 @@ export const runtimePreviewManifest = join(
   "markweave-next-preview-props.json",
 );
 
-export async function initializeNextKeys(root) {
-  const manifest = join(root, ".next/server/preview-props.json");
+export async function initializeNextKeys(root, distDir = ".next") {
+  const manifest = join(root, distDir, "server/preview-props.json");
   // Local production builds keep their original, regular Next.js manifest.
   const target = await readlink(manifest).catch((error) => {
     if (error.code === "EINVAL") return undefined;

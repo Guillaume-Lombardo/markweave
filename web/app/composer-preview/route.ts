@@ -1,3 +1,4 @@
+import { withBasePath } from "../../src/base-path";
 import { randomBytes } from "node:crypto";
 
 export const dynamic = "force-dynamic";
@@ -5,6 +6,7 @@ export const runtime = "nodejs";
 
 export function GET(): Response {
   const nonce = randomBytes(18).toString("base64");
+  const assets = withBasePath("/composer-preview");
   const policy = [
     "default-src 'none'",
     "base-uri 'none'",
@@ -54,10 +56,10 @@ export function GET(): Response {
       .slide-thumbnail[aria-current="page"]{outline-color:#6ea6dd}
     }
   </style></head><body><main id="viewport"><div id="document"></div><nav id="slide-controls" aria-label="Presentation slides"><button data-variant="secondary" id="previous-slide" type="button">Previous slide</button><span id="slide-position"></span><button data-variant="secondary" id="next-slide" type="button">Next slide</button></nav><nav id="slide-thumbnails" aria-label="Nearby slide thumbnails"></nav></main>
-    <script nonce="${nonce}" src="/composer-preview/jszip.js"></script>
-    <script nonce="${nonce}" src="/composer-preview/docx.js"></script>
-    <script nonce="${nonce}" src="/composer-preview/pptx.js"></script>
-    <script nonce="${nonce}" src="/composer-preview/frame-client.js"></script>
+    <script nonce="${nonce}" src="${assets}/jszip.js"></script>
+    <script nonce="${nonce}" src="${assets}/docx.js"></script>
+    <script nonce="${nonce}" src="${assets}/pptx.js"></script>
+    <script nonce="${nonce}" src="${assets}/frame-client.js"></script>
   </body></html>`;
   return new Response(html, {
     headers: {

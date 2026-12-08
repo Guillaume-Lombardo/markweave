@@ -1,4 +1,4 @@
-"""HTTP-only request bounding middleware."""
+"""HTTP-only request bounding and public path prefix middleware."""
 
 from contextlib import ExitStack
 
@@ -6,9 +6,17 @@ from anyio import create_task_group
 from fastapi import status
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from markweave.public_base_path import public_location, strip_base_path
+
 CONVERSION_UPLOAD_LIFETIME = "markweave_conversion_upload_lifetime"
 # The unwrapped ASGI receive, for watching a client disconnect after the body.
 CONVERSION_UPLOAD_RECEIVE = "markweave_conversion_upload_receive"
+
+
+def route_path(scope: Scope) -> str:
+    """Return the application path below the ASGI root path, as routing does."""
+    path: str = scope["path"]
+    return strip_base_path(path, scope.get("root_path", "")) or path
 
 
 class ConversionUploadLifetime:
@@ -18,17 +26,11 @@ class ConversionUploadLifetime:
         self._app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        root_path = scope.get("root_path", "")
         if (
             scope["type"] != "http"
             or scope["method"] != "POST"
-            or scope["path"]
-            not in {
-                "/api/v1/conversions",
-                f"{root_path}/api/v1/conversions",
-                "/api/v1/presentation-plan",
-                f"{root_path}/api/v1/presentation-plan",
-            }
+            or route_path(scope)
+            not in {"/api/v1/conversions", "/api/v1/presentation-plan"}
         ):
             await self._app(scope, receive, send)
             return
@@ -76,7 +78,8 @@ class BoundedRequestBody:
         if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
-        method, path = scope["method"], scope["path"]
+        # Match the application path, never the public prefix.
+        method, path = scope["method"], route_path(scope)
         template_collection = ("/api/v1/templates", "/api/v1/citation-styles")
         template_member = ("/api/v1/templates/", "/api/v1/citation-styles/")
         template_upload = (method == "POST" and path in template_collection) or (
@@ -193,3 +196,50 @@ class BoundedRequestBody:
             }
         )
         await send({"type": "http.response.body", "body": content})
+
+
+class PublicBasePath:
+    """Serve the application below its public path prefix.
+
+    A reverse proxy may forward the prefix or strip it. Either way the inner
+    application receives the Starlette root-path form: ``root_path`` is the
+    prefix and ``path`` starts with it, so routing, OpenAPI and generated URLs
+    all use the public path. Root-relative ``Location`` targets gain the prefix.
+    """
+
+    def __init__(self, app: ASGIApp, *, base_path: str) -> None:
+        self._app = app
+        self._base_path = base_path
+        self._encoded_base_path = base_path.encode("ascii")
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in {"http", "websocket"}:
+            await self._app(scope, receive, send)
+            return
+        base_path = self._base_path
+        path: str = scope["path"]
+        scope = dict(scope)
+        scope["root_path"] = base_path
+        if strip_base_path(path, base_path) is None:
+            scope["path"] = base_path + path
+            raw_path = scope.get("raw_path")
+            if raw_path is not None:
+                scope["raw_path"] = self._encoded_base_path + raw_path
+
+        async def send_public(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                message = dict(message)
+                message["headers"] = [
+                    (
+                        name,
+                        public_location(value.decode("latin-1"), base_path).encode(
+                            "latin-1"
+                        ),
+                    )
+                    if name.lower() == b"location"
+                    else (name, value)
+                    for name, value in message.get("headers", [])
+                ]
+            await send(message)
+
+        await self._app(scope, receive, send_public)

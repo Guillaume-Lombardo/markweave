@@ -3054,7 +3054,7 @@ export type LoginResponse = {
     /**
      * Csrf Token
      *
-     * Send as X-CSRF-Token for authenticated mutations. Browser clients also receive the same value in the Secure, SameSite=Lax __Host-md_converter_csrf cookie.
+     * Send as X-CSRF-Token for authenticated mutations. Browser clients also receive the same value in the Secure, SameSite=Lax __Host-md_converter_csrf cookie, or __Secure-md_converter_csrf below MARKWEAVE_PUBLIC_BASE_PATH.
      */
     csrf_token: string;
     user: UserResponse;

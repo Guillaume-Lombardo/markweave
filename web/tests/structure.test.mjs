@@ -60,6 +60,15 @@ test("tooling and runtime preserve the reviewed production configuration", async
     container,
     /COPY --from=build --chown=0:0[^\n]+web\/\.next \.\/\.next/,
   );
+  // One image serves both root and prefixed deployments: the placeholder
+  // build is prepared like the root build and ships beside it.
+  assert.match(container, /prepare-runtime-build\.mjs web\/\.next-base-path/);
+  assert.match(
+    container,
+    /COPY --from=build --chown=0:0[^\n]+web\/\.next-base-path \.\/\.next-base-path/,
+  );
+  for (const ignored of [".next-base-path/**"])
+    assert.ok(eslint.includes(JSON.stringify(ignored)), ignored);
   assert.match(container, /COPY --chown=0:0 web\/router\.mjs \.\/router\.mjs/);
   // Sharp's whole @img family, not only its native builds, leaves the image.
   for (const pruned of [

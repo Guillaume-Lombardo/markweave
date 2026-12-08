@@ -25,6 +25,7 @@ COPY web/project-version.mjs ./web/project-version.mjs
 COPY web/next-env.d.ts web/next.config.ts web/postcss.config.mjs web/proxy.ts web/tsconfig.json ./web/
 RUN pnpm --filter @markweave/web run build \
     && TMPDIR=/tmp node web/scripts/prepare-runtime-build.mjs \
+    && TMPDIR=/tmp node web/scripts/prepare-runtime-build.mjs web/.next-base-path \
     && pnpm --filter @markweave/web deploy --prod --legacy /opt/markweave-web-production
 # The disabled image optimizer is the only consumer of sharp and its @img packages,
 # including the native builds and the pure JavaScript @img/colour helper.
@@ -50,6 +51,9 @@ ENV HOME=/tmp/home \
     PORT=3000 \
     PROBE_PORT=3001
 COPY --from=build --chown=0:0 /opt/app-root/src/web/.next ./.next
+# The placeholder build serves MARKWEAVE_PUBLIC_BASE_PATH; server.mjs rewrites
+# its prefix into the writable /tmp at startup.
+COPY --from=build --chown=0:0 /opt/app-root/src/web/.next-base-path ./.next-base-path
 COPY --from=build --chown=0:0 /opt/markweave-web-production/node_modules ./node_modules
 COPY --from=build --chown=0:0 /opt/markweave-web-production/package.json ./package.json
 COPY --from=build --chown=0:0 /opt/app-root/src/web/next.config.ts ./next.config.ts

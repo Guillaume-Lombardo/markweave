@@ -103,7 +103,7 @@ non-atomic password/account saves are not part of the port.
 
 The cookie name defaults to `md_converter_session` and is configurable with
 `MARKWEAVE_SESSION_COOKIE_NAME`. It is always `HttpOnly`, `Secure`, `SameSite=Lax`, and scoped to
-`/`. Successful JSON login returns a separate, session-bound CSRF token once. Every authenticated
+`/`, or to `MARKWEAVE_PUBLIC_BASE_PATH` when Markweave is served below a path prefix. Successful JSON login returns a separate, session-bound CSRF token once. Every authenticated
 mutation requires it in `X-CSRF-Token`; a token from another session is rejected.
 
 An administrator can require password renewal when creating or resetting an account, or toggle the
@@ -146,7 +146,10 @@ Browser and JSON login responses set the opaque session cookie as HttpOnly. They
 session-bound CSRF value in the Secure, SameSite=Lax `__Host-md_converter_csrf` cookie so the external
 same-origin browser modules can copy it into `X-CSRF-Token`. The `__Host-` prefix prevents a
 subdomain from replacing that cookie; the server still verifies the value against the digest stored
-with the session for every mutation.
+with the session for every mutation. Below a path prefix, `__Host-` cookies are impossible because
+they require `Path=/`; the CSRF cookie is then `__Secure-md_converter_csrf` with `Path=<prefix>`,
+and the SSO flow cookie is `__Secure-markweave_oidc`. See
+[Serving under a path prefix](container-deployment.md#serving-under-a-path-prefix).
 
 There is intentionally no signup endpoint.
 
@@ -181,7 +184,8 @@ and unknown catch-all paths. It removes every `Set-Cookie` field from every fron
 regardless of method, status, or content type. It applies neither transformation to exact
 `/api/v1`, `/api/v1/**`, or public operational routes, so FastAPI continues to receive browser
 cookies and issue or clear all session and CSRF cookies directly. Browser JavaScript continues to
-read only the `__Host-md_converter_csrf` cookie and copy it to `X-CSRF-Token` for mutations.
+read only the `__Host-md_converter_csrf` cookie (`__Secure-md_converter_csrf` below
+`MARKWEAVE_PUBLIC_BASE_PATH`) and copy it to `X-CSRF-Token` for mutations.
 
 The frontend renders no authoritative authenticated state on the server. It loads the principal
 from `/api/v1/session`, treats `401` and restricted-session responses as authoritative, and never
@@ -221,7 +225,8 @@ Unit, functional ASGI, real Argon2id integration, and hardened final-image E2E c
 Register Markweave as a confidential OpenID Connect client. Enable the authorization code grant,
 `client_secret_basic`, PKCE with `S256`, and an asymmetric ID token signing algorithm such as
 `RS256`. Register exactly `https://<markweave-host>/api/v1/auth/oidc/callback` as the callback URL;
-use the origin configured in `MARKWEAVE_PUBLIC_ORIGIN`. Set `MARKWEAVE_OIDC_ISSUER` to the exact
+use the origin configured in `MARKWEAVE_PUBLIC_ORIGIN`. Below a path prefix, register
+`https://<markweave-host><prefix>/api/v1/auth/oidc/callback` instead. Set `MARKWEAVE_OIDC_ISSUER` to the exact
 issuer returned by discovery, including the tenant or realm when applicable. Mount or inject the
 client secret using the same secret handling as other deployment credentials. The API needs HTTPS
 access to discovery, the token endpoint, the key set, and userinfo when used. When using a separate

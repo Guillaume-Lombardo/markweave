@@ -209,7 +209,10 @@ def test_application_has_disk_workspace_and_memory_headroom() -> None:
 def test_published_compose_uses_only_canonical_environment_names() -> None:
     environment = _compose()["services"]["markweave"]["environment"]
 
-    assert len(environment) == 87
+    assert len(environment) == 88
+    assert environment["MARKWEAVE_PUBLIC_BASE_PATH"] == (
+        "${MARKWEAVE_PUBLIC_BASE_PATH:-}"
+    )
     assert all(key.startswith("MARKWEAVE_") for key in environment)
     assert environment["MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS"] == (
         "${MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS:-256}"
@@ -384,6 +387,7 @@ def test_base_compose_includes_the_two_image_rootless_browser_tier() -> None:
     assert frontend["environment"] == {
         "HOSTNAME": "0.0.0.0",  # noqa: S104 - rendered container binding
         "MARKWEAVE_FRONTEND_KEY": None,
+        "MARKWEAVE_PUBLIC_BASE_PATH": "${MARKWEAVE_PUBLIC_BASE_PATH:-}",
     }
     assert "ports" not in frontend
     assert "/_frontend/health/ready" in frontend["healthcheck"]["test"][-1]

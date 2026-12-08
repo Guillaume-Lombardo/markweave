@@ -67,7 +67,11 @@ class OidcProvider:
         self.issuer = settings.oidc_issuer
         self.client_id = settings.oidc_client_id
         self.secret = settings.oidc_client_secret
-        self.redirect_uri = str(settings.public_origin).rstrip("/") + CALLBACK_PATH
+        self.redirect_uri = (
+            str(settings.public_origin).rstrip("/")
+            + settings.public_base_path
+            + CALLBACK_PATH
+        )
 
     def authorization_url(self, *, state: str, nonce: str, verifier: str) -> str:
         with self._client() as client:

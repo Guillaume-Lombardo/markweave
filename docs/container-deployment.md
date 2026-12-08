@@ -126,6 +126,180 @@ loopback-bound SSH-tunnel evaluation. It disables both local malware scanning an
 validation and is therefore prohibited behind an ingress, reverse proxy, or any production or
 network-accessible endpoint.
 
+## Serving under a path prefix
+
+Set `MARKWEAVE_PUBLIC_BASE_PATH` to publish Markweave below a path such as
+`https://apps.example.invalid/markweave` instead of at the root of its own host. Leave it empty,
+the default, for a root deployment. The same published frontend image serves both forms, so a
+prefix needs no rebuild.
+
+Give the API, the frontend, and the router the same value. The value must start with `/`, must
+not end with `/`, and may contain only `/`-separated segments of letters, digits, `-`, and `_`,
+up to 128 characters. A query, a fragment, `..`, an empty segment, or a first segment that the
+application serves itself, such as `/api` or `/login`, is rejected at startup by all three
+processes. `MARKWEAVE_PUBLIC_ORIGIN` stays the scheme, host, and port only.
+
+Under a prefix:
+
+- every page, asset, API call, redirect, `Location` header, OpenAPI document, and health path is
+  served and emitted below the prefix; OpenAPI lists the prefix as its server URL;
+- the session, CSRF, and SSO flow cookies carry `Path=<prefix>`, so the browser does not send
+  them in requests to other applications on the same host. The CSRF and SSO flow cookies become
+  `__Secure-md_converter_csrf` and `__Secure-markweave_oidc`, because `__Host-` cookies
+  require `Path=/`. A `__Host-` `MARKWEAVE_SESSION_COOKIE_NAME` is rejected with a prefix.
+  When the browser also holds a same-name cookie with `Path=/`, for example from an earlier root
+  deployment, Markweave uses the one scoped to the prefix, which the browser sends first;
+- the OIDC redirect URI becomes `<public origin><prefix>/api/v1/auth/oidc/callback`. Register
+  that exact URI with the identity provider.
+
+Changing the prefix of a running deployment changes the cookie names and paths. Users sign in
+again, and the identity provider needs the new redirect URI.
+
+A path prefix is not a security boundary. The browser's same-origin policy ignores paths, so a
+script from any application on the same origin can call Markweave's API with the user's session,
+open a Markweave page, and read its cookies, including the CSRF cookie. `Path` only keeps the
+cookies out of the other applications' server requests. Share a host only with applications that
+you trust as much as Markweave, and use a dedicated host otherwise.
+
+Only `__Host-` cookies are safe from a sibling subdomain, and they require `Path=/`. A sibling
+subdomain served over HTTPS can set any other cookie with a parent `Domain` and a path under the
+prefix, and the browser sends that cookie first. Under a prefix, it can therefore plant the SSO
+flow cookie or the session cookie, signing a victim in as the attacker's account (login CSRF) or
+locking the victim out until the planted cookie expires. The `__Secure-` prefix does not prevent
+this: it only stops cookies from being set over plain HTTP. A planted CSRF cookie is harmless,
+because the server compares the header with a digest bound to the session. Do not run untrusted
+sibling subdomains under the same parent domain, and set
+`MARKWEAVE_SESSION_COOKIE_NAME=__Secure-md_converter_session` so that the session cookie is never
+sent or set over plain HTTP. Only a dedicated host closes the sibling-subdomain gap under a
+prefix. A root deployment keeps the `__Host-` CSRF and SSO flow cookies and can also set
+`MARKWEAVE_SESSION_COOKIE_NAME=__Host-md_converter_session`.
+
+The reverse proxy may either forward the prefix or strip it. The router accepts both forms of
+every request and forwards the prefixed path to the frontend and to FastAPI. Route only the
+prefix and its descendants to Markweave, and keep the router's `PUBLIC_HOSTS` equal to the
+browser-visible host.
+
+The frontend container writes a prefixed copy of its page build, about 6 MB, to its
+memory-backed `/tmp` at startup. The default `/tmp` budgets cover it.
+
+### Compose
+
+```bash
+MARKWEAVE_PUBLIC_ORIGIN=https://apps.example.invalid \
+MARKWEAVE_PUBLIC_BASE_PATH=/markweave \
+MARKWEAVE_ROUTER_PUBLIC_HOST=apps.example.invalid \
+docker compose up -d
+```
+
+`compose.yaml` passes `MARKWEAVE_PUBLIC_BASE_PATH` to the API, the frontend, and the router.
+
+### Kubernetes
+
+Replace the `${MARKWEAVE_PUBLIC_BASE_PATH}` placeholder in the profile manifest and in
+`deploy/frontend.yaml.example` with the prefix, or with an empty string for the root. Route
+the prefix to the router Service at the ingress:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: md-converter
+spec:
+  rules:
+    - host: apps.example.invalid
+      http:
+        paths:
+          - path: /markweave
+            pathType: Prefix
+            backend:
+              service:
+                name: md-converter-router
+                port: {number: 8443}
+```
+
+`pathType: Prefix` matches `/markweave` and `/markweave/...` but not `/markweave2`. The router
+serves TLS on port 8443; configure the ingress controller's backend protocol accordingly.
+
+### Caddy
+
+Forward the prefix:
+
+```caddyfile
+apps.example.invalid {
+	@markweave path /markweave /markweave/*
+	handle @markweave {
+		reverse_proxy https://md-converter-router:8443
+	}
+}
+```
+
+Or strip it with `handle_path`, which removes the matched prefix:
+
+```caddyfile
+apps.example.invalid {
+	handle_path /markweave* {
+		reverse_proxy https://md-converter-router:8443
+	}
+}
+```
+
+Use `handle_path /markweave*` only when no other application on the host uses a path that
+starts with `/markweave`; otherwise prefer the first form. The final-image E2E runs both modes
+behind Caddy.
+
+These examples reach the Kubernetes router over TLS; configure the proxy to trust its
+certificate. The Compose router listens on plain HTTP on loopback.
+
+### nginx
+
+Forward the prefix; a `proxy_pass` URL without a path keeps the request URI unchanged:
+
+```nginx
+location ~ ^/markweave(/|$) {
+    proxy_pass https://md-converter-router:8443;
+    proxy_set_header Host $host;
+    client_max_body_size 5m;
+}
+```
+
+Or strip it before proxying:
+
+```nginx
+location ~ ^/markweave(/|$) {
+    rewrite ^/markweave/?(.*)$ /$1 break;
+    proxy_pass https://md-converter-router:8443;
+    proxy_set_header Host $host;
+    client_max_body_size 5m;
+}
+```
+
+Keep `client_max_body_size` at or above the router's `ROUTER_REQUEST_MAX_BYTES`. The nginx
+examples are not exercised by the automated tests.
+
+### Proxy access logs
+
+Markweave removes the query of the OIDC callback from its own access log, but the reverse proxy
+logs the full request, including the single-use authorization `code` and the `state`. Omit that
+query from the proxy log. In Caddy, add a `log` directive with a filter to the site:
+
+```caddyfile
+log {
+	format filter {
+		request>uri query {
+			delete code
+			delete state
+		}
+	}
+}
+```
+
+In nginx, log `$uri`, which has no query, instead of `$request` or `$request_uri`:
+
+```nginx
+log_format markweave '$remote_addr [$time_local] "$request_method $uri" $status';
+access_log /var/log/nginx/markweave.log markweave;
+```
+
 ## Immutable rollout
 
 Deploy an approved registry digest such as `registry.example/image@sha256:...`, never a mutable tag.

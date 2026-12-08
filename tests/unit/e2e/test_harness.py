@@ -474,7 +474,7 @@ def test_browser_driver_has_its_own_bounded_cgroup_and_current_backend_network()
     assert '"$test_file" == /e2e/browser-next-composer-resilience.test.mjs' in browser
     assert browser.count("/run/composer-e2e-client.key:ro,z") == 1
     assert 'run_browser_test "$expiry_application_name"' in runner
-    assert runner.count('run_browser_test "$application_name"') == 39
+    assert runner.count('run_browser_test "$application_name"') == 43
     assert runner.count('run_browser_test "$expiry_application_name"') == 2
     assert runner.count("node --test") == 2
     assert '"$frontend_image" node --test tests/production-next-keys.test.mjs' in runner
@@ -1146,7 +1146,7 @@ def test_router_is_removed_before_every_backend_network_parent() -> None:
 
     assert 'podman rm --force "$router_name" "$application_name"' not in runner
     assert 'podman rm --force "$router_name" "$expiry_application_name"' not in runner
-    assert runner.count('podman rm --force "$router_name" >/dev/null') == 10
+    assert runner.count('podman rm --force "$router_name" >/dev/null') == 11
     cleanup = runner[runner.index("cleanup() {") : runner.index("trap cleanup EXIT")]
     assert cleanup.index('podman rm --force "$router_name"') < cleanup.index(
         'for resource in "${created[@]}"'
@@ -1156,6 +1156,7 @@ def test_router_is_removed_before_every_backend_network_parent() -> None:
         "use_browser_runtime",
         "use_held_runtime",
         "use_oidc_runtime",
+        "remove_base_path_runtime",
     )
     for helper in runtime_helpers:
         assert (
@@ -2321,3 +2322,27 @@ def test_distributed_worker_stop_requires_a_graceful_sigterm_exit(
     )
     assert code == 0
     assert not any(call.startswith("kill") for call in calls)
+
+
+@pytest.mark.unit
+def test_base_path_phase_removes_namespace_dependents_before_the_application() -> None:
+    runner = _runner_text()
+    remove = _function(runner, "remove_base_path_runtime")
+    phase = _function(runner, "e2e_phase_browser_base_path")
+
+    # Podman rejects a network-namespace parent removed in the same call as the
+    # containers that share it, so each parent has its own later call.
+    assert [line.strip() for line in remove.splitlines()] == [
+        'podman rm --force --ignore "$base_path_proxy_name" "$oidc_claims_name"'
+        " >/dev/null",
+        'podman rm --force --ignore "$router_name" >/dev/null',
+        'podman rm --force --ignore "$application_name" >/dev/null',
+    ]
+    starter = _function(runner, "start_base_path_application")
+    assert starter.split()[0] == "remove_base_path_runtime"
+    assert phase.split()[-3:] == [
+        "remove_base_path_runtime",
+        "start_frontend",
+        "use_api_runtime",
+    ]
+    assert '"$application_name" >/dev/null' not in phase

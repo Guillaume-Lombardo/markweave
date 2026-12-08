@@ -10,6 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { withBasePath } from "../base-path";
 import { formatBytes } from "../format";
 import { Button, Alert, AppShell } from "../../components/primitives";
 import { useAuth } from "../auth/context";
@@ -141,7 +142,7 @@ export function ReversionWorkspace({
     const id = await create();
     if (id) {
       const link = document.createElement("a");
-      link.href = `/composer?draft=${encodeURIComponent(id)}`;
+      link.href = withBasePath(`/composer?draft=${encodeURIComponent(id)}`);
       link.click();
     }
   }

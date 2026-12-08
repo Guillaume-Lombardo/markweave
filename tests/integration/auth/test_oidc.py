@@ -115,6 +115,7 @@ class FixtureIdp:
         self.userinfo: dict[str, Any] = {"sub": "employee-1", "groups": ["admins"]}
         self.response: httpx.Response | None = None
         self.exchanges = 0
+        self.callback = APP + CALLBACK_PATH
 
     @staticmethod
     def json(data: Any) -> httpx.Response:
@@ -137,7 +138,7 @@ class FixtureIdp:
         if path.endswith("/token"):
             self.exchanges += 1
             form = parse_qs(request.content.decode())
-            assert form["redirect_uri"] == [APP + CALLBACK_PATH]
+            assert form["redirect_uri"] == [self.callback]
             assert form["grant_type"] == ["authorization_code"]
             assert request.headers["Authorization"].startswith("Basic ")
             digest = hashlib.sha256(form["code_verifier"][0].encode("ascii")).digest()
@@ -217,6 +218,54 @@ def login(client: TestClient, username: str = "admin") -> TestResponse:
     return client.post(
         "/api/v1/login", json={"username": username, "password": PASSWORD}
     )
+
+
+def test_prefixed_flow_uses_the_public_callback_and_cookie_path(
+    tmp_path: Path, idp: FixtureIdp
+) -> None:
+    prefix = "/markweave"
+    idp.callback = APP + prefix + CALLBACK_PATH
+    app = create_app(settings(tmp_path, public_base_path=prefix))
+    with TestClient(app, base_url=APP) as client:
+        started = client.get(prefix + BASE_PATH + "/login", follow_redirects=False)
+        flow_cookie = started.headers["set-cookie"]
+        assert started.status_code == 303
+        assert flow_cookie.startswith("__Secure-markweave_oidc=")
+        assert "Path=/markweave" in flow_cookie
+        assert "__Host-" not in flow_cookie
+        assert parse_qs(urlsplit(started.headers["location"]).query)[
+            "redirect_uri"
+        ] == [idp.callback]
+        state = idp.open(started.headers["location"])
+        browser = flow_cookie.split(";", 1)[0].split("=", 1)[1]
+        client.cookies.clear()
+        # A stale or foreign Path=/ flow cookie, listed after the prefixed one,
+        # does not shadow it.
+        signed_in = client.get(
+            prefix + CALLBACK_PATH,
+            params={"state": state, "code": "fixture"},
+            headers={
+                "Cookie": f"__Secure-markweave_oidc={browser}; "
+                f"__Secure-markweave_oidc={'A' * 43}"
+            },
+            follow_redirects=False,
+        )
+        cookies = signed_in.headers.get_list("set-cookie")
+        replayed = client.get(
+            prefix + CALLBACK_PATH,
+            params={"state": state, "code": "fixture"},
+            follow_redirects=False,
+        )
+
+    assert signed_in.headers["location"] == prefix + "/convert"
+    assert idp.exchanges == 1
+    assert all("Path=/markweave" in cookie for cookie in cookies)
+    assert {cookie.split("=", 1)[0] for cookie in cookies} == {
+        "__Secure-markweave_oidc",
+        "md_converter_session",
+        "__Secure-md_converter_csrf",
+    }
+    assert replayed.headers["location"] == prefix + "/login?sso=failed"
 
 
 def test_accounts_roles_sessions_and_inactive_tokens(  # noqa: PLR0915 - one complete account lifecycle
@@ -506,20 +555,33 @@ def test_oidc_https_uses_configured_ca_without_env_proxy(
             thread.join(timeout=2)
 
 
-def test_access_logs_omit_callback_credentials() -> None:
+@pytest.mark.parametrize("prefix", ["", "/markweave"])
+def test_access_logs_omit_callback_credentials(prefix: str) -> None:
     message = '%s - "%s %s HTTP/%s" %d'
+    target = prefix + CALLBACK_PATH + "?code=secret&state=state"
     record = logging.LogRecord(
         "uvicorn.access",
         20,
         __file__,
         1,
         message,
-        ("127.0.0.1", "GET", CALLBACK_PATH + "?code=secret&state=state", "1.1", 303),
+        ("127.0.0.1", "GET", target, "1.1", 303),
         None,
     )
     assert OidcAccessLogFilter().filter(record)
     assert "?" not in record.getMessage()
-    assert CALLBACK_PATH in record.getMessage()
+    assert f'"GET {prefix}{CALLBACK_PATH} HTTP/1.1"' in record.getMessage()
+    other = logging.LogRecord(
+        "uvicorn.access",
+        20,
+        __file__,
+        1,
+        message,
+        ("127.0.0.1", "GET", "/api/v1/session?x=1", "1.1", 200),
+        None,
+    )
+    assert OidcAccessLogFilter().filter(other)
+    assert "/api/v1/session?x=1" in other.getMessage()
 
 
 @pytest.mark.parametrize(

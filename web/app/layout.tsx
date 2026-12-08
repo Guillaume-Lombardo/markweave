@@ -1,3 +1,4 @@
+import { withBasePath } from "../src/base-path";
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import type { ReactNode } from "react";
@@ -38,7 +39,9 @@ const serif = localFont({
 export const metadata: Metadata = {
   title: "Markweave",
   description: "Markdown document conversion",
-  icons: { icon: { url: "/markweave-icon.svg", type: "image/svg+xml" } },
+  icons: {
+    icon: { url: withBasePath("/markweave-icon.svg"), type: "image/svg+xml" },
+  },
 };
 export const dynamic = "force-dynamic";
 

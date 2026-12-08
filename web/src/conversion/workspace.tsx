@@ -25,6 +25,7 @@ import {
   FilePick,
   ItemList,
 } from "../../components/primitives";
+import { withBasePath } from "../base-path";
 import { formatBytes, formatRecent } from "../format";
 import { JobCard, StatusPill, jobFilename } from "./job-card";
 import { useAuth } from "../auth/context";
@@ -310,7 +311,7 @@ export function ConversionWorkspace({
     const id = await create();
     if (id) {
       const link = document.createElement("a");
-      link.href = `/composer?draft=${encodeURIComponent(id)}`;
+      link.href = withBasePath(`/composer?draft=${encodeURIComponent(id)}`);
       link.click();
     }
   }

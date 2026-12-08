@@ -9,6 +9,11 @@ from markweave.auth.policy_errors import (
 from markweave.auth.service import AuthenticationService
 from markweave.config import Settings
 from markweave.jobs.models import ConversionJob
+from markweave.public_base_path import (
+    ROOT_CSRF_COOKIE_NAME,
+    cookie_path,
+    csrf_cookie_name,
+)
 from markweave.reversion_jobs.models import ReversionJob
 from markweave.templates.errors import (
     TemplateConflictError,
@@ -23,7 +28,7 @@ from .schemas import (
     TemplateResponse,
 )
 
-CSRF_COOKIE_NAME = "__Host-md_converter_csrf"
+CSRF_COOKIE_NAME = ROOT_CSRF_COOKIE_NAME
 _MAX_POLICY_REVISION_DIGITS = 19
 
 
@@ -34,19 +39,19 @@ def set_session_cookie(response: Response, settings: Settings, token: str) -> No
         httponly=True,
         secure=True,
         samesite="lax",
-        path="/",
+        path=cookie_path(settings.public_base_path),
         max_age=settings.session_absolute_seconds,
     )
 
 
 def set_csrf_cookie(response: Response, settings: Settings, token: str) -> None:
     response.set_cookie(
-        CSRF_COOKIE_NAME,
+        csrf_cookie_name(settings.public_base_path),
         token,
         httponly=False,
         secure=True,
         samesite="lax",
-        path="/",
+        path=cookie_path(settings.public_base_path),
         max_age=settings.session_absolute_seconds,
     )
 
@@ -57,14 +62,14 @@ def clear_session_cookie(response: Response, settings: Settings) -> None:
         httponly=True,
         secure=True,
         samesite="lax",
-        path="/",
+        path=cookie_path(settings.public_base_path),
     )
     response.delete_cookie(
-        CSRF_COOKIE_NAME,
+        csrf_cookie_name(settings.public_base_path),
         httponly=False,
         secure=True,
         samesite="lax",
-        path="/",
+        path=cookie_path(settings.public_base_path),
     )
 
 

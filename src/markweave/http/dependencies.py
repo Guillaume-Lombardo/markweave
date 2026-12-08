@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Header, Request
+from starlette.requests import cookie_parser
 
 from markweave.auth.api_tokens import Principal, invalid_token
 from markweave.auth.errors import LOGIN_ORIGIN_INVALID
@@ -18,6 +19,21 @@ from .api_token_auth import require_scope, token_principal
 from .components import AppComponents
 
 
+def first_cookie(request: Request, name: str) -> str | None:
+    """Return the first value the browser sent for a cookie name.
+
+    Browsers list the cookie with the longest matching path first (RFC 6265
+    section 5.4). ``request.cookies`` keeps the last duplicate instead, so a
+    stale or foreign ``Path=/`` cookie would shadow the one scoped to the
+    public path prefix.
+    """
+    for chunk in request.headers.get("cookie", "").split(";"):
+        value = cookie_parser(chunk).get(name)
+        if value is not None:
+            return value
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class HttpDependencies:
     """Request dependencies bound to one application composition."""
@@ -28,7 +44,7 @@ class HttpDependencies:
     public_origin: str | None
 
     def session_token(self, request: Request) -> str | None:
-        return request.cookies.get(self.settings.session_cookie_name)
+        return first_cookie(request, self.settings.session_cookie_name)
 
     def authenticated_user(self, request: Request) -> User:
         return self.authentication.authenticate(
@@ -49,7 +65,11 @@ class HttpDependencies:
         origin = request.headers.get("Origin")
         if origin is None:
             return
-        expected = self.public_origin or str(request.base_url).rstrip("/").casefold()
+        # The base URL includes any public path prefix; an Origin never does.
+        expected = (
+            self.public_origin
+            or f"{request.url.scheme}://{request.url.netloc}".casefold()
+        )
         if origin.rstrip("/").casefold() != expected:
             raise LOGIN_ORIGIN_INVALID.new()
 

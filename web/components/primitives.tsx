@@ -1,5 +1,6 @@
 "use client";
 
+import { withBasePath } from "../src/base-path";
 import Link from "next/link";
 import {
   Children,
@@ -54,7 +55,7 @@ function MarkweaveIcon({
       decoding="async"
       height={size === "small" ? 26 : 44}
       loading={loading}
-      src="/markweave-icon.svg"
+      src={withBasePath("/markweave-icon.svg")}
       width={size === "small" ? 24 : 40}
     />
   );
@@ -94,6 +95,15 @@ const composerLinks = [
   ["Composer connections", "/composer/connections", "Connections"],
 ] as const;
 
+// A document navigation leaves the Next.js router, so it needs the public
+// base path that Next.js would otherwise add itself.
+function NativeLink({
+  href,
+  ...props
+}: Omit<ComponentPropsWithoutRef<"a">, "href"> & { href: `/${string}` }) {
+  return <a {...props} href={withBasePath(href)} />;
+}
+
 export function AppShell({
   children,
   current,
@@ -116,7 +126,7 @@ export function AppShell({
   pending?: boolean;
   user?: EffectiveUser;
 }) {
-  const NavigationLink = nativeNavigation ? "a" : Link;
+  const NavigationLink = nativeNavigation ? NativeLink : Link;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const mobileTrigger = useRef<HTMLButtonElement>(null);
@@ -202,13 +212,13 @@ export function AppShell({
                 Convert
               </NavigationLink>
               {unlocked ? (
-                <a
+                <NativeLink
                   aria-current={current === "Composer" ? "page" : undefined}
                   data-active={composer || undefined}
                   href="/composer"
                 >
                   Composer
-                </a>
+                </NativeLink>
               ) : (
                 <span aria-disabled="true">Composer</span>
               )}
@@ -256,7 +266,9 @@ export function AppShell({
               {(composer ? composerLinks : conversionLinks).map(
                 ([key, href, label]) => {
                   const experimental = key === "Revert";
-                  const SectionLink = experimental ? "a" : NavigationLink;
+                  const SectionLink = experimental
+                    ? NativeLink
+                    : NavigationLink;
                   const content = (
                     <>
                       {label}
