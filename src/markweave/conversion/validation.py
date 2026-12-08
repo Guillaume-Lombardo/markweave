@@ -562,6 +562,10 @@ def _prepare_source(  # noqa: PLR0913 - explicit policy and source location inpu
         raise validation_error("Markdown input must not be empty.")
     # Every parser and Pandoc must agree on where the first line starts.
     markdown = strip_byte_order_marks(markdown)
+    # markdown-it breaks lines on a lone carriage return, but Pandoc deletes it
+    # and joins the lines. Pandoc reads the validated text, so normalizing every
+    # line ending here keeps both on the same lines; the line count is unchanged.
+    markdown = markdown.replace("\r\n", "\n").replace("\r", "\n")
     if not allow_empty and not markdown.strip():
         raise validation_error("Markdown input must not be empty.")
     edits: list[tuple[int, int, str]] = []

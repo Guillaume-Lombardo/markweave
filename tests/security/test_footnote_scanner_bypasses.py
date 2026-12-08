@@ -229,3 +229,34 @@ def test_front_matter_close_maps_to_package_lines() -> None:
     with pytest.raises(ConversionError) as raised:
         validate_document(document)
     assert raised.value.location == (13, 1)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            '---\ntitle: T\n---\rabstract: "a[^1]\\n\\n[^1]: b[^1]"\n---\n\nBody\n',
+            id="front-matter-close",
+        ),
+        pytest.param("x[^1]\n\n[^1]: a\r\rb[^1]\n", id="note-region"),
+        pytest.param("---\ntitle: T\n---\r" + nested_metadata_aliases(), id="aliases"),
+        pytest.param("---\ntitle: T\n---\r" + aliased_metadata_notes(), id="notes"),
+    ],
+)
+def test_lone_carriage_returns_cannot_split_lines_only_for_validation(
+    source: str,
+) -> None:
+    # Pandoc deletes a lone CR; the validated text it reads has none, so every
+    # parser sees the same lines as the checks.
+    try:
+        approved = validate_markdown(source)
+    except ConversionError as error:
+        assert error.category in {"yaml_front_matter", "footnote_expansion"}
+        return
+    assert "\r" not in approved.text
+    assert approved.text.count("\n") == source.count("\n") + source.count("\r")
+
+
+def test_crlf_and_lone_cr_line_endings_are_normalized() -> None:
+    approved = validate_markdown("# Title\r\n\r\nFirst\rSecond\r\n")
+    assert approved.text == "# Title\n\nFirst\nSecond\n"

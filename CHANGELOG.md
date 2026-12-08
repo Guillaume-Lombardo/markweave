@@ -54,6 +54,9 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   content-free `footnote_metadata` category.
 - Validation removes every leading byte-order mark, as Pandoc removes one, so extra marks can no
   longer hide the first footnote definition or the front matter from validation.
+- Validation converts every carriage return to a line feed before parsing. A lone carriage return
+  split a line for validation, but Pandoc deleted it and joined the lines, so it could hide front
+  matter or a nested footnote reference from validation.
 - YAML front matter that uses anchors or aliases fails validation with the `yaml_front_matter`
   category. Pandoc parsed every alias as a separate copy, so nested aliases could multiply
   metadata and footnote copies past the validation budget. Presentations follow the same rule.
