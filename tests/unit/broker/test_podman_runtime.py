@@ -228,6 +228,7 @@ class PodmanDouble:
             "Pid": 0 if self.status != "running" else 123,
             "Restarting": False,
             "Running": self.status == "running",
+            "StartedAt": "2026-09-04T20:00:00.000000000Z",
             "Status": self.status,
         }
         value: dict[str, Any] = {
@@ -526,6 +527,55 @@ def test_workspace_rejects_wrong_attempt_limits_and_stopped_incarnation(
     assert backend.try_collect_response(
         runtime_unit, ATTEMPT_ID
     ) == ReverseAttemptFailure(ATTEMPT_ID, ReverseErrorCategory.RESOURCE_LIMIT)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("exit_evidence", "category"),
+    [
+        ((-1, "20:00:03.100000", False), ReverseErrorCategory.TIMED_OUT),
+        ((137, "20:00:02.900000", False), ReverseErrorCategory.TIMED_OUT),
+        ((137, "20:00:02.749999", False), ReverseErrorCategory.PROTOCOL_ERROR),
+        ((-1, "20:00:02.000000", False), ReverseErrorCategory.PROTOCOL_ERROR),
+        ((1, "20:00:03.100000", False), ReverseErrorCategory.PROTOCOL_ERROR),
+        ((137, "20:00:03.100000", True), ReverseErrorCategory.RESOURCE_LIMIT),
+    ],
+)
+def test_collect_classifies_exits_by_status_and_runtime_deadline(
+    unit: ManagedUnit,
+    policy: BrokerPolicy,
+    exit_evidence: tuple[int, str, bool],
+    category: ReverseErrorCategory,
+) -> None:
+    command = PodmanDouble()
+    backend = runtime(command)
+    runtime_unit = backend.create(unit, policy)
+    command.status = "exited"
+    exit_code, finished_at, oom_killed = exit_evidence
+    command.overrides["State"] = command.inspect()["State"] | {
+        "ExitCode": exit_code,
+        "FinishedAt": f"2026-09-04T{finished_at}Z",
+        "OOMKilled": oom_killed,
+    }
+
+    assert backend.try_collect_response(
+        runtime_unit, ATTEMPT_ID
+    ) == ReverseAttemptFailure(ATTEMPT_ID, category)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("started_at", ["2026-02-31T20:00:00Z", "2026-09-04T20:00:00"])
+def test_collect_rejects_invalid_exit_timing_evidence(
+    unit: ManagedUnit, policy: BrokerPolicy, started_at: str
+) -> None:
+    command = PodmanDouble()
+    backend = runtime(command)
+    runtime_unit = backend.create(unit, policy)
+    command.status = "exited"
+    command.overrides["State"] = command.inspect()["State"] | {"StartedAt": started_at}
+
+    with pytest.raises(PodmanRuntimeError, match="timestamp evidence is invalid"):
+        backend.try_collect_response(runtime_unit, ATTEMPT_ID)
 
 
 @pytest.mark.unit

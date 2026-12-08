@@ -17,8 +17,10 @@ def publish_test_response(kind: str) -> None:
         marker = Path("/work/test.invalid-state")
         marker.write_bytes(b"invalid completion marker\n")
         marker.replace("/work/response.state")
-    elif kind == "success":
+    elif kind in {"success", "missing-metadata"}:
         worker.write_response(worker.convert_request(request), limits)
+        if kind == "missing-metadata":
+            Path("/work/response.json").unlink()
     else:
         raise ValueError("Unexpected response fixture")
 

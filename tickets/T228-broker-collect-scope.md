@@ -39,6 +39,10 @@ termination-proof and reconciliation rules.
 - 2026-12-08: Verified receipt-bound collect failures, T71 proof-before-failure handling, and
   fail-closed reconciliation after an inventory fault. Ruff, ty, 790 targeted unit tests, and three
   real-broker integration tests against the locally built rootless attempt image passed.
+- 2026-12-08: Addressed review R1. The broker identifies Podman deadline exits as `timed_out` and
+  still requires termination proof. Real Podman coverage now includes missing metadata, an external
+  kill, deadline expiry, and a paused runtime that blocks admission until reconciliation. Ruff, ty,
+  335 targeted unit tests, and six real-broker integration tests passed.
 
 ## Synchronization
 

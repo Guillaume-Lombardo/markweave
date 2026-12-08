@@ -122,6 +122,10 @@ that conversion. The worker records the reason after it obtains and persists the
 proof. The broker stays ready while other attempts continue. Inventory and runtime faults that
 prevent trusted collection still clear readiness and require reconciliation.
 
+After a Podman upgrade, a change to the TAR format used by `podman cp` can raise the
+`protocol_error` rate while the broker stays ready. Alert on a sustained increase in
+`md_converter_reversion_job_failures_total{code="protocol_error"}`.
+
 Podman reports a killed attempt as exited before its conmon monitor and that monitor's cleanup
 command leave the attempt's systemd slice. The emptiness proof therefore re-reads the slice's
 cgroup-v2 `populated` flag within a short bound instead of failing on the first read. A slice that

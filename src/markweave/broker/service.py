@@ -28,6 +28,7 @@ from markweave.broker.reconciliation_protocol import (
     ReconciliationTombstone,
 )
 from markweave.broker.workspace_protocol import (
+    WORKSPACE_FAILURE_CATEGORIES,
     WorkspaceCollectRequest,
     WorkspaceResponse,
     WorkspaceStageReceipt,
@@ -36,7 +37,6 @@ from markweave.broker.workspace_protocol import (
     receipt_for,
     stage_fingerprint,
 )
-from markweave.reversions.attempt_channel import CHILD_FAILURE_CATEGORIES
 from markweave.reversions.errors import ReverseErrorCategory
 from markweave.reversions.models import (
     ReverseAttemptFailure,
@@ -474,7 +474,7 @@ class IsolationBrokerService:
                 type(answer_attempt) is UUID
                 and answer_attempt == attempt_id
                 and type(category) is ReverseErrorCategory
-                and category in CHILD_FAILURE_CATEGORIES
+                and category in WORKSPACE_FAILURE_CATEGORIES
             )
         elif type(response) is ReverseAttemptSuccess:
             answer_attempt = getattr(response, "attempt_id", None)

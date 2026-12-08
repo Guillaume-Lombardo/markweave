@@ -693,7 +693,12 @@ def test_heartbeat_reports_duration_shutdown_cancellation_and_lease_loss(
 
 
 @pytest.mark.parametrize(
-    "category", [ReverseErrorCategory.MALFORMED, ReverseErrorCategory.PROTOCOL_ERROR]
+    "category",
+    [
+        ReverseErrorCategory.MALFORMED,
+        ReverseErrorCategory.PROTOCOL_ERROR,
+        ReverseErrorCategory.TIMED_OUT,
+    ],
 )
 def test_worker_maps_child_failure_to_safe_terminal_state_and_acks(
     tmp_path: Path,

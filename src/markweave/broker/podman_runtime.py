@@ -6,6 +6,7 @@ import json
 import math
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
+from datetime import datetime, timedelta
 from pathlib import Path
 from time import monotonic, sleep
 from typing import Any
@@ -123,6 +124,31 @@ BoundedCommandRunner = _command_runner.BoundedCommandRunner
 PodmanCommandLimits = _command_runner.PodmanCommandLimits
 
 PodmanCommandExitError = _command_runner.PodmanCommandExitError
+
+# Older conmon timers can fire up to 250 ms before the whole-second deadline.
+_DEADLINE_TOLERANCE = timedelta(milliseconds=250)
+
+
+def _workspace_exit_category(
+    state: Mapping[str, Any], labels: Mapping[str, Any]
+) -> ReverseErrorCategory:
+    if _boolean(state, "OOMKilled"):
+        return ReverseErrorCategory.RESOURCE_LIMIT
+    # conmon can record -1 on timeout. A SIGKILL reported as 137 needs the
+    # same timing check to distinguish it from an early external kill.
+    if _integer(state, "ExitCode") not in {-1, 137}:
+        return ReverseErrorCategory.PROTOCOL_ERROR
+    try:
+        started = datetime.fromisoformat(_timestamp(state, "StartedAt"))
+        finished = datetime.fromisoformat(_timestamp(state, "FinishedAt"))
+    except ValueError as error:
+        raise PodmanRuntimeError("Podman timestamp evidence is invalid") from error
+    if started.tzinfo is None or finished.tzinfo is None:
+        raise PodmanRuntimeError("Podman timestamp evidence is invalid")
+    deadline = timedelta(seconds=_positive_integer_label(labels, _DEADLINE_LABEL))
+    if finished - started >= deadline - _DEADLINE_TOLERANCE:
+        return ReverseErrorCategory.TIMED_OUT
+    return ReverseErrorCategory.PROTOCOL_ERROR
 
 
 class PodmanIsolationRuntime:
@@ -374,6 +400,7 @@ class PodmanIsolationRuntime:
             try:
                 return _read_single_file_archive(output, leaf, maximum)
             except PodmanRuntimeError:
+                # A Podman TAR format regression also surfaces as protocol_error.
                 reject(ReverseErrorCategory.PROTOCOL_ERROR)
 
     def _workspace_context(
@@ -385,16 +412,11 @@ class PodmanIsolationRuntime:
         state = _mapping(inspected, "State")
         running = _boolean(state, "Running")
         status = _string(state, "Status")
+        labels = _mapping(_mapping(inspected, "Config"), "Labels")
         if collecting and not running and status in {"exited", "stopped"}:
-            category = (
-                ReverseErrorCategory.RESOURCE_LIMIT
-                if _boolean(state, "OOMKilled")
-                else ReverseErrorCategory.PROTOCOL_ERROR
-            )
-            reject(category)
+            reject(_workspace_exit_category(state, labels))
         if not running or status != "running":
             raise PodmanRuntimeError("Podman workspace unit is not running")
-        labels = _mapping(_mapping(inspected, "Config"), "Labels")
         return inspected, _policy_from_labels(labels)
 
     def _cleanup_failed_create(self, unit_id: UUID, container_id: str) -> None:
