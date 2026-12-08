@@ -517,7 +517,7 @@ READ_ONLY_WORKFLOW_POLICIES = {
             ),
             ("mutation", "Retain mutation evidence"): "${{ always() }}",
         },
-        canonical_digest="30532d64996adc9b73c3e9c6a699f0aeb55f878814d36676ddfb633bb232e06a",
+        canonical_digest="0a288e5720da6bca0b6bccfa945243d43f576ab5fe9909c2d14b852223aead06",
     ),
     "mutation.yml": WorkflowPolicy(
         triggers=frozenset({"schedule", "workflow_dispatch"}),
@@ -1435,8 +1435,7 @@ def _validate_ci_contract(workflow: Mapping[str, Any]) -> list[str]:
             "  artifacts/light-coverage/1/.coverage\n"
             "  artifacts/distributed-coverage/.coverage\n"
             ")\n"
-            'uv run python -m scripts.ci.check_coverage_data "${reports[@]}"\n'
-            'uv run python -W error -m coverage combine "${reports[@]}"\n'
+            'uv run python -W error -m scripts.ci.combine_coverage "${reports[@]}"\n'
             "uv run coverage json -o coverage.json --fail-under=90\n"
         ),
         ("python-coverage", "Enforce application branch-only coverage"): (

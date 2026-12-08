@@ -16,7 +16,9 @@ from coverage import CoverageData
 from scripts.ci.validate_ci import WorkflowLoader
 
 
-def _write_coverage_report(artifact: Path, source: Path, kind: str) -> None:
+def _write_coverage_report(
+    artifact: Path, source: Path, kind: str, arcs: list[tuple[int, int]]
+) -> None:
     artifact.parent.mkdir(parents=True)
     if kind == "missing":
         return
@@ -37,12 +39,20 @@ def _write_coverage_report(artifact: Path, source: Path, kind: str) -> None:
             data.touch_file(str(source))
         case "line-only":
             data.add_lines({str(source): [1]})
-        case "complete":
-            data.add_arcs({str(source): [(-1, 1), (1, -1)]})
+        case "complete" | "dropped-arcs" | "invalid-branch-metadata":
+            data.add_arcs({str(source): arcs})
         case _:
             raise ValueError(f"Unknown test report kind: {kind}")
     data.write()
     data.close()
+
+    corruptions = {
+        "dropped-arcs": "DELETE FROM context",
+        "invalid-branch-metadata": "UPDATE meta SET value = 'invalid' WHERE key = 'has_arcs'",
+    }
+    if kind in corruptions:
+        with closing(sqlite3.connect(artifact)) as database, database:
+            database.execute(corruptions[kind])
 
 
 @pytest.mark.integration
@@ -56,9 +66,11 @@ def _write_coverage_report(artifact: Path, source: Path, kind: str) -> None:
         ("empty-coverage", "no measured branch coverage data"),
         ("only-filenames", "no measured branch coverage data"),
         ("line-only", "no measured branch coverage data"),
+        ("dropped-arcs", "combined coverage lost lines or arcs for"),
+        ("invalid-branch-metadata", "invalid literal for int()"),
     ],
 )
-def test_coverage_step_requires_measured_branch_data(
+def test_coverage_step_preserves_measured_branch_data(
     tmp_path: Path, kind: str, error: str | None
 ) -> None:
     repository = Path(__file__).resolve().parents[3]
@@ -76,11 +88,22 @@ def test_coverage_step_requires_measured_branch_data(
     for index, producer in enumerate(producers):
         source = tmp_path / f"shard_{index}.py"
         source.write_text("value = 1\n", encoding="utf-8")
+        arcs = [(-1, 1), (1, -1)]
+        if kind == "dropped-arcs" and index < 2:
+            # Both shards cover the same lines through the branch condition.
+            # The second contributes an exit arc only it executed.
+            source = tmp_path / "shared_branch.py"
+            source.write_text(
+                "value = 1\n" * 20 + "if __name__ == '__main__':\n    value += 1\n",
+                encoding="utf-8",
+            )
+            arcs = [(-1, 1), *((line, line + 1) for line in range(1, 21))]
+            arcs.extend([(21, 22), (22, -1)] if index == 0 else [(21, -1)])
         artifact = tmp_path / "artifacts" / producer / ".coverage"
         report_kind = kind if producer == "light-coverage/1" else "complete"
         if report_kind == "only-filenames":
             source = tmp_path / "shard_0.py"
-        _write_coverage_report(artifact, source, report_kind)
+        _write_coverage_report(artifact, source, report_kind, arcs)
 
     result = subprocess.run(
         ["bash", "-c", combine],

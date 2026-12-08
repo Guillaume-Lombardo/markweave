@@ -25,6 +25,8 @@ the coverage gate, and only a full rerun recovers.
   combines stale coverage from a superseded attempt when a newer one exists.
 - A missing shard artifact, unreadable report, or report without executed branch-coverage data
   fails the job with a message identifying it.
+- The coverage job fails and identifies the report if any of its measured lines or arcs is missing
+  from the combined data.
 - The approach is documented in the workflow, and the workflow checks pass. The behavior is verified
   with an actual partial rerun on a pull request, recorded in the ticket.
 
@@ -50,6 +52,8 @@ Observed during the partial rerun of CI run 48071862772 on `main` (`10fcec9f`).
 - 2026-12-08: The workflow requires executed branch-coverage data in each report before combining.
   The regression covers an unrelated SQLite database, an empty coverage database, a database
   listing filenames without executions, and line-only coverage.
+- 2026-12-08: The combiner verifies that the result retains every input's measured lines and arcs.
+  The workflow tests cover silently dropped arcs and an invalid branch-coverage metadata value.
 
 ## Synchronization
 

@@ -363,8 +363,7 @@ jobs:
             artifacts/light-coverage/1/.coverage
             artifacts/distributed-coverage/.coverage
           )
-          uv run python -m scripts.ci.check_coverage_data "${reports[@]}"
-          uv run python -W error -m coverage combine "${reports[@]}"
+          uv run python -W error -m scripts.ci.combine_coverage "${reports[@]}"
           uv run coverage json -o coverage.json --fail-under=90
       - name: Enforce application branch-only coverage
         run: >-
