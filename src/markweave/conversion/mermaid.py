@@ -21,7 +21,6 @@ from typing import Literal, Protocol
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
-from mdit_py_plugins.footnote import footnote_plugin
 from PIL import Image, UnidentifiedImageError
 from yaml.nodes import ScalarNode
 
@@ -50,6 +49,7 @@ from markweave.conversion.markdown_blockquote import (
     blockquote_error_locations,
     bounded_blockquote_plugin,
 )
+from markweave.conversion.markdown_footnote_ref import linear_footnote_plugin
 from markweave.conversion.markdown_html import linear_html_plugin
 from markweave.conversion.validation import ApprovedMarkdown, validate_document
 from markweave.jobs.policy import DiagramResourceBudget
@@ -61,7 +61,7 @@ _MARKDOWN = (
     .use(bounded_blockquote_plugin)
     .use(linear_html_plugin)
     .use(pandoc_front_matter_plugin)
-    .use(footnote_plugin)
+    .use(linear_footnote_plugin)
 )
 _CONFIGURATION_DIRECTIVE = re.compile(r"%%\s*\{")
 _DIRECTIVE_END = re.compile(r"\}[ \t]*%%")

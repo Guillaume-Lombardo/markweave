@@ -18,7 +18,6 @@ import yaml
 from markdown_it import MarkdownIt
 from markdown_it.rules_block import StateBlock
 from markdown_it.token import Token
-from mdit_py_plugins.footnote import footnote_plugin
 from mdit_py_plugins.front_matter.index import _front_matter_rule
 from yaml.events import AliasEvent
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
@@ -30,6 +29,7 @@ from markweave.conversion.errors import (
     validation_error,
 )
 from markweave.conversion.markdown_blockquote import bounded_blockquote_plugin
+from markweave.conversion.markdown_footnote_ref import linear_footnote_plugin
 from markweave.conversion.markdown_html import linear_html_plugin
 
 INVALID_IMAGE_PATH = "Markdown image path is invalid."
@@ -74,13 +74,13 @@ MARKDOWN = (
     .use(bounded_blockquote_plugin)
     .use(linear_html_plugin)
     .use(pandoc_front_matter_plugin)
-    .use(footnote_plugin)
+    .use(linear_footnote_plugin)
 )
 METADATA_MARKDOWN = (
     _ResourceParser("commonmark", {"html": True})
     .use(bounded_blockquote_plugin, report_line=False)
     .use(linear_html_plugin)
-    .use(footnote_plugin)
+    .use(linear_footnote_plugin)
 )
 
 

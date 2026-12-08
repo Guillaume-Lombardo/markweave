@@ -291,3 +291,72 @@ QUOTED_LAZY_REFERENCE_PARAGRAPHS = {
     "quoted-gt-line": "> p\n>     >\n>     [^a]: y",
     "quoted-ordered-two": "> p\n> 2. [^a]: y",
 }
+
+
+# T225: markdown-it's footnote reference rule once scanned past "[" to the next
+# "]", space or line feed, so each "[^" of a space-free run rescanned the rest
+# of the run. Each unit repeats into a run; the definition enables the rule.
+REFERENCE_RUN_UNITS = {
+    "caret-run": "[^",
+    "label-run": "[^a",
+    "inline-note-run": "^[",
+    "escaped-bracket-run": "[^\\[",
+    "escaped-start-run": "\\[^",
+    "escaped-backslash-run": "[^\\\\",
+    "closed-run": "[^a[^1]",
+}
+
+
+def reference_run(unit: str, size: int, *, definition: bool = True) -> str:
+    """Return about ``size`` bytes of ``unit`` repeated on one line."""
+
+    prefix = "[^1]: x\n\n" if definition else ""
+    return prefix + unit * (size // len(unit)) + "\n"
+
+
+# Ordinary footnote documents. The linear reference rule must read each one
+# exactly as mdit-py-plugins does.
+ORDINARY_FOOTNOTE_DOCUMENTS = {
+    "single": "Text[^1].\n\n[^1]: Note.\n",
+    "named": "A claim.[^source] Another.[^note-2]\n\n[^source]: S.\n[^note-2]: N.\n",
+    "repeated": "a[^n] b[^n] c[^n]\n\n[^n]: Shared.\n",
+    "undefined": "a[^missing] b[^1]\n\n[^1]: x\n",
+    "multi-paragraph": (
+        "Body[^long].\n\n[^long]: First.\n\n    Second paragraph.\n\n"
+        "    ```\n    code\n    ```\n"
+    ),
+    "in-list": "- item[^1]\n- item two[^2]\n\n[^1]: one\n[^2]: two\n",
+    "in-quote": "> quoted[^q]\n\n[^q]: note\n",
+    "in-table": "| a | b |\n|---|---|\n| x[^t] | y |\n\n[^t]: cell\n",
+    "with-emphasis": "*em[^1]* **strong[^1]**\n\n[^1]: x\n",
+    "with-links": "[link](u)[^1] [ref][x] ![img](i.png)[^1]\n\n[^1]: n\n[x]: /y\n",
+    "inline-note": "Inline^[an *inline* note] and ref[^1].\n\n[^1]: x\n",
+    "nested-reference": "a[^1]\n\n[^1]: b[^2]\n[^2]: c\n",
+    "code-span": "`[^1]` and [^1]\n\n[^1]: x\n",
+    "escaped": "\\[^1] and [^1\\] and [^a\\_b]\n\n[^1]: x\n[^a\\_b]: y\n",
+    "escaped-close": "a[^x\\]\n\n[^x\\]: kept as mdit-py-plugins reads it\n",
+    "punctuation-labels": "a[^a.b] b[^a:b] c[^é] d[^1-2]\n\n"
+    "[^a.b]: 1\n[^a:b]: 2\n[^é]: 3\n[^1-2]: 4\n",
+    "adjacent": "a[^1][^2][^1]\n\n[^1]: x\n[^2]: y\n",
+    "bracket-after": "a[^1][x] b[^1](u) c[^1]]\n\n[^1]: n\n[x]: /u\n",
+    "caret-before": "a^[^1] b[[^1]] c[^^1]\n\n[^1]: n\n[^^1]: m\n",
+    "empty-and-space": "a[^] b[^ 1] c[^1 ]\n\n[^1]: n\n",
+    "html": "<span>a[^1]</span> <b>[^1]</b>\n\n[^1]: n\n",
+    "math": "$a[^1]$ and $$b[^1]$$ and c[^1]\n\n[^1]: n\n",
+    "crlf": "a[^1]\r\nb[^1]\r\n\r\n[^1]: n\r\n",
+    "no-definition": "a[^1] b[^x]\n",
+}
+
+# Labels holding a bracket, with the number of notes Pandoc 3.10.2 reads.
+# Pandoc never reads an unescaped "[" inside a label; mdit-py-plugins did.
+BRACKET_LABEL_NOTES = {
+    "escaped-open": ("a[^x\\[y]\n\n[^x\\[y]: n\n", 1),
+    "unescaped-open": ("a[^x[y]\n\n[^x[y]: n\n", 0),
+    "escaped-backslash-open": ("a[^x\\\\[y]\n\n[^x\\\\[y]: n\n", 0),
+    "escaped-backslash-escaped-open": ("a[^x\\\\\\[y]\n\n[^x\\\\\\[y]: n\n", 1),
+    "nested": ("a[^x[^y]]\n\n[^y]: n\n", 1),
+    "run": ("a[^[^[^y]\n\n[^y]: n\n", 1),
+    "escaped-run": ("a[^\\[^\\[^y]\n\n[^\\[^\\[^y]: n\n", 1),
+    "trailing-open": ("a[^y][\n\n[^y]: n\n", 1),
+    "caret-bracket": ("a^[^y]\n\n[^y]: n\n", 1),
+}
