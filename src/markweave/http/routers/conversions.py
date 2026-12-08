@@ -1,7 +1,6 @@
 """Conversion submission, lifecycle, and result routes."""
 
 from collections.abc import Callable, Coroutine
-from contextlib import suppress
 from datetime import UTC, datetime
 from threading import BoundedSemaphore
 from typing import Annotated, Any
@@ -26,6 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.types import Message
 
 from markweave.auth.models import Role, User
+from markweave.config import Settings
 from markweave.conversion.archive import (
     ArchiveLimits,
     conversion_size_limits,
@@ -38,7 +38,8 @@ from markweave.conversion.document_options import (
     DocumentOptions,
     PdfProfile,
 )
-from markweave.conversion.errors import ConversionError
+from markweave.conversion.errors import ConversionError, ConversionErrorDetail
+from markweave.conversion.markdown_blockquote import blockquote_limits
 from markweave.conversion.runtime_manifest import COMPONENT_VERSIONS
 from markweave.conversion.size_policy import (
     ConversionSizeError,
@@ -144,7 +145,12 @@ def upload_route(dependencies: HttpDependencies) -> type[APIRoute]:
 
                 bounded_request = Request(request.scope, receive)
                 try:
-                    return await handler(bounded_request)
+                    settings = dependencies.settings
+                    with blockquote_limits(
+                        settings.conversion_blockquote_max_line_visits,
+                        settings.conversion_blockquote_timeout_seconds,
+                    ):
+                        return await handler(bounded_request)
                 finally:
                     # FastAPI also closes parsed forms, but its cleanup can be
                     # interrupted by the request's cancellation.
@@ -230,6 +236,20 @@ async def _admit_source(
     return content, limits if override else ()
 
 
+def _archive_citation_style(
+    content: bytes, settings: Settings, *, confirmed: bool
+) -> tuple[UUID, UUID] | None:
+    limits = ArchiveLimits.from_conversion_settings(settings).for_confirmed_archive(
+        confirmed
+    )
+    try:
+        return selected_catalogue_style(read_archive_markdown(content, limits))
+    except ConversionError as error:
+        if error.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY:
+            raise ConversionValidationHTTPError(str(error)) from None
+        return None
+
+
 def build_router(
     dependencies: HttpDependencies, admission_route: type[APIRoute]
 ) -> APIRouter:
@@ -311,13 +331,9 @@ def build_router(
         def submit() -> tuple[ConversionJob, bool]:
             citation_style = None
             if source_kind is SourceKind.ARCHIVE and not output.is_presentation:
-                with suppress(ConversionError):
-                    archive_limits = ArchiveLimits.from_conversion_settings(
-                        settings
-                    ).for_confirmed_archive(bool(size_override))
-                    citation_style = selected_catalogue_style(
-                        read_archive_markdown(content, archive_limits)
-                    )
+                citation_style = _archive_citation_style(
+                    content, settings, confirmed=bool(size_override)
+                )
             # The credential may have been revoked while preparing the upload.
             actor = dependencies.recheck_mutation_actor(request, csrf_token)
             return components.jobs.submit(

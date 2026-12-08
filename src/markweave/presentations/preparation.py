@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Literal
@@ -23,7 +22,12 @@ from markweave.conversion.archive import (
     ArchiveLimits,
     prepare_archive,
 )
-from markweave.conversion.errors import ConversionError, diagnostic, validation_error
+from markweave.conversion.errors import (
+    ConversionError,
+    ConversionErrorDetail,
+    diagnostic,
+    validation_error,
+)
 from markweave.conversion.html_policy import _STRUCTURE_SPAN, HtmlPolicy, sanitize_html
 from markweave.conversion.image_references import (
     image_destinations,
@@ -31,13 +35,26 @@ from markweave.conversion.image_references import (
     yaml_mapping,
 )
 from markweave.conversion.images import ImageLimits
+from markweave.conversion.markdown_blockquote import (
+    blockquote_error_locations,
+    bounded_blockquote_plugin,
+)
 from markweave.conversion.markdown_html import linear_html_plugin
-from markweave.conversion.source_format import INVALID_ENCODING, decode_markdown
-from markweave.conversion.validation import MetadataLocations, validate_document
+from markweave.conversion.source_format import (
+    INVALID_ENCODING,
+    decode_markdown,
+    normalize_markdown_source,
+)
+from markweave.conversion.validation import (
+    MetadataLocations,
+    _SourcePositions,
+    validate_document,
+)
 from markweave.presentations.models import PresentationDialect, PresentationOptions
 
 _PARSER = (
     MarkdownIt("commonmark", {"html": True})
+    .use(bounded_blockquote_plugin)
     .use(linear_html_plugin)
     .use(front_matter_plugin)
 )
@@ -246,7 +263,8 @@ def plan_presentation(
     final = validate_document(prepared, html_policy="reject", strict=strict)
     warnings.extend(final.warnings)
     if final.text != normalized:
-        tokens = _PARSER.parse(final.text)
+        with blockquote_error_locations(final.source_lines):
+            tokens = _PARSER.parse(final.text)
     prepared = replace(prepared, markdown=final.text, source_lines=final.source_lines)
     outline_tokens = _visible_tokens(tokens, len(final.source_lines))
     explicit = any(t.type == "hr" and t.level == 0 for t in outline_tokens)
@@ -282,26 +300,45 @@ def _normalize_divs(
     source_lines = list(original_lines)
     div_edits, synthetic_quote_lines = _div_edits(lines, source_lines, warnings)
     _apply_edits(lines, source_lines, div_edits)
-    tokens = _PARSER.parse("".join(lines))
-    if _remove_empty_quote_wrappers(lines, source_lines, tokens, synthetic_quote_lines):
+    with blockquote_error_locations(source_lines):
         tokens = _PARSER.parse("".join(lines))
+        if _remove_empty_quote_wrappers(
+            lines, source_lines, tokens, synthetic_quote_lines
+        ):
+            tokens = _PARSER.parse("".join(lines))
     return "".join(lines), tuple(source_lines), tokens
 
 
 def presentation_images(markdown: str, dialect: PresentationDialect) -> tuple[str, ...]:
     """Return the image destinations a presentation of ``markdown`` reads."""
-    text, _, warnings, _, _ = _apply_marp(markdown, dialect)
-    with suppress(ConversionError):
-        text, _ = sanitize_html(text)
-    normalized, _, _ = _normalize_divs(
-        text, tuple(range(1, len(markdown_lines(text)) + 1)), warnings
-    )
-    return (*image_destinations(text), *image_destinations(normalized))
+    text, _, warnings, source_lines, _ = _apply_marp(markdown, dialect)
+    html_edits: list[tuple[int, int, str]] = []
+    with blockquote_error_locations(source_lines):
+        try:
+            sanitized, _ = sanitize_html(text, source_edits=html_edits)
+        except ConversionError as error:
+            if error.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY:
+                raise
+            sanitized = text
+    if text != sanitized:
+        positions = _SourcePositions.from_edits(
+            text, sanitized, html_edits, source_lines
+        )
+        source_lines = tuple(
+            positions.original_line(index)
+            for index in range(1, len(markdown_lines(sanitized)) + 1)
+        )
+    normalized, normalized_lines, _ = _normalize_divs(sanitized, source_lines, warnings)
+    with blockquote_error_locations(source_lines):
+        destinations = image_destinations(sanitized)
+    with blockquote_error_locations(normalized_lines):
+        return (*destinations, *image_destinations(normalized))
 
 
 def _apply_marp(
     markdown: str, dialect: PresentationDialect
 ) -> tuple[str, PresentationDialect, list[str], tuple[int, ...], MetadataLocations]:
+    markdown = normalize_markdown_source(markdown)
     lines = markdown_lines(markdown)
     tokens = _PARSER.parse(markdown)
     warnings: list[str] = []
@@ -309,6 +346,7 @@ def _apply_marp(
     dialect, edits, metadata_locations = _metadata_edits(tokens, dialect, warnings)
     if dialect is PresentationDialect.AUTO:
         dialect = PresentationDialect.MARKDOWN
+    note_locations: dict[tuple[int, int], tuple[int, ...]] = {}
     for token in tokens:
         if token.type != "html_block" or token.map is None:
             continue
@@ -317,23 +355,33 @@ def _apply_marp(
             comment.startswith("<!--") and comment.endswith("-->")
         ):
             continue
-        body = comment[4:-3].strip()
-        directive = _DIRECTIVE.match(body)
+        start, end = token.map
+        body = comment[4:-3]
+        note = body.lstrip()
+        directive = _DIRECTIVE.match(note)
         if directive and directive.group(1) != "notes":
             warnings.append(
                 diagnostic(
                     "marp_directive",
                     "Unsupported Marp directive is not applied; the PowerPoint template controls appearance.",
-                    (token.map[0] + 1, 1),
+                    (start + 1, 1),
                 )
             )
             replacement = ""
         else:
-            note = body[directive.end() :].strip() if directive else body
+            if directive:
+                note = note[directive.end() :].lstrip()
+            first_line = start + 1 + body.count("\n", 0, len(body) - len(note))
+            note = note.rstrip()
             replacement = "::: notes\n" + note + "\n:::\n"
-        edits.append((token.map[0], token.map[1], replacement))
+            note_locations[start, end] = (
+                start + 1,
+                *range(first_line, first_line + note.count("\n") + 1),
+                end,
+            )
+        edits.append((start, end, replacement))
     source_lines = list(range(1, len(lines) + 1))
-    _apply_edits(lines, source_lines, edits)
+    _apply_edits(lines, source_lines, edits, locations=note_locations)
     return "".join(lines), dialect, warnings, tuple(source_lines), metadata_locations
 
 
@@ -429,7 +477,11 @@ def _metadata_locations(
 
 
 def _apply_edits(
-    lines: list[str], source_lines: list[int], edits: list[tuple[int, int, str]]
+    lines: list[str],
+    source_lines: list[int],
+    edits: list[tuple[int, int, str]],
+    *,
+    locations: Mapping[tuple[int, int], tuple[int, ...]] | None = None,
 ) -> None:
     # Reverse equal-position insertions too, so outer prefixes end up first.
     ordered = sorted(edits, key=lambda edit: edit[:2])
@@ -437,9 +489,13 @@ def _apply_edits(
         new_lines = markdown_lines(replacement)
         original = source_lines[start:end] or source_lines[start : start + 1]
         lines[start:end] = new_lines
-        source_lines[start:end] = [
-            original[min(index, len(original) - 1)] for index in range(len(new_lines))
-        ]
+        if locations is not None and (start, end) in locations:
+            source_lines[start:end] = locations[start, end]
+        else:
+            source_lines[start:end] = [
+                original[min(index, len(original) - 1)]
+                for index in range(len(new_lines))
+            ]
 
 
 def _divs(tokens: list[Token], line_count: int) -> list[_Div]:
@@ -515,7 +571,8 @@ def _div_edits(
 ) -> tuple[list[tuple[int, int, str]], set[int]]:
     edits: list[tuple[int, int, str]] = []
     synthetic_quote_lines: set[int] = set()
-    tokens = _PARSER.parse("".join(lines))
+    with blockquote_error_locations(source_lines):
+        tokens = _PARSER.parse("".join(lines))
     item_ends = {
         token.map[0]: token.map[1]
         for token in tokens

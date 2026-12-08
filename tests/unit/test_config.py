@@ -71,6 +71,8 @@ def test_security_defaults_and_secret_redaction() -> None:
     assert settings.insecure_evaluation_mode is False
     assert settings.conversion_upload_max_in_flight == 4
     assert settings.conversion_upload_body_timeout_seconds == 120
+    assert settings.conversion_blockquote_max_line_visits == 256
+    assert settings.conversion_blockquote_timeout_seconds == 3
     assert settings.reversion_upload_max_bytes is None
     assert settings.reversion_request_max_bytes is None
     assert settings.reversion_retry_after_seconds is None
@@ -310,6 +312,14 @@ def test_forward_recovery_cap_loads_from_environment(
 
 
 @pytest.mark.unit
+def test_blockquote_cpu_budget_can_be_raised_from_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_environment_configuration(monkeypatch, conversion_blockquote_timeout_seconds=6)
+    assert Settings.load().conversion_blockquote_timeout_seconds == 6
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("value", ["-1", "1.5", "1001", "2147483647"])
 def test_invalid_forward_recovery_cap_fails_configuration(
     monkeypatch: pytest.MonkeyPatch, value: str
@@ -436,6 +446,10 @@ def test_public_origin_rejects_non_origin_urls(public_origin: str) -> None:
         {"conversion_upload_max_in_flight": 0},
         {"conversion_upload_body_timeout_seconds": 0},
         {"conversion_upload_body_timeout_seconds": float("inf")},
+        {"conversion_blockquote_max_line_visits": 0},
+        {"conversion_blockquote_max_line_visits": 257},
+        {"conversion_blockquote_timeout_seconds": 0},
+        {"conversion_blockquote_timeout_seconds": float("inf")},
         {"conversion_request_max_bytes": 1_000_000},
         {"conversion_retry_after_seconds": 0},
         {"conversion_mermaid_max_total_source_bytes": 99_999},

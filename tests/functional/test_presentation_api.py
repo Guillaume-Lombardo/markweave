@@ -4,15 +4,21 @@ import io
 import json
 import os
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from itertools import count
 from pathlib import Path
+from threading import Barrier
+from time import perf_counter
 
 import pytest
 from fastapi.testclient import TestClient
 
 from markweave.app import create_app
 from markweave.config import Settings
+from markweave.conversion import markdown_blockquote
 from markweave.conversion.processor import build_production_processor
 from markweave.malware import TrustingUploadScanner
+from tests.blockquote_corpus import quoted_document
 from tests.http_client import fastapi_app
 from tests.settings import template_settings
 
@@ -201,6 +207,67 @@ def test_worker_source_bundle_and_default_reference_boundary(
         assert callable(converted.call_args.kwargs["cancellation_requested"])
 
 
+@pytest.mark.slow
+def test_large_quoted_document_previews_and_converts_with_default_limits(
+    tmp_path, mocker
+) -> None:
+    docx = mocker.patch(
+        "markweave.conversion.pandoc.PandocDocxConverter.convert",
+        return_value=b"docx-output",
+    )
+    pptx = mocker.patch(
+        "markweave.presentations.pandoc.PandocPptxConverter.convert",
+        return_value=b"pptx-output",
+    )
+    content = quoted_document("mixed", 1_000_000)
+    with client_for(tmp_path) as client:
+        headers = authenticate(client)
+        files = {"source": ("handover.md", content)}
+        preview = client.post("/api/v1/presentation-plan", headers=headers, files=files)
+        assert preview.status_code == 200, preview.text
+
+        components = fastapi_app(client).state.components
+        worker = components.build_conversion_worker(
+            worker_id="quoted-document",
+            processor=build_production_processor(
+                settings_for(tmp_path), components.object_store
+            ),
+        )
+        for output in ("docx", "pptx"):
+            created = client.post(
+                "/api/v1/conversions",
+                headers=headers,
+                files=files,
+                data={"output": output},
+            )
+            assert created.status_code == 202, created.text
+            assert worker.run_once()
+            status = client.get(created.headers["location"]).json()
+            assert status["state"] == "succeeded", status.get("error_message")
+    docx.assert_called_once()
+    pptx.assert_called_once()
+
+
+@pytest.mark.slow
+def test_concurrent_quote_rich_previews_succeed_at_default_capacity(tmp_path) -> None:
+    count = 4
+    ready = Barrier(count, timeout=10)
+    source = quoted_document("technical", 150_000)
+    with client_for(tmp_path) as client, ThreadPoolExecutor(max_workers=count) as pool:
+        headers = authenticate(client)
+
+        def preview(_: int) -> int:
+            ready.wait()
+            response = client.post(
+                "/api/v1/presentation-plan",
+                headers=headers,
+                files={"source": ("handover.md", source)},
+            )
+            return response.status_code
+
+        assert list(pool.map(preview, range(count))) == [200] * count
+
+
 @pytest.mark.parametrize("format_name", ["GIF", "WEBP"])
 @pytest.mark.parametrize("ceiling", ["width", "decode_pixels"])
 def test_plan_rejects_oversized_raster_before_pillow_open(
@@ -299,6 +366,54 @@ def test_presentation_plan_uses_upload_confirmation_and_safe_reason(tmp_path):
         assert error["code"] == "CONVERSION_VALIDATION"
         assert error["message"].startswith("[yaml_front_matter at ")
         assert "private" not in error["message"]
+
+
+@pytest.mark.parametrize("limit", ["line_visits", "timeout"])
+def test_blockquote_limit_reaches_admission_and_preview_threads(
+    tmp_path, mocker, limit
+):
+    if limit == "timeout":
+        mocker.patch.object(markdown_blockquote, "thread_time", side_effect=count())
+        overrides = {"conversion_blockquote_timeout_seconds": 0.5}
+    else:
+        overrides = {"conversion_blockquote_max_line_visits": 1}
+    settings = settings_for(tmp_path).model_copy(update=overrides)
+    content = b"---\ntitle: Notes\n---\n\n> > Private quotation\n"
+    package = io.BytesIO()
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("document.md", content)
+    with TestClient(
+        create_app(settings, scanner=TrustingUploadScanner()),
+        base_url="https://testserver",
+    ) as client:
+        headers = authenticate(client)
+        started = perf_counter()
+        conversion = client.post(
+            "/api/v1/conversions",
+            headers=headers,
+            files={"source": ("notes.zip", package.getvalue())},
+            data={"output": "docx"},
+        )
+        preview = client.post(
+            "/api/v1/presentation-plan",
+            headers=headers,
+            files={"source": ("notes.md", content)},
+        )
+        assert perf_counter() - started < 5
+        for reply in (conversion, preview):
+            assert reply.status_code == 422, reply.text
+            error = reply.json()["error"]
+            assert error["code"] == "CONVERSION_VALIDATION"
+            assert error["message"].startswith("[markdown_blockquote_complexity at 5]")
+            assert "Private quotation" not in error["message"]
+        assert client.get("/api/v1/conversions").json()["items"] == []
+        recovered = client.post(
+            "/api/v1/presentation-plan",
+            headers=headers,
+            files={"source": ("notes.md", b"## Next slide\n\nPlain text.")},
+        )
+        assert recovered.status_code == 200
+        assert recovered.json()["titles"] == ["Next slide"]
 
 
 @pytest.mark.light_coverage

@@ -37,6 +37,7 @@ from markweave.conversion.html_policy import sanitize_html
 from markweave.conversion.image_references import image_destinations
 from markweave.conversion.libreoffice import PdfTraceabilityContext
 from markweave.conversion.local_settings import LocalConversionSettings
+from markweave.conversion.markdown_blockquote import blockquote_limits
 from markweave.conversion.mermaid import contains_mermaid
 from markweave.conversion.processor import (
     CONVERSION_CONTRACT_VERSION,
@@ -185,6 +186,22 @@ class LocalConverter:
         """Validate, probe required engines, convert, and build the manifest."""
 
         cancelled = cancellation_requested or (lambda: False)
+        with blockquote_limits(
+            self._settings.conversion_blockquote_max_line_visits,
+            self._settings.conversion_blockquote_timeout_seconds,
+            reuse_existing=True,
+        ):
+            return self._convert(
+                request, deadline_monotonic=deadline_monotonic, cancelled=cancelled
+            )
+
+    def _convert(
+        self,
+        request: LocalConversionRequest,
+        *,
+        deadline_monotonic: float | None,
+        cancelled: Callable[[], bool],
+    ) -> LocalConversionResult:
         self._checkpoint(deadline_monotonic, cancelled)
         validated_template = self._validate_template(request.template, request.outputs)
         template_sha256 = validated_template.sha256 if validated_template else None

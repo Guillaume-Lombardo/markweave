@@ -4,19 +4,22 @@ import io
 import os
 import zipfile
 from pathlib import Path, PurePosixPath
+from time import perf_counter
 
 import pytest
 from defusedxml.ElementTree import fromstring
 from PIL import Image
 
+from markweave.conversion import markdown_blockquote
 from markweave.conversion.archive import (
     ApprovedDocument,
     ApprovedResource,
     ArchiveLimits,
     prepare_archive,
 )
-from markweave.conversion.errors import ConversionError
+from markweave.conversion.errors import ConversionError, ConversionErrorDetail
 from markweave.conversion.images import ImageLimits, normalize_image
+from markweave.conversion.markdown_blockquote import DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS
 from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter
 from markweave.conversion.service import DocxConversionService
 from markweave.conversion.validation import validate_markdown
@@ -66,6 +69,32 @@ def test_html_docx_golden(tmp_path: Path) -> None:
         "html_unwrapped",
         "html_literal",
     ]
+
+
+def test_blockquote_budget_and_pandoc_conversion(tmp_path: Path, mocker) -> None:
+    service = _service(tmp_path)
+    source = "> > <strong>Quoted example</strong>\n>\n> A second paragraph.\n"
+    started = perf_counter()
+    clock = mocker.patch.object(
+        markdown_blockquote,
+        "thread_time",
+        side_effect=[0] + [DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS] * 3,
+    )
+    with pytest.raises(ConversionError) as raised:
+        service.convert(source, None)
+    mocker.stop(clock)
+    assert perf_counter() - started < 3
+    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    assert not list(tmp_path.iterdir())
+
+    result = service.convert(source, None)
+    with zipfile.ZipFile(io.BytesIO(result)) as docx:
+        root = fromstring(docx.read("word/document.xml"))
+    word = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    assert {node.text for node in root.iter(word + "t")} >= {
+        "Quoted example",
+        "A second paragraph.",
+    }
 
 
 def test_html_pptx_golden(tmp_path: Path) -> None:

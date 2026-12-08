@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
+from markdown_it.rules_block import StateBlock
 
 from markweave.cli import batch, watch
 from markweave.cli.commands import conversions, local_conversion
@@ -21,14 +22,17 @@ from markweave.cli.main import build_parser, main
 from markweave.cli.output import OutputWriter
 from markweave.cli.types import CommandContext, OutputFormat
 from markweave.conversion import local as local_module
+from markweave.conversion import markdown_blockquote
 from markweave.conversion.engine_versions import (
     EngineObservation,
     EngineVersionStatus,
 )
 from markweave.conversion.errors import ConversionError, ConversionErrorCode
+from markweave.conversion.image_references import image_destinations
 from markweave.conversion.local import (
     LocalConversionError,
     LocalConversionResult,
+    LocalConverter,
     LocalOutput,
 )
 from markweave.conversion.local_settings import (
@@ -809,6 +813,60 @@ def test_local_batch_reports_collisions_and_invalid_sources_and_continues(
         SourceKind.ARCHIVE,
     }
     assert (local / "out" / "asset.docx").read_bytes() == b"docx-bytes"
+
+
+@pytest.mark.parametrize("packaging_cost", [0.3, 0.6])
+def test_local_batch_shares_the_cpu_budget_with_packaging(
+    local: Path, capsys, mocker, packaging_cost: float
+) -> None:
+    def scan_ahead(state: StateBlock, start: int, end: int, silent: bool) -> bool:
+        if silent or not state.src.startswith(">", state.bMarks[start]):
+            return False
+        _ = state.eMarks[end - 1]
+        state.line = start + 1
+        return True
+
+    def convert(request, **_options):
+        image_destinations(request.source.decode())
+        return LocalConversionResult({LocalOutput.DOCX: b"docx"}, b"{}", (PANDOC,))
+
+    mocker.patch.object(local_module, "LocalConverter", LocalConverter)
+    render = mocker.patch.object(LocalConverter, "_convert", side_effect=convert)
+    mocker.patch.object(
+        LocalConversionSettings,
+        "load",
+        return_value=local_conversion_settings(
+            conversion_blockquote_timeout_seconds=0.5
+        ),
+    )
+    mocker.patch.object(markdown_blockquote, "blockquote", scan_ahead)
+    mocker.patch.object(
+        markdown_blockquote,
+        "thread_time",
+        side_effect=[0, packaging_cost, 10, 10.3],
+    )
+    (local / "doc.md").write_text("> A private quotation.\n\nPlain text.\n")
+    (local / "next.md").write_text("# A second document\n")
+
+    status, stdout, err = run(
+        capsys,
+        "--json",
+        "convert",
+        str(local),
+        "--local",
+        "--batch",
+        "-o",
+        str(local / "out"),
+    )
+
+    report = json.loads(stdout)
+    assert (status, err, report["succeeded"], report["failed"]) == (1, "", 1, 1)
+    error = report["items"][0]["error"]
+    assert error["code"] == "validation"
+    assert error["message"].startswith("[markdown_blockquote_complexity at 1]")
+    assert "private quotation" not in error["message"]
+    assert render.call_count == (2 if packaging_cost < 0.5 else 1)
+    assert (local / "out" / "next.docx").read_bytes() == b"docx"
 
 
 def test_local_batch_never_replaces_its_template(local: Path, capsys) -> None:

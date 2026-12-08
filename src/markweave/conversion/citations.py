@@ -17,7 +17,11 @@ from markweave.conversion.bibliography import (
     MAX_BIBLIOGRAPHY_BYTES,
     invalid_bibliography,
 )
-from markweave.conversion.errors import ConversionError, validation_error
+from markweave.conversion.errors import (
+    ConversionError,
+    ConversionErrorDetail,
+    validation_error,
+)
 from markweave.conversion.html_policy import (
     _line_offsets,
     _source_environment,
@@ -119,9 +123,12 @@ def selected_catalogue_style(markdown: str) -> tuple[UUID, UUID] | None:
         if style is not None and _STYLE_ID.fullmatch(style.value):
             template_id, version_id = style.value.split("/")
             return UUID(template_id), UUID(version_id)
-    except ConversionError, ValueError:
-        # Invalid inputs retain their worker-side validation diagnostics.
+    except ConversionError as error:
+        if error.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY:
+            raise
+    except ValueError:
         pass
+    # Other invalid inputs retain their worker-side validation diagnostics.
     return None
 
 
