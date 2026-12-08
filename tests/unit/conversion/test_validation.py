@@ -481,6 +481,17 @@ def test_escaped_html_and_safe_http_autolinks_are_accepted(literal: str) -> None
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("blank", ["", " \t "])
+def test_leading_thematic_break_is_not_parsed_as_yaml(blank: str) -> None:
+    source = f"---\n{blank}\nParagraph with <b>bold</b> text.\n\n---\n"
+    approved = validate_markdown("\ufeff\ufeff" + source.replace("\n", "\r\n"))
+    assert approved.text == source.replace(
+        "<b>bold</b>", "[bold]{.markweave-html-strong}"
+    )
+    assert approved.warnings == ()
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     "markdown",
     [

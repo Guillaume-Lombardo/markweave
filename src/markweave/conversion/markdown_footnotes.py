@@ -11,7 +11,8 @@ of Pandoc 3.10.2:
 
 - a definition starts with ``[^label]:`` on any line, after optional
   blockquote and list markers, and its region extends through lazy
-  continuation lines and every indented line after a blank line;
+  continuation lines and indented lines after a blank line. A new ATX
+  heading, fence, list item or blockquote can close a note without a blank;
 - labels match as Pandoc matches them: Unicode case folding with whitespace
   collapsed;
 - every reference inside a definition region whose label is defined becomes
@@ -23,12 +24,9 @@ of Pandoc 3.10.2:
   inside a note, or in code that documents footnote syntax;
 - every reference to a defined label outside a definition region counts
   toward the expansion budget, whatever its context.
-- known limitation: a region closes only at an unindented line after a blank
-  line. A column-0 heading, list item, fence or blockquote line directly
-  after a note, with no blank line, therefore stays inside the region, and
-  its references are escaped with a ``footnote_nested`` warning, although
-  Pandoc ends the note there. This over-matches, so it is safe; a follow-up
-  ticket narrows it.
+- a quote marker may continue a quoted note, so the region stays open in
+  that case. Other block syntax, such as a thematic break, may also leave
+  the region open where Pandoc closes it.
 
 Treating too much text as a definition only turns a reference into literal
 text. The expansion budget bounds the copies Pandoc's reader makes; the Pandoc
@@ -66,6 +64,13 @@ _REFERENCE = re.compile(_LABEL)
 _CONTAINER = r"(?P<prefix>(?:[ \t]*(?:>|[-+*](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*)"
 _DEFINITION = re.compile(_CONTAINER + _LABEL + ":")
 _NESTED_DEFINITION = re.compile(r"[ \t]*" + _LABEL + ":")
+# A continuation needs four columns after any container prefix. A tab before
+# the marker reaches at least column four. With less indentation, a valid
+# block start ends the note instead of joining its paragraph lazily.
+_INTERRUPTING_BLOCK = re.compile(
+    r" {0,3}(?:#{1,6}(?:[ \t]|$)|`{3,}[^`]*$|~{3}|"
+    r"(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$)|(?P<quote>>))"
+)
 _WHITESPACE = re.compile(r"\s+")
 # A definition whose container prefix holds at least this much whitespace may
 # sit inside the open note's content, such as its code, so the open note keeps
@@ -257,6 +262,10 @@ class _LineScanner:
         return self.scan
 
     def line(self, line: str, start: int) -> None:
+        if self.region_start is not None:
+            block = _INTERRUPTING_BLOCK.match(line)
+            if block is not None and not (self.region_quoted and block["quote"]):
+                self.close_region(start)
         definition = _DEFINITION.match(line)
         if definition is not None:
             self.definition(definition, line, start)
@@ -275,12 +284,18 @@ class _LineScanner:
         self.after_blank = False
 
     def definition(self, match: re.Match[str], line: str, start: int) -> None:
-        indent = len(re.sub(r"[^ \t]", "", match["prefix"]).expandtabs(4))
+        prefix = match["prefix"]
+        indent = len(re.sub(r"[^ \t]", "", prefix).expandtabs(4))
         if not (self.notes and indent >= _NESTED_DEFINITION_INDENT):
             self.close_notes()
         if self.region_start is None:
             self.region_start = start
-        self.region_quoted = ">" in match["prefix"]
+        # A new definition at column zero ends an enclosing quote. Keep
+        # protecting quoted continuations across ambiguous definition markers.
+        if not prefix and match["label"].strip(" \t"):
+            self.region_quoted = False
+        elif ">" in prefix:
+            self.region_quoted = True
         self.after_blank = False
         current: re.Match[str] | None = match
         while current is not None:
@@ -302,3 +317,4 @@ class _LineScanner:
         if self.region_start is not None:
             self.scan.regions.append((self.region_start, end))
             self.region_start = None
+            self.region_quoted = False

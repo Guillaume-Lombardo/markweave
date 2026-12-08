@@ -2,7 +2,7 @@
 ticket: T223
 linear_id: G1L-996
 linear_url: https://linear.app/g1lom/issue/G1L-996/t223-align-footnote-region-and-front-matter-scanning-with-pandoc
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -43,6 +43,12 @@ Review round 2 (finding F3) and round 4 (nit) of PR #448.
 
 - 2026-12-08: Created in Linear (G1L-996) from the 2026-12-08 review and CI follow-up list.
   Not started.
+- 2026-12-08: Started implementation from `main` after T210 and the ticket mirror landed.
+- 2026-12-08: Recognized adjacent headings, fences, lists, and quotes in the footnote scanner.
+  Applied Pandoc's blank-line exception to the shared Markdown front matter rule and matched it
+  in browser packaging. Covered both changes with Pandoc 3.10.2 comparisons and added a
+  final-image DOCX regression. Documented the scanner's conservative handling of quoted notes
+  and remaining block boundaries.
 
 ## Synchronization
 

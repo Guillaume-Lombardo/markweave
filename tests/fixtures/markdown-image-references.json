@@ -340,6 +340,18 @@
       ]
     },
     {
+      "markdown": "--- \n \t \n<img src=\"after-rule.png\">\n\n---\n",
+      "destinations": [
+        "after-rule.png"
+      ]
+    },
+    {
+      "markdown": "---\n\n![a](after-rule.png)\n\n---\n",
+      "destinations": [
+        "after-rule.png"
+      ]
+    },
+    {
       "markdown": "A <img src=\"visible.png\"> and `<img src=\"example.png\">`.",
       "destinations": [
         "visible.png"

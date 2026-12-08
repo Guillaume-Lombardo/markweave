@@ -16,6 +16,8 @@ presentations alike. Close front matter with `---` or `...` at the start of a li
 YAML past an indented or longer delimiter, so validation refuses those too. Validation removes
 every leading byte-order mark (U+FEFF), so line 1 starts at the first visible character. Conversion
 warnings appear with the result in the browser, in the API `warnings` field, and in the CLI.
+An initial `---` followed by a blank line is a horizontal rule. Start a YAML metadata block
+with `---` followed immediately by its first YAML line.
 
 ## Accepted dialect and validation
 
@@ -37,6 +39,12 @@ code spans and code blocks. Markweave replaces remote HTTP(S) images with their 
 plus an HTTPS link when the destination passes validation. A valid surrounding link, such as a
 badge linking to a build report, keeps its destination. Attach local images as described in the
 [archive and image guide](archive-images.md). Other image schemes are rejected.
+
+An ATX heading, fenced code block, list item, or block quote can end a footnote definition
+without an intervening blank line. The validation scanner keeps a quote marker inside a
+quoted footnote region because it can continue that note. Other block syntax, such as a
+horizontal rule, may also leave the scanner's region open after Pandoc ends the footnote.
+Insert a blank line before an unindented horizontal rule to keep following references live.
 
 Links can target an internal anchor, an absolute HTTP(S) URL, a single email address through
 `mailto:`, or a telephone number through `tel:`. Relative file links and Windows shares are

@@ -7,6 +7,7 @@ import os
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -26,6 +27,7 @@ from markweave.conversion.validation import (
     validate_markdown,
 )
 from tests.footnote_corpus import (
+    BLOCKS_AFTER_FOOTNOTE,
     BOM_METADATA_CYCLE,
     BOM_NESTED_CYCLE,
     E2E_FOOTNOTE_EXPANSION_MAX_BYTES,
@@ -155,6 +157,52 @@ def _contains_note(node: object) -> bool:
     if isinstance(node, list):
         return any(map(_contains_note, node))
     return False
+
+
+def _read_pandoc_ast(source: str) -> dict[str, Any]:
+    completed = subprocess.run(
+        [
+            "pandoc",
+            *pandoc_module.pandoc_heap_arguments(SAFE_HEAP),
+            f"--from={PANDOC_READER}",
+            "--to=json",
+        ],
+        input=source,
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    return json.loads(completed.stdout)
+
+
+@pytest.mark.parametrize(
+    ("block", "block_types"),
+    list(BLOCKS_AFTER_FOOTNOTE.values()),
+    ids=list(BLOCKS_AFTER_FOOTNOTE),
+)
+def test_scanner_keeps_references_in_an_adjacent_pandoc_block(
+    block: str, block_types: list[str]
+) -> None:
+    source = f"Text[^note].\n\n[^note]: Note.\n{block}"
+    original = _read_pandoc_ast(source)
+    assert [node["t"] for node in original["blocks"]] == ["Para", *block_types]
+    assert _contains_note(original["blocks"][-1])
+    approved = validate_markdown(source, strict=True)
+    assert _read_pandoc_ast(approved.text) == original
+
+
+@pytest.mark.parametrize("blank", ["", " \t "])
+def test_scanner_keeps_pandocs_leading_thematic_break(blank: str) -> None:
+    source = f"---\n{blank}\nParagraph text.\n\n---\n"
+    original = _read_pandoc_ast(source)
+    assert original["meta"] == {}
+    assert [node["t"] for node in original["blocks"]] == [
+        "HorizontalRule",
+        "Para",
+        "HorizontalRule",
+    ]
+    assert _read_pandoc_ast(validate_markdown(source).text) == original
 
 
 def _nested_notes(node: object) -> int:

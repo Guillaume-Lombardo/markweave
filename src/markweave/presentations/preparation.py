@@ -13,7 +13,6 @@ from markdown_it import MarkdownIt
 from markdown_it.rules_block import StateBlock
 from markdown_it.rules_inline import StateInline, image
 from markdown_it.token import Token
-from mdit_py_plugins.front_matter import front_matter_plugin
 from mdit_py_plugins.utils import is_code_block
 from yaml.nodes import ScalarNode
 
@@ -34,6 +33,7 @@ from markweave.conversion.image_references import (
     front_matter_close_row,
     image_destinations,
     markdown_lines,
+    pandoc_front_matter_plugin,
     yaml_mapping,
 )
 from markweave.conversion.images import ImageLimits
@@ -58,7 +58,7 @@ _PARSER = (
     MarkdownIt("commonmark", {"html": True})
     .use(bounded_blockquote_plugin)
     .use(linear_html_plugin)
-    .use(front_matter_plugin)
+    .use(pandoc_front_matter_plugin)
 )
 
 

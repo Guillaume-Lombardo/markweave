@@ -4,6 +4,20 @@
 # times its 2,000,000-byte standard decompressed limit.
 E2E_FOOTNOTE_EXPANSION_MAX_BYTES = 8_000_000
 
+# Blocks that interrupt a note with no intervening blank line. The second
+# element is the sequence of top-level Pandoc blocks after the first paragraph.
+BLOCKS_AFTER_FOOTNOTE = {
+    "atx-heading": ("   ## Heading[^note]\n", ["Header"]),
+    "backtick-fence": (
+        "```text\nLiteral [^note]\n```\nAfter[^note]\n",
+        ["CodeBlock", "Para"],
+    ),
+    "tilde-fence": ("~~~\nLiteral [^note]\n~~~\nAfter[^note]\n", ["CodeBlock", "Para"]),
+    "bullet-list": ("- Item[^note]\n", ["BulletList"]),
+    "ordered-list": ("2) Item[^note]\n", ["OrderedList"]),
+    "blockquote": ("> Quote[^note]\n", ["BlockQuote"]),
+}
+
 
 def repeated_long_note() -> str:
     """Return about 71 KB whose 100 references to one 70 KB note fit the E2E budget.

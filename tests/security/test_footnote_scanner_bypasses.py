@@ -19,6 +19,7 @@ from markweave.conversion.image_references import (
 from markweave.conversion.markdown_footnotes import (
     FOOTNOTE_EXPANSION_CATEGORY,
     FOOTNOTE_METADATA_CATEGORY,
+    footnote_expansion_limit,
     neutralize_nested_footnotes,
 )
 from markweave.conversion.source_format import (
@@ -58,6 +59,44 @@ def test_block_boundaries_cannot_hide_a_nested_reference(source: str) -> None:
         source[source.rfind("[^1]") :].replace("[^1]", "\\[^1]", 1)
     )
     assert any(NESTED_WARNING in warning for warning in approved.warnings)
+
+
+@pytest.mark.parametrize(
+    ("definition", "continuation"),
+    [
+        pytest.param("[^outer]:", "#Missing space", id="heading-lookalike"),
+        pytest.param("[^outer]:", "####### Too many hashes", id="long-heading-marker"),
+        pytest.param("[^outer]:", "```bad`info", id="invalid-backtick-fence"),
+        pytest.param("[^outer]:", "   \t- Indented item", id="tab-indentation"),
+        pytest.param("[^outer]:", "    > Indented quote", id="space-indentation"),
+        pytest.param("> [^outer]:", ">     # Quoted heading", id="quoted-continuation"),
+        pytest.param("- [^outer]:", "      ~~~\n      In code", id="list-continuation"),
+    ],
+)
+def test_block_markers_inside_a_note_keep_nested_references_literal(
+    definition: str, continuation: str
+) -> None:
+    source = f"Text[^outer].\n\n[^other]: Other note.\n\n{definition} Note.\n{continuation}[^other]\n"
+    approved = validate_markdown(source)
+    assert approved.text.endswith("\\[^other]\n")
+    assert len(approved.warnings) == 1
+    assert approved.warnings[0].endswith(NESTED_WARNING)
+
+
+def test_adjacent_blocks_still_count_toward_the_expansion_budget() -> None:
+    source = "Text[^note].\n\n[^note]: Private text.\n# Heading[^note]\n"
+    with (
+        footnote_expansion_limit(len(source)),
+        pytest.raises(ConversionError) as raised,
+    ):
+        validate_markdown(source)
+    assert raised.value.category == FOOTNOTE_EXPANSION_CATEGORY
+    assert "Private text" not in str(raised.value)
+
+
+def test_thematic_break_keeps_body_html_subject_to_validation() -> None:
+    with pytest.raises(ConversionError, match=r"\[html_active_markup at 3:1\]"):
+        validate_markdown("---\n\n<script>text</script>\n\n---\n")
 
 
 def test_code_spans_cannot_hide_references_from_the_expansion_budget() -> None:

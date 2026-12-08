@@ -26,6 +26,7 @@ from markweave.conversion.validation import (
     validate_markdown,
 )
 from tests.footnote_corpus import (
+    BLOCKS_AFTER_FOOTNOTE,
     E2E_FOOTNOTE_EXPANSION_MAX_BYTES,
     repeated_long_note,
 )
@@ -140,6 +141,32 @@ def test_code_is_over_matched_on_purpose(source: str, expected: str) -> None:
     ],
 )
 def test_top_level_references_are_unchanged(source: str) -> None:
+    assert neutralized(source) == source
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "block",
+    [source for source, _ in BLOCKS_AFTER_FOOTNOTE.values()],
+    ids=BLOCKS_AFTER_FOOTNOTE,
+)
+def test_adjacent_top_level_block_ends_note_region(block: str) -> None:
+    note = "[^note]: Note with é.\n"
+    source = f"Text[^note].\n\n{note}{block}"
+    result = neutralize_nested_footnotes(source)
+    assert result.text == source
+    assert result.edits == ()
+    # Keep counting code and other literal references toward the safety budget.
+    assert result.copied_bytes == block.count("[^note]") * len(note.encode())
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("separator", ["", "\n"])
+def test_unquoted_definition_ends_the_preceding_quoted_region(separator: str) -> None:
+    source = (
+        "Text[^old] [^new].\n\n> [^old]: First.\n\n"
+        f"[^new]: Second.\n{separator}> Quote[^new]\n"
+    )
     assert neutralized(source) == source
 
 
