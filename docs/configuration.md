@@ -95,6 +95,7 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_CONVERSION_UPLOAD_HARD_MAX_BYTES` | Optional, defaults to four times the standard upload limit | Absolute forward upload ceiling, at least the standard limit |
 | `MARKWEAVE_CONVERSION_REQUEST_MAX_BYTES` | Required positive integer | Must exceed the standard upload limit. The difference is the multipart overhead added to the effective hard upload ceiling |
 | `MARKWEAVE_CONVERSION_UPLOAD_MAX_IN_FLIGHT` | Positive integer, defaults to 4 | Shared forward-upload slots per API process, from authenticated multipart reading through response cleanup |
+| `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PROCESSES` | Integer from 1 to 64, defaults to 1 | Presentation previews parsed at once per API process. Each preview runs in its own short-lived process outside the API process. Further previews wait while they hold a forward-upload slot |
 | `MARKWEAVE_CONVERSION_UPLOAD_BODY_TIMEOUT_SECONDS` | Positive finite number, defaults to 120 | Total time allowed to receive the authenticated forward-upload body once it has a slot |
 | `MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS` | Integer from 1 to 65,536, defaults to 256 | Per-line visit cap and control for the total work allowed per Markdown parse during forward job submission, presentation planning, worker jobs, and local conversion |
 | `MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS` | Positive finite number, defaults to 3 | Cumulative CPU time allowed for blockquote lookahead per forward submission, presentation preview, worker job, or local conversion |
@@ -158,6 +159,27 @@ documents that need more work. Measure the presentation preview as well as docum
 Preview can spend several times as much CPU because it parses the document in multiple stages.
 If the worker or document engine reaches its own deadline, size `MARKWEAVE_JOB_MAX_DURATION_SECONDS`
 and `MARKWEAVE_TEMPLATE_ENGINE_TIMEOUT_SECONDS` for the expected conversion time as well.
+
+### Presentation preview processes
+
+`POST /api/v1/presentation-plan` parses Markdown, which is CPU-bound Python. The API therefore
+starts one short-lived process per preview and never parses the source on an API thread. The
+process gets the source, the preview options, and the limits above, but no settings or
+credentials, and exits after one preview, returning its memory. The API process only receives
+the upload and waits for the result, so a large or concurrent preview no longer delays
+unrelated API requests by holding the Python interpreter lock. Measured on a shared four-core
+machine, an unrelated authenticated request stayed under 0.1 s while four 1 MB previews ran,
+compared with up to 1.2 s when previews ran on API threads. Integration tests enforce a
+2-second bound.
+
+`MARKWEAVE_PRESENTATION_PREVIEW_MAX_PROCESSES` bounds how many previews run at once. The default of
+one keeps preview CPU and memory to one process next to the API: a 4 MB Markdown preview peaks
+at about 460 MB, and starting a process adds about 0.25 s to each preview. Raise the value only
+when the container has spare CPU and memory for each additional preview. Waiting previews hold a
+forward-upload slot, so `MARKWEAVE_CONVERSION_UPLOAD_MAX_IN_FLIGHT` bounds the queue. The upload
+body deadline does not cover this wait. When a preview request is cancelled, for example at
+shutdown, its process is stopped. If the process stops before it returns a plan, the API returns
+HTTP 503 with `PRESENTATION_PREVIEW_UNAVAILABLE` and `Retry-After`.
 
 PDF export profiles are selected on the job or inherited from a Word template. Both profiles
 use the existing LibreOffice executable, deadline, and PDF validation limits. The published image

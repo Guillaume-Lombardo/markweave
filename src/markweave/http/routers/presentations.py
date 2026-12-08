@@ -5,10 +5,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
-from starlette.concurrency import run_in_threadpool
 
 from markweave.auth.models import User
-from markweave.conversion.errors import ConversionError
 from markweave.http.dependencies import HttpDependencies
 from markweave.http.errors import (
     ConversionValidationHTTPError,
@@ -18,8 +16,8 @@ from markweave.http.errors import (
 from markweave.http.routers.conversions import _admit_source
 from markweave.jobs.errors import JobRequestError
 from markweave.jobs.models import SourceKind, source_kind_for_filename
-from markweave.presentations.models import PresentationDialect, PresentationOptions
-from markweave.presentations.preparation import plan_presentation, prepare_source
+from markweave.presentations.models import PresentationDialect
+from markweave.presentations.preview import PreviewProcesses, PreviewRequest
 from markweave.presentations.runtime import default_reference, preparation_limits
 
 
@@ -36,6 +34,7 @@ def build_router(
 ) -> APIRouter:
     router = APIRouter()
     settings = dependencies.settings
+    previews = PreviewProcesses(settings.presentation_preview_max_processes)
 
     async def preview_presentation(
         actor: Annotated[User, Depends(dependencies.mutation_actor)],
@@ -53,32 +52,32 @@ def build_router(
             dependencies, source, kind, confirmed=allow_large_archive
         )
         archive_limits, image_limits = preparation_limits(settings)
-        try:
-            document = await run_in_threadpool(
-                prepare_source,
+        # Markdown parsing is CPU-bound Python. Keep it off the API process so
+        # large previews cannot hold the interpreter lock that serves requests.
+        outcome = await previews.plan(
+            PreviewRequest(
                 content,
                 archive=kind is SourceKind.ARCHIVE,
                 archive_limits=archive_limits.for_confirmed_archive(
                     bool(size_override)
                 ),
-                raster_policy=settings.conversion_image_oversize_policy,
                 image_limits=image_limits,
+                raster_policy=settings.conversion_image_oversize_policy,
                 dialect=dialect,
-            )
-            plan = await run_in_threadpool(
-                plan_presentation,
-                document,
-                PresentationOptions(dialect, slide_level),
+                slide_level=slide_level,
                 html_policy=settings.conversion_html_policy,
+                blockquote_max_line_visits=settings.conversion_blockquote_max_line_visits,
+                blockquote_timeout_seconds=settings.conversion_blockquote_timeout_seconds,
             )
-        except ConversionError as error:
-            raise ConversionValidationHTTPError(str(error)) from None
+        )
+        if outcome.error is not None:
+            raise ConversionValidationHTTPError(outcome.error)
         return PresentationPlanResponse(
-            dialect=plan.options.dialect,
+            dialect=outcome.dialect,
             slide_level=slide_level,
-            titles=plan.titles,
-            warnings=plan.warnings,
-            explicit_breaks=plan.explicit_breaks,
+            titles=outcome.titles,
+            warnings=outcome.warnings,
+            explicit_breaks=outcome.explicit_breaks,
         )
 
     router.add_api_route(

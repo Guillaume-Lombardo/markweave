@@ -55,6 +55,7 @@ from markweave.persistence.composer.typed_templates import (
     TypedTemplateNotFoundError,
 )
 from markweave.persistence.errors import PersistenceError
+from markweave.presentations.preview import PreviewWorkerUnavailable
 from markweave.reversion_jobs.errors import (
     ReversionJobConflictError,
     ReversionJobNotFoundError,
@@ -171,6 +172,44 @@ class ConversionUploadTimedOut(ConversionUploadHTTPError):
 
 class ConversionUploadCapacityExceeded(Exception):
     """The API process has no free forward-upload slot."""
+
+
+def _install_upload_capacity_handlers(app: FastAPI) -> None:
+    """Map exhausted forward-upload and preview capacity to retryable 503s."""
+
+    @app.exception_handler(ConversionUploadCapacityExceeded)
+    def conversion_upload_capacity_handler(
+        request: Request, _error: ConversionUploadCapacityExceeded
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            headers={
+                "Retry-After": str(request.app.state.conversion_retry_after_seconds)
+            },
+            content={
+                "error": {
+                    "code": "CONVERSION_UPLOAD_CAPACITY_EXCEEDED",
+                    "message": "Forward upload capacity is exhausted.",
+                }
+            },
+        )
+
+    @app.exception_handler(PreviewWorkerUnavailable)
+    def presentation_preview_unavailable_handler(
+        request: Request, _error: PreviewWorkerUnavailable
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            headers={
+                "Retry-After": str(request.app.state.conversion_retry_after_seconds)
+            },
+            content={
+                "error": {
+                    "code": "PRESENTATION_PREVIEW_UNAVAILABLE",
+                    "message": "The presentation preview process stopped. Retry the preview.",
+                }
+            },
+        )
 
 
 def install_error_handlers(app: FastAPI) -> None:
@@ -598,22 +637,7 @@ def install_error_handlers(app: FastAPI) -> None:
             },
         )
 
-    @app.exception_handler(ConversionUploadCapacityExceeded)
-    def conversion_upload_capacity_handler(
-        request: Request, _error: ConversionUploadCapacityExceeded
-    ) -> JSONResponse:
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            headers={
-                "Retry-After": str(request.app.state.conversion_retry_after_seconds)
-            },
-            content={
-                "error": {
-                    "code": "CONVERSION_UPLOAD_CAPACITY_EXCEEDED",
-                    "message": "Forward upload capacity is exhausted.",
-                }
-            },
-        )
+    _install_upload_capacity_handlers(app)
 
     @app.exception_handler(JobUserQuotaExceededError)
     def job_user_quota_handler(

@@ -99,6 +99,11 @@ conflict. A successful new submission returns `202 Accepted`, a `Location` heade
 When the API process runs out of forward-upload slots, it returns HTTP 503 with
 `CONVERSION_UPLOAD_CAPACITY_EXCEEDED` and `Retry-After` in seconds. The server has not read the
 body or reserved a job. Retry after that interval with the same payload and idempotency key.
+`POST /api/v1/presentation-plan` uses the same upload slots. It parses the source in a separate
+preview process, not in the API process, and waits for one of
+`MARKWEAVE_PRESENTATION_PREVIEW_MAX_PROCESSES` processes when all are busy. If a preview process
+stops before it returns a plan, for example because the container ran out of memory, the request
+returns HTTP 503 with `PRESENTATION_PREVIEW_UNAVAILABLE` and `Retry-After`. Retry the same preview.
 An incomplete upload that exceeds the body deadline returns HTTP 408 with
 `CONVERSION_UPLOAD_TIMED_OUT`. The server discards the partial upload and closes HTTP/1.1
 connections after sending this response.

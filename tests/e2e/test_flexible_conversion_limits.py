@@ -6,8 +6,9 @@ import json
 import os
 import subprocess
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from time import monotonic
+from time import monotonic, sleep
 from urllib.parse import urlsplit
 
 import pytest
@@ -442,3 +443,43 @@ def test_final_image_accepts_a_large_quote_rich_document() -> None:
         document = docx.read("word/document.xml")
         assert b"Release handover" in document
         assert b"Uses a cached connection" in document
+
+
+def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
+    base_url = os.environ["MARKWEAVE_E2E_CONVERSION_URL"]
+    previewer = ServiceClient(base_url)
+    previewer.login("e2e-admin", "e2e-admin-password")
+    prober = ServiceClient(base_url)
+    prober.login("e2e-admin", "e2e-admin-password")
+    source = quoted_document("mixed", 4_000_000)
+    body, media_type = multipart(
+        [("allow_large_archive", "true")], [("source", "handover.md", source)]
+    )
+
+    latencies = []
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        # A 4 MB preview can exceed the default 30-second read timeout.
+        preview = pool.submit(
+            previewer.request,
+            "POST",
+            "/api/v1/presentation-plan",
+            body=body,
+            content_type=media_type,
+            mutate=True,
+            timeout=180,
+        )
+        while not preview.done():
+            started = monotonic()
+            expect(prober.request("GET", "/api/v1/session"), 200, "read session")
+            latencies.append(monotonic() - started)
+            sleep(0.2)
+        planned = preview.result()
+
+    expect(planned, 200, "plan a 4 MB document")
+    assert decode_object(planned, "read the 4 MB presentation plan")["titles"] == [
+        "Handover"
+    ]
+    # The preview runs in its own process, so the API keeps answering. In-process
+    # parsing delayed this request by more than a second on a shared machine.
+    assert latencies
+    assert max(latencies) < 2.0, latencies
