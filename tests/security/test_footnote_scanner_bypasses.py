@@ -248,15 +248,19 @@ def test_lone_carriage_returns_cannot_split_lines_only_for_validation(
 ) -> None:
     # Pandoc deletes a lone CR; the validated text it reads has none, so every
     # parser sees the same lines as the checks.
-    try:
-        approved = validate_markdown(source)
-    except ConversionError as error:
-        assert error.category in {"yaml_front_matter", "footnote_expansion"}
-        return
+    approved = validate_markdown(source)
     assert "\r" not in approved.text
+    assert approved.text.split("\n")[2] in {"---", "[^1]: a"}
     assert approved.text.count("\n") == source.count("\n") + source.count("\r")
 
 
 def test_crlf_and_lone_cr_line_endings_are_normalized() -> None:
     approved = validate_markdown("# Title\r\n\r\nFirst\rSecond\r\n")
     assert approved.text == "# Title\n\nFirst\nSecond\n"
+
+
+def test_lone_carriage_returns_keep_error_locations() -> None:
+    with pytest.raises(ConversionError) as raised:
+        validate_markdown("---\rtitle: T\r  ---\rbody\r")
+    assert raised.value.category == "yaml_front_matter"
+    assert raised.value.location == (3, 1)
