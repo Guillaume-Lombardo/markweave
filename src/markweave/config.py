@@ -75,7 +75,7 @@ class ReversionBrokerTransport(StrEnum):
 
 
 class ConversionLimitSettings(BaseSettings):
-    """Size limits shared by service and local conversion settings."""
+    """Limits shared by service and local conversion settings."""
 
     conversion_upload_max_bytes: int = Field(gt=0)
     conversion_upload_hard_max_bytes: int | None = Field(default=None, gt=0)
@@ -88,6 +88,16 @@ class ConversionLimitSettings(BaseSettings):
     conversion_html_policy: Literal["sanitize", "reject"] = "sanitize"
     conversion_image_decode_max_pixels: int = Field(default=32_000_000, gt=0)
     conversion_html_max_bytes: int | None = Field(default=None, gt=0)
+    conversion_blockquote_max_line_visits: int = Field(
+        default=DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
+        gt=0,
+        le=DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
+    )
+    conversion_blockquote_timeout_seconds: float = Field(
+        default=DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
+        gt=0,
+        allow_inf_nan=False,
+    )
 
     @field_validator(
         "conversion_upload_hard_max_bytes",
@@ -171,17 +181,6 @@ class Settings(ConversionLimitSettings):
     conversion_upload_max_in_flight: int = Field(default=4, gt=0)
     conversion_upload_body_timeout_seconds: float = Field(
         default=120, gt=0, allow_inf_nan=False
-    )
-    conversion_blockquote_max_line_visits: int = Field(
-        default=DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
-        gt=0,
-        le=DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS,
-    )
-    conversion_blockquote_timeout_seconds: float = Field(
-        default=DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
-        gt=0,
-        le=DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
-        allow_inf_nan=False,
     )
     reversion_upload_max_bytes: int | None = Field(default=None, gt=0)
     reversion_request_max_bytes: int | None = Field(default=None, gt=0)

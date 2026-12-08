@@ -77,6 +77,14 @@ upstream, coordinate any upstream report with T182's private advisory channel; d
   limit. Blockquote diagnostics map positions back to the uploaded source after presentation
   and HTML normalization.
 
+- 2026-12-08: Switched the deadline to per-thread CPU time and paused it during ordinary
+  quoted-body tokenization. Nested scans use the same operation budget. A scan that consumes
+  the range it examined returns its CPU time to the budget, while the independent line-visit
+  and weighted work limits still count every scan. The default stays at three CPU seconds.
+  Operators can raise it, and local conversion now shares the configured budget across its
+  passes. Added regression coverage for concurrent previews, a quote-rich 1 MB preview and
+  DOCX/PPTX jobs, and a confirmed 4 MB email archive converted locally with Pandoc.
+
 ## Synchronization
 
 Keep status, scope, acceptance criteria, dependencies, and progress aligned with G1L-970.

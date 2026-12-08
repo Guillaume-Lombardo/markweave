@@ -322,7 +322,9 @@ def test_processor_uses_configured_blockquote_time_budget(mocker) -> None:
         mocker, source, blockquote_timeout_seconds=0.5
     )
     docx.convert.side_effect = lambda text, *_args, **_kwargs: validate_markdown(text)
-    mocker.patch.object(markdown_blockquote, "perf_counter", side_effect=[10, 11])
+    mocker.patch.object(
+        markdown_blockquote, "thread_time", side_effect=[10, 11, 11, 11]
+    )
 
     with pytest.raises(ConversionError) as raised:
         processor.process_without_template(

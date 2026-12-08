@@ -1,8 +1,9 @@
 """Verify the blockquote work limit and CommonMark compatibility."""
 
 from collections.abc import Callable
+from itertools import chain, repeat
 from pathlib import PurePosixPath
-from time import perf_counter
+from time import perf_counter, sleep, thread_time
 
 import pytest
 from markdown_it import MarkdownIt
@@ -164,8 +165,6 @@ def test_quote_scan_budget_accounts_for_long_lines(mocker: MockerFixture) -> Non
         ),
         (validate_markdown, "> The formula is $x < y$.\n\n", 48_000),
         (sanitize_html, "> A <em>short citation</em> in a quotation.\n\n", 120_000),
-        (validate_markdown, "> A paragraph quoted from the report.\n\n", 1_000_000),
-        (validate_markdown, "> A paragraph quoted from the report.\n\n", 4_000_000),
     ],
 )
 def test_service_parsers_report_expired_default_time_budget(
@@ -173,8 +172,8 @@ def test_service_parsers_report_expired_default_time_budget(
 ) -> None:
     mocker.patch.object(
         markdown_blockquote,
-        "perf_counter",
-        side_effect=[0, DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS],
+        "thread_time",
+        side_effect=chain([0], repeat(DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS)),
     )
     source = paragraph * (size // len(paragraph))
     started = perf_counter()
@@ -188,7 +187,7 @@ def test_service_parsers_report_expired_default_time_budget(
 def test_quote_deadline_is_checked_during_a_scan(mocker: MockerFixture) -> None:
     mocker.patch.object(
         markdown_blockquote,
-        "perf_counter",
+        "thread_time",
         side_effect=[
             0,
             DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
@@ -202,18 +201,96 @@ def test_quote_deadline_is_checked_during_a_scan(mocker: MockerFixture) -> None:
     assert raised.value.location == (256, None)
 
 
-def test_time_budget_carries_across_parses_and_resets(mocker: MockerFixture) -> None:
+def test_body_time_and_consumed_scans_leave_the_shared_budget_available(
+    mocker: MockerFixture,
+) -> None:
     mocker.patch.object(
-        markdown_blockquote, "perf_counter", side_effect=[10, 12, 100, 102, 200, 202]
+        markdown_blockquote,
+        "thread_time",
+        side_effect=[10, 12, 100, 100, 200, 202, 300, 300],
     )
     guarded = MarkdownIt().use(bounded_blockquote_plugin)
     source = "> A quotation.\n"
+    with blockquote_limits(DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS, 3):
+        guarded.parse(source)
+        guarded.parse(source)
+
+
+def test_speculative_scan_time_carries_across_parses_and_resets(
+    mocker: MockerFixture,
+) -> None:
+    def scan_ahead(state: StateBlock, start: int, end: int, silent: bool) -> bool:
+        if silent or not state.src.startswith(">", state.bMarks[start]):
+            return False
+        _ = state.eMarks[end - 1]
+        state.push("blockquote_open", "blockquote", 1)
+        state.push("blockquote_close", "blockquote", -1)
+        state.line = start + 1
+        return True
+
+    mocker.patch.object(markdown_blockquote, "blockquote", scan_ahead)
+    mocker.patch.object(
+        markdown_blockquote, "thread_time", side_effect=[10, 12, 100, 102, 200, 202]
+    )
+    guarded = MarkdownIt().use(bounded_blockquote_plugin)
+    source = "> A quotation.\n\nAn ordinary paragraph.\n\nAnother paragraph.\n"
     with blockquote_limits(DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS, 3):
         guarded.parse(source)
         with pytest.raises(ConversionError) as raised:
             guarded.parse(source)
     assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
     assert guarded.parse(source)[0].type == "blockquote_open"
+
+
+def test_nested_quote_uses_remaining_time_budget(mocker: MockerFixture) -> None:
+    mocker.patch.object(
+        markdown_blockquote,
+        "thread_time",
+        side_effect=chain([0, 2, 100], repeat(102)),
+    )
+    guarded = MarkdownIt().use(bounded_blockquote_plugin)
+    with pytest.raises(ConversionError) as raised:
+        guarded.parse("> Introduction.\n>\n> > Quoted reply.\n")
+    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    assert raised.value.location == (3, None)
+
+
+def test_scan_checks_the_real_thread_clock(mocker: MockerFixture) -> None:
+    def scan(state: StateBlock, start: int, end: int, silent: bool) -> bool:
+        assert not silent
+        # Model a slow rule before it makes enough probes to check the clock.
+        stop = thread_time() + 0.02
+        while thread_time() < stop:
+            pass
+        for line in range(start, end):
+            _ = state.eMarks[line]
+        pytest.fail("The scan completed after its CPU budget expired")
+
+    mocker.patch.object(markdown_blockquote, "blockquote", scan)
+    guarded = MarkdownIt().use(bounded_blockquote_plugin)
+    with (
+        blockquote_limits(DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS, 0.01),
+        pytest.raises(ConversionError) as raised,
+    ):
+        guarded.parse("> Quoted line.\n" * 800)
+    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    assert raised.value.location == (256, None)
+
+
+def test_time_budget_excludes_time_when_the_parsing_thread_is_idle(
+    mocker: MockerFixture,
+) -> None:
+    rule = markdown_blockquote.blockquote
+
+    def pause_then_scan(state: StateBlock, start: int, end: int, silent: bool) -> bool:
+        if not silent:
+            sleep(0.05)
+        return rule(state, start, end, silent)
+
+    mocker.patch.object(markdown_blockquote, "blockquote", pause_then_scan)
+    guarded = MarkdownIt().use(bounded_blockquote_plugin)
+    with blockquote_limits(DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS, 0.02):
+        assert guarded.parse("> Quoted line.\n")[0].type == "blockquote_open"
 
 
 def test_quote_scan_budget_charges_short_lines(mocker: MockerFixture) -> None:
@@ -265,9 +342,11 @@ def test_marp_quote_deadline_reports_the_original_line(
     ).replace("\n", line_ending)
     mocker.patch.object(
         markdown_blockquote,
-        "perf_counter",
-        side_effect=[0] * (2 * completed_parses + 1)
-        + [DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS],
+        "thread_time",
+        side_effect=chain(
+            repeat(0, 4 * completed_parses + 1),
+            repeat(DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS),
+        ),
     )
     with (
         blockquote_limits(
@@ -295,8 +374,8 @@ def test_marp_notes_report_the_quoted_lines_from_the_comment(
     source = f"---\nmarp: true\n---\n# Slide\n\n{opening}> A quotation.\n-->\n"
     mocker.patch.object(
         markdown_blockquote,
-        "perf_counter",
-        side_effect=[0, DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS],
+        "thread_time",
+        side_effect=chain([0], repeat(DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS)),
     )
     document = ApprovedDocument(source, PurePosixPath("slides.md"), ())
     with pytest.raises(ConversionError) as raised:
@@ -313,8 +392,8 @@ def test_mixed_line_endings_keep_the_original_quote_line_after_marp_edit(
     )
     mocker.patch.object(
         markdown_blockquote,
-        "perf_counter",
-        side_effect=[0, 0, 0, DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS],
+        "thread_time",
+        side_effect=chain(repeat(0, 5), repeat(DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS)),
     )
     document = ApprovedDocument(source, PurePosixPath("slides.md"), ())
     with pytest.raises(ConversionError) as raised:

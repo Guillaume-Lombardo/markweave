@@ -13,6 +13,7 @@ import pytest
 from PIL import Image
 
 from scripts.container.api_workflow_smoke import multipart
+from tests.blockquote_corpus import quoted_document
 from tests.e2e.service_workflow import (
     ServiceClient,
     decode_object,
@@ -319,3 +320,34 @@ def test_final_image_applies_blockquote_limits_to_previews_and_jobs() -> None:
     converted = wait_for_job(client, location, timeout_seconds=30)
     assert converted["state"] == "succeeded", converted.get("error_message")
     expect(client.request("GET", location + "/result"), 200, "download quoted DOCX")
+
+
+def test_final_image_accepts_a_large_quote_rich_document() -> None:
+    client = ServiceClient(os.environ["MARKWEAVE_E2E_CONVERSION_URL"])
+    client.login("e2e-admin", "e2e-admin-password")
+
+    source = quoted_document("mixed", 1_000_000)
+    body, media_type = multipart([], [("source", "handover.md", source)])
+    preview = client.request(
+        "POST",
+        "/api/v1/presentation-plan",
+        body=body,
+        content_type=media_type,
+        mutate=True,
+    )
+    expect(preview, 200, "plan a large quote-rich document")
+    assert decode_object(preview, "read the quote-rich presentation plan")[
+        "titles"
+    ] == [
+        "Handover",
+    ]
+
+    _, location = submit_conversion(client, None, "docx", source)
+    converted = wait_for_job(client, location, timeout_seconds=90)
+    assert converted["state"] == "succeeded", converted.get("error_message")
+    result = client.request("GET", location + "/result")
+    expect(result, 200, "download the quote-rich DOCX")
+    with zipfile.ZipFile(io.BytesIO(result.body)) as docx:
+        document = docx.read("word/document.xml")
+        assert b"Release handover" in document
+        assert b"Uses a cached connection" in document

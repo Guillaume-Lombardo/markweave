@@ -77,8 +77,8 @@ def test_blockquote_budget_and_pandoc_conversion(tmp_path: Path, mocker) -> None
     started = perf_counter()
     clock = mocker.patch.object(
         markdown_blockquote,
-        "perf_counter",
-        side_effect=[0, DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS],
+        "thread_time",
+        side_effect=[0] + [DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS] * 3,
     )
     with pytest.raises(ConversionError) as raised:
         service.convert(source, None)

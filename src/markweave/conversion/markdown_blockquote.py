@@ -6,7 +6,7 @@ from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from time import perf_counter
+from time import thread_time
 from typing import Never, SupportsIndex, cast, overload
 
 from markdown_it import MarkdownIt
@@ -37,6 +37,14 @@ class _TimeBudget:
     remaining: float = DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS
 
 
+@dataclass(slots=True)
+class _Scan:
+    number: int
+    furthest_line: int
+    started: float = 0.0
+    charged: float = 0.0
+
+
 _blockquote_time_budget: ContextVar[_TimeBudget | None] = ContextVar(
     "blockquote_time_budget", default=None
 )
@@ -44,7 +52,7 @@ _blockquote_time_budget: ContextVar[_TimeBudget | None] = ContextVar(
 
 @contextmanager
 def blockquote_limits(line_visits: int, timeout_seconds: float) -> Generator[None]:
-    """Share the time spent in blockquote rules across one upload or job."""
+    """Share blockquote lookahead CPU time across one conversion operation."""
     with (
         blockquote_max_line_visits.set(line_visits),
         _blockquote_time_budget.set(_TimeBudget(timeout_seconds)),
@@ -87,7 +95,7 @@ class _LineEnds(list[int]):
         self.original = state.eMarks
         self.visits = [0] * len(self)
         self.last_scan = [0] * len(self)
-        self.scan = 0
+        self.scan = _Scan(0, 0)
         self.scan_count = 0
         self.limit = blockquote_max_line_visits.get()
         self.remaining = max(_MIN_SCAN_BUDGET, _MAX_SCAN_FACTOR * len(state.src))
@@ -101,19 +109,20 @@ class _LineEnds(list[int]):
         self.visits_until_clock_check = _CLOCK_CHECK_INTERVAL
         self.report_line = state.report_line
 
-    def start_scan(self) -> int:
+    def start_scan(self, line: int) -> _Scan:
         previous = self.scan
         self.scan_count += 1
-        self.scan = self.scan_count
+        self.scan = _Scan(self.scan_count, line)
         return previous
 
-    def start_timing(self) -> float:
-        started = perf_counter()
-        self.deadline = started + self.time_budget.remaining
-        return started
+    def start_timing(self) -> None:
+        self.scan.started = thread_time()
+        self.deadline = self.scan.started + self.time_budget.remaining
 
-    def stop_timing(self, started: float) -> None:
-        self.time_budget.remaining -= perf_counter() - started
+    def stop_timing(self) -> None:
+        elapsed = thread_time() - self.scan.started
+        self.scan.charged += elapsed
+        self.time_budget.remaining -= elapsed
 
     def exhausted(self, line: int) -> Never:
         raise validation_error(
@@ -139,9 +148,11 @@ class _LineEnds(list[int]):
             line += len(self)
         # Terminator rules can read the same offset several times while the
         # blockquote rule is still inspecting that line in this traversal.
-        if self.last_scan[line] == self.scan:
+        scan = self.scan
+        if self.last_scan[line] == scan.number:
             return end
-        self.last_scan[line] = self.scan
+        self.last_scan[line] = scan.number
+        scan.furthest_line = max(scan.furthest_line, line)
         self.visits[line] += 1
         # Line ends are immutable even while the parser strips container prefixes.
         previous_end = self.original[line - 1] if line else -1
@@ -154,7 +165,7 @@ class _LineEnds(list[int]):
         self.visits_until_clock_check -= 1
         if self.visits_until_clock_check == 0:
             self.visits_until_clock_check = _CLOCK_CHECK_INTERVAL
-            if perf_counter() >= self.deadline:
+            if thread_time() >= self.deadline:
                 self.exhausted(line)
         return end
 
@@ -184,13 +195,17 @@ class _BoundedBlockParser(ParserBlock):
         if not isinstance(ends, _LineEnds):
             super().tokenize(state, startLine, endLine)
             return
-        # A quote also uses tokenize() for its body. Let unrelated block
-        # rules read line ends normally, while inner quotes reuse the budget.
+        # Parsing the quoted body includes ordinary block rules. Pause the
+        # outer scan's accounting; nested quotes time their own scans.
+        ends.stop_timing()
         state.eMarks = ends.original
         try:
+            if ends.time_budget.remaining <= 0:
+                ends.exhausted(startLine)
             super().tokenize(state, startLine, endLine)
         finally:
             state.eMarks = ends
+            ends.start_timing()
 
 
 def _bounded_blockquote(state: StateBlock, start: int, end: int, silent: bool) -> bool:
@@ -207,19 +222,23 @@ def _bounded_blockquote(state: StateBlock, start: int, end: int, silent: bool) -
     if quote_state.quote_line_ends is None:
         quote_state.quote_line_ends = _LineEnds(quote_state)
     ends = quote_state.quote_line_ends
-    previous_scan = ends.start_scan()
-    # Nested calls run inside this interval, including during quote tokenization.
-    started = ends.start_timing() if previous_scan == 0 else None
+    previous_scan = ends.start_scan(start)
+    scan = ends.scan
+    ends.start_timing()
     state.eMarks = ends
     try:
         matched = blockquote(state, start, end, silent)
     finally:
+        ends.stop_timing()
         ends.scan = previous_scan
         state.eMarks = original
-        if started is not None:
-            ends.stop_timing(started)
     if ends.time_budget.remaining <= 0:
         ends.exhausted(start)
+    # A fully consumed scan made linear progress through the input. The first
+    # unconsumed line can be the terminator. Keep the charge for scans that
+    # looked further, since a later rule can traverse the same lines again.
+    if scan.furthest_line <= state.line:
+        ends.time_budget.remaining += scan.charged
     return matched
 
 
