@@ -508,48 +508,55 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
     small_body, small_media_type = multipart([], [("source", "slides.md", b"# One\n")])
 
     latencies = []
-    child_seen = False
     second_preview = None
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        # A 4 MB preview can exceed the default 30-second read timeout.
-        preview = pool.submit(
-            previewer.request,
-            "POST",
-            "/api/v1/presentation-plan",
-            body=body,
-            content_type=media_type,
-            mutate=True,
-            timeout=180,
-        )
-        while not preview.done():
-            started = monotonic()
-            expect(prober.request("GET", "/api/v1/session"), 200, "read session")
-            latencies.append(monotonic() - started)
-            stopped = None if child_seen else _stop_preview_process()
-            if stopped is not None:
-                child_seen = True
-                # The child is confirmed stopped, so it cannot finish and the
-                # same user may not start a second preview meanwhile.
-                try:
-                    second_preview = previewer.request(
-                        "POST",
-                        "/api/v1/presentation-plan",
-                        body=small_body,
-                        content_type=small_media_type,
-                        mutate=True,
-                    )
-                finally:
-                    _resume_preview_process(stopped)
-            sleep(0.2)
-        planned = preview.result()
+    # The watcher polls inside the container from before the upload starts, so
+    # it stops the preview process as soon as it exists. A stopped child cannot
+    # finish, so the first preview stays in flight until the 429 is checked.
+    watcher = _watch_for_preview_process()
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            # A 4 MB preview can exceed the default 30-second read timeout.
+            preview = pool.submit(
+                previewer.request,
+                "POST",
+                "/api/v1/presentation-plan",
+                body=body,
+                content_type=media_type,
+                mutate=True,
+                timeout=180,
+            )
+            while not preview.done():
+                started = monotonic()
+                expect(prober.request("GET", "/api/v1/session"), 200, "read session")
+                latencies.append(monotonic() - started)
+                if second_preview is None and watcher.poll() is not None:
+                    stopped = _stopped_preview_process(watcher)
+                    try:
+                        second_preview = previewer.request(
+                            "POST",
+                            "/api/v1/presentation-plan",
+                            body=small_body,
+                            content_type=small_media_type,
+                            mutate=True,
+                        )
+                    finally:
+                        _control_preview_process("resume", stopped)
+                sleep(0.2)
+            planned = preview.result()
+    finally:
+        if watcher.poll() is None:
+            watcher.kill()
+        watcher.wait(timeout=30)
 
+    # Parsing ran in a separate process inside the container. A stopped child
+    # holds its preview open, so the loop above cannot miss it.
+    assert second_preview is not None, (
+        "the preview finished without a preview process inside the container"
+    )
     expect(planned, 200, "plan a 4 MB document")
     assert decode_object(planned, "read the 4 MB presentation plan")["titles"] == [
         "Handover"
     ]
-    # Parsing ran in a separate process inside the container.
-    assert child_seen
-    assert second_preview is not None
     expect(second_preview, 429, "refuse a second preview from the same user")
     assert second_preview.headers["retry-after"] == "1"
     assert (
@@ -574,15 +581,27 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
 
 
 # Runs inside the API container as the API user, so it may signal the preview.
-# `stop` prints the PID of a preview process once the kernel reports it stopped
-# (state T), or nothing if no preview process was found or it ended first.
-# `resume PID` continues that same process.
+# `watch SECONDS` prints `ready`, then polls until a preview process exists,
+# stops it, waits until the kernel reports it stopped (state T), and prints its
+# PID. It exits with an error if none appears in time. `resume PID` continues
+# that same process.
 _PREVIEW_PROCESS_CONTROL = """
 import os, signal, sys, time
+
+MODULE = b"markweave.presentations.preview_process"
 
 def state(pid):
     with open(f"/proc/{pid}/stat", "rb") as stat:
         return stat.read().rsplit(b")", 1)[1].split()[0]
+
+def stop(pid):
+    os.kill(int(pid), signal.SIGSTOP)
+    deadline = time.monotonic() + 10
+    while state(pid) != b"T":
+        if time.monotonic() > deadline:
+            os.kill(int(pid), signal.SIGCONT)
+            raise SystemExit(f"preview process {pid} did not stop")
+        time.sleep(0.01)
 
 if sys.argv[1] == "resume":
     try:
@@ -590,38 +609,28 @@ if sys.argv[1] == "resume":
     except ProcessLookupError:
         pass
     sys.exit()
-for pid in filter(str.isdigit, os.listdir("/proc")):
-    try:
-        with open(f"/proc/{pid}/cmdline", "rb") as command:
-            arguments = command.read().split(b"\\0")
-        if b"markweave.presentations.preview_process" not in arguments:
+print("ready", flush=True)
+deadline = time.monotonic() + float(sys.argv[2])
+while time.monotonic() < deadline:
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as command:
+                if MODULE not in command.read().split(b"\\0"):
+                    continue
+            stop(pid)
+        except (OSError, IndexError):
+            # Not a readable process, or it ended before it could be stopped.
             continue
-        os.kill(int(pid), signal.SIGSTOP)
-        deadline = time.monotonic() + 10
-        while state(pid) != b"T":
-            if time.monotonic() > deadline:
-                os.kill(int(pid), signal.SIGCONT)
-                raise SystemExit(f"preview process {pid} did not stop")
-            time.sleep(0.01)
-    except (OSError, IndexError):
-        # The process ended before it could be stopped.
-        continue
-    print(pid)
-    break
+        print(pid, flush=True)
+        sys.exit()
+    time.sleep(0.005)
+raise SystemExit("no preview process appeared")
 """
 
 
 def _control_preview_process(*arguments: str) -> str:
     return subprocess.run(
-        [
-            "podman",
-            "exec",
-            os.environ["MARKWEAVE_E2E_CONVERSION_CONTAINER"],
-            "python",
-            "-c",
-            _PREVIEW_PROCESS_CONTROL,
-            *arguments,
-        ],
+        _preview_process_control_command(*arguments),
         check=True,
         capture_output=True,
         text=True,
@@ -629,11 +638,39 @@ def _control_preview_process(*arguments: str) -> str:
     ).stdout.strip()
 
 
-def _stop_preview_process() -> str | None:
-    """Stop the running preview process and return its PID once it is stopped."""
-    return _control_preview_process("stop") or None
+def _preview_process_control_command(*arguments: str) -> list[str]:
+    return [
+        "podman",
+        "exec",
+        os.environ["MARKWEAVE_E2E_CONVERSION_CONTAINER"],
+        "python",
+        "-c",
+        _PREVIEW_PROCESS_CONTROL,
+        *arguments,
+    ]
 
 
-def _resume_preview_process(pid: str) -> None:
-    """Continue the preview process that ``_stop_preview_process`` stopped."""
-    _control_preview_process("resume", pid)
+def _watch_for_preview_process() -> subprocess.Popen[str]:
+    """Start polling for the preview process inside the container."""
+    watcher = subprocess.Popen(
+        _preview_process_control_command("watch", "180"),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert watcher.stdout is not None
+    ready = watcher.stdout.readline().strip()
+    if ready != "ready":
+        watcher.kill()
+        _, errors = watcher.communicate(timeout=30)
+        raise AssertionError(f"the preview process watcher did not start: {errors}")
+    return watcher
+
+
+def _stopped_preview_process(watcher: subprocess.Popen[str]) -> str:
+    """Return the PID of the preview process the watcher stopped."""
+    output, errors = watcher.communicate(timeout=30)
+    pid = output.strip()
+    assert watcher.returncode == 0, f"the preview process watcher failed: {errors}"
+    assert pid.isdigit(), f"the preview process watcher returned {pid!r}"
+    return pid

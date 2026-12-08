@@ -104,8 +104,11 @@ preview process, not in the API process, and waits for one of
 `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PROCESSES` processes when all are busy. If a preview does not
 finish within `MARKWEAVE_PRESENTATION_PREVIEW_TIMEOUT_SECONDS`, or its process stops before it
 returns a plan, the request returns HTTP 503 with `PRESENTATION_PREVIEW_UNAVAILABLE` and
-`Retry-After`. Retry the same preview. A preview that needs more memory than
-`MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` returns HTTP 422. Each user may have
+`Retry-After`. Retry the same preview. Two outcomes return HTTP 422 `CONVERSION_VALIDATION`
+without `Retry-After`, because sending the same source again repeats the refusal: a preview that
+needs more memory than `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES`, and a plan larger than
+the outline bound described in the [configuration reference](configuration.md). Split or shrink
+the document instead of retrying. Each user may have
 `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PER_USER` previews in flight; another preview from that user
 returns HTTP 429 with `PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED` and `Retry-After`. Disconnecting
 stops the preview process.

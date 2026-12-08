@@ -1314,12 +1314,63 @@ test("a preview refused by the per-user limit waits for Retry-After and retries"
   controller.dispose();
 });
 
-test("preview retries stop after the documented bound with a capped delay", async () => {
+test("preview retries stop after the documented number of retries", async () => {
+  const multipart = vi
+    .fn()
+    .mockRejectedValueOnce(previewLimit(1))
+    .mockRejectedValueOnce(previewLimit(1))
+    .mockRejectedValueOnce(previewLimit(1));
+  const { controller, scheduled } = await previewController(multipart);
+
+  const pending = controller.preview();
+  await vi.waitFor(() => expect(scheduled).toHaveLength(1));
+  scheduled[0]!.callback();
+  await vi.waitFor(() => expect(scheduled).toHaveLength(2));
+  scheduled[1]!.callback();
+  await pending;
+
+  expect(scheduled.map(({ delay }) => delay)).toEqual([1_000, 1_000]);
+  expect(multipart).toHaveBeenCalledTimes(3);
+  expect(controller.snapshot().planning).toBe(false);
+  expect(controller.snapshot().error).toBe(
+    "Your previous presentation preview is still running.",
+  );
+  controller.dispose();
+});
+
+test("preview retries share one five-second budget and never resume early", async () => {
   const multipart = vi
     .fn()
     .mockRejectedValueOnce(previewLimit())
-    .mockRejectedValueOnce(previewLimit(30))
-    .mockRejectedValueOnce(previewLimit(1));
+    .mockRejectedValueOnce(previewLimit(4));
+  const { controller, scheduled } = await previewController(
+    multipart,
+    () => 0.5,
+  );
+
+  const pending = controller.preview();
+  await vi.waitFor(() => expect(scheduled).toHaveLength(1));
+  scheduled[0]!.callback();
+  await pending;
+
+  // A missing Retry-After waits one second plus jitter. The next Retry-After
+  // of 4 s does not fit in the 3.5 s left, and resuming earlier would ignore
+  // it, so the client stops and shows the refusal.
+  expect(scheduled.map(({ delay }) => delay)).toEqual([1_500]);
+  expect(multipart).toHaveBeenCalledTimes(2);
+  expect(controller.snapshot().planning).toBe(false);
+  expect(controller.snapshot().error).toBe(
+    "Your previous presentation preview is still running.",
+  );
+  controller.dispose();
+});
+
+test("a second retry uses only what is left of the budget", async () => {
+  const multipart = vi
+    .fn()
+    .mockRejectedValueOnce(previewLimit(2))
+    .mockRejectedValueOnce(previewLimit(2))
+    .mockRejectedValueOnce(previewLimit(2));
   const { controller, scheduled } = await previewController(
     multipart,
     () => 0.5,
@@ -1332,10 +1383,25 @@ test("preview retries stop after the documented bound with a capped delay", asyn
   scheduled[1]!.callback();
   await pending;
 
-  // A missing Retry-After waits one second plus jitter; a long one is capped
-  // at five seconds, which leaves no room for jitter.
-  expect(scheduled.map(({ delay }) => delay)).toEqual([1_500, 5_000]);
+  const delays = scheduled.map(({ delay }) => delay);
+  // Each wait honours Retry-After; the second has no room left for jitter.
+  expect(delays).toEqual([3_000, 2_000]);
+  expect(delays.every((delay) => delay >= 2_000)).toBe(true);
+  expect(delays.reduce((total, delay) => total + delay, 0)).toBeLessThanOrEqual(
+    5_000,
+  );
   expect(multipart).toHaveBeenCalledTimes(3);
+  controller.dispose();
+});
+
+test("a Retry-After longer than the budget is not retried", async () => {
+  const multipart = vi.fn().mockRejectedValueOnce(previewLimit(6));
+  const { controller, scheduled } = await previewController(multipart);
+
+  await controller.preview();
+
+  expect(scheduled).toEqual([]);
+  expect(multipart).toHaveBeenCalledOnce();
   expect(controller.snapshot().planning).toBe(false);
   expect(controller.snapshot().error).toBe(
     "Your previous presentation preview is still running.",

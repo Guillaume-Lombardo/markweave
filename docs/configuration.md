@@ -234,9 +234,10 @@ refused at once with HTTP 429, `PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED`, and `
 one user cannot fill the queue that every user shares. An earlier preview that the user abandoned
 can hold the slot briefly while the API process stops it. The web client therefore retries a
 preview refused with this code at most twice, so a retry can still succeed within those two
-attempts. Before each retry it waits for `Retry-After` plus a random delay of up to the same
-length, at most 5 seconds in total, so several tabs do not resend their uploads at the same
-moment. The retry cap applies to each page controller: two open tabs each retry up to twice, and
+attempts. Before each retry it waits at least `Retry-After`, plus a random delay of up to the
+same length so several tabs do not resend their uploads at the same moment. All the waits for one
+preview share a budget of 5 seconds. When the next `Retry-After` does not fit in what is left of
+the budget, the client stops retrying and shows the refusal; it never resumes early. The retry cap applies to each page controller: two open tabs each retry up to twice, and
 each tab's upload still counts against the forward-upload slots until the API refuses it. A new
 preview, a change of source or options, or leaving the page cancels a pending retry.
 
@@ -267,19 +268,23 @@ stops the preview before the API process.
 The address-space cap and the container's memory limit count different things. `RLIMIT_AS` counts
 the virtual address space that one preview process reserves, including memory it never touches.
 The cgroup limit counts the memory that every process in the container actually uses, plus page
-cache and kernel memory charged to the container. Which limit a preview reaches first therefore
-depends on its allocations and on what else runs at the same time. When the cgroup limit is
-reached first, the kernel kills the preview with `SIGKILL`. The API cannot tell that kill from a
-kill sent by an operator, so it logs the `killed` preview failure and answers with the retryable
-HTTP 503 and `Retry-After`. A preview stopped by a temporary memory peak may succeed on retry.
+cache and kernel memory charged to the container. Neither limit is guaranteed to trigger first.
+A preview can reach `RLIMIT_AS` through address space it reserves but never touches while the
+container still has room, or the container can run short first because other processes use
+memory at the same time. When the container reaches its limit, the kernel first tries to reclaim
+memory, such as page cache. Only if that fails does it kill a process, normally the preview with
+`SIGKILL`. The API cannot tell that kill from a kill sent by an operator, so it logs the `killed`
+preview failure and answers with the retryable HTTP 503 and `Retry-After`. A preview stopped by a
+temporary memory peak may succeed on retry.
 
-To make the configured cap bind first, keep it below the memory the container has left for
-previews. Reserve memory for the API process, and in the standalone profile for the embedded
+To make the configured cap the more likely limit, keep it below the memory the container has left
+for previews. Reserve memory for the API process, and in the standalone profile for the embedded
 worker and the document engines, plus `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PROCESSES` times the
-cap. `compose.yaml` limits the standalone container to 1 GiB, so the default cap of 1 GiB cannot
-bind there before the container limit. About 640 MiB (`671088640`) for one preview process in a
-1 GiB container is an example, not a measured recommendation: check it under your own peak load
-before you rely on it, or raise the container limit instead. In the distributed profile, keep
+cap. `compose.yaml` limits the standalone container to 1 GiB, which the default 1 GiB cap leaves
+no room under: under load, the container limit can be reached before the cap. About 640 MiB
+(`671088640`) for one preview process in a 1 GiB container is an example, not a measured
+recommendation: validate it under your own peak load, with the worker, the engines, and any
+concurrent previews running, before you rely on it, or raise the container limit instead. In the distributed profile, keep
 the cap, times the process count, below each API replica's memory limit minus the API's own use.
 If the runtime sets cgroup v2 `memory.oom.group`, as Kubernetes 1.28 and later do by default, an
 out-of-memory kill stops the whole container, whatever the preview's score, so leave this margin

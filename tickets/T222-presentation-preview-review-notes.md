@@ -97,6 +97,19 @@ Security review round 2 of PR #447, low-severity notes.
     while the cgroup limit counts the memory that the whole container actually uses. It presents
     640 MiB as an example to validate under load, with memory reserved for the other processes
     and concurrent previews.
+- 2026-12-08: Revised after review round 2 (REQUEST CHANGES, 8/10).
+  - Item 1: the 5 s cap is now a budget shared by all the retry waits of one preview, not a cap
+    on each wait. Each wait lasts at least `Retry-After`, and the jitter only fills the room left.
+    When `Retry-After` does not fit in the remaining budget, the client stops retrying and shows
+    the refusal. Tests cover the retry count, the shared budget, a second wait clamped to the
+    budget, and a `Retry-After` longer than the budget.
+  - Item 5: the E2E test starts a watcher inside the container before the upload. The watcher
+    stops the preview process as soon as it exists and confirms state `T`. A stopped child holds
+    the first preview in flight, so the test cannot miss it. If no child appears, the test fails
+    with an explicit message instead of passing vacuously.
+  - The documentation no longer says that one memory limit always triggers first, and it
+    mentions reclaim before an out-of-memory kill. `docs/api-guide.md` documents the two HTTP 422
+    preview outcomes, the memory cap and the oversized outline, as not retryable.
 
 ## Synchronization
 

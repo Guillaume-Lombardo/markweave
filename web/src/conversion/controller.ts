@@ -35,10 +35,12 @@ const TERMINAL_STATES = new Set([
 const POLL_START_MS = 1_000;
 const POLL_MAX_MS = 10_000;
 // An abandoned preview can hold the user's only server slot for a moment.
-// The cap applies to each controller, so each open tab retries on its own.
+// The caps apply to each preview of each controller, so each open tab retries
+// on its own.
 const PREVIEW_RETRY_LIMIT = 2;
 const PREVIEW_RETRY_DEFAULT_MS = 1_000;
-const PREVIEW_RETRY_MAX_MS = 5_000;
+// Total time one preview may spend waiting between its retries.
+const PREVIEW_RETRY_BUDGET_MS = 5_000;
 const RECENT_LIMIT = 8;
 export const SOURCE_REQUIRED = "Choose a Markdown file, ZIP, or folder.";
 const SAFE_FAILURE = "The request could not be completed. Try again.";
@@ -564,6 +566,7 @@ export class ConversionController {
       planConfirmation: undefined,
       error: undefined,
     });
+    let waited = 0;
     for (let retries = 0; ; retries += 1) {
       try {
         const plan = await this.api.multipart(
@@ -577,14 +580,13 @@ export class ConversionController {
         return;
       } catch (error) {
         if (generation !== this.planGeneration || isAbort(error)) return;
-        if (retries < PREVIEW_RETRY_LIMIT && isPreviewUserLimit(error)) {
-          if (
-            !(await this.waitToRetry(
-              previewRetryDelay(error, this.random()),
-              request.signal,
-            ))
-          )
-            return;
+        const delay =
+          retries < PREVIEW_RETRY_LIMIT && isPreviewUserLimit(error)
+            ? previewRetryDelay(error, this.random(), waited)
+            : undefined;
+        if (delay !== undefined) {
+          waited += delay;
+          if (!(await this.waitToRetry(delay, request.signal))) return;
           continue;
         }
         this.previewFailed(error);
@@ -1152,18 +1154,23 @@ function isPreviewUserLimit(error: unknown): error is ApiError {
 }
 
 /**
- * Wait for `Retry-After`, then up to as long again at random within the cap,
- * so tabs refused together do not resend their uploads together.
+ * Wait at least `Retry-After`, plus up to as long again at random, so tabs
+ * refused together do not resend their uploads together. Return undefined when
+ * `Retry-After` does not fit in what is left of the preview's retry budget.
  */
-function previewRetryDelay(error: ApiError, random: number): number {
-  const base = Math.min(
+function previewRetryDelay(
+  error: ApiError,
+  random: number,
+  waited: number,
+): number | undefined {
+  const requested =
     error.retryAfterSeconds === undefined
       ? PREVIEW_RETRY_DEFAULT_MS
-      : error.retryAfterSeconds * 1_000,
-    PREVIEW_RETRY_MAX_MS,
-  );
+      : error.retryAfterSeconds * 1_000;
+  const remaining = PREVIEW_RETRY_BUDGET_MS - waited;
+  if (requested > remaining) return undefined;
   return (
-    base + Math.floor(random * Math.min(base, PREVIEW_RETRY_MAX_MS - base))
+    requested + Math.floor(random * Math.min(requested, remaining - requested))
   );
 }
 

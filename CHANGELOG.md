@@ -47,10 +47,11 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   spaces such as U+00A0, instead of rejecting the document.
 - Reject named pipes (FIFOs) configured as Composer or webhook key files during startup.
 - The web client retries a presentation preview refused with
-  `PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED` up to twice in each open page. Before each retry it
-  waits for `Retry-After` plus a random delay, at most 5 seconds in total. An abandoned preview
-  that the API is still stopping therefore no longer blocks the next preview, provided it ends
-  within those two retries.
+  `PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED` up to twice in each open page. Each wait lasts at
+  least `Retry-After`, plus a random delay. All the waits for one preview share a budget of 5
+  seconds, and the client shows the refusal when the next `Retry-After` does not fit in what is
+  left. An abandoned preview that the API is still stopping therefore no longer blocks the next
+  preview, provided it ends within those retries.
 - A presentation preview whose outline exceeds the output bound now returns HTTP 422 instead of a
   retryable HTTP 503. The memory-cap message asks the user to split or shrink the document, and
   names `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` as the setting an administrator can
