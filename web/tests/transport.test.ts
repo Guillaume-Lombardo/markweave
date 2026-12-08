@@ -203,7 +203,10 @@ test.each([
   ["0", undefined],
   ["1.5", undefined],
   ["Wed, 21 Oct 2026 07:28:00 GMT", undefined],
-  ["9999999999", undefined],
+  ["03", undefined],
+  ["9999999999", 9_999_999_999],
+  ["9007199254740993", Number.MAX_SAFE_INTEGER],
+  ["1" + "0".repeat(400), Number.MAX_SAFE_INTEGER],
 ])(
   "error envelopes keep only a canonical Retry-After (%s)",
   async (retryAfter, expected) => {

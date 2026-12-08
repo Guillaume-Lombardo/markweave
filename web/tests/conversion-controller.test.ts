@@ -1394,20 +1394,25 @@ test("a second retry uses only what is left of the budget", async () => {
   controller.dispose();
 });
 
-test("a Retry-After longer than the budget is not retried", async () => {
-  const multipart = vi.fn().mockRejectedValueOnce(previewLimit(6));
-  const { controller, scheduled } = await previewController(multipart);
+test.each([6, 9_999_999_999, Number.MAX_SAFE_INTEGER])(
+  "a Retry-After longer than the budget is not retried (%s)",
+  async (retryAfterSeconds) => {
+    const multipart = vi
+      .fn()
+      .mockRejectedValueOnce(previewLimit(retryAfterSeconds));
+    const { controller, scheduled } = await previewController(multipart);
 
-  await controller.preview();
+    await controller.preview();
 
-  expect(scheduled).toEqual([]);
-  expect(multipart).toHaveBeenCalledOnce();
-  expect(controller.snapshot().planning).toBe(false);
-  expect(controller.snapshot().error).toBe(
-    "Your previous presentation preview is still running.",
-  );
-  controller.dispose();
-});
+    expect(scheduled).toEqual([]);
+    expect(multipart).toHaveBeenCalledOnce();
+    expect(controller.snapshot().planning).toBe(false);
+    expect(controller.snapshot().error).toBe(
+      "Your previous presentation preview is still running.",
+    );
+    controller.dispose();
+  },
+);
 
 test("changing the presentation options cancels a pending preview retry", async () => {
   const multipart = vi.fn().mockRejectedValueOnce(previewLimit(1));

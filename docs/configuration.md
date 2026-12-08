@@ -261,9 +261,11 @@ with HTTP 422, because the same source would fail again.
 `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` caps the address space (`RLIMIT_AS`) of each
 preview process. The default of 1 GiB is more than twice the peak of a 4 MB preview. A preview
 that reaches the cap fails with HTTP 422 and a content-free message that asks the user to split or
-shrink the document, or an administrator to raise this setting. Each preview process also sets
-its out-of-memory score to the maximum, so if the container still runs out of memory, the kernel
-stops the preview before the API process.
+shrink the document, or an administrator to raise this setting. Each preview process also tries
+to raise its out-of-memory score to the maximum, so that if the container still runs out of
+memory, the kernel prefers to kill the preview rather than the API process. This is a preference,
+not a guarantee: the preview continues if the runtime refuses the score change, and a runtime
+that sets `memory.oom.group` stops the whole container, as described below.
 
 The address-space cap and the container's memory limit count different things. `RLIMIT_AS` counts
 the virtual address space that one preview process reserves, including memory it never touches.
@@ -272,8 +274,8 @@ cache and kernel memory charged to the container. Neither limit is guaranteed to
 A preview can reach `RLIMIT_AS` through address space it reserves but never touches while the
 container still has room, or the container can run short first because other processes use
 memory at the same time. When the container reaches its limit, the kernel first tries to reclaim
-memory, such as page cache. Only if that fails does it kill a process, normally the preview with
-`SIGKILL`. The API cannot tell that kill from a kill sent by an operator, so it logs the `killed`
+memory, such as page cache. Only if that fails does it kill a process with `SIGKILL`, usually the
+preview when its score was raised. The API cannot tell that kill from a kill sent by an operator, so it logs the `killed`
 preview failure and answers with the retryable HTTP 503 and `Retry-After`. A preview stopped by a
 temporary memory peak may succeed on retry.
 

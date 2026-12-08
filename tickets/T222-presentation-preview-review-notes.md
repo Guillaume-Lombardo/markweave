@@ -110,6 +110,18 @@ Security review round 2 of PR #447, low-severity notes.
   - The documentation no longer says that one memory limit always triggers first, and it
     mentions reclaim before an out-of-memory kill. `docs/api-guide.md` documents the two HTTP 422
     preview outcomes, the memory cap and the oversized outline, as not retryable.
+- 2026-12-08: Revised after review round 3 (REQUEST CHANGES, 8.5/10).
+  - Item 1: an error response keeps any positive integer `Retry-After`. A value too large for an
+    exact number reads as the largest safe integer, so it never fits in the retry budget and the
+    client shows the refusal instead of retrying after the 1 s default.
+  - Item 5: the in-container hold now resumes the stopped preview process itself, when its
+    standard input closes, when it is terminated, or after 120 s. The test releases it in a
+    `finally` before the thread pool waits for the first preview, so a failed control request no
+    longer leaves the child stopped. The wait for the hold's `ready` line is bounded to 30 s and
+    fails with an explicit message.
+  - The documentation and the `limit_preview_process` docstring present the raised out-of-memory
+    score as a preference that the runtime can refuse, not as a guarantee that the kernel kills
+    the preview first.
 
 ## Synchronization
 

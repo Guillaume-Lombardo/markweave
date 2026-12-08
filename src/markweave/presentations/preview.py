@@ -212,10 +212,12 @@ def plan_preview(request: PreviewRequest) -> PreviewOutcome:
 
 
 def limit_preview_process(memory_limit_bytes: int) -> None:
-    """Cap this process's address space and make it the first OOM victim.
+    """Cap this process's address space and prefer it as the OOM victim.
 
-    An exhausted cap fails the preview with ``MemoryError``. If the container
-    still runs out of memory, the kernel kills this preview, not the API.
+    An exhausted cap fails the preview with ``MemoryError``. The raised OOM
+    score asks the kernel to kill this preview rather than the API if the
+    container still runs out of memory. Both settings are best effort: the
+    preview runs without the one the runtime refuses.
     """
     with suppress(OSError), open("/proc/self/oom_score_adj", "wb") as score:
         score.write(_OOM_SCORE_ADJ)
