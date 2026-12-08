@@ -149,8 +149,12 @@ test("uses recovery instructions for a source integrity failure", () => {
       onDownload={vi.fn()}
     />,
   );
-  expect(screen.getByRole("alert")).toHaveTextContent(
-    "Couldn't verify the uploaded file. Choose it again and retry.",
+  expect(screen.getByText("Couldn't verify the uploaded file.")).toHaveClass(
+    "font-medium",
+    "text-danger",
+  );
+  expect(screen.getByText("Choose it again and retry.")).toHaveClass(
+    "text-ink",
   );
   expect(screen.queryByRole("progressbar")).toBeNull();
 });

@@ -283,6 +283,7 @@ export function UsersWorkspace({
                   actions={
                     <Button
                       aria-label={`Reset password for ${account.username}`}
+                      className="whitespace-nowrap"
                       size="sm"
                       variant="ghost"
                       disabled={pending}

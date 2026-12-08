@@ -165,7 +165,7 @@ test("mobile Recent scrolls after rendering the selected job details and stays p
   });
   renderWorkspace({ json });
   const row = await screen.findByRole("button", {
-    name: /report\.md · queued/,
+    name: /report\.md, (?:DOCX|PPTX), queued/,
   });
   const panel = document.getElementById(row.getAttribute("aria-controls")!)!;
   const scroll = vi.fn(() => {
@@ -236,7 +236,7 @@ test.each(["fulfills", "rejects"] as const)(
     });
     const open = vi.spyOn(conversion, "openJob");
     const row = await screen.findByRole("button", {
-      name: /report\.md · queued/,
+      name: /report\.md, (?:DOCX|PPTX), queued/,
     });
     const panel = document.getElementById(row.getAttribute("aria-controls")!)!;
     const scroll = vi.fn();
@@ -289,15 +289,18 @@ test("Recent keeps the selected result distinct if its first detail request fail
   });
   renderWorkspace({ json });
   fireEvent.click(
-    await screen.findByRole("button", { name: /^report\.md · succeeded/ }),
+    await screen.findByRole("button", {
+      name: /^report\.md, (?:DOCX|PPTX), succeeded/,
+    }),
   );
   await screen.findByText(/Polling will continue/);
   expect(
     screen.getByRole("heading", { name: "Selected conversion" }),
   ).toBeVisible();
-  expect(
-    screen.getByRole("button", { name: "Convert current source" }),
-  ).toHaveAttribute("data-variant", "secondary");
+  expect(screen.getByRole("button", { name: "Convert" })).toHaveAttribute(
+    "data-variant",
+    "secondary",
+  );
   expect(
     await screen.findByText("Details recovered.", undefined, {
       timeout: 4_000,
@@ -365,6 +368,60 @@ test("a restored selection outside Recent survives pending details and a transie
     screen.getByRole("button", { name: "Convert current source" }),
   ).toHaveAttribute("data-variant", "secondary");
   expect(details).toHaveBeenCalledTimes(2);
+});
+
+test("HTML explains template styling and only PDF outputs show the PDF profile", async () => {
+  const resolvedTemplate = {
+    current_version_id: "00000000-0000-4000-8000-000000000102",
+    description: "Report styles",
+    id: "00000000-0000-4000-8000-000000000101",
+    name: "Report styles",
+    owner_id: user.id,
+    owner_username: user.username,
+    revision: 1,
+    status: "active",
+  };
+  renderWorkspace({
+    json: vi.fn().mockImplementation(async (path: string) =>
+      path.startsWith("/api/v1/conversion-options")
+        ? {
+            conversion_upload_max_bytes: 1_000_000,
+            resolved_template: resolvedTemplate,
+            selection_source: "preferred",
+            template_version_id: resolvedTemplate.current_version_id,
+          }
+        : { items: [], limit: 8, offset: 0, total: 0 },
+    ),
+  });
+  const output = await screen.findByRole("group", { name: "Output" });
+  const select = (name: string) =>
+    fireEvent.click(within(output).getByRole("radio", { name }));
+  const helper = "Template styles don't apply to HTML.";
+  fireEvent.click(screen.getByText("Advanced", { exact: true }));
+  select("PDF");
+  const profile = screen.getByRole("combobox", { name: "PDF output" });
+  fireEvent.change(profile, { target: { value: "tagged" } });
+  select("HTML");
+  expect(screen.getByText(helper)).toBeVisible();
+  const picker = screen.getByText("Report styles").closest("summary");
+  expect(picker).toBeVisible();
+  expect(picker).toHaveAccessibleDescription(helper);
+  expect(screen.queryByRole("combobox", { name: "PDF output" })).toBeNull();
+  select("ODT");
+  expect(picker).not.toHaveAttribute("aria-describedby");
+  expect(screen.queryByText(helper)).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "PDF output" })).toBeNull();
+  select("DOCX + PDF");
+  expect(screen.getByRole("combobox", { name: "PDF output" })).toHaveValue(
+    "tagged",
+  );
+  expect(
+    screen.getByText("Downloads as one ZIP containing both files."),
+  ).toBeVisible();
+  select("HTML");
+  fireEvent.click(screen.getByText("Report styles"));
+  fireEvent.click(screen.getByRole("button", { name: "Use Pandoc default" }));
+  expect(screen.queryByText(helper)).toBeNull();
 });
 
 test("template search displays text safely and supports selection and reset", async () => {
@@ -507,9 +564,10 @@ test("recent jobs reopen, cancellation is perceivable, and expired jobs have no 
     .mockResolvedValue({ ...running, cancel_requested: true });
   renderWorkspace({ json, cancel });
   const history = await screen.findByRole("button", {
-    name: /report.md · running/,
+    name: /report.md, (?:DOCX|PPTX), running/,
   });
-  expect(history).toHaveAttribute("title", conversionJob.id);
+  expect(history).toHaveAttribute("title", "report.md");
+  expect(history).toHaveAttribute("data-job-id", conversionJob.id);
   fireEvent.click(history);
   expect(
     await screen.findByRole("progressbar", { name: "Conversion progress" }),
@@ -657,7 +715,7 @@ test("validated downloads use the server filename and dropped files reach submis
 
   download.mockResolvedValueOnce(unreadable);
   const downloadFromHistory = screen.getByRole("button", {
-    name: /^Download .+\.md$/,
+    name: /^Download .+\.md \(DOCX\)$/,
   });
   fireEvent.click(downloadFromHistory);
   expect(
@@ -831,7 +889,7 @@ test.each([false, true])(
     const first = renderWorkspace({ json: json() }, presentation);
     const input = await screen.findByLabelText(/Source file/);
     const recent = await screen.findByRole("button", {
-      name: /^report.md · succeeded/,
+      name: /^report.md, (?:DOCX|PPTX), succeeded/,
     });
     const primary = screen.getByRole("button", { name: submitName });
     fireEvent.click(recent);
@@ -844,7 +902,7 @@ test.each([false, true])(
     expect(
       await screen.findByRole("heading", { name: "Selected conversion" }),
     ).toBeVisible();
-    expect(primary).toHaveAccessibleName(currentSourceName);
+    expect(primary).toHaveAccessibleName(submitName);
     expect(primary).toHaveAttribute("data-variant", "secondary");
     expect(
       screen.getByRole("button", { name: "Open result in Composer" }),
@@ -910,7 +968,9 @@ test.each([false, true])(
       screen.getByRole("radio", { name: changedOutputName }),
     ).toBeChecked();
     expect(
-      screen.getByRole("button", { name: /^report.md · succeeded/ }),
+      screen.getByRole("button", {
+        name: /^report.md, (?:DOCX|PPTX), succeeded/,
+      }),
     ).toHaveAttribute("aria-pressed", "true");
     expect(
       screen.getByRole("heading", { name: "Selected conversion" }),
@@ -1058,7 +1118,7 @@ test("a recent conversion opened during a deferred read wins over saved history"
   });
   const { conversion } = renderWorkspace({ json });
   const recent = await screen.findByRole("button", {
-    name: /report.md · succeeded/,
+    name: /report.md, (?:DOCX|PPTX), succeeded/,
   });
   await vi.waitFor(() => expect(readConversionInputs).toHaveBeenCalledOnce());
   fireEvent.click(recent);

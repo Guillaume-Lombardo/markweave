@@ -106,12 +106,15 @@ async function assertGenerationFailure(ownerPage, otherPages) {
   await ownerPage
     .getByRole("button", { name: "Generate DOCX", exact: true })
     .click();
-  const reason = "Markdown input contains raw HTML.";
+  const reason = "Markdown input contains raw HTML at line 3, column 1.";
   const guidance =
     "Remove the HTML or put literal angle-bracket text in a code span.";
   const alert = ownerPage.getByRole("alert").filter({ hasText: reason });
   await alert.getByText(guidance, { exact: true }).waitFor({ timeout: 60_000 });
-  assert.match(await alert.innerText(), /html_active_markup/);
+  assert.doesNotMatch(await alert.innerText(), /html_active_markup/);
+  const failureDetails = ownerPage.getByText("Generation · DOCX · Failed", { exact: true });
+  await failureDetails.click();
+  await failureDetails.locator("..").getByText("Code: html_active_markup", { exact: true }).waitFor();
 
   const { generations } = exactStatus(
     await api(ownerPage, "GET", generationsPath),
@@ -154,7 +157,8 @@ async function assertGenerationFailure(ownerPage, otherPages) {
     .waitFor({ timeout: 60_000 });
   await ownerPage.reload({ waitUntil: "networkidle" });
   await ownerPage
-    .getByRole("button", { name: "Download this revision" })
+    .getByRole("region", { name: "Revision preview" })
+    .getByRole("button", { name: /^Download revision \d+$/ })
     .waitFor();
   assert.equal(await alert.count(), 0);
 }
@@ -1349,7 +1353,7 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
         output === "pdf" ? "%PDF" : "PK",
       );
       await adminPage
-        .getByRole("button", { name: "Download this revision" })
+        .getByRole("button", { name: `Download revision ${generated.number}` })
         .waitFor();
       if (output === "pdf") {
         await adminPage.getByLabel("PDF page 1", { exact: true }).waitFor();
@@ -1409,7 +1413,7 @@ test("Composer uses real final-image routing, TLS egress and durable owner revis
       .getByRole("button", { name: "Capture source revision" })
       .click();
     await adminPage.getByText(/Original source captured/).waitFor();
-    await adminPage.getByText(/^PDF revision [0-9a-f-]{36} preview$/).waitFor();
+    await adminPage.getByText("PDF preview", { exact: true }).waitFor();
     await adminPage.getByLabel("PDF page 1", { exact: true }).waitFor();
     await writeFile(
       statePath,

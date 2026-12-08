@@ -277,7 +277,7 @@ test("row menus share an action column and return focus when dismissed", () => {
   const action = screen.getByRole("button", { name: "Manage" });
   expect(action.parentElement).toHaveClass("shadow-(--shadow-overlay)");
   expect(summary.closest("[class*='grid-cols-']")).toHaveClass(
-    "grid-cols-[5.5rem_2rem]",
+    "grid-cols-[minmax(5.5rem,max-content)_2rem]",
   );
   fireEvent.click(summary);
   expect(owned).toContainElement(summary);

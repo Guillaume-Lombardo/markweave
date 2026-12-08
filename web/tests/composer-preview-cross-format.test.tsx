@@ -15,6 +15,7 @@ type Format = "docx" | "pptx" | "pdf";
 type Active = {
   draftId: string;
   revisionId: string;
+  revisionNumber: number;
   format: Format;
   downloadUrl: string;
 };
@@ -29,10 +30,15 @@ function artifact(revisionId: string, kind: "preview" | "download") {
   return revisionArtifactPath(draftId, revisionId, kind);
 }
 
+function revisionNumber(revisionId: string) {
+  return [firstRevision, nextRevision, lastRevision].indexOf(revisionId) + 1;
+}
+
 function active(revisionId: string, format: Format): Active {
   return {
     draftId,
     revisionId,
+    revisionNumber: revisionNumber(revisionId),
     format,
     downloadUrl: artifact(revisionId, "download"),
   };
@@ -47,6 +53,7 @@ function preview(
     <ComposerPreview
       draftId={draftId}
       revisionId={revisionId}
+      revisionNumber={revisionNumber(revisionId)}
       format={format}
       onActiveRevisionChange={onActiveRevisionChange}
     />
@@ -54,18 +61,22 @@ function preview(
 }
 
 function expectActive(revisionId: string, format: Format) {
+  expect(screen.getByText(`${format.toUpperCase()} preview`)).toBeVisible();
   expect(
-    screen.getByText(`${format.toUpperCase()} revision ${revisionId} preview`),
-  ).toBeVisible();
-  expect(
-    screen.getByRole("link", { name: "Download this revision" }),
+    screen.getByRole("link", {
+      name: `Download revision ${revisionNumber(revisionId)}`,
+    }),
   ).toHaveAttribute("href", artifact(revisionId, "download"));
 }
 
 async function readyOffice(revisionId: string, format: "docx" | "pptx") {
-  const frame = (await screen.findByTitle(
-    `${format.toUpperCase()} revision ${revisionId} preview`,
+  const frame = (await screen.findByTestId(
+    `preview-${revisionId}`,
   )) as HTMLIFrameElement;
+  expect(frame).toHaveAttribute(
+    "title",
+    `${format.toUpperCase()} revision preview`,
+  );
   const frameWindow = frame.contentWindow!;
   const post = vi.spyOn(frameWindow, "postMessage");
   fireEvent(
@@ -159,7 +170,7 @@ test("same-format replacement keeps A visible and bound until B renders", async 
   expectActive(firstRevision, "docx");
 
   rerender(preview(nextRevision, "docx", onActiveRevisionChange));
-  await screen.findByTitle(`DOCX revision ${nextRevision} preview`);
+  await screen.findByTestId(`preview-${nextRevision}`);
   expect(screen.getByText(/Preparing revision/)).toBeVisible();
   expect(first.frame).toHaveAttribute("aria-hidden", "false");
   expectActive(firstRevision, "docx");
@@ -174,9 +185,7 @@ test("same-format replacement keeps A visible and bound until B renders", async 
     ),
   );
   expectActive(nextRevision, "docx");
-  expect(
-    screen.queryByTitle(`DOCX revision ${firstRevision} preview`),
-  ).toBeNull();
+  expect(screen.queryByTestId(`preview-${firstRevision}`)).toBeNull();
 });
 
 test("callback starts only after a usable render and clears committed identity on draft switch and unmount", async () => {
@@ -189,7 +198,7 @@ test("callback starts only after a usable render and clears committed identity o
   );
   const otherDraftId = "55555555-5555-5555-5555-555555555555";
   const view = render(preview(firstRevision, "docx", onActiveRevisionChange));
-  await screen.findByTitle(`DOCX revision ${firstRevision} preview`);
+  await screen.findByTestId(`preview-${firstRevision}`);
   expect(onActiveRevisionChange).not.toHaveBeenCalled();
   await readyOffice(firstRevision, "docx");
   await waitFor(() =>
@@ -201,6 +210,7 @@ test("callback starts only after a usable render and clears committed identity o
     <ComposerPreview
       draftId={otherDraftId}
       revisionId={lastRevision}
+      revisionNumber={revisionNumber(lastRevision)}
       format="docx"
       onActiveRevisionChange={onActiveRevisionChange}
     />,
@@ -208,13 +218,14 @@ test("callback starts only after a usable render and clears committed identity o
   await waitFor(() =>
     expect(onActiveRevisionChange).toHaveBeenLastCalledWith(null),
   );
-  await screen.findByTitle(`DOCX revision ${lastRevision} preview`);
+  await screen.findByTestId(`preview-${lastRevision}`);
   expect(onActiveRevisionChange).toHaveBeenLastCalledWith(null);
   await readyOffice(lastRevision, "docx");
   await waitFor(() =>
     expect(onActiveRevisionChange).toHaveBeenLastCalledWith({
       draftId: otherDraftId,
       revisionId: lastRevision,
+      revisionNumber: revisionNumber(lastRevision),
       format: "docx",
       downloadUrl: revisionArtifactPath(otherDraftId, lastRevision, "download"),
     }),
@@ -271,9 +282,7 @@ test.each(["pdf", "pptx"] as const)(
       ),
     );
     expectActive(nextRevision, nextFormat);
-    expect(
-      screen.queryByTitle(`DOCX revision ${firstRevision} preview`),
-    ).toBeNull();
+    expect(screen.queryByTestId(`preview-${firstRevision}`)).toBeNull();
   },
 );
 
@@ -303,9 +312,7 @@ test.each(["docx", "pptx"] as const)(
       ),
     );
     rerender(preview(nextRevision, nextFormat, onActiveRevisionChange));
-    await screen.findByTitle(
-      `${nextFormat.toUpperCase()} revision ${nextRevision} preview`,
-    );
+    await screen.findByTitle(`${nextFormat.toUpperCase()} revision preview`);
     expect(screen.getByText(/Preparing revision/)).toBeVisible();
     expect(screen.getByText("Page 1 of 1")).toBeVisible();
     expectActive(firstRevision, "pdf");
@@ -342,8 +349,8 @@ test("failed and stale replacement results cannot displace the committed revisio
   );
   await readyOffice(firstRevision, "docx");
   rerender(preview(nextRevision, "pptx", onActiveRevisionChange));
-  const second = (await screen.findByTitle(
-    `PPTX revision ${nextRevision} preview`,
+  const second = (await screen.findByTestId(
+    `preview-${nextRevision}`,
   )) as HTMLIFrameElement;
   const secondWindow = second.contentWindow!;
   const post = vi.spyOn(secondWindow, "postMessage");
@@ -386,7 +393,7 @@ test("failed and stale replacement results cannot displace the committed revisio
   );
 
   rerender(preview(lastRevision, "pptx", onActiveRevisionChange));
-  await screen.findByTitle(`PPTX revision ${lastRevision} preview`);
+  await screen.findByTestId(`preview-${lastRevision}`);
   fireEvent(
     window,
     new MessageEvent("message", {
@@ -410,4 +417,60 @@ test("failed and stale replacement results cannot displace the committed revisio
     ),
   );
   expectActive(lastRevision, "pptx");
+});
+
+test("a retained frame error identifies the displayed revision during replacement", async () => {
+  const onActiveRevisionChange = vi.fn<(value: Active | null) => void>();
+  const { rerender } = render(
+    preview(firstRevision, "docx", onActiveRevisionChange),
+  );
+  const { frame, frameWindow, request } = await readyOffice(
+    firstRevision,
+    "docx",
+  );
+  rerender(preview(nextRevision, "docx", onActiveRevisionChange));
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Preparing revision 2…",
+  );
+  fireEvent(
+    window,
+    new MessageEvent("message", {
+      origin: "null",
+      source: frameWindow,
+      data: { ...request, type: "composer-preview-runtime-error" },
+    }),
+  );
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Revision 1 can't be previewed: document cannot be shown safely in the native preview.",
+  );
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(frame).toHaveAttribute("aria-hidden", "false");
+});
+
+test("a failed PDF replacement reports only the requested revision and keeps the previous page", async () => {
+  const onActiveRevisionChange = vi.fn<(value: Active | null) => void>();
+  const fetchMock = vi.mocked(fetch);
+  fetchMock.mockResolvedValueOnce(
+    new Response(new Uint8Array([37, 80, 68, 70]), {
+      headers: { "Content-Type": mime.pdf },
+    }),
+  );
+  const { rerender } = render(
+    preview(firstRevision, "pdf", onActiveRevisionChange),
+  );
+  await screen.findByRole("link", { name: "Download revision 1" });
+  await waitFor(() =>
+    expect(onActiveRevisionChange).toHaveBeenLastCalledWith(
+      active(firstRevision, "pdf"),
+    ),
+  );
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  rerender(preview(nextRevision, "pdf", onActiveRevisionChange));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Revision 2 can't be previewed: file is unavailable.",
+  );
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByLabelText("PDF page 1")).toBeVisible();
+  expectActive(firstRevision, "pdf");
 });

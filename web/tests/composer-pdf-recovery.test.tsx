@@ -89,10 +89,12 @@ test("failed replacement keeps the usable PDF page and only reports the failed k
 
   fetchMock.mockResolvedValueOnce(response("text/plain"));
   rerender(preview("B", onReady, onError));
-  expect(await screen.findByRole("alert")).toHaveTextContent("file type");
+  await waitFor(() =>
+    expect(onError).toHaveBeenCalledWith("B", "unexpected file type."),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByLabelText("PDF page 1")).toBeVisible();
   expect(onReady).toHaveBeenCalledTimes(1);
-  expect(onError).toHaveBeenCalledWith("B", expect.stringMatching(/file type/));
   expect(pdf.getDocument).toHaveBeenCalledTimes(1);
 });
 
@@ -111,12 +113,12 @@ test("a replacement page that fails to render leaves the old PDF and task active
   const { rerender, unmount } = render(preview("A", onReady, onError));
   await waitFor(() => expect(onReady).toHaveBeenCalledWith("A"));
   rerender(preview("B", onReady, onError));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Replacement page failed",
+  await waitFor(() =>
+    expect(onError).toHaveBeenCalledWith("B", "Replacement page failed"),
   );
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByLabelText("PDF page 1")).toBeVisible();
   expect(onReady.mock.calls.map(([key]) => key)).toEqual(["A"]);
-  expect(onError).toHaveBeenCalledWith("B", "Replacement page failed");
   expect(old.destroy).not.toHaveBeenCalled();
   unmount();
   expect(old.destroy).toHaveBeenCalled();
@@ -165,11 +167,11 @@ test("a failed first-page render never announces readiness and destroys its load
   pdf.getDocument.mockReturnValue(broken.task);
   const view = render(preview("A", onReady, onError));
 
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Private renderer detail",
+  await waitFor(() =>
+    expect(onError).toHaveBeenCalledWith("A", "Private renderer detail"),
   );
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(onReady).not.toHaveBeenCalled();
-  expect(onError).toHaveBeenCalledWith("A", "Private renderer detail");
   expect(screen.queryByLabelText("PDF page 1")).toBeNull();
   view.unmount();
   expect(broken.destroy).toHaveBeenCalled();

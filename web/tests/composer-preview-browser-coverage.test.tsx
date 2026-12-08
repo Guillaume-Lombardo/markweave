@@ -64,8 +64,8 @@ function sendFrame(
 }
 
 async function renderOffice(revisionId: string) {
-  const frame = (await screen.findByTitle(
-    `DOCX revision ${revisionId} preview`,
+  const frame = (await screen.findByTestId(
+    `preview-${revisionId}`,
   )) as HTMLIFrameElement;
   const post = vi.spyOn(frame.contentWindow!, "postMessage");
   sendFrame(frame, { type: "composer-preview-ready" });
@@ -194,6 +194,7 @@ test("late Office bytes cannot render an obsolete frame or replace the selected 
     <ComposerPreview
       draftId={draftId}
       revisionId={revisionA}
+      revisionNumber={1}
       format="docx"
       onActiveRevisionChange={active}
     />,
@@ -219,12 +220,13 @@ test("late Office bytes cannot render an obsolete frame or replace the selected 
     <ComposerPreview
       draftId={draftId}
       revisionId={revisionB}
+      revisionNumber={2}
       format="docx"
       onActiveRevisionChange={active}
     />,
   );
-  const second = (await screen.findByTitle(
-    `DOCX revision ${revisionB} preview`,
+  const second = (await screen.findByTestId(
+    `preview-${revisionB}`,
   )) as HTMLIFrameElement;
   const secondPost = vi.spyOn(second.contentWindow!, "postMessage");
   sendFrame(
@@ -236,7 +238,7 @@ test("late Office bytes cannot render an obsolete frame or replace the selected 
   sendFrame(second, { type: "composer-preview-ready" });
   await waitFor(() => expect(releaseB).toBeDefined());
   expect(
-    screen.getByRole("link", { name: "Download this revision" }),
+    screen.getByRole("link", { name: "Download revision 1" }),
   ).toHaveAttribute(
     "href",
     revisionArtifactPath(draftId, revisionA, "download"),
@@ -246,6 +248,7 @@ test("late Office bytes cannot render an obsolete frame or replace the selected 
     <ComposerPreview
       draftId={draftId}
       revisionId={revisionC}
+      revisionNumber={3}
       format="docx"
       onActiveRevisionChange={active}
     />,
@@ -259,7 +262,7 @@ test("late Office bytes cannot render an obsolete frame or replace the selected 
   });
   await waitFor(() =>
     expect(
-      screen.getByRole("link", { name: "Download this revision" }),
+      screen.getByRole("link", { name: "Download revision 3" }),
     ).toHaveAttribute(
       "href",
       revisionArtifactPath(draftId, revisionC, "download"),
@@ -273,6 +276,7 @@ test("late Office bytes cannot render an obsolete frame or replace the selected 
   expect(active).toHaveBeenLastCalledWith({
     draftId,
     revisionId: revisionC,
+    revisionNumber: 3,
     format: "docx",
     downloadUrl: revisionArtifactPath(draftId, revisionC, "download"),
   });
@@ -286,6 +290,7 @@ test("a hostile replacement URL leaves the active Office preview and download pa
     <ComposerPreview
       draftId={draftId}
       revisionId={revisionA}
+      revisionNumber={1}
       format="docx"
       onActiveRevisionChange={active}
     />,
@@ -304,6 +309,7 @@ test("a hostile replacement URL leaves the active Office preview and download pa
     <ComposerPreview
       draftId={draftId}
       revisionId={revisionB}
+      revisionNumber={2}
       format="docx"
       previewUrl="https://attacker.invalid/document"
       onActiveRevisionChange={active}
@@ -312,7 +318,7 @@ test("a hostile replacement URL leaves the active Office preview and download pa
   expect(screen.getByRole("alert")).toHaveTextContent(/artifact|revision|URL/i);
   expect(first.frame).toHaveAttribute("aria-hidden", "false");
   expect(
-    screen.getByRole("link", { name: "Download this revision" }),
+    screen.getByRole("link", { name: "Download revision 1" }),
   ).toHaveAttribute(
     "href",
     revisionArtifactPath(draftId, revisionA, "download"),
@@ -321,6 +327,7 @@ test("a hostile replacement URL leaves the active Office preview and download pa
   expect(active).toHaveBeenLastCalledWith({
     draftId,
     revisionId: revisionA,
+    revisionNumber: 1,
     format: "docx",
     downloadUrl: revisionArtifactPath(draftId, revisionA, "download"),
   });
@@ -428,14 +435,14 @@ test("PDF canvas failure reports the exact revision without announcing a usable 
       onError={onError}
     />,
   );
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Canvas is unavailable.",
+  await waitFor(() =>
+    expect(onError).toHaveBeenCalledWith(
+      "canvas-broken",
+      "Canvas is unavailable.",
+    ),
   );
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(onReady).not.toHaveBeenCalled();
-  expect(onError).toHaveBeenCalledWith(
-    "canvas-broken",
-    "Canvas is unavailable.",
-  );
   expect(screen.queryByLabelText("PDF page 1")).toBeNull();
   view.unmount();
   expect(task.destroy).toHaveBeenCalled();

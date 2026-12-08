@@ -2478,6 +2478,7 @@ e2e_phase_browser_workspaces() {
     --env MARKWEAVE_E2E_PROFILE="$profile" \
     --env MARKWEAVE_E2E_ARTIFACT_DIR=/browser-artifacts \
     --env MARKWEAVE_E2E_CONVERSION_STATE=/browser-session/next-conversion.json
+  run_browser_test "$application_name" /e2e/browser-next-document-outputs.test.mjs
   run_browser_test "$application_name" /e2e/browser-next-conversion-failure.test.mjs \
     --env MARKWEAVE_E2E_PROFILE="$profile"
   run_browser_test "$application_name" /e2e/browser-next-reversion.test.mjs \

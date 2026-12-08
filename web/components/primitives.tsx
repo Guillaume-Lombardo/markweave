@@ -69,7 +69,7 @@ export function Wordmark({ version = false }: { version?: boolean }) {
         {version && (
           <sub
             aria-label={`Version ${process.env.NEXT_PUBLIC_MARKWEAVE_VERSION}`}
-            className="font-mono text-[11px] font-normal text-muted max-sm:static max-sm:block max-sm:leading-3 sm:ml-1"
+            className="ml-0.5 font-mono text-[11px] font-normal text-muted max-[359px]:static max-[359px]:block max-[359px]:leading-3 sm:ml-1"
           >
             v{process.env.NEXT_PUBLIC_MARKWEAVE_VERSION}
           </sub>
@@ -170,7 +170,7 @@ export function AppShell({
         )}
         <nav
           aria-label="Primary"
-          className="relative z-30 mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-1.5 gap-y-1 bg-surface px-4 py-1.5 text-sm/5 min-[360px]:max-[375px]:px-2 lg:gap-x-5 lg:px-8 lg:py-0"
+          className="relative z-30 mx-auto flex min-h-14 max-w-5xl flex-wrap items-center gap-x-1.5 gap-y-1 bg-surface px-4 py-1.5 text-sm/5 min-[360px]:max-[385px]:px-2 min-[360px]:max-[374px]:gap-x-1 lg:gap-x-5 lg:px-8 lg:py-0"
           onBlur={(event) => {
             if (
               mobileOpen &&
@@ -186,10 +186,10 @@ export function AppShell({
           }}
         >
           <Wordmark version />
-          <div className="flex min-w-max flex-1 items-center gap-x-1.5 lg:contents">
+          <div className="flex min-w-0 flex-1 items-center gap-x-1.5 max-[359px]:min-w-max lg:contents">
             <div
               aria-label="Workspace"
-              className="segmented shrink-0 max-sm:text-[13px] [&>*]:px-0.5 sm:[&>*]:px-1.5 lg:[&>*]:px-2"
+              className="segmented shrink-0 max-sm:text-[13px] max-[359px]:[&>*]:px-2 min-[360px]:[&>*]:px-1 min-[390px]:[&>*]:px-1.5 lg:[&>*]:px-2"
               role="group"
             >
               <NavigationLink
@@ -217,7 +217,7 @@ export function AppShell({
               aria-controls={mobileId}
               aria-expanded={mobileOpen}
               aria-label={mobileOpen ? "Close menu" : `Open menu, ${workflow}`}
-              className="ml-auto min-h-11 w-14 min-w-0 shrink-0 flex-col gap-0 border-0 px-0 lg:hidden"
+              className="ml-auto min-h-11 w-14 min-w-11 flex-col gap-0 border-0 px-0 lg:hidden"
               onClick={() => setMobileOpen((value) => !value)}
               ref={mobileTrigger}
               variant="ghost"
@@ -498,7 +498,7 @@ export function ListRow({
       <div className="flex max-w-full flex-wrap items-center justify-between gap-2 sm:justify-end">
         {tag && <div className="flex flex-wrap items-center gap-2">{tag}</div>}
         <div
-          className={`ml-auto grid max-w-full items-center gap-2 ${menu || reserveMenuSlot ? "grid-cols-[5.5rem_2rem]" : ""}`}
+          className={`ml-auto grid max-w-full items-center gap-2 ${menu || reserveMenuSlot ? "grid-cols-[minmax(5.5rem,max-content)_2rem]" : ""}`}
         >
           <div className="min-w-0 justify-self-end">{actions}</div>
           {menu ??

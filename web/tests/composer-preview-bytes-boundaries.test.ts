@@ -17,7 +17,7 @@ test("a forged content length is rejected before consuming revision bytes", asyn
     headers: { "Content-Type": officeType, "Content-Length": "99" },
   });
   await expect(readBoundedResponse(response, 3, officeType)).rejects.toThrow(
-    "configured size limit",
+    "file exceeds the configured size limit.",
   );
   expect(response.bodyUsed).toBe(false);
 });
@@ -27,13 +27,13 @@ test("an empty artifact body cannot be treated as a usable Office preview", asyn
     headers: { "Content-Type": officeType },
   });
   await expect(readBoundedResponse(response, 3, officeType)).rejects.toThrow(
-    "response is empty",
+    "response is empty.",
   );
 });
 
 test("invalid digest metadata is rejected before using revision bytes", async () => {
   const bytes = new Uint8Array([1, 2, 3]).buffer;
   await expect(verifySha256(bytes, "not-a-sha256-digest")).rejects.toThrow(
-    "Invalid preview digest",
+    "invalid preview digest.",
   );
 });

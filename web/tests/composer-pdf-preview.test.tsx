@@ -102,16 +102,24 @@ describe("PDF revision preview", () => {
       width: scale === 1 ? 5_000 : 200 * scale,
       height: scale === 1 ? 5_000 : 300 * scale,
     }));
+    const onError = vi.fn();
     render(
       <PdfPreview
         artifactUrl="/revision/preview"
         downloadUrl="/revision/download"
         maxBytes={64}
+        onError={onError}
         revisionKey="rev-2"
         zoom={1}
       />,
     );
-    expect(await screen.findByRole("alert")).toHaveTextContent("canvas limit");
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith(
+        "rev-2",
+        expect.stringContaining("canvas limit"),
+      ),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Show PDF page 1" }),
     ).toBeNull();
@@ -120,6 +128,7 @@ describe("PDF revision preview", () => {
   it("keeps the previous page visible when a replacement artifact fails validation", async () => {
     const fetchMock = vi.mocked(fetch);
     const onReady = vi.fn();
+    const onError = vi.fn();
     const { rerender } = render(
       <PdfPreview
         artifactUrl="/revision/first"
@@ -128,6 +137,7 @@ describe("PDF revision preview", () => {
         revisionKey="first"
         zoom={1}
         onReady={onReady}
+        onError={onError}
       />,
     );
     expect(await screen.findByText("Page 1 of 3")).toBeInTheDocument();
@@ -143,9 +153,13 @@ describe("PDF revision preview", () => {
         revisionKey="second"
         zoom={1}
         onReady={onReady}
+        onError={onError}
       />,
     );
-    expect(await screen.findByRole("alert")).toHaveTextContent("file type");
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith("second", "unexpected file type."),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText("Page 1 of 3")).toBeInTheDocument();
     expect(onReady).toHaveBeenCalledTimes(1);
     expect(pdf.getDocument).toHaveBeenCalledTimes(1);
@@ -170,8 +184,7 @@ describe("PDF revision preview", () => {
         onUnauthorized={onUnauthorized}
       />,
     );
-    expect(await screen.findByRole("alert")).toHaveTextContent("unavailable");
-    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
     expect(onUnauthorized).toHaveBeenCalledWith("first");
     rerender(
       <PdfPreview

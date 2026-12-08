@@ -39,7 +39,6 @@ export function PdfPreview({
   const [committedKey, setCommittedKey] = useState<string | null>(null);
   const [pageNumber, setPageNumber] = useState(1);
   const [thumbnails, setThumbnails] = useState<Record<number, string>>({});
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const cache = useRef(new Map<number, string>());
@@ -85,10 +84,7 @@ export function PdfPreview({
     let task: PDFDocumentLoadingTask | null = null;
     let committed = false;
     queueMicrotask(() => {
-      if (!controller.signal.aborted) {
-        setLoading(true);
-        setError(null);
-      }
+      if (!controller.signal.aborted) setError(null);
     });
     void (async () => {
       try {
@@ -155,14 +151,11 @@ export function PdfPreview({
         setCommittedKey(revisionKey);
         setPageNumber(firstPageNumber);
         if (previousTask) void previousTask.destroy();
-        setLoading(false);
       } catch (caught) {
         if (controller.signal.aborted) return;
-        setLoading(false);
-        const message =
-          caught instanceof Error ? caught.message : "The PDF preview failed.";
-        setError(message);
-        onErrorRef.current?.(revisionKey, message);
+        const reason =
+          caught instanceof Error ? caught.message : "PDF preview failed.";
+        onErrorRef.current?.(revisionKey, reason);
       }
     })();
     return () => {
@@ -202,6 +195,7 @@ export function PdfPreview({
         rendering = task;
         await task.promise;
         if (stopped) return;
+        setError(null);
         for (const neighbour of [pageNumber - 1, pageNumber + 1]) {
           if (neighbour >= 1 && neighbour <= document.numPages)
             void document.getPage(neighbour);
@@ -209,7 +203,7 @@ export function PdfPreview({
       } catch (caught) {
         if (!stopped)
           setError(
-            caught instanceof Error ? caught.message : "The PDF page failed.",
+            `Page ${pageNumber} can't be shown: ${caught instanceof Error ? caught.message : "rendering failed."}`,
           );
       }
     })();
@@ -276,8 +270,11 @@ export function PdfPreview({
 
   return (
     <div className="rounded-card border border-line bg-surface p-3">
-      {loading && <p role="status">Preparing PDF revision…</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="mb-2 text-sm text-danger">
+          {error}
+        </p>
+      )}
       {document && (
         <>
           <div className="mt-2 mb-3 flex flex-wrap items-end gap-2">

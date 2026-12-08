@@ -298,7 +298,10 @@ function expectNonNativeDownloadControl(number: number) {
 
 test("capability lookup failure retains the exact saved revision and blocks model requests", async () => {
   const api = setup();
-  await screen.findByText(/Selected revision 1/);
+  await screen.findByRole("option", {
+    name: /^Revision 1(?: ·|$)/,
+    selected: true,
+  });
   api.connections.capabilities.mockRejectedValue(
     new Error("private settings failure"),
   );
@@ -311,7 +314,9 @@ test("capability lookup failure retains the exact saved revision and blocks mode
   expect(
     await screen.findByText(/Model connection details could not be loaded/),
   ).toBeVisible();
-  expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+  expect(
+    screen.getByRole("option", { name: /^Revision 1(?: ·|$)/, selected: true }),
+  ).toBeVisible();
   expectNonNativeDownloadControl(1);
   fireEvent.change(
     screen.getByRole("textbox", {
@@ -861,7 +866,7 @@ test("a failed history selection leaves the previous revision active until retry
   fireEvent.change(screen.getByRole("combobox", { name: "Saved drafts" }), {
     target: { value: draftId },
   });
-  await screen.findByRole("option", { name: "Revision 2 · generate" });
+  await screen.findByRole("option", { name: "Revision 2" });
   const history = screen.getByRole("combobox", { name: "Revision history" });
   api.revision
     .mockRejectedValueOnce(
@@ -874,7 +879,9 @@ test("a failed history selection leaves the previous revision active until retry
   expectNonNativeDownloadControl(1);
   fireEvent.change(history, { target: { value: newer.id } });
   await waitFor(() => expect(history).toHaveValue(newer.id));
-  expect(screen.getByText(/Selected revision 2/)).toBeVisible();
+  expect(
+    screen.getByRole("option", { name: /^Revision 2(?: ·|$)/, selected: true }),
+  ).toBeVisible();
 });
 
 test("model switching sends only the chosen authorized destination, then revocation blocks another request", async () => {
@@ -1161,7 +1168,9 @@ test("semantic comparison failure keeps the selected exact revision available", 
     new ApiError(503, "UNAVAILABLE", "Comparison unavailable."),
   );
   expect(await screen.findByText("Comparison unavailable.")).toBeVisible();
-  expect(screen.getByText(/Selected revision 2/)).toBeVisible();
+  expect(
+    screen.getByRole("option", { name: /^Revision 2(?: ·|$)/, selected: true }),
+  ).toBeVisible();
   expectNonNativeDownloadControl(2);
 });
 
@@ -1336,7 +1345,7 @@ test("a 401 while selecting a revision closes the old private revision", async (
   fireEvent.change(screen.getByRole("combobox", { name: "Saved drafts" }), {
     target: { value: draftId },
   });
-  await screen.findByRole("option", { name: "Revision 2 · generate" });
+  await screen.findByRole("option", { name: "Revision 2" });
   api.revision.mockRejectedValueOnce(
     new ApiError(401, "AUTHENTICATION_REQUIRED", "private revision"),
   );
@@ -1505,7 +1514,12 @@ test.each([
     } else {
       expect(await screen.findByText("Download unavailable.")).toBeVisible();
       expectNonNativeDownloadControl(1);
-      expect(screen.getByText(/Selected revision 1/)).toBeVisible();
+      expect(
+        screen.getByRole("option", {
+          name: /^Revision 1(?: ·|$)/,
+          selected: true,
+        }),
+      ).toBeVisible();
     }
   },
 );

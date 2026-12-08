@@ -4,6 +4,7 @@ import {
   type DocxWindow,
 } from "./docx-window";
 import { normalizeDocxLists } from "./docx-lists";
+import { docxFit } from "./docx-fit";
 
 type ZipEntry = {
   dir: boolean;
@@ -75,6 +76,7 @@ const MAX_OBSERVED_MUTATIONS = MAX_MEMBERS * 4;
 let identity: { token: string; draftId: string; revisionId: string } | null =
   null;
 let rendering = false;
+let requestedZoom: number | undefined;
 let scrollScheduled = false;
 let docxWindow: DocxWindow | null = null;
 let slideIndex = 0;
@@ -681,10 +683,15 @@ window.addEventListener("message", async (event: MessageEvent) => {
   if (message.type === "composer-preview-zoom" && matchesIdentity(message)) {
     if (
       typeof message.zoom === "number" &&
-      message.zoom >= 0.5 &&
+      message.zoom > 0 &&
       message.zoom <= 2
-    )
-      target.style.zoom = String(message.zoom);
+    ) {
+      requestedZoom = message.zoom;
+      if (!rendering) {
+        target.style.zoom = String(requestedZoom);
+        docxWindow?.update();
+      }
+    }
     return;
   }
   if (message.type !== "composer-preview-render" || rendering || identity)
@@ -704,6 +711,8 @@ window.addEventListener("message", async (event: MessageEvent) => {
     revisionId: message.revisionId,
   };
   rendering = true;
+  if (typeof message.zoom === "number" && message.zoom > 0 && message.zoom <= 2)
+    requestedZoom = message.zoom;
   const started = performance.now();
   const memory = performance as Performance & {
     memory?: { usedJSHeapSize: number };
@@ -716,6 +725,7 @@ window.addEventListener("message", async (event: MessageEvent) => {
       sampledHeapHighWater = Math.max(sampledHeapHighWater ?? 0, current);
   }, 5);
   let fullDomNodes: number | undefined;
+  let pageWidthPx: number | undefined;
   let heapAfterFull: number | null = null;
   try {
     const archive = await validateOffice(message.bytes, String(message.format));
@@ -743,6 +753,9 @@ window.addEventListener("message", async (event: MessageEvent) => {
           ? Math.min(configuredBudget, MAX_MEMBER_BYTES)
           : MAX_MEMBER_BYTES;
       docxWindow = windowDocx(target, viewport, markupBudget);
+      pageWidthPx = 0;
+      for (const page of target.querySelectorAll<HTMLElement>("section.docx"))
+        pageWidthPx = Math.max(pageWidthPx, page.offsetWidth);
     } else {
       const expandedBytes = validatedExpansion.get(archive);
       if (expandedBytes === undefined)
@@ -780,12 +793,12 @@ window.addEventListener("message", async (event: MessageEvent) => {
       updateSlideControls();
       preloadSlides();
     }
-    if (
-      typeof message.zoom === "number" &&
-      message.zoom >= 0.5 &&
-      message.zoom <= 2
-    )
-      target.style.zoom = String(message.zoom);
+    const zoom =
+      requestedZoom ??
+      (message.format === "docx"
+        ? docxFit(window.innerWidth, pageWidthPx)
+        : undefined);
+    if (zoom !== undefined) target.style.zoom = String(zoom);
     if (
       message.format === "docx" &&
       typeof message.position === "number" &&
@@ -802,6 +815,7 @@ window.addEventListener("message", async (event: MessageEvent) => {
       );
     send("composer-preview-result", {
       status: "ready",
+      pageWidthPx,
       renderMs: Math.round(performance.now() - started),
       visibleUnits:
         message.format === "docx"
@@ -832,6 +846,7 @@ window.addEventListener("message", async (event: MessageEvent) => {
       "This document cannot be shown safely in the native preview.";
     send("composer-preview-result", { status: "error" });
   }
+  rendering = false;
   clearInterval(sample);
 });
 

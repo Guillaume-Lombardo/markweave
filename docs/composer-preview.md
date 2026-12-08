@@ -13,7 +13,8 @@ revision through `onActiveRevisionChange`; selecting a different draft clears th
 identity. The active preview's download stays paired with its visible revision. Before any usable
 artifact is displayed, a separately labeled requested-revision download is available during
 loading or after failure. A failed replacement retains only the displayed revision's download in
-the viewer. Zoom and DOCX scroll offset or PPTX slide number carry across revisions.
+the viewer. The preview status below the toolbar identifies the revision being prepared or the
+revision that failed. Zoom and DOCX scroll offset or PPTX slide number carry across revisions.
 
 ## Isolation
 
@@ -42,7 +43,9 @@ documented production capacity guarantees.
 
 `docx-preview` 0.4.1 renders native DOCX into the child. It downloads and parses the complete file
 and builds the complete DOM. It recognizes explicit page breaks but does not infer natural Word
-pagination. After rendering, the child divides each section's article into approximate flow units
+pagination. The preview uses Letter dimensions and one-inch margins where the DOCX omits section
+size or margins. Explicit dimensions and margins take precedence. After rendering, the child
+divides each section's article into approximate flow units
 of at most 40 top-level blocks or about 900 CSS pixels. It mounts the current unit and its
 neighbors, replacing distant units with measured-height placeholders. Offscreen units retain XML
 DOM serialization rather than detached nodes; XML parsing preserves renderer DOM structures that

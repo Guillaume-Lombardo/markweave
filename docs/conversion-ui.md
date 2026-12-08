@@ -14,7 +14,8 @@ pre-removal matrix passed in both storage profiles.
    together with its images when it references local resources. Use **Choose folder**, or drop a
    folder, to keep the images' relative paths. See
    [Markdown with local images](#markdown-with-local-images).
-2. Choose **DOCX**, **PDF**, or **DOCX + PDF**. The combined result downloads as a ZIP archive.
+2. Choose **DOCX**, **PDF**, **HTML**, **ODT**, or **DOCX + PDF**. The combined result downloads as a
+   ZIP archive. Word template styles do not apply to HTML.
 3. Keep the current template or open **Template** to search and select a different one. **Use Pandoc
    default** clears a selected template. The job carries identifiers for its exact template version.
 4. Select **Convert**. The job card shows the current step and progress while the service works.
