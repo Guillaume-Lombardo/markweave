@@ -145,6 +145,28 @@ podman run --detach \
   "${settings[@]}" \
   --env MARKWEAVE_HOST=127.0.0.1 \
   --env MARKWEAVE_PORT=18080 \
+  --env MARKWEAVE_COMPOSER_ENABLED=true \
+  --env MARKWEAVE_COMPOSER_ADMIN_POLICY_DELEGATED=true \
+  --env 'MARKWEAVE_COMPOSER_ALLOWED_DESTINATIONS=[]' \
+  --env 'MARKWEAVE_COMPOSER_ALLOWED_NETWORKS=[]' \
+  --env MARKWEAVE_COMPOSER_SECRET_KEY_PATH=/work/composer-key \
+  --env MARKWEAVE_COMPOSER_UPLOAD_MAX_BYTES=1000000 \
+  --env MARKWEAVE_COMPOSER_HTTP_REQUEST_MAX_BYTES=1100000 \
+  --env MARKWEAVE_COMPOSER_MAXIMUM_REQUEST_BYTES=131072 \
+  --env MARKWEAVE_COMPOSER_MAXIMUM_RESPONSE_BYTES=262144 \
+  --env MARKWEAVE_COMPOSER_MAXIMUM_MODELS=32 \
+  --env MARKWEAVE_COMPOSER_MAXIMUM_ALLOWED_USERS=32 \
+  --env MARKWEAVE_COMPOSER_MAXIMUM_MODEL_NAME_LENGTH=128 \
+  --env MARKWEAVE_COMPOSER_MAXIMUM_CREDENTIAL_BYTES=16384 \
+  --env MARKWEAVE_COMPOSER_MAXIMUM_OUTPUT_TOKENS=256 \
+  --env MARKWEAVE_COMPOSER_MAXIMUM_CONCURRENT_CALLS=1 \
+  --env MARKWEAVE_COMPOSER_RETRY_AFTER_SECONDS=2 \
+  --env MARKWEAVE_COMPOSER_TIMEOUT_SECONDS=3 \
+  --env MARKWEAVE_COMPOSER_PENDING_PUBLICATION_STALE_SECONDS=60 \
+  --env MARKWEAVE_COMPOSER_DRAFT_RETENTION_SECONDS=86400 \
+  --env MARKWEAVE_WEBHOOKS_ENABLED=true \
+  --env MARKWEAVE_WEBHOOK_SECRET_KEY_PATH=/work/webhook-key \
+  --entrypoint '["/bin/bash", "-ec", "mkfifo -m 0600 /work/composer-key /work/webhook-key; exec md-converter-entrypoint \"$@\"", "fifo-key-smoke"]' \
   "$image" serve >/dev/null
 custom_bind_created=true
 
@@ -163,6 +185,9 @@ for _ in $(seq 1 240); do
 done
 podman exec "$custom_bind_container_name" /opt/md-converter/venv/bin/python -c \
   'import urllib.request; assert b"\"status\":\"ready\"" in urllib.request.urlopen("http://127.0.0.1:18080/health/ready", timeout=2).read()'
+startup_logs="$(podman logs "$custom_bind_container_name" 2>&1)"
+grep -Fq '"composer_connection_unavailable"' <<<"$startup_logs"
+grep -Fq '"webhooks_unavailable"' <<<"$startup_logs"
 podman exec "$custom_bind_container_name" /opt/md-converter/venv/bin/python -c \
   'from markweave.config import Settings; assert (Settings.load().host, Settings.load().port) == ("127.0.0.1", 18080)'
 if [[ "$expect_reversion_capabilities" == true ]]; then
