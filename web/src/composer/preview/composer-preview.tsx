@@ -1,5 +1,6 @@
 "use client";
 
+import { withBasePath } from "../../base-path";
 import { Button } from "../../../components/primitives";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -531,7 +532,7 @@ export function ComposerPreview({
               }}
               data-testid={`preview-${frame.revisionId}`}
               title={`${frame.format.toUpperCase()} revision preview`}
-              src="/composer-preview"
+              src={withBasePath("/composer-preview")}
               sandbox="allow-scripts"
               aria-hidden={frame.token !== activeToken || !officeVisible}
               className={

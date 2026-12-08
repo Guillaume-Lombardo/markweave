@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, relative } from "node:path";
 import { createContext, runInContext } from "node:vm";
@@ -140,12 +140,15 @@ export function createProbeServer(state) {
   });
 }
 
+// A prefixed build links its unchanged files to the read-only image copy, so
+// follow symbolic links when listing the immutable assets.
 async function assetFiles(directory) {
   const files = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
-    if (entry.isDirectory()) files.push(...(await assetFiles(path)));
-    else if (entry.isFile()) files.push(path);
+    const kind = entry.isSymbolicLink() ? await stat(path) : entry;
+    if (kind.isDirectory()) files.push(...(await assetFiles(path)));
+    else if (kind.isFile()) files.push(path);
   }
   return files;
 }
@@ -207,7 +210,8 @@ function evaluateClientReferenceManifest(source, filename) {
   return entries;
 }
 
-async function clientReferences(nextRoot, routeFiles) {
+async function clientReferences(nextRoot, routeFiles, basePath) {
+  const assetPrefix = `${basePath}/_next/`;
   const manifests = new Map();
   const references = [];
   for (const routeFile of routeFiles) {
@@ -224,8 +228,8 @@ async function clientReferences(nextRoot, routeFiles) {
     );
     manifests.set(manifest, digestBytes(bytes));
     for (const path of strings(parsed)) {
-      if (path.startsWith("/_next/static/"))
-        references.push(join(nextRoot, path.slice("/_next/".length)));
+      if (path.startsWith(`${assetPrefix}static/`))
+        references.push(join(nextRoot, path.slice(assetPrefix.length)));
       else if (path.startsWith("static/") || path.startsWith("server/"))
         references.push(join(nextRoot, path));
     }
@@ -234,7 +238,7 @@ async function clientReferences(nextRoot, routeFiles) {
 }
 
 export async function createBuildIntegrity(root, options = {}) {
-  const nextRoot = join(root, ".next");
+  const nextRoot = join(root, options.distDir ?? ".next");
   const required = [
     "BUILD_ID",
     "routes-manifest.json",
@@ -280,6 +284,7 @@ export async function createBuildIntegrity(root, options = {}) {
   const client = await clientReferences(
     nextRoot,
     Object.values(appPathsManifest),
+    options.basePath ?? "",
   );
   const staticRoot = join(nextRoot, "static");
   const staticFiles = await assetFiles(staticRoot);

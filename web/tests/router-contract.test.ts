@@ -13,6 +13,7 @@ import {
   loadTls,
   normalizeRequestTarget,
   PERMISSIONS_POLICY,
+  prefixedTarget,
   selectUpstream,
 } from "../src/runtime/router.mjs";
 import { createRoutingFixture } from "./fixtures/router.mjs";
@@ -892,13 +893,114 @@ test("routing selection and normalization cover every ordered class", () => {
   expect(selectUpstream("/API/v1")).toBe("frontend");
   expect(selectUpstream("/missing")).toBe("frontend");
   expect(normalizeRequestTarget("/a/./b/../c?q=1")).toEqual({
+    encodedPath: "/a/c",
     path: "/a/c",
+    query: "?q=1",
     requestTarget: "/a/c?q=1",
   });
   expect(normalizeRequestTarget("/a%5Cb")).toEqual({
+    encodedPath: "/a/b",
     path: "/a/b",
+    query: "",
     requestTarget: "/a/b",
   });
+});
+
+test("prefixed targets accept forwarded and stripped prefixes", () => {
+  const target = (url: string, basePath: string) =>
+    prefixedTarget(normalizeRequestTarget(url), basePath);
+  expect(target("/convert?q=1", "")).toEqual({
+    path: "/convert",
+    requestTarget: "/convert?q=1",
+  });
+  for (const url of ["/markweave/convert?q=1", "/convert?q=1"])
+    expect(target(url, "/markweave")).toEqual({
+      path: "/convert",
+      requestTarget: "/markweave/convert?q=1",
+    });
+  for (const url of ["/markweave", "/markweave/", "/", "/markweave/?x"])
+    expect(target(url, "/markweave").requestTarget).toBe(
+      `/markweave${url.includes("?") ? "?x" : ""}`,
+    );
+  expect(target("/markweave/caf%C3%A9", "/markweave")).toEqual({
+    path: "/café",
+    requestTarget: "/markweave/caf%C3%A9",
+  });
+  // A sibling path is not inside the prefix, so it is an application path.
+  expect(target("/markweave2/convert", "/markweave")).toEqual({
+    path: "/markweave2/convert",
+    requestTarget: "/markweave/markweave2/convert",
+  });
+  expect(target("/markweave/../api/v1/session", "/markweave")).toEqual({
+    path: "/api/v1/session",
+    requestTarget: "/markweave/api/v1/session",
+  });
+});
+
+test("a prefixed router serves both proxy modes and keeps the deny rule", async () => {
+  const captures: { label: string; path: string }[] = [];
+  const upstream = (label: string) =>
+    createServer((incoming, response) => {
+      captures.push({ label, path: incoming.url! });
+      response.end(label);
+    });
+  const frontend = upstream("frontend");
+  const backend = upstream("backend");
+  const router = createRoutingFixture({
+    backend: await listen(backend),
+    basePath: "/markweave",
+    frontend: await listen(frontend),
+    publicHosts: ["converter.example"],
+  });
+  const routerOrigin = await listen(router);
+  try {
+    for (const prefix of ["/markweave", ""]) {
+      captures.length = 0;
+      for (const path of [
+        "/convert",
+        "/_next/static/chunk.js",
+        "/api/v1/session",
+        "/health/ready",
+        "/openapi.json",
+        "/docs",
+      ])
+        expect(
+          (await call(routerOrigin, "GET", `${prefix}${path}`)).status,
+        ).toBe(200);
+      expect(captures).toEqual([
+        { label: "frontend", path: "/markweave/convert" },
+        { label: "frontend", path: "/markweave/_next/static/chunk.js" },
+        { label: "backend", path: "/markweave/api/v1/session" },
+        { label: "backend", path: "/markweave/health/ready" },
+        { label: "backend", path: "/markweave/openapi.json" },
+        { label: "backend", path: "/markweave/docs" },
+      ]);
+      expect(
+        (await call(routerOrigin, "GET", `${prefix}/_frontend/health/ready`))
+          .status,
+      ).toBe(404);
+    }
+    captures.length = 0;
+    expect((await call(routerOrigin, "GET", "/markweave/")).body).toBe(
+      "frontend",
+    );
+    expect(captures).toEqual([{ label: "frontend", path: "/markweave" }]);
+  } finally {
+    for (const server of [router, frontend, backend])
+      await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("a router rejects an invalid base path before it listens", () => {
+  for (const basePath of ["markweave", "/markweave/", "/api", "/a/../b"])
+    expect(() =>
+      createRoutingFixture({
+        backend: "http://127.0.0.1:1",
+        basePath,
+        frontend: "http://127.0.0.1:2",
+        publicHosts: ["converter.example"],
+      }),
+    ).toThrow();
 });
 
 test("TLS files are optional only as a complete pair", () => {

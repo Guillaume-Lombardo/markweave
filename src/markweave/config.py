@@ -26,6 +26,7 @@ from markweave.conversion.markdown_blockquote import (
     DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
 )
 from markweave.jobs.models import DEFAULT_MAX_LEASE_RECOVERIES, MAX_LEASE_RECOVERIES
+from markweave.public_base_path import validate_public_base_path
 
 
 class ConfigurationError(RuntimeError):
@@ -176,6 +177,7 @@ class Settings(ConversionLimitSettings):
     oidc_allow_open_admission: bool = False
     oidc_token_inactivity_days: int = Field(default=90, ge=0, le=36_500)
     public_origin: AnyHttpUrl | None = None
+    public_base_path: str = ""
     insecure_evaluation_mode: bool = False
     conversion_request_max_bytes: int = Field(gt=0)
     conversion_upload_max_in_flight: int = Field(default=4, gt=0)
@@ -416,6 +418,22 @@ class Settings(ConversionLimitSettings):
         ):
             raise ValueError("public origin must contain only scheme, host, and port")
         return value
+
+    @field_validator("public_base_path")
+    @classmethod
+    def validate_public_base_path(cls, value: str) -> str:
+        """Accept an empty root deployment or one safe absolute path prefix."""
+        return validate_public_base_path(value)
+
+    @model_validator(mode="after")
+    def validate_prefixed_cookie_scope(self) -> Self:
+        """``__Host-`` cookies require ``Path=/``, which a prefix cannot use."""
+        if self.public_base_path and self.session_cookie_name.startswith("__Host-"):
+            raise ValueError(
+                "MARKWEAVE_SESSION_COOKIE_NAME must not use the __Host- prefix "
+                "with MARKWEAVE_PUBLIC_BASE_PATH; use __Secure- or no prefix"
+            )
+        return self
 
     @field_validator("reversion_broker_server_leaf_sha256", mode="before")
     @classmethod

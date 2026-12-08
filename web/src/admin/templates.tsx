@@ -1,5 +1,6 @@
 "use client";
 
+import { withBasePath } from "../base-path";
 import {
   type FormEvent,
   useCallback,
@@ -59,7 +60,7 @@ function DefaultPresentationLink({ className }: { className: string }) {
       className={`ui-button ${className}`}
       data-size="sm"
       data-variant="ghost"
-      href="/api/v1/presentation-reference"
+      href={withBasePath("/api/v1/presentation-reference")}
     >
       Default .pptx
     </a>

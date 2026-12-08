@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { request, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -489,4 +489,59 @@ const m = {"clientModules":{"fixture":e(1,[s[0]])},"ssrModuleMapping":{"1":{"*":
     );
   }
   await rm(root, { recursive: true });
+});
+
+test("readiness checks a prefixed build whose assets are linked to the image", async () => {
+  const image = await mkdtemp(join(tmpdir(), "markweave-build-image-"));
+  const root = await mkdtemp(join(tmpdir(), "markweave-build-prefixed-"));
+  const nextRoot = join(root, ".next-base-path");
+  const staticRoot = join(nextRoot, "static/chunks");
+  const serverRoot = join(nextRoot, "server/app/convert");
+  await mkdir(join(image, "media"), { recursive: true });
+  await mkdir(staticRoot, { recursive: true });
+  await mkdir(serverRoot, { recursive: true });
+  await writeFile(join(nextRoot, "BUILD_ID"), "build-id\n");
+  await writeFile(
+    join(nextRoot, "routes-manifest.json"),
+    '{"staticRoutes":[{"page":"/convert"}]}',
+  );
+  await writeFile(join(nextRoot, "build-manifest.json"), "{}");
+  await writeFile(
+    join(nextRoot, "server/app-paths-manifest.json"),
+    '{"/convert/page":"app/convert/page.js"}',
+  );
+  await writeFile(join(serverRoot, "page.js"), "route");
+  await writeFile(
+    join(serverRoot, "page_client-reference-manifest.js"),
+    'globalThis.__RSC_MANIFEST["/convert/page"] = {"clientModules":{"fixture":{"chunks":["/markweave/_next/static/chunks/route-client.js"]}}};\n',
+  );
+  await writeFile(join(image, "route-client.js"), "client route");
+  await writeFile(join(image, "media/font.woff2"), "font");
+  await symlink(
+    join(image, "route-client.js"),
+    join(staticRoot, "route-client.js"),
+  );
+  await symlink(join(image, "media"), join(nextRoot, "static/media"));
+  const ready = await createBuildIntegrity(root, {
+    basePath: "/markweave",
+    cacheMs: 0,
+    distDir: ".next-base-path",
+  });
+  expect(await ready()).toBe(true);
+  await writeFile(join(image, "media/font.woff2"), "tampered");
+  expect(await ready()).toBe(false);
+  await writeFile(join(image, "media/font.woff2"), "font");
+  // Without the prefix, the client reference names no immutable asset.
+  await rm(join(staticRoot, "route-client.js"));
+  await expect(
+    createBuildIntegrity(root, { distDir: ".next-base-path" }),
+  ).resolves.toBeTypeOf("function");
+  await expect(
+    createBuildIntegrity(root, {
+      basePath: "/markweave",
+      distDir: ".next-base-path",
+    }),
+  ).rejects.toThrow("route-client.js");
+  await rm(root, { recursive: true });
+  await rm(image, { recursive: true });
 });

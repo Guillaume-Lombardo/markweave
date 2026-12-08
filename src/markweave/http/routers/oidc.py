@@ -18,10 +18,15 @@ from markweave.auth.security import digest_token
 from markweave.http.dependencies import HttpDependencies
 from markweave.http.errors import error_responses
 from markweave.http.responses import set_csrf_cookie, set_session_cookie
+from markweave.public_base_path import (
+    ROOT_OIDC_FLOW_COOKIE_NAME,
+    cookie_path,
+    oidc_flow_cookie_name,
+)
 
 FLOW_SECONDS = 300
 MAX_AUTHORIZATION_CODE_LENGTH = 4096
-FLOW_COOKIE = "__Host-markweave_oidc"
+FLOW_COOKIE = ROOT_OIDC_FLOW_COOKIE_NAME
 FLOW_HANDLE = re.compile(r"[A-Za-z0-9_-]{43}")
 BASE_PATH = "/api/v1/auth/oidc"
 HEADERS = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
@@ -41,6 +46,8 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:  # noqa: PLR0915
     router = APIRouter(tags=["authentication"])
     auth = dependencies.authentication
     runtime = dependencies.components.oidc
+    flow_cookie = oidc_flow_cookie_name(dependencies.settings.public_base_path)
+    flow_cookie_path = cookie_path(dependencies.settings.public_base_path)
     normalized_admin = normalize_username(dependencies.settings.initial_admin_username)
 
     def can_link(user: User) -> bool:
@@ -93,13 +100,13 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:  # noqa: PLR0915
     def set_flow_cookie(response: Response, browser: str) -> None:
         response.headers.update(HEADERS)
         response.set_cookie(
-            FLOW_COOKIE,
+            flow_cookie,
             browser,
             max_age=FLOW_SECONDS,
             secure=True,
             httponly=True,
             samesite="lax",
-            path="/",
+            path=flow_cookie_path,
         )
 
     @router.get(
@@ -152,10 +159,16 @@ def build_router(dependencies: HttpDependencies) -> APIRouter:  # noqa: PLR0915
         provider, repository = runtime
         current_session = dependencies.session_token(request)
         result = RedirectResponse("/login?sso=failed", status_code=303, headers=HEADERS)
-        result.delete_cookie(FLOW_COOKIE, secure=True, httponly=True, samesite="lax")
+        result.delete_cookie(
+            flow_cookie,
+            path=flow_cookie_path,
+            secure=True,
+            httponly=True,
+            samesite="lax",
+        )
         query = request.query_params
         state = query.get("state", "")
-        browser = request.cookies.get(FLOW_COOKIE, "")
+        browser = request.cookies.get(flow_cookie, "")
         try:
             if len(query.getlist("state")) != 1 or not (
                 FLOW_HANDLE.fullmatch(state) and FLOW_HANDLE.fullmatch(browser)

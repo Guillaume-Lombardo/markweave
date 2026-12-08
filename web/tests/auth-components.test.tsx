@@ -184,6 +184,27 @@ test.each(["/login", "/change-password"] as const)(
   },
 );
 
+test("protected Composer redirects keep the public base path", () => {
+  const replaceDocument = vi.fn();
+  const replaceRoute = vi.fn();
+  redirectProtected(
+    "/login",
+    replaceRoute,
+    { pathname: "/markweave/composer", replace: replaceDocument },
+    "/markweave",
+  );
+  expect(replaceDocument).toHaveBeenCalledWith("/markweave/login");
+  redirectProtected(
+    "/login",
+    replaceRoute,
+    { pathname: "/composer", replace: replaceDocument },
+    "/markweave",
+  );
+  // Next.js adds the base path to router navigation itself.
+  expect(replaceRoute).toHaveBeenCalledWith("/login");
+  expect(replaceDocument).toHaveBeenCalledOnce();
+});
+
 test("protected unavailable state retries current-user loading", async () => {
   const json = vi
     .fn()

@@ -1,3 +1,7 @@
+import {
+  BASE_PATH_SETTING,
+  parsePublicBasePath,
+} from "./src/runtime/base-path.mjs";
 import { createProductionRouter, loadTls } from "./src/runtime/router.mjs";
 
 const port = Number.parseInt(process.env.ROUTER_PORT || "8080", 10);
@@ -12,6 +16,7 @@ const upstreamTimeoutMs = Number.parseInt(
   process.env.ROUTER_UPSTREAM_TIMEOUT_MS || "",
   10,
 );
+const basePath = parsePublicBasePath(process.env[BASE_PATH_SETTING]);
 const publicHosts = (process.env.PUBLIC_HOSTS || "")
   .split(",")
   .map((value) => value.trim())
@@ -32,6 +37,7 @@ if (
   );
 const server = createProductionRouter({
   backend,
+  basePath,
   frontend,
   maxRequestBytes,
   publicHosts,
@@ -46,7 +52,9 @@ server.once("error", (error) => {
   process.exitCode = 1;
 });
 server.listen(port, host, () => {
-  process.stdout.write(`production router listening on ${host}:${port}\n`);
+  process.stdout.write(
+    `production router listening on ${host}:${port}${basePath ? ` under ${basePath}` : ""}\n`,
+  );
 });
 let stopping = false;
 for (const signal of ["SIGINT", "SIGTERM"])

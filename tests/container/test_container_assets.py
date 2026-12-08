@@ -817,7 +817,11 @@ def test_frontend_deployment_separates_pages_probes_router_and_credentials() -> 
                     "key": "key",
                 }
             },
-        }
+        },
+        {
+            "name": "MARKWEAVE_PUBLIC_BASE_PATH",
+            "value": "${MARKWEAVE_PUBLIC_BASE_PATH}",
+        },
     ]
     assert "envFrom" not in container
     assert {mount["mountPath"] for mount in container["volumeMounts"]} == {"/tmp"}  # noqa: S108
@@ -829,6 +833,7 @@ def test_frontend_deployment_separates_pages_probes_router_and_credentials() -> 
     environment = {item["name"]: item["value"] for item in router_container["env"]}
     assert environment["BACKEND_ORIGIN"] == "http://md-converter-api:8080"
     assert environment["FRONTEND_ORIGIN"] == "http://md-converter-frontend:3000"
+    assert environment["MARKWEAVE_PUBLIC_BASE_PATH"] == "${MARKWEAVE_PUBLIC_BASE_PATH}"
     assert "MARKWEAVE_FRONTEND_KEY" not in environment
     assert environment["ROUTER_TLS_CERT_FILE"] == "/run/tls/tls.crt"
     assert environment["ROUTER_TLS_KEY_FILE"] == "/run/tls/tls.key"

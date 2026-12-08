@@ -4,9 +4,10 @@ import {
   type BaseSchema,
   type InferOutput,
 } from "valibot";
+import { BASE_PATH, csrfCookieName, withoutBasePath } from "../base-path";
 import { vErrorResponse } from "./generated/valibot.gen";
 
-export const CSRF_COOKIE = "__Host-md_converter_csrf";
+export const CSRF_COOKIE = csrfCookieName();
 export type ApiPath = "/api/v1" | `/api/v1/${string}`;
 
 export class ApiError extends Error {
@@ -95,6 +96,7 @@ export class ApiTransport {
   constructor(
     private readonly fetcher: typeof fetch = fetch,
     private readonly readCookie: () => string = () => document.cookie,
+    private readonly basePath: string = BASE_PATH,
   ) {}
 
   async json<TSchema extends BaseSchema<unknown, unknown, BaseIssue<unknown>>>(
@@ -123,7 +125,12 @@ export class ApiTransport {
     const parsed = safeParse(schema, value);
     if (!parsed.success) throw unexpected(response.status);
     const etag = response.headers.get("etag") ?? undefined;
-    const location = response.headers.get("location") ?? undefined;
+    // FastAPI returns public locations; callers compare application paths.
+    const publicLocation = response.headers.get("location") ?? undefined;
+    const location =
+      publicLocation === undefined
+        ? undefined
+        : (withoutBasePath(publicLocation, this.basePath) ?? publicLocation);
     const retryAfter = response.headers.get("retry-after");
     let retryAfterSeconds: number | undefined;
     if (retryAfter !== null) {
@@ -192,7 +199,10 @@ export class ApiTransport {
     const normalizedPath = normalizeApiPath(path);
     const headers = new Headers({ Accept: accept });
     if (options.csrf) {
-      const csrf = cookieValue(this.readCookie(), CSRF_COOKIE);
+      const csrf = cookieValue(
+        this.readCookie(),
+        csrfCookieName(this.basePath),
+      );
       if (!csrf)
         throw new ApiError(
           0,
@@ -208,7 +218,7 @@ export class ApiTransport {
       headers.set("Content-Type", "application/json");
 
     const fetcher = this.fetcher;
-    const response = await fetcher(normalizedPath, {
+    const response = await fetcher(`${this.basePath}${normalizedPath}`, {
       body: options.body,
       cache: "no-store",
       credentials: "same-origin",

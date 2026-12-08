@@ -21,7 +21,8 @@ uses canonical names. For external configurations, follow the
 [upgrade guide](upgrading.md#configuration-compatibility).
 
 The default cookie names remain `md_converter_session` and `__Host-md_converter_csrf` throughout
-0.x. Do not rename them during this environment-prefix migration; a deliberate session/cookie
+0.x. A deployment below `MARKWEAVE_PUBLIC_BASE_PATH` uses `__Secure-md_converter_csrf` instead,
+because `__Host-` cookies require `Path=/`. Do not rename them during this environment-prefix migration; a deliberate session/cookie
 migration belongs to the 1.0 boundary. The image remains
 `ghcr.io/guillaume-lombardo/md-converter` throughout 0.x. Renaming it requires a separate
 dual-publication migration.
@@ -54,6 +55,7 @@ deployment concerns; binding a socket does not authorize public exposure.
 | `MARKWEAVE_API_TOKEN_MAX_LIFETIME_DAYS` | `365`, 1–365 | Maximum at issuance for both profiles. The default lifetime and administrator scope are each limited to 90 days. |
 | `MARKWEAVE_API_TOKEN_REQUESTS_PER_MINUTE` | `120`, positive | Shared per-token request limit for both profiles. |
 | `MARKWEAVE_PUBLIC_ORIGIN` | Optional | Both profiles; exact HTTP(S) scheme, host, optional port only |
+| `MARKWEAVE_PUBLIC_BASE_PATH` | Empty, which serves the root | Both profiles, the frontend, and the router; a path prefix such as `/markweave`. See [Serving under a path prefix](container-deployment.md#serving-under-a-path-prefix). |
 | `MARKWEAVE_INSECURE_EVALUATION_MODE` | `false` | Both profiles; explicit loopback-only test exception |
 | `MARKWEAVE_LOCAL_LOGIN` | `all` or `admins`; defaults to `all` | In `admins` mode, restrict local-only accounts to administrators, including use of existing sessions and API tokens. |
 | `MARKWEAVE_OIDC_ISSUER` | Optional exact issuer URL | Enables SSO. Requires the client credentials and an explicit public origin. |

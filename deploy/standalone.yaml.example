@@ -37,6 +37,8 @@ spec:
               value: /data
             - name: MARKWEAVE_CLAMAV_HOST
               value: ${CLAMAV_SERVICE}
+            - name: MARKWEAVE_PUBLIC_BASE_PATH
+              value: "${MARKWEAVE_PUBLIC_BASE_PATH}"
           ports:
             - name: http
               containerPort: 8080

@@ -1,3 +1,5 @@
+import { withBasePath } from "../../base-path";
+
 export const DEFAULT_PREVIEW_MAX_BYTES = 16 * 1024 * 1024;
 
 export function revisionArtifactPath(
@@ -7,7 +9,9 @@ export function revisionArtifactPath(
 ): string {
   if (!/^[0-9a-f-]{36}$/i.test(draftId) || !/^[0-9a-f-]{36}$/i.test(revisionId))
     throw new Error("revision identity is invalid.");
-  return `/api/v1/composer/drafts/${draftId}/revisions/${revisionId}/artifacts/${kind}`;
+  return withBasePath(
+    `/api/v1/composer/drafts/${draftId}/revisions/${revisionId}/artifacts/${kind}`,
+  );
 }
 
 export function assertRevisionUrl(url: string, expectedPath: string): string {

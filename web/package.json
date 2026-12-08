@@ -7,7 +7,7 @@
     "pnpm": "11.25.0"
   },
   "scripts": {
-    "build": "node scripts/build-composer-preview.mjs && next build",
+    "build": "node scripts/build-composer-preview.mjs && next build && node scripts/build-base-path.mjs",
     "check": "pnpm run format:check && pnpm run lint && pnpm run typegen && pnpm run typecheck && pnpm run bindings:check && pnpm run test:structure && pnpm run test:coverage",
     "bindings:check": "node scripts/generate-openapi.mjs --check",
     "bindings:generate": "node scripts/generate-openapi.mjs",

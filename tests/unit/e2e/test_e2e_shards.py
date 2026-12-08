@@ -56,6 +56,7 @@ def test_shard_map_covers_the_complete_suite_once() -> None:
         "service",
         "browser-session",
         "browser-oidc",
+        "browser-base-path",
     }
     assert {phase for phase, _label in shard_map[2]} == {
         "reverse-lifecycle",
@@ -187,8 +188,8 @@ def test_shard_declarations_must_be_contiguous_and_match_ci() -> None:
         e2e_shards.validate_harness(single)
     )
     duplicate = text.replace(
-        "readonly -a e2e_shard_1_phases=(reverse-api service browser-session browser-oidc)\n",
-        "readonly -a e2e_shard_1_phases=(reverse-api service browser-session browser-oidc)\n"
+        "readonly -a e2e_shard_1_phases=(reverse-api service browser-session browser-oidc browser-base-path)\n",
+        "readonly -a e2e_shard_1_phases=(reverse-api service browser-session browser-oidc browser-base-path)\n"
         * 2,
     )
     assert "shard 1 is declared more than once" in e2e_shards.validate_harness(

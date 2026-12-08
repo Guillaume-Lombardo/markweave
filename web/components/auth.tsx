@@ -1,5 +1,6 @@
 "use client";
 
+import { withBasePath } from "../src/base-path";
 import { type FormEvent, type ReactNode, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Alert, Button, TextField, Wordmark } from "./primitives";
@@ -93,7 +94,7 @@ export function LoginPage() {
           <a
             className="ui-button w-full"
             data-variant="secondary"
-            href="/api/v1/auth/oidc/login"
+            href={withBasePath("/api/v1/auth/oidc/login")}
           >
             Continue with SSO
           </a>

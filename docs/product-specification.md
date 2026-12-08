@@ -250,6 +250,10 @@ subdomain or the parent domain's browser preload commitment.
 FastAPI keeps the opaque `HttpOnly`, `Secure`, `SameSite=Lax`, path-root session cookie and the
 separate JavaScript-readable `__Host-md_converter_csrf` cookie. Browser mutations copy the latter
 into `X-CSRF-Token`; login goes directly to `/api/v1/login` and preserves exact-Origin validation.
+When `MARKWEAVE_PUBLIC_BASE_PATH` publishes Markweave below a path prefix (T211), every cookie is
+scoped to that prefix instead of the root, and the CSRF and SSO flow cookies use the `__Secure-`
+name prefix because `__Host-` requires `Path=/`. The same frontend image serves root and prefixed
+deployments, and the router accepts requests with or without the prefix.
 Although the browser sends same-origin cookies on matching frontend paths, the router strips the
 complete request header before Next.js and strips every frontend-originated `Set-Cookie` response
 field. It preserves both header directions unchanged on direct FastAPI routes.

@@ -12,7 +12,11 @@ from markweave.http.errors import (
     install_webhook_error_handlers,
 )
 from markweave.http.lifecycle import build_lifespan, resolve_components
-from markweave.http.middleware import BoundedRequestBody, ConversionUploadLifetime
+from markweave.http.middleware import (
+    BoundedRequestBody,
+    ConversionUploadLifetime,
+    PublicBasePath,
+)
 from markweave.http.openapi import document_openapi_contract
 from markweave.http.routers import (
     administration,
@@ -101,6 +105,9 @@ def create_app(  # noqa: PLR0913 - explicit lifecycle composition inputs
         CorrelationMiddleware,
         metrics=resolved_components.metrics,
     )
+    if resolved_settings.public_base_path:
+        # Outermost, so every inner middleware and route sees the public path.
+        app.add_middleware(PublicBasePath, base_path=resolved_settings.public_base_path)
     app.state.components = resolved_components
     app.state.conversion_retry_after_seconds = (
         resolved_settings.conversion_retry_after_seconds

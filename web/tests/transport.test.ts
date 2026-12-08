@@ -340,3 +340,41 @@ test.each([
     );
   },
 );
+
+test("a prefixed transport sends public paths and returns application locations", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input) =>
+    response('{"ok":true}', {
+      status: 201,
+      headers: {
+        "content-type": "application/json",
+        location:
+          input === "/markweave/api/v1/outside"
+            ? "/elsewhere/api/v1/jobs/1"
+            : "/markweave/api/v1/jobs/1",
+      },
+    }),
+  );
+  const api = new ApiTransport(
+    fetcher,
+    () =>
+      "__Host-md_converter_csrf=root; __Secure-md_converter_csrf=prefixed%20token",
+    "/markweave",
+  );
+  const created = await api.jsonWithMetadata("/api/v1/jobs?x=1", okSchema, {
+    csrf: true,
+    method: "POST",
+  });
+  const [input, options] = fetcher.mock.calls[0]!;
+  expect(input).toBe("/markweave/api/v1/jobs?x=1");
+  expect(new Headers(options?.headers).get("X-CSRF-Token")).toBe(
+    "prefixed token",
+  );
+  expect(created.location).toBe("/api/v1/jobs/1");
+  // A location outside the prefix is returned unchanged and never trusted as
+  // an application path.
+  expect(
+    (await api.jsonWithMetadata("/api/v1/outside", okSchema)).location,
+  ).toBe("/elsewhere/api/v1/jobs/1");
+  await api.download("/api/v1/jobs/1/result");
+  expect(fetcher.mock.calls[2]![0]).toBe("/markweave/api/v1/jobs/1/result");
+});

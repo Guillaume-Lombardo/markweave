@@ -1,5 +1,6 @@
 "use client";
 
+import { withBasePath } from "../base-path";
 import {
   type ChangeEvent,
   type DragEvent,
@@ -186,7 +187,9 @@ function artifactUrl(
   revisionId: string,
   kind: "preview" | "download",
 ) {
-  return `/api/v1/composer/drafts/${draftId}/revisions/${revisionId}/artifacts/${kind}`;
+  return withBasePath(
+    `/api/v1/composer/drafts/${draftId}/revisions/${revisionId}/artifacts/${kind}`,
+  );
 }
 
 function localKey(
@@ -1795,7 +1798,10 @@ function ComposerWorkspaceInner({
                 <p className="text-[13px]/[18px] text-muted">
                   Office source files and their revisions remain available to
                   preview and download. These notes do not edit the Office file;
-                  <a className="text-accent underline" href="/revert">
+                  <a
+                    className="text-accent underline"
+                    href={withBasePath("/revert")}
+                  >
                     open 2md
                   </a>{" "}
                   to convert it to Markdown before publishing edited content.

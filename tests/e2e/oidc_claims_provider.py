@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import secrets
 import signal
 import sys
@@ -18,7 +19,10 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.algorithms import RSAAlgorithm
 
 ISSUER = "http://localhost:8181"
-CALLBACK = "http://localhost:3100/api/v1/auth/oidc/callback"
+# A deployment below a public path prefix registers its prefixed callback.
+CALLBACK = os.environ.get(
+    "MARKWEAVE_E2E_OIDC_CALLBACK", "http://localhost:3100/api/v1/auth/oidc/callback"
+)
 AUDIENCE = "markweave"
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)

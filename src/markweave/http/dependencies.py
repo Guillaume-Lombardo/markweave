@@ -49,7 +49,11 @@ class HttpDependencies:
         origin = request.headers.get("Origin")
         if origin is None:
             return
-        expected = self.public_origin or str(request.base_url).rstrip("/").casefold()
+        # The base URL includes any public path prefix; an Origin never does.
+        expected = (
+            self.public_origin
+            or f"{request.url.scheme}://{request.url.netloc}".casefold()
+        )
         if origin.rstrip("/").casefold() != expected:
             raise LOGIN_ORIGIN_INVALID.new()
 

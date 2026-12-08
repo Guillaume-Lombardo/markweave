@@ -28,6 +28,8 @@ spec:
                 secretKeyRef:
                   name: md-converter-frontend
                   key: key
+            # Same value as the API and router; empty serves the root.
+            - {name: MARKWEAVE_PUBLIC_BASE_PATH, value: "${MARKWEAVE_PUBLIC_BASE_PATH}"}
           ports:
             - {name: page, containerPort: 3000}
             - {name: probe, containerPort: 3001}
@@ -113,6 +115,7 @@ spec:
           env:
             - {name: BACKEND_ORIGIN, value: "http://md-converter-api:8080"}
             - {name: FRONTEND_ORIGIN, value: "http://md-converter-frontend:3000"}
+            - {name: MARKWEAVE_PUBLIC_BASE_PATH, value: "${MARKWEAVE_PUBLIC_BASE_PATH}"}
             - {name: PUBLIC_HOSTS, value: "${MARKWEAVE_PUBLIC_HOSTS}"}
             - {name: ROUTER_HOST, value: "0.0.0.0"}
             - {name: ROUTER_PORT, value: "8443"}

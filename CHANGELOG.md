@@ -14,6 +14,13 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Added
 
+- `MARKWEAVE_PUBLIC_BASE_PATH` serves Markweave below a path prefix such as `/markweave` on a
+  shared host, behind a reverse proxy that either forwards or strips the prefix. Set the same
+  value on the API, the frontend, and the router; the published images serve both root and
+  prefixed deployments. Below a prefix, cookies are scoped to it, the CSRF and SSO flow cookies
+  are named `__Secure-md_converter_csrf` and `__Secure-markweave_oidc`, and the OIDC redirect URI
+  includes the prefix. See
+  [Serving under a path prefix](docs/container-deployment.md#serving-under-a-path-prefix).
 - `markweave convert --local --to pptx` builds an editable PowerPoint deck without a server,
   alone or with document outputs, in single, batch, and watch mode. It uses the service's
   presentation pipeline and rules, accepts `--slide-level`, `--presentation-dialect`, and a

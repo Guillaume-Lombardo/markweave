@@ -29,8 +29,10 @@ class OidcAccessLogFilter(logging.Filter):
         args = record.args
         if isinstance(args, tuple) and len(args) == UVICORN_ACCESS_LOG_FIELDS:
             peer, method, target, version, status_code = args
-            if isinstance(target, str) and target.partition("?")[0] == CALLBACK_PATH:
-                record.args = (peer, method, CALLBACK_PATH, version, status_code)
+            # Below MARKWEAVE_PUBLIC_BASE_PATH the callback keeps its prefix.
+            path = target.partition("?")[0] if isinstance(target, str) else ""
+            if path.endswith(CALLBACK_PATH):
+                record.args = (peer, method, path, version, status_code)
         return True
 
 
