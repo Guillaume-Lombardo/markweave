@@ -131,6 +131,13 @@ Security review round 2 of PR #447, low-severity notes.
     and then kills the `podman exec` client. The test collects its error output for at most 2 s.
   - The test times one session read while the child is confirmed stopped, so at least one bounded
     latency certainly overlaps the first preview.
+- 2026-12-08: Revised after review round 5 (REQUEST CHANGES, 8.5/10, E2E harness only). The
+  interactive hold protocol is replaced by a simpler design. A non-interactive in-container script
+  records the preview PID, stops it, prints it to a file, and resumes it on every exit, at the
+  latest 60 s after it starts. The test reads that file without blocking, and checks with separate
+  `podman exec cat /proc/<pid>/stat` calls that the child is in state `T` both before and after
+  the timed session read. Its cleanup sends `SIGCONT` to the child and `SIGTERM` to the script
+  inside the container, each with a 10 s timeout, and then kills the `podman exec` client.
 
 ## Synchronization
 
