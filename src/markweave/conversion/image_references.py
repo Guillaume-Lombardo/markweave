@@ -77,6 +77,28 @@ def walk(tokens: list[Token]) -> Iterator[Token]:
             yield from walk(token.children)
 
 
+FRONT_MATTER_CLOSE_MESSAGE = (
+    "Close YAML front matter with --- or ... at the start of a line."
+)
+# Pandoc ends a YAML metadata block only at one of these lines, at column 0.
+_PANDOC_FRONT_MATTER_END = re.compile(r"(?:---|\.\.\.)[ \t]*")
+
+
+def front_matter_close_row(lines: list[str], token: Token) -> int | None:
+    """Return the 0-based closing row if Pandoc would not end the block there.
+
+    markdown-it also closes front matter on a delimiter indented by up to three
+    spaces or longer than three dashes, while Pandoc keeps reading YAML after
+    it. Validation would then check less metadata than Pandoc reads.
+    """
+
+    if token.map is None:
+        return None
+    row = token.map[1] - 1
+    closing = lines[row].rstrip("\r\n") if row < len(lines) else ""
+    return None if _PANDOC_FRONT_MATTER_END.fullmatch(closing) else row
+
+
 YAML_ALIAS_MESSAGE = (
     "YAML front matter must not use anchors or aliases. Repeat the value instead."
 )

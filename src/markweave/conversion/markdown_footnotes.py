@@ -23,6 +23,12 @@ of Pandoc 3.10.2:
   inside a note, or in code that documents footnote syntax;
 - every reference to a defined label outside a definition region counts
   toward the expansion budget, whatever its context.
+- known limitation: a region closes only at an unindented line after a blank
+  line. A column-0 heading, list item, fence or blockquote line directly
+  after a note, with no blank line, therefore stays inside the region, and
+  its references are escaped with a ``footnote_nested`` warning, although
+  Pandoc ends the note there. This over-matches, so it is safe; a follow-up
+  ticket narrows it.
 
 Treating too much text as a definition only turns a reference into literal
 text. The expansion budget bounds the copies Pandoc's reader makes; the Pandoc

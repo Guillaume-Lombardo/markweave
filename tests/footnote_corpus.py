@@ -80,3 +80,18 @@ def nested_metadata_aliases(levels: int = 5, width: int = 10) -> str:
         items = ", ".join([f"*l{level - 1}"] * width)
         lines.append(f"l{level}: &l{level} [{items}]")
     return "---\n" + "\n".join(lines) + "\n---\n\nBody\n"
+
+
+# Review R3 reproducers. markdown-it ends front matter at an indented
+# delimiter, while Pandoc keeps reading YAML up to a column-0 one.
+INDENTED_CLOSE_PREFIX = "---\na: |\n  x\n  ---\n"
+INDENTED_CLOSE_CYCLE = (
+    INDENTED_CLOSE_PREFIX + 'abstract: "a[^1]\\n\\n[^1]: b[^1]"\n---\n\nBody\n'
+)
+
+
+def indented_close_aliases(levels: int = 5) -> str:
+    """Return nested aliases that only Pandoc reads as metadata."""
+
+    aliases = nested_metadata_aliases(levels).removeprefix("---\n")
+    return INDENTED_CLOSE_PREFIX + aliases

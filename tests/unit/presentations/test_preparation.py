@@ -441,3 +441,33 @@ def test_outline_removes_structural_spans_at_offsets_inside_image_labels() -> No
     )
     prepared = plan_presentation(document, PresentationOptions())
     assert prepared.titles == ("Section ![Alt \n](pic.png) Guide",)
+
+
+@pytest.mark.parametrize(
+    ("source", "location", "message"),
+    [
+        pytest.param(
+            "---\ntitle: &t Hello\nsubtitle: *t\n---\n\n## Slide\n",
+            (2, 8),
+            "must not use anchors or aliases",
+            id="alias",
+        ),
+        pytest.param(
+            '---\na: |\n  x\n  ---\nabstract: "a[^1]\\n\\n[^1]: b[^1]"\n---\n\nB\n',
+            (4, 1),
+            "Close YAML front matter",
+            id="indented-close",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "dialect", [PresentationDialect.AUTO, PresentationDialect.MARKDOWN]
+)
+def test_presentation_metadata_follows_document_validation(
+    source: str, location: tuple[int, int], message: str, dialect
+) -> None:
+    with pytest.raises(ConversionError) as raised:
+        plan(source, dialect=dialect)
+    assert raised.value.category == "yaml_front_matter"
+    assert raised.value.location == location
+    assert message in str(raised.value)

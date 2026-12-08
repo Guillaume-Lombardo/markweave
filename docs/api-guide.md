@@ -567,7 +567,8 @@ engine copy more note text than the largest admitted source fails validation wit
 `footnote_expansion` category. Reference each long footnote once. A YAML metadata string whose
 footnote references another footnote fails validation with the `footnote_metadata` category; move
 the footnote into the document body. Front matter that uses YAML anchors or aliases fails
-validation with the `yaml_front_matter` category; repeat the value instead. Every leading
+validation with the `yaml_front_matter` category; repeat the value instead. So does front matter
+that does not close with `---` or `...` at the start of a line. Every leading
 byte-order mark is removed before validation. None of these messages contains document text.
 
 ## Webhooks

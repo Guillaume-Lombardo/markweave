@@ -56,7 +56,12 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   longer hide the first footnote definition or the front matter from validation.
 - YAML front matter that uses anchors or aliases fails validation with the `yaml_front_matter`
   category. Pandoc parsed every alias as a separate copy, so nested aliases could multiply
-  metadata and footnote copies past the validation budget.
+  metadata and footnote copies past the validation budget. Presentations follow the same rule.
+- YAML front matter must close with `---` or `...` at the start of a line. Validation stopped at an
+  indented delimiter, while Pandoc kept reading the following lines as metadata, so those lines
+  escaped every metadata check; such front matter now fails with `yaml_front_matter`.
+- The local CLI converts UTF-16 Markdown files with a byte-order mark instead of failing after
+  validation.
 - The web client matches raw HTML opening tags in linear time when it packages a selected
   Markdown file with its local images, which bounds HTML tag matching time in the browser tab.
 - Presentation previews parse Markdown in a short-lived process outside the API process, so large

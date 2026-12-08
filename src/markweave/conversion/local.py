@@ -598,7 +598,7 @@ def _convert_document(  # noqa: PLR0913 - one explicit pipeline call
 ) -> bytes:
     if document is None:
         return service.convert(
-            request.source.decode("utf-8"),
+            decode_markdown(request.source),
             reference,
             **options,
             deadline_monotonic=deadline_monotonic,

@@ -29,9 +29,11 @@ from tests.footnote_corpus import (
     BOM_METADATA_CYCLE,
     BOM_NESTED_CYCLE,
     E2E_FOOTNOTE_EXPANSION_MAX_BYTES,
+    INDENTED_CLOSE_CYCLE,
     NESTED_REFERENCE_BYPASSES,
     aliased_metadata_notes,
     bom_expansion_bomb,
+    indented_close_aliases,
     nested_metadata_aliases,
     repeated_long_note,
 )
@@ -225,6 +227,10 @@ def test_double_bom_cycle_converts_with_a_warning(tmp_path: Path) -> None:
         pytest.param(BOM_METADATA_CYCLE, "footnote_metadata", id="bom-front-matter"),
         pytest.param(aliased_metadata_notes(), "yaml_front_matter", id="aliases"),
         pytest.param(nested_metadata_aliases(), "yaml_front_matter", id="nested"),
+        pytest.param(INDENTED_CLOSE_CYCLE, "yaml_front_matter", id="indented-close"),
+        pytest.param(
+            indented_close_aliases(), "yaml_front_matter", id="indented-aliases"
+        ),
     ],
 )
 def test_hidden_expansions_are_refused_before_pandoc_runs(
@@ -235,3 +241,24 @@ def test_hidden_expansions_are_refused_before_pandoc_runs(
         DocxConversionService(_converter(tmp_path)).convert(source, None)
     assert raised.value.category == category
     popen.assert_not_called()
+
+
+def test_pandoc_reads_metadata_past_an_indented_delimiter(tmp_path: Path) -> None:
+    # Benign input: Pandoc keeps reading YAML after "  ---", which is why
+    # validation refuses a block that markdown-it closes there.
+    path = tmp_path / "metadata.md"
+    path.write_text("---\na: |\n  x\n  ---\nb: later\n---\n\nBody\n", "utf-8")
+    completed = subprocess.run(
+        [
+            "pandoc",
+            *pandoc_module.pandoc_heap_arguments(SAFE_HEAP),
+            f"--from={PANDOC_READER}",
+            "--to=json",
+            str(path),
+        ],
+        check=False,
+        capture_output=True,
+        timeout=60,
+    )
+    assert completed.returncode == 0
+    assert "b" in json.loads(completed.stdout)["meta"]

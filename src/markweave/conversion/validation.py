@@ -431,11 +431,13 @@ def _validate_text(
 ) -> None:
     with blockquote_error_locations(source_lines):
         tokens = _MARKDOWN.parse(markdown)
+    lines = _references.markdown_lines(markdown)
+    _check_front_matter_close(tokens, lines, source_lines)
     _validate_tokens(
         tokens,
         entrypoint=entrypoint,
         approved_paths=approved_paths,
-        lines=_references.markdown_lines(markdown),
+        lines=lines,
         source_lines=source_lines,
         positions=positions,
     )
@@ -463,6 +465,26 @@ def _validate_text(
             scan_footnotes(normalize_markdown_source(markdown)).copied_bytes
             + metadata_copies,
         )
+
+
+def _check_front_matter_close(
+    tokens: list[Token], lines: list[str], source_lines: tuple[int, ...]
+) -> None:
+    """Refuse front matter whose end Pandoc would not see at the same line."""
+
+    for token in tokens:
+        if token.type != "front_matter":
+            continue
+        row = _references.front_matter_close_row(lines, token)
+        if row is not None:
+            raise validation_error(
+                _references.FRONT_MATTER_CLOSE_MESSAGE,
+                category="yaml_front_matter",
+                location=(
+                    source_lines[row] if row < len(source_lines) else row + 1,
+                    1,
+                ),
+            )
 
 
 def _validate_metadata(  # noqa: PLR0913 - explicit metadata validation passes

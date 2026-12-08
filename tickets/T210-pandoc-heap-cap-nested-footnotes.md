@@ -66,6 +66,11 @@ with `+RTS -M`, and to map GHC heap exhaustion to `pandoc_failure` with the `mem
   - A multi-line double-quoted metadata scalar with a nested reference now reports
     `footnote_metadata` instead of `yaml_front_matter`.
   - Finding 3 (a note region running into a following top-level block) is left to a follow-up.
+- 2026-12-08: Addressed security review R3 of PR #448:
+  - Front matter must close with `---` or `...` at column 0, where Pandoc closes it.
+  - Presentations refuse YAML aliases like documents.
+  - The scanner docstring records the deferred limitation.
+  - The local CLI decodes Markdown once with `decode_markdown`.
 
 ## Synchronization
 

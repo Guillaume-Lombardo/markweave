@@ -562,3 +562,12 @@ def test_default_probe_uses_the_configured_engine_bounds(mocker) -> None:
 def test_requests_require_supported_outputs() -> None:
     with pytest.raises(ValueError, match="At least one"):
         LocalConversionRequest(b"# x", SourceKind.MARKDOWN, frozenset())
+
+
+def test_utf16_markdown_reaches_the_service_decoded(pipeline) -> None:
+    docx, _, _ = pipeline
+    source = "﻿# Local UTF-16\n".encode("utf-16")
+    LocalConverter(local_conversion_settings(), {}, probe=FakeProbe()).convert(
+        request(source)
+    )
+    assert docx.calls[0][:2] == ("markdown", "# Local UTF-16\n")
