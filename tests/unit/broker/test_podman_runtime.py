@@ -536,7 +536,9 @@ def test_workspace_rejects_wrong_attempt_limits_and_stopped_incarnation(
         ((-1, "20:00:03.100000", False), ReverseErrorCategory.TIMED_OUT),
         ((137, "20:00:02.900000", False), ReverseErrorCategory.TIMED_OUT),
         ((137, "20:00:02.749999", False), ReverseErrorCategory.PROTOCOL_ERROR),
-        ((-1, "20:00:02.000000", False), ReverseErrorCategory.PROTOCOL_ERROR),
+        ((-1, "20:00:02.670000", False), ReverseErrorCategory.TIMED_OUT),
+        ((-1, "20:00:02.000000", False), ReverseErrorCategory.TIMED_OUT),
+        ((-1, "20:00:01.999999", False), ReverseErrorCategory.PROTOCOL_ERROR),
         ((1, "20:00:03.100000", False), ReverseErrorCategory.PROTOCOL_ERROR),
         ((137, "20:00:03.100000", True), ReverseErrorCategory.RESOURCE_LIMIT),
     ],
@@ -575,6 +577,24 @@ def test_collect_rejects_invalid_exit_timing_evidence(
     command.overrides["State"] = command.inspect()["State"] | {"StartedAt": started_at}
 
     with pytest.raises(PodmanRuntimeError, match="timestamp evidence is invalid"):
+        backend.try_collect_response(runtime_unit, ATTEMPT_ID)
+
+
+@pytest.mark.unit
+def test_collect_rejects_invalid_runtime_deadline_label(
+    unit: ManagedUnit, policy: BrokerPolicy
+) -> None:
+    command = PodmanDouble()
+    backend = runtime(command)
+    runtime_unit = backend.create(unit, policy)
+    command.status = "exited"
+    config = command.inspect()["Config"]
+    config["Labels"][podman_runtime._DEADLINE_LABEL] = "invalid"
+    command.overrides["Config"] = config
+
+    with pytest.raises(
+        PodmanRuntimeError, match="Podman container deadline is invalid"
+    ):
         backend.try_collect_response(runtime_unit, ATTEMPT_ID)
 
 

@@ -200,6 +200,24 @@ def test_collect_is_receipt_bound_pending_failure_success_and_read_only(
     )
 
 
+def test_collect_accepts_runtime_timeout_without_dropping_readiness(
+    tmp_path: Path,
+) -> None:
+    service, runtime = _service(tmp_path)
+    service.create(ReplayPosition(PRINCIPAL, 7), ATTEMPT)
+    stage = _stage(service)
+    receipt = service.stage_workspace(PRINCIPAL, stage)
+    collect = _collect(stage, receipt.incarnation_id)
+    runtime.publish_response(
+        UNIT, ReverseAttemptFailure(ATTEMPT, ReverseErrorCategory.TIMED_OUT)
+    )
+
+    assert service.collect_workspace(PRINCIPAL, collect) == WorkspaceFailureResponse(
+        collect.request_id, receipt, ReverseErrorCategory.TIMED_OUT
+    )
+    assert service.ready
+
+
 @pytest.mark.parametrize("substitution", ["owner", "create", "incarnation", "receipt"])
 def test_workspace_substitution_is_rejected_without_runtime_copy(
     tmp_path: Path, substitution: str

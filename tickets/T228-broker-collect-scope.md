@@ -43,6 +43,10 @@ termination-proof and reconciliation rules.
   still requires termination proof. Real Podman coverage now includes missing metadata, an external
   kill, deadline expiry, and a paused runtime that blocks admission until reconciliation. Ruff, ty,
   335 targeted unit tests, and six real-broker integration tests passed.
+- 2026-12-08: Addressed review R2. The broker allows one second of elapsed-time skew for conmon's
+  `-1` exit code and keeps the existing 250 ms margin for exit code `137`. A broker service
+  regression test rejects a rollback of the `timed_out` response allowlist. Ruff, ty, 339 targeted
+  unit tests, and six real-broker integration tests passed.
 
 ## Synchronization
 

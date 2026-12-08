@@ -125,9 +125,6 @@ PodmanCommandLimits = _command_runner.PodmanCommandLimits
 
 PodmanCommandExitError = _command_runner.PodmanCommandExitError
 
-# Older conmon timers can fire up to 250 ms before the whole-second deadline.
-_DEADLINE_TOLERANCE = timedelta(milliseconds=250)
-
 
 def _workspace_exit_category(
     state: Mapping[str, Any], labels: Mapping[str, Any]
@@ -136,7 +133,8 @@ def _workspace_exit_category(
         return ReverseErrorCategory.RESOURCE_LIMIT
     # conmon can record -1 on timeout. A SIGKILL reported as 137 needs the
     # same timing check to distinguish it from an early external kill.
-    if _integer(state, "ExitCode") not in {-1, 137}:
+    exit_code = _integer(state, "ExitCode")
+    if exit_code not in {-1, 137}:
         return ReverseErrorCategory.PROTOCOL_ERROR
     try:
         started = datetime.fromisoformat(_timestamp(state, "StartedAt"))
@@ -146,7 +144,10 @@ def _workspace_exit_category(
     if started.tzinfo is None or finished.tzinfo is None:
         raise PodmanRuntimeError("Podman timestamp evidence is invalid")
     deadline = timedelta(seconds=_positive_integer_label(labels, _DEADLINE_LABEL))
-    if finished - started >= deadline - _DEADLINE_TOLERANCE:
+    # conmon starts its timer before Podman records StartedAt. Allow for that
+    # startup skew on its -1 status, and only timer rounding on SIGKILL.
+    tolerance = timedelta(seconds=1) if exit_code == -1 else timedelta(milliseconds=250)
+    if finished - started >= deadline - tolerance:
         return ReverseErrorCategory.TIMED_OUT
     return ReverseErrorCategory.PROTOCOL_ERROR
 
