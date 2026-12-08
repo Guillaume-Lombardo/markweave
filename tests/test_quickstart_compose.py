@@ -1123,7 +1123,7 @@ def test_simple_compose_e2e_exercises_unprivileged_lifecycle_and_rollback() -> N
     assert "verify_helper_service_stopped" in runner
     assert "podman-compose.sock" in runner
     assert 'env "DOCKER_HOST=unix://$runtime_socket"' in runner
-    assert 'if [[ "$succeeded" != true ]]; then' in runner
+    assert 'if [[ "$directory_owned" == true && "$succeeded" != true ]]; then' in runner
     assert "tests.e2e.service_workflow verify-checkpoint" in runner
     assert 'router_id="$(compose ps -q router)"' in runner
     assert 'test -z "$("${runtime_command[@]}" port "$application_id")"' in runner
