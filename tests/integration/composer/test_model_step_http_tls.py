@@ -2,8 +2,8 @@
 
 import os
 import ssl
-from collections.abc import Iterator
-from contextlib import suppress
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -41,9 +41,11 @@ from markweave.composer.drafts import ComposerDraft
 from markweave.composer.egress import ConnectionEgress
 from markweave.composer.secrets import SecretCipher
 from markweave.config import Settings
+from markweave.http import composer_step_runner
 from markweave.http.composer_step_runner import ComposerStepRunner
 from markweave.observability import OperationalMetrics
 from markweave.persistence.composer import (
+    ComposerModelStep,
     SqlComposerModelStepRepository,
     SqlComposerRepository,
     SqlConnectionRepository,
@@ -149,6 +151,7 @@ class _StepHarness:
     endpoint: str
     egress: ConnectionEgress
     service: ConnectionService
+    runner: ComposerStepRunner
     worker_outcomes: Queue[str]
 
     @property
@@ -352,6 +355,7 @@ def step_harness(
                 endpoint,
                 egress,
                 service,
+                runner,
                 worker_outcomes,
             )
         finally:
@@ -367,17 +371,63 @@ def _slot_is_free(egress: ConnectionEgress) -> bool:
     return True
 
 
+@contextmanager
+def _hold_egress_slot(mocker: MockerFixture) -> Generator[Event]:
+    release_slot, gate_expired = Event(), Event()
+    exchange = composer_egress._exchange
+
+    def hold_slot(*args: Any, **kwargs: Any) -> bytes:
+        try:
+            return exchange(*args, **kwargs)
+        finally:
+            # Keep the permit after the real TLS exchange observes cancellation.
+            if not release_slot.wait(_EVENT_TIMEOUT):
+                gate_expired.set()
+
+    patch = mocker.patch.object(composer_egress, "_exchange", side_effect=hold_slot)
+    try:
+        yield release_slot
+    finally:
+        release_slot.set()
+        mocker.stop(patch)
+        assert not gate_expired.is_set(), "The test's egress release gate expired"
+
+
 def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(
-    step_harness: _StepHarness, provider: tuple[_Provider, bytes]
+    step_harness: _StepHarness, provider: tuple[_Provider, bytes], mocker: MockerFixture
 ) -> None:
     server, _ = provider
-    step_id = step_harness.start_step("cancelled-call", etag=step_harness.draft.etag)
-    assert server.entered.wait(_EVENT_TIMEOUT)
-    cancelled = step_harness.client.delete(
-        f"{step_harness.path}/{step_id}", headers=_CSRF_HEADERS
-    )
+    runner = step_harness.runner
+    cancel = runner.cancel
+
+    def assert_released_on_return(
+        owner_id: UUID, draft_id: UUID, step_id: UUID
+    ) -> ComposerModelStep:
+        step = cancel(owner_id, draft_id, step_id)
+        assert _slot_is_free(step_harness.egress), (
+            "cancel() returned with the slot held"
+        )
+        return step
+
+    mocker.patch.object(runner, "cancel", side_effect=assert_released_on_return)
+    with _hold_egress_slot(mocker) as release_slot:
+        step_id = step_harness.start_step(
+            "cancelled-call", etag=step_harness.draft.etag
+        )
+        assert server.entered.wait(_EVENT_TIMEOUT)
+        egress_done = runner._active[step_id].egress_done
+        wait_for_release = egress_done.wait
+
+        def release_when_delete_waits(_timeout: float) -> bool:
+            # Use the test deadline for worker scheduling. The 503 case checks the HTTP bound.
+            release_slot.set()
+            return wait_for_release(_EVENT_TIMEOUT)
+
+        mocker.patch.object(egress_done, "wait", side_effect=release_when_delete_waits)
+        cancelled = step_harness.client.delete(
+            f"{step_harness.path}/{step_id}", headers=_CSRF_HEADERS
+        )
     assert cancelled.status_code == 200, cancelled.text
-    assert _slot_is_free(step_harness.egress)
     assert cancelled.json()["status"] == "cancelled"
     assert cancelled.json()["proposal_id"] is None
 
@@ -394,7 +444,12 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(
     assert completed["proposal_id"] is not None
     assert step_harness.assert_status(step_id, "cancelled")["proposal_id"] is None
     assert step_harness.proposal_ids() == [completed["proposal_id"]]
+    _assert_capacity_after_admission(step_harness, server, completed["proposal_id"])
 
+
+def _assert_capacity_after_admission(
+    step_harness: _StepHarness, server: _Provider, proposal_id: str
+) -> None:
     server.entered, server.release = Event(), Event()
     draft = step_harness.draft
     actor = ConnectionActor(draft.owner_id, is_admin=False, can_manage_personal=False)
@@ -421,7 +476,7 @@ def test_http_cancel_reaches_sql_and_private_tls_without_late_proposal(
         assert exhausted["error_code"] == "capacity_exhausted"
         assert exhausted["proposal_id"] is None
         assert step_harness.service.availability(actor).state is ConnectionState.READY
-        assert step_harness.proposal_ids() == [completed["proposal_id"]]
+        assert step_harness.proposal_ids() == [proposal_id]
     finally:
         server.release.set()
         occupying.join(timeout=_EVENT_TIMEOUT)
@@ -433,33 +488,27 @@ def test_http_cancel_returns_503_until_egress_slot_is_free(
     step_harness: _StepHarness, provider: tuple[_Provider, bytes], mocker: MockerFixture
 ) -> None:
     server, _ = provider
-    release_slot = Event()
-    exchange = composer_egress._exchange
-
-    def hold_slot(*args: Any, **kwargs: Any) -> bytes:
-        try:
-            return exchange(*args, **kwargs)
-        finally:
-            # Keep the slot occupied even after the TLS transport observes cancellation.
-            assert release_slot.wait(_EVENT_TIMEOUT)
-
-    mocker.patch.object(composer_egress, "_exchange", side_effect=hold_slot)
-    try:
+    with _hold_egress_slot(mocker) as release_slot:
         step_id = step_harness.start_step(
             "blocked-release", etag=step_harness.draft.etag
         )
         assert server.entered.wait(_EVENT_TIMEOUT)
+        egress_done = step_harness.runner._active[step_id].egress_done
+        wait_for_release = mocker.spy(egress_done, "wait")
         step_path = f"{step_harness.path}/{step_id}"
         unavailable = step_harness.client.delete(step_path, headers=_CSRF_HEADERS)
         assert unavailable.status_code == 503, unavailable.text
+        timeout = composer_step_runner._CANCELLATION_EGRESS_WAIT_SECONDS
+        assert timeout > 0, "DELETE must wait before returning 503"
+        wait_for_release.assert_called_once_with(timeout)
+        assert wait_for_release.spy_return is False
         assert unavailable.json()["error"]["code"] == "COMPOSER_SERVICE_UNAVAILABLE"
         assert unavailable.headers["Retry-After"] == "1"
         assert not _slot_is_free(step_harness.egress)
         assert step_harness.assert_status(step_id, "cancelled")["proposal_id"] is None
-    finally:
         release_slot.set()
+        assert step_harness.worker_outcomes.get(timeout=_EVENT_TIMEOUT) == "cancelled"
 
-    assert step_harness.worker_outcomes.get(timeout=_EVENT_TIMEOUT) == "cancelled"
     retried = step_harness.client.delete(step_path, headers=_CSRF_HEADERS)
     assert retried.status_code == 200, retried.text
     assert retried.json()["status"] == "cancelled"

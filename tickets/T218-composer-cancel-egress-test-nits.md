@@ -46,6 +46,9 @@ Review round 1 of PR #446, nits 6 to 8.
   egress slot before success. Added coverage for the 503 retry response and durable cancellation
   with the slot held. Passed 47 targeted tests, five runs of each TLS case in both profiles,
   and the Ruff and ty checks.
+- 2026-12-08: Addressed PR #461 review R1 by checking the egress permit at runner return and
+  verifying that the configured positive wait expires before HTTP 503. Reproduced both
+  regressions in memory and confirmed their tests fail in both storage profiles.
 
 ## Synchronization
 
