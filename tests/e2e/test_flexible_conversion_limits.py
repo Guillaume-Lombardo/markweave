@@ -394,7 +394,7 @@ with tempfile.TemporaryDirectory(prefix="blockquote-cli-", dir="/work") as direc
         try:
             package_markdown(descriptor, content.encode(), observe_assets=observed.extend)
         except PackageError as error:
-            assert "markdown_blockquote_complexity" in error.message, error.message
+            assert error.code == "markdown_blockquote_complexity", error.message
         else:
             raise AssertionError("Default blockquote budget accepted the document")
         os.environ.update(raised)

@@ -14,8 +14,8 @@ pytestmark = pytest.mark.unit
 def test_validate_shares_a_configured_budget_across_files_and_parses(
     mocker, monkeypatch
 ) -> None:
-    monkeypatch.setenv("MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS", "512")
-    monkeypatch.setenv("MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS", "5")
+    monkeypatch.setenv("MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS", "512.0")
+    monkeypatch.setenv("MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS", "5e0")
     mocker.patch.object(command, "_read_file", return_value=b"> A quotation.\n")
     parse = validation._MARKDOWN.parse
     budgets = []
@@ -43,6 +43,7 @@ def test_validate_shares_a_configured_budget_across_files_and_parses(
     ("name", "value"),
     [
         ("MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS", "private-test-value"),
+        ("MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS", "\uff15\uff11\uff12"),
         ("MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS", "private-test-value"),
         ("MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS", "nan"),
         ("MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS", "0"),

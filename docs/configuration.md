@@ -140,10 +140,12 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_CONVERSION_FONT_MANIFEST_PATH` | Required path | Both; image's locked font manifest |
 | `MARKWEAVE_CONVERSION_RETRY_AFTER_SECONDS` | Required positive integer | API responses in both profiles |
 
-The parser charges each line once per blockquote scan, accounting for both line length and a
-fixed cost per visit. A minimum work allowance lets small documents finish quickly even when
-some lines are revisited often. A configured visit limit below the default applies from the
-first scan. Raise `MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS` above 256 to increase both
+Each parse counts visits to its own physical lines and sets a weighted work allowance from
+the length of its source. The parser charges each line once per blockquote scan, accounting
+for both line length and a fixed cost per visit. A minimum work allowance lets small
+documents finish quickly even when some lines are revisited often. A configured visit limit
+below the default applies from the first scan. Raise
+`MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS` above 256 to increase both
 the per-line cap and the total work allowance proportionally. For example, 512 doubles both
 relative to the defaults.
 
@@ -154,8 +156,8 @@ consumes the range it examined returns its CPU time to the budget. The budget is
 across the Markdown parses of one forward request (including presentation previews), worker
 job, local conversion, `markweave validate` invocation, or CLI packaging operation for one
 Markdown source before remote upload. When packaging discovers both images and a bibliography,
-both scans use the same budget. Set the CLI's limits in the environment where `markweave` runs. Raise
-`MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS` for more CPU time. The work allowance is
+both scans use the same CPU budget. Set the CLI's limits in the environment where `markweave`
+runs. Raise `MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS` for more CPU time. The work allowance is
 controlled separately by the visit setting. Documents that exhaust both budgets need both
 settings raised.
 Other callers use the defaults per parse. Exhausting either budget returns a

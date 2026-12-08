@@ -30,7 +30,11 @@ from markweave.cli.batch import (
     SeparateFilesystem,
     check_path_descriptor,
 )
-from markweave.conversion.errors import ConversionError, reference_preview
+from markweave.conversion.errors import (
+    ConversionError,
+    ConversionErrorDetail,
+    reference_preview,
+)
 from markweave.conversion.source_format import decode_markdown
 
 ENTRYPOINT = "document.md"
@@ -227,11 +231,19 @@ def package_markdown(  # noqa: PLR0913 - explicit batch boundary hooks
         limits = configured_blockquote_limits()
     except ConversionError as error:
         raise PackageError(str(error), error.category) from None
-    with limits:
-        layout = _layout(references, text, scope, discover)
-        bibliography = (
-            _selected_bibliography(text) if observe_assets is not None else None
+    try:
+        with limits:
+            layout = _layout(references, text, scope, discover)
+            bibliography = (
+                _selected_bibliography(text) if observe_assets is not None else None
+            )
+    except ConversionError as error:
+        code = (
+            error.detail.value
+            if error.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+            else VALIDATION_CODE
         )
+        raise PackageError(str(error), code) from None
     paths = layout.images
     if bibliography is not None:
         bibliography = layout.place(bibliography)
@@ -317,16 +329,13 @@ def _local_destinations(
     text: str,
     discover: Callable[[str], tuple[str, ...]] | None = None,
 ) -> list[str]:
-    try:
-        return [
-            destination
-            for destination in dict.fromkeys(
-                (discover or references.image_destinations)(text)
-            )
-            if not references.is_remote_destination(destination)
-        ]
-    except ConversionError as error:
-        raise PackageError(str(error)) from None
+    return [
+        destination
+        for destination in dict.fromkeys(
+            (discover or references.image_destinations)(text)
+        )
+        if not references.is_remote_destination(destination)
+    ]
 
 
 def _decoded_path(destination: str, references: ModuleType) -> PurePosixPath:
@@ -390,10 +399,7 @@ def _open_base(
 def _selected_bibliography(text: str) -> PurePosixPath | None:
     from markweave.conversion.citations import bibliography_path  # noqa: PLC0415
 
-    try:
-        return bibliography_path(text)
-    except ConversionError as error:
-        raise PackageError(str(error)) from None
+    return bibliography_path(text)
 
 
 def _may_reference_images(text: str) -> bool:

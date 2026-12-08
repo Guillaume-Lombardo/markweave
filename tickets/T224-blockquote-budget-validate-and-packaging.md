@@ -13,16 +13,19 @@ project: Markdown to DOCX and PDF Converter
 
 T198 and T207 bound markdown-it-py blockquote parsing with a visit limit, a weighted work allowance,
 and a CPU-time budget that operators can raise. Forward requests, worker jobs, and local conversion
-share one configured budget per operation. `markweave validate` and the bibliography path in remote
-packaging still use per-parse defaults: they ignore the operator settings and reset the budget on
-each parse. This was the optional item of T207.
+share CPU time per operation. Each parse tracks visits to its own physical lines and computes its
+work allowance from the length of the source being parsed. Apply the same rules to
+`markweave validate` and CLI packaging, including bibliography discovery in the shared packager.
+This was the optional item of T207.
 
 ## Acceptance criteria
 
-- `markweave validate` and remote packaging share one blockquote budget per operation and honor the
-  configured limits.
-- Unit tests show that the budget is shared across parses; a real-clock regression with generated
-  fixtures shows bounded refusal at default limits and success with raised limits.
+- `markweave validate` and remote packaging share one CPU budget per operation. Both honor the
+  service's configured limits and keep line visits and weighted work accounting per parse.
+  Packaging reports blockquote complexity with the same diagnostic code as validation.
+- Unit tests cover the shared CPU budget, fresh per-parse counters, and configuration parity.
+  A real-clock regression with generated fixtures shows bounded refusal at default limits and
+  success with raised limits.
 - Documentation of the blockquote settings lists these paths.
 
 ## Dependencies
@@ -42,6 +45,9 @@ T207 optional scope, recorded in its mirror.
 - 2026-12-08: Shared the configured CPU budget across one validation invocation or one
   client-side packaging operation, including bibliography discovery in the shared packager.
   The 358 targeted tests and all Ruff and ty checks passed. Added a final-image test for CI.
+- 2026-12-08: Addressed review R1 by sharing the service's Pydantic field definitions with
+  the CLI and preserving the blockquote complexity code in packaging. Verified shared CPU
+  time and per-parse accounting, 514 targeted tests, Ruff, ty, and an isolated packaging install.
 
 ## Synchronization
 

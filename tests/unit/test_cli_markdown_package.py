@@ -682,10 +682,12 @@ def test_remote_convert_uses_the_configured_packaging_limit(
     monkeypatch.setenv(visits, "1")
 
     assert main(("--json", "convert", str(source))) == 1
-    assert "markdown_blockquote_complexity" in capsys.readouterr().err
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert error["code"] == "markdown_blockquote_complexity"
+    assert error["message"].startswith("[markdown_blockquote_complexity at ")
     client_factory.assert_not_called()
 
-    monkeypatch.setenv(visits, "512")
+    monkeypatch.setenv(visits, "512.0")
     assert main(("--json", "convert", str(source))) == 0
     assert json.loads(capsys.readouterr().out)["packaged_images"] == 1
     assert client.submit.call_args.kwargs["source_kind"] == "zip"
@@ -869,6 +871,7 @@ def test_package_shares_budget_between_image_and_bibliography_parses(
     (tmp_path / "refs.bib").write_text("@book{x}", encoding="utf-8")
     markdown = b"---\nbibliography: refs.bib\n---\n\n> A quotation.\n"
     parse = image_references.MARKDOWN.parse
+    allocate_counters = mocker.spy(markdown_blockquote._LineEnds, "__init__")
     budgets = []
 
     def observe_budget(*args, **kwargs):
@@ -896,6 +899,30 @@ def test_package_shares_budget_between_image_and_bibliography_parses(
     if reuse_budget:
         assert budgets[0] is outer_budget
     assert markdown_blockquote._blockquote_time_budget.get() is None
+    first, second = (call.args[0] for call in allocate_counters.call_args_list)
+    assert first.visits is not second.visits
+    assert first.visits == second.visits
+    assert sum(first.visits) > 0
+    assert first.remaining == second.remaining
+    assert first.remaining < 2 * markdown_blockquote._MIN_SCAN_BUDGET
+
+
+def test_packaging_preserves_blockquote_error_code_from_bibliography_discovery(
+    tmp_path: Path, mocker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS", "1")
+    markdown = ("---\nbibliography: refs.bib\n---\n\n" + NESTED_QUOTATION).encode()
+    observed = mocker.Mock()
+    with (
+        batch.OpenDirectory(tmp_path) as directory,
+        pytest.raises(PackageError) as raised,
+    ):
+        package_markdown(
+            directory, markdown, discover=lambda _: (), observe_assets=observed
+        )
+
+    assert raised.value.code == "markdown_blockquote_complexity"
+    observed.assert_not_called()
 
 
 def test_convert_rejects_invalid_blockquote_configuration_before_upload(

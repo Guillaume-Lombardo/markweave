@@ -36,7 +36,8 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 ### Fixed
 
 - `markweave validate` and CLI Markdown packaging honor the configured blockquote limits and
-  share the CPU-time budget across all parsing passes in each operation.
+  share the CPU-time budget across all parsing passes in each operation. Both report a
+  blockquote limit refusal as `markdown_blockquote_complexity`.
 - Authenticate GitHub release metadata reads in manual, scheduled, and release CI runs.
   Retry transient responses with bounded backoff and report the HTTP status when a read fails.
 - Display an unfinished HTML tag, such as `<b onclick=x` without a closing `>`, literally with a
