@@ -15,6 +15,12 @@ inputs:
   artifact-name:
     description: Name of the uploaded GitHub Actions artifact.
     default: markweave-documents
+outputs:
+  artifact-id:
+    description: >-
+      Numeric ID of the uploaded artifact. Pass it to actions/download-artifact
+      artifact-ids to download this exact upload later in the same job.
+    value: ${{ steps.upload.outputs.artifact-id }}
 runs:
   using: composite
   steps:
@@ -28,6 +34,7 @@ runs:
         MARKWEAVE_ACTION_IMAGE: ghcr.io/guillaume-lombardo/md-converter:0.10.0@sha256:3acdca288ee88d89460d805c273dfe83a2a53f62914fbd603347e70a2e919b91
       run: python3 "$GITHUB_ACTION_PATH/scripts/container/github_action.py"
     - name: Upload converted documents
+      id: upload
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.artifact-name }}

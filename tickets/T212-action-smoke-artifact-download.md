@@ -2,7 +2,7 @@
 ticket: T212
 linear_id: G1L-985
 linear_url: https://linear.app/g1lom/issue/G1L-985/t212-make-the-action-smoke-artifact-download-reliable
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -38,6 +38,14 @@ CI flake observed on PR #433 and PR #435.
 
 - 2026-12-08: Created in Linear (G1L-985) from the 2026-12-08 review and CI follow-up list.
   Not started.
+- 2026-12-08: The Action exposes the upload's `artifact-id` output (documented in `action.yml` and
+  `docs/github-action-pre-commit.md`). The smoke workflow requires a numeric ID, downloads by
+  `artifact-ids` instead of by name, and retries once after 10 seconds because
+  `actions/download-artifact` still resolves IDs through the run's artifact listing. A missing
+  artifact fails the retry with "None of the provided artifact IDs were found", and the
+  verification step names any missing file. `scripts/ci/validate_ci.py` allows
+  `continue-on-error` only on the first smoke download and pins both retry conditions; the
+  canonical digest and tests are updated.
 
 ## Synchronization
 

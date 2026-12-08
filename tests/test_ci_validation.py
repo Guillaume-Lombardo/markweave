@@ -978,6 +978,28 @@ def test_all_committed_workflows_have_explicit_policies() -> None:
         ("pull_request:", "pull_request_target:", "triggers do not match"),
         ("contents: read", "contents: write", "permissions must be exactly"),
         ("      - action.yml\n", "", "canonical policy"),
+        (
+            "          artifact-ids: ${{ steps.convert.outputs.artifact-id }}\n",
+            "          name: markweave-action-smoke\n",
+            "canonical policy",
+        ),
+        ("        continue-on-error: true\n", "", "fields do not match"),
+        (
+            "        continue-on-error: true\n",
+            "        continue-on-error: false\n",
+            "only with the literal value true",
+        ),
+        (
+            "        if: steps.download.outcome == 'failure'\n",
+            "        if: always()\n",
+            "condition does not match",
+        ),
+        (
+            "      - name: Retry the artifact download by ID\n",
+            "      - name: Retry the artifact download by ID\n"
+            "        continue-on-error: true\n",
+            "fields do not match",
+        ),
     ],
 )
 def test_action_smoke_policy_guards_local_action_and_workflow_scope(
@@ -989,6 +1011,41 @@ def test_action_smoke_policy_guards_local_action_and_workflow_scope(
         workflow.replace(before, after, 1), workflow_name="action-smoke.yml"
     )
     assert any(diagnostic in error for error in errors)
+
+
+@pytest.mark.unit
+def test_action_smoke_downloads_the_uploaded_artifact_by_id_with_one_retry() -> None:
+    """Downloads use the Action's artifact ID, never a name lookup, and retry once."""
+    workflow = yaml.safe_load(
+        Path(".github/workflows/action-smoke.yml").read_text(encoding="utf-8")
+    )
+    steps = workflow["jobs"]["action-smoke"]["steps"]
+    by_name = {step["name"]: step for step in steps}
+    assert by_name["Convert the quickstart fixture"]["id"] == "convert"
+    downloads = [
+        step
+        for step in steps
+        if str(step.get("uses", "")).startswith("actions/download-artifact@")
+    ]
+    assert [step["name"] for step in downloads] == [
+        "Download the converted artifact by ID",
+        "Retry the artifact download by ID",
+    ]
+    for step in downloads:
+        assert step["with"] == {
+            "artifact-ids": "${{ steps.convert.outputs.artifact-id }}",
+            "path": "${{ runner.temp }}/markweave-action-smoke",
+        }
+    first, retry = downloads
+    assert first["continue-on-error"] is True
+    assert "continue-on-error" not in retry
+    assert retry["if"] == "steps.download.outcome == 'failure'"
+    wait = by_name["Wait before retrying the artifact download"]
+    assert wait["if"] == retry["if"]
+    assert "sleep 10" in wait["run"]
+    names = [step["name"] for step in steps]
+    assert names.index("Require the uploaded artifact ID") < names.index(first["name"])
+    assert names.index(wait["name"]) + 1 == names.index(retry["name"])
 
 
 def _release_qualification_dry_run_workflow() -> str:

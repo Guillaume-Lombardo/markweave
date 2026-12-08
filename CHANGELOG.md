@@ -30,6 +30,8 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   published image with local PPTX conversion; until then a `pptx` request fails before
   conversion with an actionable message.
 - The local traceability manifest records the template `kind` (`docx` or `pptx`).
+- The GitHub Action exposes the uploaded artifact's ID as the `artifact-id` output, so a later
+  step can download that exact upload with `actions/download-artifact` `artifact-ids`.
 
 ### Fixed
 
