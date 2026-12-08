@@ -56,7 +56,16 @@ This follows the CI and release evidence requirements of T22 and the candidate p
 - 2026-12-07: Created in Linear (G1L-962) from the post-merge follow-up review of the
   2026-12-06/07 deliveries. Not started.
 - 2026-12-08: Diagnosed the missing token on manual dispatches and updated the CI token scope,
-  bounded retries, and failure diagnostics. Three consecutive manual runs are pending.
+  bounded retries, and failure diagnostics in [PR #451].
+- 2026-12-08: Ruff formatting and lint, ty, and 568 release and CI policy tests passed.
+  The local default suite passed all 9,328 selected tests with 94.74% overall coverage and
+  90.61% branch coverage. Three consecutive manual runs on `296cc860` passed the
+  public alignment step: [48092601140], [48092792437], and [48098102800].
+
+[PR #451]: https://github.com/Guillaume-Lombardo/markweave/pull/451
+[48092601140]: https://github.com/Guillaume-Lombardo/markweave/actions/runs/48092601140
+[48092792437]: https://github.com/Guillaume-Lombardo/markweave/actions/runs/48092792437
+[48098102800]: https://github.com/Guillaume-Lombardo/markweave/actions/runs/48098102800
 
 ## Synchronization
 
