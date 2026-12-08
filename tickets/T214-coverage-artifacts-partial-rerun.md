@@ -2,7 +2,7 @@
 ticket: T214
 linear_id: G1L-987
 linear_url: https://linear.app/g1lom/issue/G1L-987/t214-keep-python-coverage-artifacts-valid-across-partial-ci-reruns
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -39,6 +39,10 @@ Observed during the partial rerun of CI run 48071862772 on `main` (`10fcec9f`).
 
 - 2026-12-08: Created in Linear (G1L-987) from the 2026-12-08 review and CI follow-up list.
   Not started.
+- 2026-12-08: Started implementation on `chore/t214-coverage-partial-rerun`.
+- 2026-12-08: The two light shards and distributed job now publish under stable names within
+  the workflow run, replacing their own reports on rerun. The validator and 315 workflow-policy
+  tests pass locally. Coverage thresholds remain at 90%. A hosted partial rerun is pending.
 
 ## Synchronization
 

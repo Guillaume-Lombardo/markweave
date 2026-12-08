@@ -517,7 +517,7 @@ READ_ONLY_WORKFLOW_POLICIES = {
             ),
             ("mutation", "Retain mutation evidence"): "${{ always() }}",
         },
-        canonical_digest="bf2fceaf2c4a0f30d52ed0ed31d87c75a42fc9f4c539ac94d8945c674fc1148e",
+        canonical_digest="d4c5928bd31f9e37cfeb3fc4f3d77fc40227eb6ea94b6a1d3f2d27cc0b8a8589",
     ),
     "mutation.yml": WorkflowPolicy(
         triggers=frozenset({"schedule", "workflow_dispatch"}),
@@ -1041,7 +1041,7 @@ def _validate_public_alignment_credentials(
 
 
 def _validate_light_sharding(workflow: Mapping[str, Any]) -> list[str]:
-    """Require exhaustive shards and same-attempt coverage before the final gate."""
+    """Require exhaustive shards and current-run coverage before the final gate."""
     jobs = _mapping(workflow.get("jobs")) or {}
     tests = _mapping(jobs.get("python-tests")) or {}
     distributed = _mapping(jobs.get("python-distributed-coverage")) or {}
@@ -1115,7 +1115,8 @@ def _validate_light_sharding(workflow: Mapping[str, Any]) -> list[str]:
             "Retain shard coverage",
             "with",
             {
-                "name": "light-coverage-${{ github.run_attempt }}-${{ matrix.shard }}",
+                "name": "light-coverage-${{ matrix.shard }}",
+                "overwrite": True,
                 "path": ".coverage",
                 "include-hidden-files": True,
                 "if-no-files-found": "error",
@@ -1127,7 +1128,8 @@ def _validate_light_sharding(workflow: Mapping[str, Any]) -> list[str]:
             "Retain distributed coverage",
             "with",
             {
-                "name": "distributed-coverage-${{ github.run_attempt }}",
+                "name": "distributed-coverage",
+                "overwrite": True,
                 "path": ".coverage",
                 "include-hidden-files": True,
                 "if-no-files-found": "error",
@@ -1139,7 +1141,7 @@ def _validate_light_sharding(workflow: Mapping[str, Any]) -> list[str]:
             "Download distributed coverage",
             "with",
             {
-                "name": "distributed-coverage-${{ github.run_attempt }}",
+                "name": "distributed-coverage",
                 "path": "artifacts/distributed-coverage",
             },
         ),
@@ -1150,7 +1152,7 @@ def _validate_light_sharding(workflow: Mapping[str, Any]) -> list[str]:
             f"Download {('first', 'second')[index]} shard coverage",
             "with",
             {
-                "name": f"light-coverage-${{{{ github.run_attempt }}}}-{index}",
+                "name": f"light-coverage-{index}",
                 "path": f"artifacts/light-coverage/{index}",
             },
         )
