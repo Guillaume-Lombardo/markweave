@@ -26,7 +26,10 @@ from markweave.broker.models import (
     policy_specification_evidence,
 )
 from markweave.broker.protocol import AcknowledgeRequest
-from markweave.broker.reconciliation_protocol import ReconciliationRequest
+from markweave.broker.reconciliation_protocol import (
+    ReconciliationRequest,
+    ReconciliationResponse,
+)
 from markweave.broker.service import IsolationBrokerService
 from markweave.config import Settings, StorageProfile
 from markweave.jobs.models import JobOutput, JobSubmission
@@ -923,8 +926,12 @@ def test_sqlite_reversion_options_migration_preserves_populated_jobs(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("configured_principal", [True, False])
 def test_sqlite_reverse_lease_cap_e2e_seed_is_recovered_as_exhausted(
-    tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture[str],
+    configured_principal: bool,
 ) -> None:
     engine = create_database_engine(standalone_database_url(tmp_path))
     upgrade_database(engine)
@@ -933,12 +940,19 @@ def test_sqlite_reverse_lease_cap_e2e_seed_is_recovered_as_exhausted(
     owner = _user(SqlUserRepository(engine), "ReverseLeaseSeed")
     queued, _ = repository.create(submission(owner.id))
     repository.activate_source(queued.id, NOW)
+    # The held worker restarted reconciliation and slept before completing it.
+    held_cursor = repository.begin_reconciliation(
+        PRINCIPAL, "held-worker", uuid4(), NOW, LEASE_END
+    )
     mocker.patch.object(
         Settings,
         "load",
         return_value=SimpleNamespace(
             storage_profile=StorageProfile.STANDALONE,
             standalone_data_directory=tmp_path,
+            reversion_broker_principal_id=(
+                PRINCIPAL.principal_id if configured_principal else None
+            ),
             reversion_worker_max_lease_recoveries=2,
         ),
     )
@@ -952,6 +966,28 @@ def test_sqlite_reverse_lease_cap_e2e_seed_is_recovered_as_exhausted(
     seeded = repository.get_internal(queued.id)
     assert seeded is not None and seeded.state is ReversionJobState.RUNNING
     assert seeded.attempt == 3
+    # The restarted worker takes over the expired reconciliation lease and
+    # completes it around the pre-intent attempt, which the broker never saw.
+    takeover = uuid4()
+    after_lease = LEASE_END + timedelta(seconds=1)
+    cursor = repository.begin_reconciliation(
+        PRINCIPAL,
+        "restarted-worker",
+        takeover,
+        after_lease,
+        after_lease + timedelta(seconds=30),
+    )
+    assert cursor == held_cursor
+    for _ in range(2):
+        repository.record_reconciliation_page(
+            PRINCIPAL,
+            takeover,
+            ReconciliationResponse(
+                uuid4(), PRINCIPAL.principal_id, cursor, cursor, None, True
+            ),
+            after_lease,
+        )
+    repository.complete_reconciliation(PRINCIPAL, takeover, after_lease)
     assert (
         repository.claim_recovery(
             "recovery", datetime.now(UTC), datetime.now(UTC) + timedelta(seconds=10), 4

@@ -525,67 +525,89 @@ def exercise_reversion_lease_recovery_cap(  # noqa: PLR0915 - shared lifecycle a
     _assert_exhausted(lifecycle, unbound, 2, last_token)
     assert lifecycle.recover(1) == ReversionLeaseRecoveryResult(0, 0, 0)
 
-    # A persistent repository error rejects every publication. The attempt with
-    # a committed create intent stays blocked until its proof is durable.
+    # A persistent repository error rejects every publication, so each proven
+    # attempt loses its lease until the limit fails the job.
     persistent = lifecycle.queue()
-    event.listen(engine, "before_cursor_execute", reject_reverse_publication)
+    rejected_publications = 0
+
+    def reject_counted(
+        connection: object, cursor: object, statement: str, *arguments: object
+    ) -> None:
+        nonlocal rejected_publications
+        try:
+            reject_reverse_publication(connection, cursor, statement, *arguments)
+        except OperationalError:
+            rejected_publications += 1
+            raise
+
+    event.listen(engine, "before_cursor_execute", reject_counted)
     try:
-        attempt_id, lease_token = lifecycle.claim(persistent)
-        lifecycle.reserve(persistent, attempt_id, lease_token)
-        repository.record_active_termination_proof(
-            persistent,
-            attempt_id,
-            "cap-worker",
-            lease_token,
-            lifecycle.proof(attempt_id),
-            lifecycle.now,
-        )
-        with pytest.raises(ReversionJobRepositoryError) as rejected:
-            repository.succeed(
+        for attempt in (1, 2):
+            attempt_id, last_token = lifecycle.claim(persistent)
+            lifecycle.reserve(persistent, attempt_id, last_token)
+            repository.record_active_termination_proof(
                 persistent,
                 attempt_id,
                 "cap-worker",
-                lease_token,
-                reversion_result_object_id(persistent, 1),
-                ReverseOutputMode.MARKDOWN,
-                "5" * 64,
-                64,
-                trace(),
+                last_token,
+                lifecycle.proof(attempt_id),
                 lifecycle.now,
-                lifecycle.now + CAP_RETENTION,
             )
-        assert "private database diagnostic" not in str(rejected.value)
-        lifecycle.expire()
-        assert lifecycle.recover(1) == ReversionLeaseRecoveryResult(1, 0, 0)
-
-        attempt_id, last_token = lifecycle.claim(persistent)
-        lifecycle.reserve(persistent, attempt_id, last_token)
-        lifecycle.expire()
-        assert lifecycle.recover(1) == ReversionLeaseRecoveryResult(0, 0, 0)
-        blocked = repository.get_internal(persistent)
-        assert blocked is not None and blocked.state is ReversionJobState.RUNNING
-        assert blocked.error_code is None and blocked.attempt == 2
-        (recovery,) = repository.claim_recovery(
-            "cap-recovery", lifecycle.now, lifecycle.now + CAP_LEASE, 10
-        )
-        assert recovery.attempt_id == attempt_id
-        assert recovery.recovery_token is not None
-        assert lifecycle.recover(1) == ReversionLeaseRecoveryResult(0, 0, 0)
-        termination = lifecycle.proof(attempt_id)
-        repository.record_recovery_termination_proof(
-            persistent,
-            attempt_id,
-            recovery.recovery_token,
-            termination,
-            lifecycle.now,
-        )
-        assert lifecycle.recover(1) == ReversionLeaseRecoveryResult(
-            0, 0, 0, (persistent,)
-        )
+            with pytest.raises(ReversionJobRepositoryError) as rejected:
+                repository.succeed(
+                    persistent,
+                    attempt_id,
+                    "cap-worker",
+                    last_token,
+                    reversion_result_object_id(persistent, attempt),
+                    ReverseOutputMode.MARKDOWN,
+                    "5" * 64,
+                    64,
+                    trace(),
+                    lifecycle.now,
+                    lifecycle.now + CAP_RETENTION,
+                )
+            assert "private database diagnostic" not in str(rejected.value)
+            assert rejected_publications == attempt
+            lifecycle.expire()
+            assert lifecycle.recover(1) == (
+                ReversionLeaseRecoveryResult(1, 0, 0)
+                if attempt == 1
+                else ReversionLeaseRecoveryResult(0, 0, 0, (persistent,))
+            )
     finally:
-        event.remove(engine, "before_cursor_execute", reject_reverse_publication)
+        event.remove(engine, "before_cursor_execute", reject_counted)
+    assert rejected_publications == 2
     _assert_exhausted(lifecycle, persistent, 2, last_token)
     assert lifecycle.recover(1) == ReversionLeaseRecoveryResult(0, 0, 0)
+
+    # An attempt with a committed create intent stays blocked at the limit until
+    # its termination proof is durable, and only then fails.
+    unproven = lifecycle.queue()
+    attempt_id, last_token = lifecycle.claim(unproven)
+    lifecycle.reserve(unproven, attempt_id, last_token)
+    lifecycle.expire()
+    assert lifecycle.recover(0) == ReversionLeaseRecoveryResult(0, 0, 0)
+    blocked = repository.get_internal(unproven)
+    assert blocked is not None and blocked.state is ReversionJobState.RUNNING
+    assert blocked.error_code is None and blocked.attempt == 1
+    (recovery,) = repository.claim_recovery(
+        "cap-recovery", lifecycle.now, lifecycle.now + CAP_LEASE, 10
+    )
+    assert recovery.attempt_id == attempt_id
+    assert recovery.recovery_token is not None
+    assert lifecycle.recover(0) == ReversionLeaseRecoveryResult(0, 0, 0)
+    termination = lifecycle.proof(attempt_id)
+    repository.record_recovery_termination_proof(
+        unproven,
+        attempt_id,
+        recovery.recovery_token,
+        termination,
+        lifecycle.now,
+    )
+    assert lifecycle.recover(0) == ReversionLeaseRecoveryResult(0, 0, 0, (unproven,))
+    _assert_exhausted(lifecycle, unproven, 1, last_token)
+    assert lifecycle.recover(0) == ReversionLeaseRecoveryResult(0, 0, 0)
     retained = repository.get_attempt(attempt_id)
     assert retained is not None and retained.termination_proof == termination
 

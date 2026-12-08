@@ -2534,17 +2534,28 @@ attempt_number = settings.reversion_worker_max_lease_recoveries + 1
 attempt_id = str(uuid4())
 lease_token = str(uuid4())
 worker_id = "abandoned-e2e-reverse-worker"
+# A restarted worker may hold an incomplete reconciliation lease on the
+# principal; a pre-intent attempt never reaches the broker, so reconciliation
+# completes around it exactly as after a real crash before the create intent.
+principal_filter = (
+    ()
+    if settings.reversion_broker_principal_id is None
+    else (
+        ReversionBrokerPrincipalRow.principal_id
+        == str(settings.reversion_broker_principal_id),
+    )
+)
 with managed_database_engine(url) as engine, engine.begin() as connection:
     principals = connection.execute(
         select(
             ReversionBrokerPrincipalRow.principal_id,
             ReversionBrokerPrincipalRow.create_sequence_high_water,
         )
-        .where(ReversionBrokerPrincipalRow.reconciliation_complete.is_(True))
+        .where(*principal_filter)
         .with_for_update()
     ).all()
     if len(principals) != 1:
-        raise SystemExit("reverse lease cap fixture needs one reconciled principal")
+        raise SystemExit("reverse lease cap fixture needs one persisted principal")
     principal_id, high_water = principals[0]
     sequence = high_water + 1
     connection.execute(

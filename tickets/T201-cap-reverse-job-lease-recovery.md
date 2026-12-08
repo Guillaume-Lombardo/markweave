@@ -57,6 +57,10 @@ Source: G1L-957 (T186) "Separate follow-up" note and the 2026-12-07 follow-up li
   termination-proof branches and a persistent publication error, and real Unix-broker supervisor
   tests. Added an owner-visible reverse exhaustion scenario to the final-image E2E harness for both
   profiles.
+- 2026-12-08: Applied review feedback. The final-image seed now selects the persisted broker
+  principal whatever its reconciliation state, since a restarted worker can hold an incomplete
+  reconciliation. Its test covers the takeover. The shared contract now drives two rejected
+  publications through the cap and keeps the missing-proof case as a separate scenario.
 
 ## Synchronization
 
