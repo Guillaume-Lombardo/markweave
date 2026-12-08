@@ -40,8 +40,7 @@ MISSING_LIGHT_SHARD_COMMAND = (
     "-n auto --dist loadgroup"
 )
 MISSING_COVERAGE_COMBINE_COMMAND = (
-    "missing required workflow command: 'set -euo pipefail\\n"
-    "test -s artifacts/light-coverage/0/.coverage\\n"
+    "missing required workflow command: 'set -euo pipefail\\nreports=(\\n"
 )
 MISSING_CHANGED_COVERAGE_COMMAND = (
     "missing required workflow command: "
@@ -2885,28 +2884,49 @@ def test_python_source_discovery_excludes_installed_package_managers(
             "light sharding contract mismatch: Retain shard coverage",
         ),
         (
-            "light-coverage-${{ github.run_attempt }}-1",
-            "light-coverage-1-1",
+            "name: light-coverage-${{ matrix.shard }}",
+            "name: light-coverage-${{ github.run_attempt }}-${{ matrix.shard }}",
+            "light sharding contract mismatch: Retain shard coverage",
+        ),
+        (
+            "name: light-coverage-${{ matrix.shard }}\n          overwrite: true",
+            "name: light-coverage-${{ matrix.shard }}",
+            "light sharding contract mismatch: Retain shard coverage",
+        ),
+        (
+            "name: light-coverage-1",
+            "name: light-coverage-${{ github.run_attempt }}-1",
             "light sharding contract mismatch: Download second shard coverage",
         ),
         (
-            "test -s artifacts/light-coverage/1/.coverage",
-            "true",
+            "            artifacts/light-coverage/1/.coverage\n",
+            "",
             MISSING_COVERAGE_COMBINE_COMMAND,
         ),
         (
-            "test -s artifacts/distributed-coverage/.coverage",
-            "true",
+            "            artifacts/distributed-coverage/.coverage\n",
+            "",
             MISSING_COVERAGE_COMBINE_COMMAND,
         ),
         (
-            "distributed-coverage-${{ github.run_attempt }}",
-            "distributed-coverage-1",
-            "light sharding contract mismatch: Retain distributed coverage",
+            "name: light-coverage-0\n          path: artifacts/light-coverage/0",
+            "name: light-coverage-0\n          github-token: ${{ github.token }}\n"
+            "          run-id: 12345\n          path: artifacts/light-coverage/0",
+            "light sharding contract mismatch: Download first shard coverage",
         ),
         (
-            "artifacts/distributed-coverage/.coverage\n          uv run coverage combine",
-            "artifacts/distributed-coverage/.coverage\n          uv run coverage json",
+            'uv run python -W error -m scripts.ci.combine_coverage "${reports[@]}"\n',
+            "true\n",
+            MISSING_COVERAGE_COMBINE_COMMAND,
+        ),
+        (
+            "python -W error -m scripts.ci.combine_coverage",
+            "python -m scripts.ci.combine_coverage",
+            MISSING_COVERAGE_COMBINE_COMMAND,
+        ),
+        (
+            "python -W error -m scripts.ci.combine_coverage",
+            "python -W error -m coverage combine",
             MISSING_COVERAGE_COMBINE_COMMAND,
         ),
         (
@@ -2950,9 +2970,21 @@ def test_python_source_discovery_excludes_installed_package_managers(
             "distributed coverage must run the complete storage cohort",
         ),
         (
-            "name: distributed-coverage-${{ github.run_attempt }}",
-            "name: distributed-coverage-1",
+            "name: distributed-coverage\n          overwrite: true",
+            "name: distributed-coverage-${{ github.run_attempt }}\n"
+            "          overwrite: true",
             "light sharding contract mismatch: Retain distributed coverage",
+        ),
+        (
+            "name: distributed-coverage\n          overwrite: true",
+            "name: distributed-coverage",
+            "light sharding contract mismatch: Retain distributed coverage",
+        ),
+        (
+            "name: distributed-coverage\n          path: artifacts/distributed-coverage",
+            "name: distributed-coverage-${{ github.run_attempt }}\n"
+            "          path: artifacts/distributed-coverage",
+            "light sharding contract mismatch: Download distributed coverage",
         ),
         (
             "path: artifacts/distributed-coverage",
@@ -2968,11 +3000,15 @@ def test_python_source_discovery_excludes_installed_package_managers(
         "one-worker",
         "coverage-without-distributed",
         "hidden-coverage-file",
+        "attempt-specific-shard-upload",
+        "shard-overwrite-required",
         "second-shard-artifact",
         "second-shard-check",
         "distributed-check",
-        "distributed-retain-name",
+        "cross-run-coverage-download",
         "combine-skipped",
+        "unreadable-coverage-warning-ignored",
+        "unverified-coverage-combine",
         "coverage-threshold",
         "gate-python-tests-result",
         "gate-python-coverage-result",
@@ -2981,6 +3017,8 @@ def test_python_source_discovery_excludes_installed_package_managers(
         "distributed-cohort-path",
         "distributed-bucket-preparation",
         "distributed-artifact-name",
+        "distributed-overwrite-required",
+        "attempt-specific-distributed-download",
         "distributed-artifact-path",
     ],
 )
