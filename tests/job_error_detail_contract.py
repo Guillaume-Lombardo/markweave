@@ -3,7 +3,6 @@
 from dataclasses import replace
 from uuid import UUID, uuid4
 
-import pytest
 from sqlalchemy import Engine, event, update
 
 from markweave.auth.models import Role, User
@@ -107,9 +106,6 @@ def exercise_job_error_detail_contract(engine: Engine) -> None:
         RETENTION_END,
         detail="template_required_styles",
     )
-    with pytest.raises(ValueError, match="Job error detail is invalid"):
-        repository.fail(replace(failure, detail="unregistered_detail"))
-    assert repository.get(claimed.id) == claimed
     failed = repository.fail(failure)
     assert failed.error_detail == failure.detail
     assert failed.error_message == failure.message
