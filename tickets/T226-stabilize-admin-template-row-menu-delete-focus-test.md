@@ -13,7 +13,7 @@ project: Markdown to DOCX and PDF Converter
 
 `web/tests/admin-templates-failure-coverage-2.test.tsx` > "deleting directly from the row menu
 returns focus to template search" failed intermittently on PR #453 (CI run 48094481796,
-attempt 2). The confirmation dialog was still present when the test expected it to close.
+attempt 2). The "Manage template" dialog was still open when the test expected it to close.
 A rerun passed.
 
 ## Acceptance criteria
@@ -41,8 +41,8 @@ the [T63](T63-nextjs-administration-session-settings.md) migration.
   the success notice rendered. The separate confirmation dialog closes first. The management
   dialog closes in a React effect, so the success notice alone does not establish that it has
   closed. The test now waits for all dialogs to leave the accessibility tree and for the search
-  field to regain focus. The sibling close checks use synchronous events or await the state
-  changes that close their dialogs.
+  field to regain focus. The neighboring creation test also waits for its dialog to close before
+  reopening it to verify the form reset.
 - The fixed test passed 30 consecutive Vitest runs with `--maxWorkers=1`. The test runner and a
   busy process shared one CPU. The original test passed 10 runs under the same local load. All
   40 tests in the three targeted administration suites passed with one worker.

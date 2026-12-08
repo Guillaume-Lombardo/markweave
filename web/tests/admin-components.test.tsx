@@ -294,7 +294,9 @@ test("template creation validates files, prevents duplicates, and reloads after 
   act(() => finishReload([fallback, preferred, archived]));
   expect(await screen.findByText("Template created.")).toBeVisible();
   expect(api.allTemplates).toHaveBeenCalledTimes(2);
-  expect(screen.queryByRole("dialog", { name: "New template" })).toBeNull();
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "New template" })).toBeNull(),
+  );
   fireEvent.click(screen.getByRole("button", { name: "New template" }));
   expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("");
   expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue("");
