@@ -2517,10 +2517,22 @@ e2e_phase_browser_runtime() {
     --base-url "$(application_base_url)" --profile "$profile" \
     --application-container "$application_name" --state-file "$lease_cap_state" \
     --artifact-dir "$temporary_directory/browser-artifacts"
+  # The reverse counterpart seeds a final attempt that crashed before its
+  # create intent, so recovery needs no termination proof (T201).
+  local reverse_lease_cap_state="$temporary_directory/reverse-lease-cap-state.json"
+  uv run python -m tests.e2e.service_workflow prepare-reverse-lease-recovery-cap \
+    --base-url "$(application_base_url)" --profile "$profile" \
+    --application-container "$application_name" --state-file "$reverse_lease_cap_state" \
+    --artifact-dir "$temporary_directory/browser-artifacts"
   use_browser_runtime
   uv run python -m tests.e2e.service_workflow verify-lease-recovery-cap \
     --base-url "$(application_base_url)" --profile "$profile" \
     --state-file "$lease_cap_state" --timeout-seconds 30 \
+    --artifact-dir "$temporary_directory/browser-artifacts"
+  wait_for_reverse_worker_broker
+  uv run python -m tests.e2e.service_workflow verify-reverse-lease-recovery-cap \
+    --base-url "$(application_base_url)" --profile "$profile" \
+    --state-file "$reverse_lease_cap_state" --timeout-seconds 60 \
     --artifact-dir "$temporary_directory/browser-artifacts"
 
   run_browser_test "$application_name" /e2e/browser-next-conversion-restart-prepare.test.mjs \

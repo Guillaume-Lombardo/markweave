@@ -265,6 +265,9 @@ class Settings(ConversionLimitSettings):
     reversion_worker_reconciliation_ack_batch_size: int | None = Field(
         default=None, gt=0
     )
+    reversion_worker_max_lease_recoveries: int = Field(
+        default=DEFAULT_MAX_LEASE_RECOVERIES, ge=0, le=MAX_LEASE_RECOVERIES
+    )
     conversion_max_images: int = Field(gt=0)
     conversion_max_diagrams: int = Field(gt=0)
     conversion_max_compression_ratio: float = Field(ge=1.0, allow_inf_nan=False)

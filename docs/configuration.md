@@ -206,6 +206,7 @@ forward worker and no production default is provided.
 | `MARKWEAVE_REVERSION_RUNNING_LIMIT` | Required positive global reverse-running claim cap; it does not replace shared queue admission |
 | `MARKWEAVE_REVERSION_WORKER_LEASE_SECONDS`, `MARKWEAVE_REVERSION_WORKER_HEARTBEAT_SECONDS`, `MARKWEAVE_REVERSION_WORKER_MAX_DURATION_SECONDS`, `MARKWEAVE_REVERSION_WORKER_INCOMPLETE_SUBMISSION_SECONDS`, `MARKWEAVE_REVERSION_WORKER_COLLECT_POLL_SECONDS` | Required positive attempt timings; heartbeat is shorter than lease and polling does not exceed heartbeat |
 | `MARKWEAVE_REVERSION_WORKER_RECOVERY_LEASE_SECONDS`, `MARKWEAVE_REVERSION_WORKER_RECOVERY_BATCH_SIZE`, `MARKWEAVE_REVERSION_WORKER_RECONCILIATION_ACK_BATCH_SIZE` | Required positive recovery and reconciliation bounds |
+| `MARKWEAVE_REVERSION_WORKER_MAX_LEASE_RECOVERIES` | Optional integer from 0 to 1,000, provisional default `3`; reverse lease recoveries allowed after the initial attempt |
 | `MARKWEAVE_REVERSION_WORKER_CLEANUP_LEASE_SECONDS`, `MARKWEAVE_REVERSION_WORKER_CLEANUP_INTERVAL_SECONDS`, `MARKWEAVE_REVERSION_WORKER_CLEANUP_BATCH_SIZE`, `MARKWEAVE_REVERSION_WORKER_ERROR_BACKOFF_SECONDS` | Required positive maintenance and retry bounds |
 
 The derived structured-PPTX limits are deterministic: archive entries use at least one entry and

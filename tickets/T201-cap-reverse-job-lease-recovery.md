@@ -46,6 +46,17 @@ Source: G1L-957 (T186) "Separate follow-up" note and the 2026-12-07 follow-up li
 
 - 2026-12-07: Created in Linear (G1L-973) from the 2026-12-07 owner-decision and follow-up
   tracking sync. Not started.
+- 2026-12-08: Started implementation on `fix/t201-reverse-lease-recovery-cap`.
+- 2026-12-08: Added the optional `MARKWEAVE_REVERSION_WORKER_MAX_LEASE_RECOVERIES` setting
+  (provisional default 3, range 0 to 1,000) and reused the stable `lease_recovery_exhausted` code
+  with a reverse-specific message. Recovery uses the durable reverse attempt counter. Expired
+  attempts with a create intent stay gated on a durable termination proof. Cancellation wins over
+  exhaustion. Each exhausted job emits a job-scoped `reversion_job_processing_failed` log and a
+  failure metric. The requeue count and the recovery-completed log exclude exhausted jobs.
+- 2026-12-08: Added unit tests, a shared SQLite/PostgreSQL repository contract covering both
+  termination-proof branches and a persistent publication error, and real Unix-broker supervisor
+  tests. Added an owner-visible reverse exhaustion scenario to the final-image E2E harness for both
+  profiles.
 
 ## Synchronization
 

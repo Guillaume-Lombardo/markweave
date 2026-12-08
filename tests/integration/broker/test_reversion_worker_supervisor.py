@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import io
+import json
+import logging
 import os
 from collections.abc import Callable
 from dataclasses import replace
@@ -12,7 +15,7 @@ from time import monotonic
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, event
 
 from markweave.auth.models import Role, User
 from markweave.broker.dispatch import BrokerDispatcher
@@ -60,9 +63,16 @@ from markweave.jobs.models import (
     JobSubmission,
 )
 from markweave.jobs.ports import CancellationProbe
+from markweave.observability import (
+    JsonLogFormatter,
+    OperationalMetrics,
+    QueueSnapshot,
+    configure_application_logging,
+)
 from markweave.persistence.reversion_jobs import SqlReversionJobRepository
 from markweave.persistence.schema import Base
 from markweave.persistence.sql import SqlUserRepository
+from markweave.reversion_jobs.errors import ReversionJobRepositoryError
 from markweave.reversion_jobs.models import ReversionJob, ReversionJobState
 from markweave.reversion_jobs.reconciliation import ReversionBrokerReconciler
 from markweave.reversion_jobs.runtime import (
@@ -76,9 +86,11 @@ from markweave.reversions.options import ReverseExtraction, ReversionOptions
 from markweave.storage import FilesystemObjectStore, ObjectKey, ObjectScope, ObjectStore
 from markweave.templates.models import TemplateVersion
 from tests.reversion_job_repository_contracts import (
+    CAP_MESSAGE,
     LEASE_END,
     NOW,
     PRINCIPAL,
+    reject_reverse_publication,
     submission,
 )
 from tests.unit.reversions.test_reversion_runtime_assembly import _settings
@@ -543,3 +555,131 @@ def test_production_components_keep_forward_live_across_unix_broker_reconnect(
         )
     finally:
         components.close()
+
+
+def _captured_logs(action: Callable[[], int]) -> tuple[int, list[dict[str, object]]]:
+    logger = configure_application_logging()
+    with io.StringIO() as stream:
+        handler = logging.StreamHandler(stream)
+        handler.setFormatter(JsonLogFormatter())
+        logger.addHandler(handler)
+        try:
+            result = action()
+        finally:
+            logger.removeHandler(handler)
+            handler.close()
+        return result, [json.loads(line) for line in stream.getvalue().splitlines()]
+
+
+def test_real_unix_worker_caps_persistent_publication_failures(
+    short_socket_directory: Path,
+) -> None:
+    repository, owner, engine = _repository()
+    objects = FilesystemObjectStore(short_socket_directory / "objects")
+    server, client, _service, _broker_runtime = _server(short_socket_directory)
+    clock = [NOW]
+    metrics = OperationalMetrics()
+    runtime = replace(
+        _runtime(repository, objects, client, clock),
+        policy=replace(POLICY, max_lease_recoveries=1),
+        metrics=metrics,
+    )
+    worker = ReversionWorker(runtime)
+    job = _queue(repository, objects, owner)
+    lease = timedelta(seconds=POLICY.lease_seconds + 1)
+    event.listen(engine, "before_cursor_execute", reject_reverse_publication)
+    try:
+        with server:
+            with pytest.raises(ReversionJobRepositoryError):
+                worker.run_once()
+            clock[0] += lease
+            assert worker.recover() == 1
+            with pytest.raises(ReversionJobRepositoryError):
+                worker.run_once()
+            clock[0] += lease
+            recovered, logs = _captured_logs(worker.recover)
+    finally:
+        event.remove(engine, "before_cursor_execute", reject_reverse_publication)
+
+    assert recovered == 0
+    failed = repository.get_owner(job.id, owner.id)
+    assert failed is not None and failed.state is ReversionJobState.FAILED
+    assert failed.attempt == 2 and failed.result_object_id is None
+    assert failed.error_code == "lease_recovery_exhausted"
+    assert failed.error_message == CAP_MESSAGE
+    attempts = repository.list_attempts(job.id)
+    assert len(attempts) == 2
+    assert all(attempt.proof_acknowledged_at is not None for attempt in attempts)
+    (failure_log,) = (
+        entry for entry in logs if str(entry["event"]).startswith("reversion_job")
+    )
+    assert {key: failure_log[key] for key in failure_log.keys() - {"timestamp"}} == {
+        "event": "reversion_job_processing_failed",
+        "level": "info",
+        "job_id": str(job.id),
+        "operation": "reversion_recovery",
+        "error_code": "lease_recovery_exhausted",
+    }
+    assert "private database diagnostic" not in json.dumps(logs)
+    rendered = metrics.render(QueueSnapshot(0, 0, 0))
+    assert (
+        'md_converter_reversion_job_failures_total{code="lease_recovery_exhausted"} 1'
+        in rendered
+    )
+    assert "md_converter_reversion_recoveries_total" not in rendered
+    engine.dispose()
+
+
+def test_real_unix_recovery_fails_capped_attempt_only_after_durable_proof(
+    short_socket_directory: Path,
+) -> None:
+    repository, owner, engine = _repository()
+    objects = FilesystemObjectStore(short_socket_directory / "objects")
+    server, client, service, broker_runtime = _server(short_socket_directory)
+    clock = [NOW]
+    runtime = replace(
+        _runtime(repository, objects, client, clock),
+        policy=replace(POLICY, max_lease_recoveries=0),
+    )
+    worker = ReversionWorker(runtime)
+    job = _queue(repository, objects, owner)
+    try:
+        with server:
+            worker.reconcile()
+            claimed = repository.claim("crashed-worker", PRINCIPAL, clock[0], LEASE_END)
+            assert claimed is not None and claimed.id == job.id
+            assert (
+                claimed.current_attempt_id is not None
+                and claimed.lease_token is not None
+            )
+            repository.reserve_create_intent(
+                claimed.id,
+                claimed.current_attempt_id,
+                "crashed-worker",
+                claimed.lease_token,
+                BROKER_POLICY.revision,
+                policy_specification_evidence(BROKER_POLICY),
+                clock[0],
+            )
+            clock[0] = LEASE_END + timedelta(seconds=1)
+            broker_runtime.inject_fault("hard_terminate", point="after")
+            with pytest.raises(BrokerError):
+                worker.recover()
+            assert not service.ready
+            blocked = repository.get_internal(job.id)
+            assert blocked is not None and blocked.state is ReversionJobState.RUNNING
+            assert blocked.error_code is None
+            unproven = repository.get_attempt(claimed.current_attempt_id)
+            assert unproven is not None and unproven.termination_proof is None
+
+            clock[0] += timedelta(seconds=POLICY.recovery_lease_seconds + 1)
+            assert worker.recover() == 0
+            assert service.ready
+        failed = repository.get_internal(job.id)
+        assert failed is not None and failed.state is ReversionJobState.FAILED
+        assert failed.error_code == "lease_recovery_exhausted"
+        proven = repository.get_attempt(claimed.current_attempt_id)
+        assert proven is not None and proven.termination_proof is not None
+        assert proven.proof_acknowledged_at is not None
+    finally:
+        engine.dispose()

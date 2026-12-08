@@ -305,6 +305,23 @@ def log_event(event: str, *, level: int = logging.INFO, **fields: object) -> Non
     configure_application_logging().log(level, event, extra=validated)
 
 
+def log_reversion_failure(code: str, *, recovered_job_id: UUID | None = None) -> None:
+    """Emit one content-free reverse terminal-failure event.
+
+    A failure decided by lease recovery names its job and the recovery operation.
+    """
+
+    if recovered_job_id is None:
+        log_event("reversion_job_processing_failed", error_code=code)
+    else:
+        log_event(
+            "reversion_job_processing_failed",
+            job_id=str(recovered_job_id),
+            operation="reversion_recovery",
+            error_code=code,
+        )
+
+
 class CorrelationMiddleware:
     """Bind server-generated request correlation without reading request bodies."""
 
@@ -597,13 +614,15 @@ class OperationalMetrics:
         if changed:
             log_event("reversion_runtime_status_changed", runtime_state=state)
 
-    def record_reversion_failure(self, code: str) -> None:
+    def record_reversion_failure(
+        self, code: str, *, recovered_job_id: UUID | None = None
+    ) -> None:
         """Record one reverse job that reached the failed terminal state."""
 
         if code not in _LOG_ERROR_CODES:
             raise ValueError("Reverse failure code is invalid")
         self._increment("md_converter_reversion_job_failures_total", code=code)
-        log_event("reversion_job_processing_failed", error_code=code)
+        log_reversion_failure(code, recovered_job_id=recovered_job_id)
 
     def record_reversion_fault(self, code: str) -> None:
         """Record one retryable reverse infrastructure/runtime fault."""

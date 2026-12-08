@@ -1,5 +1,12 @@
 """Stable reverse-job failures without document or infrastructure details."""
 
+from markweave.jobs.errors import LEASE_RECOVERY_EXHAUSTED
+
+REVERSION_LEASE_RECOVERY_EXHAUSTED = LEASE_RECOVERY_EXHAUSTED
+REVERSION_LEASE_RECOVERY_EXHAUSTED_MESSAGE = (
+    "Reverse conversion could not resume after repeated interruptions."
+)
+
 
 class ReversionJobError(RuntimeError):
     """Base class for expected durable reverse-job failures."""

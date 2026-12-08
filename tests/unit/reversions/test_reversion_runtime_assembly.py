@@ -183,6 +183,8 @@ def test_execution_settings_are_all_or_none_without_affecting_http_only(
         "reversion_retry_after_seconds",
         "reversion_result_retention_seconds",
         "reversion_active_limit_per_user",
+        # Optional with a provisional default, so it is never part of the group.
+        "reversion_worker_max_lease_recoveries",
     }
     for name in values.keys() - lifecycle:
         if name.startswith("reversion_"):

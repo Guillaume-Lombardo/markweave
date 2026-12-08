@@ -2508,6 +2508,188 @@ def verify_lease_recovery_cap(arguments: argparse.Namespace) -> None:
     expect(other.request("GET", location), 404, "lease cap ownership denial")
 
 
+_REVERSE_LEASE_CAP_SOURCE = b"{\\rtf1 Reverse lease recovery cap fixture}"
+_REVERSE_LEASE_CAP_SEED = """\
+import sys
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+from sqlalchemy import insert, select, update
+
+from markweave.config import Settings, StorageProfile
+from markweave.persistence.schema import (
+    ReversionAttemptRow,
+    ReversionBrokerPrincipalRow,
+    ReversionJobRow,
+)
+from markweave.persistence.sql import managed_database_engine, standalone_database_url
+
+settings = Settings.load()
+if settings.storage_profile is StorageProfile.STANDALONE:
+    url = standalone_database_url(settings.standalone_data_directory)
+else:
+    url = settings.distributed_database_url.get_secret_value()
+now = datetime.now(UTC)
+attempt_number = settings.reversion_worker_max_lease_recoveries + 1
+attempt_id = str(uuid4())
+lease_token = str(uuid4())
+worker_id = "abandoned-e2e-reverse-worker"
+with managed_database_engine(url) as engine, engine.begin() as connection:
+    principals = connection.execute(
+        select(
+            ReversionBrokerPrincipalRow.principal_id,
+            ReversionBrokerPrincipalRow.create_sequence_high_water,
+        )
+        .where(ReversionBrokerPrincipalRow.reconciliation_complete.is_(True))
+        .with_for_update()
+    ).all()
+    if len(principals) != 1:
+        raise SystemExit("reverse lease cap fixture needs one reconciled principal")
+    principal_id, high_water = principals[0]
+    sequence = high_water + 1
+    connection.execute(
+        update(ReversionBrokerPrincipalRow)
+        .where(ReversionBrokerPrincipalRow.principal_id == principal_id)
+        .values(create_sequence_high_water=sequence)
+    )
+    changed = connection.execute(
+        update(ReversionJobRow)
+        .where(
+            ReversionJobRow.id == sys.argv[1],
+            ReversionJobRow.state == "queued",
+            ReversionJobRow.source_ready.is_(True),
+            ReversionJobRow.attempt == 0,
+        )
+        .values(
+            state="running",
+            step="isolating",
+            updated_at=now,
+            attempt=attempt_number,
+            lease_owner=worker_id,
+            lease_token=lease_token,
+            heartbeat_at=now - timedelta(seconds=2),
+            lease_expires_at=now - timedelta(seconds=1),
+            current_attempt_id=attempt_id,
+        )
+    )
+    if changed.rowcount != 1:
+        raise SystemExit("reverse lease cap fixture was unexpectedly claimed")
+    # The final attempt crashed before reserving a create intent, so recovery
+    # needs no termination proof (T70/T71).
+    connection.execute(
+        insert(ReversionAttemptRow).values(
+            attempt_id=attempt_id,
+            job_id=sys.argv[1],
+            attempt_number=attempt_number,
+            worker_id=worker_id,
+            lease_token=lease_token,
+            leased_at=now - timedelta(seconds=3),
+            heartbeat_at=now - timedelta(seconds=2),
+            lease_expires_at=now - timedelta(seconds=1),
+            principal_id=principal_id,
+            create_sequence=sequence,
+        )
+    )
+print(attempt_number)
+"""
+
+
+def _submit_reverse_lease_cap(
+    owner: ServiceClient, idempotency_key: str
+) -> dict[str, Any]:
+    body, content_type = multipart(
+        [], [("source", "lease-cap.rtf", _REVERSE_LEASE_CAP_SOURCE)]
+    )
+    response = owner.request(
+        "POST",
+        "/api/v1/reversions",
+        body=body,
+        content_type=content_type,
+        mutate=True,
+        headers={"Idempotency-Key": idempotency_key},
+    )
+    expect(response, 202, "reverse lease cap submission")
+    return decode_object(response, "reverse lease cap submission")
+
+
+def prepare_reverse_lease_recovery_cap(arguments: argparse.Namespace) -> None:
+    """Seed one final pre-intent reverse attempt while execution is held (T201)."""
+    if not arguments.application_container:
+        raise WorkflowFailure("reverse lease cap: an application container is required")
+    admin = ServiceClient(arguments.base_url)
+    admin.login(arguments.admin_username, arguments.admin_password)
+    owner_name = f"reverse-lease-cap-{uuid.uuid4().hex[:12]}"
+    create_user(admin, owner_name, _LEASE_CAP_PASSWORD)
+    create_user(admin, f"{owner_name}-other", _LEASE_CAP_PASSWORD)
+    owner = ServiceClient(arguments.base_url)
+    owner.login(owner_name, _LEASE_CAP_PASSWORD)
+    job = _submit_reverse_lease_cap(owner, owner_name)
+    if job.get("state") != "queued":
+        raise WorkflowFailure("reverse lease cap: submission was not held in queue")
+    seeded = subprocess.run(
+        [
+            "podman",
+            "exec",
+            "-i",
+            arguments.application_container,
+            "python",
+            "-",
+            str(uuid.UUID(str(job["id"]))),
+        ],
+        input=_REVERSE_LEASE_CAP_SEED,
+        text=True,
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+    attempt = seeded.stdout.strip()
+    if not attempt.isdecimal():
+        raise WorkflowFailure("reverse lease cap: seeded attempt is invalid")
+    write_state(
+        arguments.state_file,
+        {
+            "owner": owner_name,
+            "location": f"/api/v1/reversions/{job['id']}",
+            "attempt": attempt,
+        },
+    )
+
+
+def verify_reverse_lease_recovery_cap(arguments: argparse.Namespace) -> None:
+    """Require the stable owner-visible failure for an exhausted reverse job."""
+    state = json.loads(arguments.state_file.read_text(encoding="utf-8"))
+    owner = ServiceClient(arguments.base_url)
+    owner.login(state["owner"], _LEASE_CAP_PASSWORD)
+    location = state["location"]
+    job = wait_for_job(owner, location, timeout_seconds=arguments.timeout_seconds)
+    if (
+        job.get("state") != "failed"
+        or job.get("error_code") != "lease_recovery_exhausted"
+        or job.get("error_message")
+        != "Reverse conversion could not resume after repeated interruptions."
+    ):
+        raise WorkflowFailure(
+            "reverse lease cap: owner did not receive the stable failure"
+        )
+    if job.get("attempt") != int(state["attempt"]):
+        raise WorkflowFailure("reverse lease cap: exhausted job was claimed again")
+    expect(
+        owner.request("GET", f"{location}/result"),
+        409,
+        "reverse lease cap result denial",
+    )
+    replay = _submit_reverse_lease_cap(owner, state["owner"])
+    if f"/api/v1/reversions/{replay.get('id')}" != location or (
+        replay.get("state") != "failed"
+    ):
+        raise WorkflowFailure(
+            "reverse lease cap: idempotent submission changed the failed job"
+        )
+    other = ServiceClient(arguments.base_url)
+    other.login(f"{state['owner']}-other", _LEASE_CAP_PASSWORD)
+    expect(other.request("GET", location), 404, "reverse lease cap ownership denial")
+
+
 def verify_login_origin(arguments: argparse.Namespace) -> None:
     """Exercise the browser-origin boundary without requiring valid credentials."""
     accepted = ServiceClient(arguments.base_url)
@@ -2571,6 +2753,8 @@ def build_parser() -> argparse.ArgumentParser:
             "verify-recovery",
             "prepare-lease-recovery-cap",
             "verify-lease-recovery-cap",
+            "prepare-reverse-lease-recovery-cap",
+            "verify-reverse-lease-recovery-cap",
             "verify-expiration",
             "seed-browser-prerequisites",
         ),
@@ -2640,6 +2824,8 @@ def validate_arguments(
             "verify-recovery",
             "prepare-lease-recovery-cap",
             "verify-lease-recovery-cap",
+            "prepare-reverse-lease-recovery-cap",
+            "verify-reverse-lease-recovery-cap",
             "verify-expiration",
             "seed-browser-prerequisites",
         }
@@ -2703,6 +2889,8 @@ def main(argv: list[str] | None = None) -> int:
         "verify-recovery": verify_recovery,
         "prepare-lease-recovery-cap": prepare_lease_recovery_cap,
         "verify-lease-recovery-cap": verify_lease_recovery_cap,
+        "prepare-reverse-lease-recovery-cap": prepare_reverse_lease_recovery_cap,
+        "verify-reverse-lease-recovery-cap": verify_reverse_lease_recovery_cap,
         "verify-expiration": verify_expiration,
         "seed-browser-prerequisites": seed_browser_prerequisites,
     }

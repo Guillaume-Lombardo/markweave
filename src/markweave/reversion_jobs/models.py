@@ -539,23 +539,38 @@ class ReversionFailure:
 
 @dataclass(frozen=True, slots=True)
 class ReversionLeaseRecoveryResult:
-    """Exact outcomes from one bounded expired-lease recovery transaction."""
+    """Exact outcomes from one bounded expired-lease recovery transaction.
+
+    ``failed`` counts abandoned incomplete uploads. Jobs whose expired attempt
+    exhausted the lease recovery limit are reported separately by identifier.
+    """
 
     requeued: int
     cancelled: int
     failed: int
+    exhausted_job_ids: tuple[UUID, ...] = ()
 
     def __post_init__(self) -> None:
         if any(type(value) is not int or value < 0 for value in self.outcomes):
             raise ValueError("Reverse recovery counts must be non-negative integers")
+        if (
+            type(self.exhausted_job_ids) is not tuple
+            or any(type(job_id) is not UUID for job_id in self.exhausted_job_ids)
+            or len(set(self.exhausted_job_ids)) != len(self.exhausted_job_ids)
+        ):
+            raise ValueError("Reverse exhausted recovery jobs must be distinct UUIDs")
 
     @property
     def outcomes(self) -> tuple[int, int, int]:
         return self.requeued, self.cancelled, self.failed
 
     @property
+    def exhausted(self) -> int:
+        return len(self.exhausted_job_ids)
+
+    @property
     def progressed(self) -> int:
-        return sum(self.outcomes)
+        return sum(self.outcomes) + self.exhausted
 
 
 @dataclass(frozen=True, slots=True)

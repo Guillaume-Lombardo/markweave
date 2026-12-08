@@ -9,6 +9,7 @@ from markweave.broker.models import (
     EvidenceDigest,
     TerminationProof,
 )
+from markweave.jobs.models import DEFAULT_MAX_LEASE_RECOVERIES
 from markweave.reversion_jobs.models import (
     ExpiredReversionObjects,
     ReversionAttempt,
@@ -131,6 +132,8 @@ class ReversionWorkerRepository(Protocol):  # pragma: no cover - structural port
         expires_at: datetime,
         incomplete_before: datetime,
         limit: int,
+        *,
+        max_lease_recoveries: int = DEFAULT_MAX_LEASE_RECOVERIES,
     ) -> ReversionLeaseRecoveryResult: ...
 
     def succeed(  # noqa: PLR0913, PLR0917 - atomic publication contract

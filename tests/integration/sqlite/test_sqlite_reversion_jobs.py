@@ -1,13 +1,16 @@
 """Real SQLite/filesystem reverse queue integration coverage."""
 
+import sys
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from importlib import import_module
 from pathlib import Path
 from threading import Barrier
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy import text
 
 from markweave.auth.models import Role, User
@@ -25,6 +28,7 @@ from markweave.broker.models import (
 from markweave.broker.protocol import AcknowledgeRequest
 from markweave.broker.reconciliation_protocol import ReconciliationRequest
 from markweave.broker.service import IsolationBrokerService
+from markweave.config import Settings, StorageProfile
 from markweave.jobs.models import JobOutput, JobSubmission
 from markweave.jobs.policy import JobAdmissionPolicy
 from markweave.persistence.jobs import SqlJobRepository
@@ -54,6 +58,7 @@ from markweave.reversion_jobs.models import (
 from markweave.reversion_jobs.policy import ReversionAdmissionPolicy
 from markweave.reversion_jobs.reconciliation import ReversionBrokerReconciler
 from markweave.reversions.options import ReverseExtraction
+from tests.e2e import service_workflow
 from tests.reversion_job_repository_contracts import (
     LEASE_END,
     NOW,
@@ -62,6 +67,7 @@ from tests.reversion_job_repository_contracts import (
     RETENTION_END,
     complete_empty_reconciliation,
     exercise_reversion_job_repository_contract,
+    exercise_reversion_lease_recovery_cap,
     proof,
     submission,
     trace,
@@ -404,6 +410,15 @@ def test_sqlite_reverse_recovery_without_create_intent_and_incomplete_upload(
     assert recovered_job is not None and recovered_job.state is ReversionJobState.QUEUED
     incomplete = repository.get_internal(abandoned.id)
     assert incomplete is not None and incomplete.state is ReversionJobState.FAILED
+    engine.dispose()
+
+
+@pytest.mark.integration
+def test_sqlite_reverse_lease_recovery_cap(tmp_path: Path) -> None:
+    engine = create_database_engine(standalone_database_url(tmp_path))
+    upgrade_database(engine)
+    owner = _user(SqlUserRepository(engine), "LeaseCap")
+    exercise_reversion_lease_recovery_cap(engine, owner.id)
     engine.dispose()
 
 
@@ -905,3 +920,53 @@ def test_sqlite_reversion_options_migration_preserves_populated_jobs(
     tmp_path: Path,
 ) -> None:
     exercise_reversion_options_migration(standalone_database_url(tmp_path))
+
+
+@pytest.mark.integration
+def test_sqlite_reverse_lease_cap_e2e_seed_is_recovered_as_exhausted(
+    tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    engine = create_database_engine(standalone_database_url(tmp_path))
+    upgrade_database(engine)
+    repository = SqlReversionJobRepository(engine)
+    complete_empty_reconciliation(repository)
+    owner = _user(SqlUserRepository(engine), "ReverseLeaseSeed")
+    queued, _ = repository.create(submission(owner.id))
+    repository.activate_source(queued.id, NOW)
+    mocker.patch.object(
+        Settings,
+        "load",
+        return_value=SimpleNamespace(
+            storage_profile=StorageProfile.STANDALONE,
+            standalone_data_directory=tmp_path,
+            reversion_worker_max_lease_recoveries=2,
+        ),
+    )
+    mocker.patch.object(sys, "argv", ["-", str(queued.id)])
+
+    exec(  # noqa: S102 - the exact script the final-image E2E pipes to Python
+        compile(service_workflow._REVERSE_LEASE_CAP_SEED, "<seed>", "exec"), {}
+    )
+
+    assert capsys.readouterr().out == "3\n"
+    seeded = repository.get_internal(queued.id)
+    assert seeded is not None and seeded.state is ReversionJobState.RUNNING
+    assert seeded.attempt == 3
+    assert (
+        repository.claim_recovery(
+            "recovery", datetime.now(UTC), datetime.now(UTC) + timedelta(seconds=10), 4
+        )
+        == ()
+    )
+    result = repository.recover_expired_leases(
+        datetime.now(UTC) + timedelta(seconds=1),
+        RETENTION_END,
+        NOW - timedelta(days=1),
+        4,
+        max_lease_recoveries=2,
+    )
+    assert result == ReversionLeaseRecoveryResult(0, 0, 0, (queued.id,))
+    failed = repository.get_internal(queued.id)
+    assert failed is not None and failed.state is ReversionJobState.FAILED
+    assert failed.error_code == "lease_recovery_exhausted"
+    engine.dispose()

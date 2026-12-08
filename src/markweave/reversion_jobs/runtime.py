@@ -36,6 +36,7 @@ from markweave.broker.workspace_protocol import (
     WorkspaceStageRequest,
 )
 from markweave.config import ReversionBrokerTransport, Settings
+from markweave.jobs.models import DEFAULT_MAX_LEASE_RECOVERIES, MAX_LEASE_RECOVERIES
 from markweave.observability import OperationalMetrics
 from markweave.reversion_jobs.models import MAX_WORKER_ID_CHARACTERS
 from markweave.reversion_jobs.ports import ReversionWorkerRepository
@@ -75,6 +76,7 @@ class ReversionWorkerPolicy:
     cleanup_lease_seconds: float
     cleanup_batch_size: int
     running_limit: int = 1
+    max_lease_recoveries: int = DEFAULT_MAX_LEASE_RECOVERIES
 
     def __post_init__(self) -> None:
         durations = (
@@ -107,6 +109,11 @@ class ReversionWorkerPolicy:
             raise ValueError(
                 "Reverse collection polling must not exceed heartbeat timing"
             )
+        if (
+            type(self.max_lease_recoveries) is not int
+            or not 0 <= self.max_lease_recoveries <= MAX_LEASE_RECOVERIES
+        ):
+            raise ValueError("Reverse lease recovery limit is invalid")
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,6 +242,7 @@ def build_reversion_execution_policies(
         _required(settings.reversion_worker_cleanup_lease_seconds),
         _required(settings.reversion_worker_cleanup_batch_size),
         _required(settings.reversion_running_limit),
+        max_lease_recoveries=settings.reversion_worker_max_lease_recoveries,
     )
     return ReversionExecutionPolicies(
         AuthenticatedPrincipal(_required(settings.reversion_broker_principal_id)),
