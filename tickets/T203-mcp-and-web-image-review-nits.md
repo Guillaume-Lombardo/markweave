@@ -56,6 +56,16 @@ Source: 2026-12-07 follow-up list (T180 nits, T193 nits). Code: `src/markweave/m
 
 - 2026-12-07: Created in Linear (G1L-975) from the 2026-12-07 owner-decision and follow-up
   tracking sync. Not started.
+- 2026-12-08: Implemented on `fix/t203-mcp-and-web-image-nits`. MCP: `DEFAULT_DOWNLOAD_MAX_BYTES`
+  moved to the dependency-free `markweave.mcp.limits`, used by the CLI launcher and the server;
+  a deleted working directory with `--allow-dir` now fails with `working_directory_unavailable`
+  instead of asking for `--allow-dir`; `docs/mcp.md` documents that other directories under
+  `/home` and mounts below a grant are reachable; the password-database integration tests run
+  the CLI entry point with a controlled account entry. Web: the `/_next/image` 404 sends
+  `Referrer-Policy: same-origin` and `X-Content-Type-Options: nosniff`, and the rootless smoke
+  rejects the `@img` scope and every `@img+*` package. The stricter smoke found
+  `@img+colour@1.1.0` (a sharp-only dependency) in the image, so `web/Containerfile` now prunes
+  the whole `@img` family. Awaiting review.
 
 ## Synchronization
 

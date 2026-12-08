@@ -49,7 +49,7 @@ podman run --rm --network none --user 1001:0 --cap-drop all \
     exit 1
   fi
   optimizer="$(find /opt/markweave-web \
-    \( -name sharp -o -name "@img+sharp-*" -o -name "sharp-*.node" -o -name "libvips*.so*" \) \
+    \( -name sharp -o -name "@img" -o -name "@img+*" -o -name "sharp-*.node" -o -name "libvips*.so*" \) \
     -print -quit)"
   if [ -n "$optimizer" ]; then
     echo "Unexpected image optimizer package: $optimizer" >&2
@@ -138,8 +138,12 @@ done
 curl --fail --silent --output /dev/null "http://127.0.0.1:${router_port}/convert"
 curl --fail --silent --output /dev/null "http://127.0.0.1:${router_port}/login"
 curl --fail --silent --output /dev/null "http://127.0.0.1:${router_port}/change-password"
-test "$(curl --silent --show-error --header 'Accept: image/webp' --write-out '%{http_code}' \
-  "http://127.0.0.1:${router_port}/_next/image?url=%2Fmarkweave-logo.png&w=64&q=75")" = "404"
+image_headers="$(curl --silent --show-error --output /dev/null --dump-header - \
+  --header 'Accept: image/webp' \
+  "http://127.0.0.1:${router_port}/_next/image?url=%2Fmarkweave-logo.png&w=64&q=75")"
+grep --quiet '^HTTP/[0-9.]* 404' <<<"$image_headers"
+grep --quiet --ignore-case '^x-content-type-options: nosniff' <<<"$image_headers"
+grep --quiet --ignore-case '^referrer-policy: same-origin' <<<"$image_headers"
 test -z "$(curl --silent --head "http://127.0.0.1:${router_port}/convert" | \
   grep --ignore-case '^x-powered-by:' || true)"
 for path in \

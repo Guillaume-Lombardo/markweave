@@ -26,9 +26,12 @@ COPY web/next-env.d.ts web/next.config.ts web/postcss.config.mjs web/proxy.ts we
 RUN pnpm --filter @markweave/web run build \
     && TMPDIR=/tmp node web/scripts/prepare-runtime-build.mjs \
     && pnpm --filter @markweave/web deploy --prod --legacy /opt/markweave-web-production
-# The disabled image optimizer is the only consumer of sharp and its native packages.
+# The disabled image optimizer is the only consumer of sharp and its @img packages,
+# including the native builds and the pure JavaScript @img/colour helper.
 RUN rm -rf /opt/markweave-web-production/node_modules/.pnpm/sharp@* \
-    /opt/markweave-web-production/node_modules/.pnpm/@img+sharp-* \
+    /opt/markweave-web-production/node_modules/.pnpm/@img+* \
+    /opt/markweave-web-production/node_modules/.pnpm/node_modules/@img \
+    /opt/markweave-web-production/node_modules/@img \
     && find /opt/markweave-web-production/node_modules -type l \
         \( -name sharp -o -name 'sharp-*' \) -delete
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import pwd
 import socket
 import subprocess
 import sys
@@ -243,11 +242,49 @@ def test_mcp_standalone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     )
 
 
-def _start_mcp(cwd: Path, state: Path, home: str) -> subprocess.CompletedProcess[str]:
+# Run the real CLI entry point with a controlled password-database home, so the
+# result does not depend on the runner's account entry. The launcher can also
+# remove its working directory before the command starts.
+_LAUNCHER = """
+import os
+import pwd
+import sys
+
+from markweave.cli.main import main
+
+account_home, deleted_cwd, *arguments = sys.argv[1:]
+if account_home:
+    entry = pwd.struct_passwd(
+        ("markweave", "x", os.getuid(), os.getgid(), "", account_home, "/bin/sh")
+    )
+    pwd.getpwuid = lambda uid: entry
+if deleted_cwd:
+    os.chdir(deleted_cwd)
+    os.rmdir(deleted_cwd)
+raise SystemExit(main(["--json", "mcp", *arguments]))
+"""
+
+
+def _start_mcp(
+    cwd: Path,
+    state: Path,
+    home: str,
+    *arguments: str,
+    account_home: Path | None = None,
+    deleted_cwd: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
     # No service listens on the profile URL: the root check runs before whoami.
     ProfileStore(state).save(ConnectionProfile("default", "http://127.0.0.1:9"))
     return subprocess.run(
-        (str(Path(sys.executable).with_name("markweave")), "--json", "mcp"),
+        (
+            sys.executable,
+            "-I",
+            "-c",
+            _LAUNCHER,
+            str(account_home or ""),
+            str(deleted_cwd or ""),
+            *arguments,
+        ),
         cwd=cwd,
         env={
             "PATH": os.environ.get("PATH", ""),
@@ -265,16 +302,43 @@ def _start_mcp(cwd: Path, state: Path, home: str) -> subprocess.CompletedProcess
 
 @pytest.mark.integration
 @pytest.mark.parametrize("home", ["", "relative", "/nonexistent-markweave-home"])
+@pytest.mark.parametrize("location", ["home", "parent"])
 def test_mcp_start_refuses_the_account_home_from_the_password_database(
-    tmp_path: Path, home: str
+    tmp_path: Path, home: str, location: str
 ) -> None:
-    account_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
-    result = _start_mcp(account_home, tmp_path / "state", home)
+    account_home = tmp_path / "accounts" / "private-account"
+    account_home.mkdir(parents=True)
+    cwd = account_home if location == "home" else account_home.parent
+    result = _start_mcp(cwd, tmp_path / "state", home, account_home=account_home)
     assert result.returncode == 1
     assert result.stdout == ""
     assert json.loads(result.stderr)["error"]["code"] == "allow_dir_required"
     assert "Traceback" not in result.stderr
-    assert str(account_home) not in result.stderr
+    assert "private-account" not in result.stderr
+
+
+@pytest.mark.integration
+def test_mcp_start_from_a_deleted_directory_does_not_ask_for_allow_dir(
+    tmp_path: Path,
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    deleted = tmp_path / "deleted"
+    deleted.mkdir()
+    result = _start_mcp(
+        tmp_path,
+        tmp_path / "state",
+        str(tmp_path / "home"),
+        "--allow-dir",
+        str(project),
+        deleted_cwd=deleted,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    error = json.loads(result.stderr)["error"]
+    assert error["code"] == "working_directory_unavailable"
+    assert "--allow-dir" not in error["message"]
+    assert "Traceback" not in result.stderr
 
 
 @pytest.mark.integration
@@ -284,7 +348,9 @@ def test_mcp_start_refuses_home_root_and_symlinked_home(tmp_path: Path) -> None:
     link = tmp_path / "user"
     link.symlink_to(real, target_is_directory=True)
     for cwd in (Path("/"), real, real.parent):
-        result = _start_mcp(cwd, tmp_path / "state", str(link))
+        result = _start_mcp(
+            cwd, tmp_path / "state", str(link), account_home=tmp_path / "account"
+        )
         assert result.returncode == 1, cwd
         assert json.loads(result.stderr)["error"]["code"] == "allow_dir_required"
         assert str(real) not in result.stderr

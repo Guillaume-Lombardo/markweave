@@ -72,7 +72,15 @@ or an ancestor of your home directory, including `/`, pass an explicit directory
 the server. Markweave checks both `HOME` and the account home from the system user database,
 including symlink targets, and treats an empty `HOME` as unset. If neither home is known,
 either one is relative, or the check cannot complete, the server also asks for `--allow-dir`.
-Relative paths start at the working directory.
+Relative paths start at the working directory, so the server must start from an existing
+directory even when you pass `--allow-dir`.
+
+The home check only refuses your own home and its ancestors. When it succeeds, starting the
+server from a directory under `/home`, such as another account's home or a shared directory,
+can expose files there that belong to other users, as long as your account can read them and
+they meet the path restrictions below. The server also follows mount points: bind mounts and
+other file systems mounted below a granted directory are reachable through it. Grant the
+narrowest project directory instead.
 
 Inputs must be regular `.md`, `.markdown`, `.mkd`, or `.zip` files. Paths below a granted
 directory cannot contain hidden components, symlinks, or parent traversal. The CLI profile
