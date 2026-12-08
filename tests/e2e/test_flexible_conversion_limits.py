@@ -28,6 +28,7 @@ from tests.e2e.service_workflow import (
     submit_conversion,
     wait_for_job,
 )
+from tests.footnote_corpus import repeated_long_note
 from tests.golden.readme_inputs import (
     assert_readme_docx,
     assert_readme_pdf,
@@ -476,12 +477,7 @@ def test_final_image_neutralizes_nested_footnotes_and_bounds_pandoc_memory() -> 
     # 1.1 GiB of Pandoc heap, above both the default 640 MiB writer cap and the
     # 384 MiB cap of the E2E containers. The job fails once with a content-free
     # detail instead of exhausting the worker's memory and being replayed.
-    words = " ".join(f"private{index % 97}" for index in range(10_000))
-    heavy = (
-        "# Repeated notes\n\n"
-        + "".join(f"Paragraph {index}[^long].\n\n" for index in range(100))
-        + f"[^long]: {words}\n"
-    ).encode("utf-8")
+    heavy = repeated_long_note().encode("utf-8")
     _, location = submit_conversion(client, None, "docx", heavy)
     started = monotonic()
     failed = wait_for_job(client, location, timeout_seconds=120)
@@ -489,7 +485,7 @@ def test_final_image_neutralizes_nested_footnotes_and_bounds_pandoc_memory() -> 
     assert failed["error_code"] == "pandoc_failure"
     assert failed["error_detail"] == "memory_limit"
     assert failed["attempt"] == 1
-    assert "private" not in failed["error_message"].lower()
+    assert "word" not in failed["error_message"].lower()
     assert monotonic() - started < 120
     expect(client.request("GET", location + "/result"), 409, "refuse failed result")
     again = decode_object(client.request("GET", location), "poll the failed job")

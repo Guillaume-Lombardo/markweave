@@ -15,9 +15,14 @@ from markweave.conversion.errors import (
     ConversionErrorCode,
     ConversionErrorDetail,
 )
+from markweave.conversion.markdown_footnotes import footnote_expansion_limit
 from markweave.conversion.pandoc import MIB, PandocConfig, PandocDocxConverter
 from markweave.conversion.service import DocxConversionService
 from markweave.conversion.validation import ApprovedMarkdown, validate_markdown
+from tests.footnote_corpus import (
+    E2E_FOOTNOTE_EXPANSION_MAX_BYTES,
+    repeated_long_note,
+)
 from tests.golden.limits import ArchiveLimits
 from tests.golden.openxml import inspect_docx
 
@@ -80,6 +85,18 @@ def test_heap_overflow_is_a_terminal_memory_limit(tmp_path: Path) -> None:
     assert raised.value.code is ConversionErrorCode.PANDOC_FAILURE
     assert raised.value.detail is ConversionErrorDetail.MEMORY_LIMIT
     assert not list(tmp_path.iterdir())
+
+
+def test_admitted_note_copies_stop_at_the_heap_cap(tmp_path: Path) -> None:
+    # The final-image E2E input: validation admits it, Pandoc stops at its cap.
+    with footnote_expansion_limit(E2E_FOOTNOTE_EXPANSION_MAX_BYTES):
+        approved = validate_markdown(repeated_long_note())
+    started = time.monotonic()
+    with pytest.raises(ConversionError) as raised:
+        _converter(tmp_path).convert(approved, None)
+    assert time.monotonic() - started < 30
+    assert raised.value.code is ConversionErrorCode.PANDOC_FAILURE
+    assert raised.value.detail is ConversionErrorDetail.MEMORY_LIMIT
 
 
 def test_heap_cap_stops_a_cycle_the_scanner_missed(tmp_path: Path, mocker) -> None:

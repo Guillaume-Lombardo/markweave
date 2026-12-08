@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from contextlib import suppress
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from time import process_time
 
 import pytest
@@ -23,6 +24,10 @@ from markweave.conversion.validation import (
     PANDOC_READER,
     validate_document,
     validate_markdown,
+)
+from tests.footnote_corpus import (
+    E2E_FOOTNOTE_EXPANSION_MAX_BYTES,
+    repeated_long_note,
 )
 
 WARNING = "A footnote reference inside a footnote was kept as text."
@@ -198,6 +203,31 @@ def test_expansion_budget_never_refuses_an_admitted_source_by_size_alone() -> No
         assert neutralized(source) == source
     with footnote_expansion_limit(10), pytest.raises(ConversionError):
         neutralized(source + "\nb[^1]\n")
+
+
+@pytest.mark.unit
+def test_e2e_heap_input_fits_the_e2e_expansion_budget() -> None:
+    # The final-image heap test needs Pandoc to run: validation must accept it.
+    settings = Path("scripts/e2e/runtime-settings.sh").read_text(encoding="utf-8")
+    limits = dict(re.findall(r"--env (MARKWEAVE_CONVERSION_\w+)=(\d+)", settings))
+    assert "MARKWEAVE_CONVERSION_HARD_MAX_DECOMPRESSED_BYTES" not in settings
+    assert "MARKWEAVE_CONVERSION_UPLOAD_HARD_MAX_BYTES" not in settings
+    assert (
+        4
+        * max(
+            int(limits["MARKWEAVE_CONVERSION_UPLOAD_MAX_BYTES"]),
+            int(limits["MARKWEAVE_CONVERSION_MAX_DECOMPRESSED_BYTES"]),
+        )
+        == E2E_FOOTNOTE_EXPANSION_MAX_BYTES
+    )
+    source = repeated_long_note()
+    with footnote_expansion_limit(E2E_FOOTNOTE_EXPANSION_MAX_BYTES):
+        assert validate_markdown(source).warnings == ()
+    with (
+        footnote_expansion_limit(E2E_FOOTNOTE_EXPANSION_MAX_BYTES // 2),
+        pytest.raises(ConversionError),
+    ):
+        validate_markdown(source)
 
 
 @pytest.mark.unit
