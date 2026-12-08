@@ -112,10 +112,11 @@ them. Filters apply before `offset` and `limit`, and `total` counts only matchin
 filters preserves the complete owner-scoped history. Use `GET /api/v1/conversions/{job_id}` for one
 job. `DELETE` on the job requests cancellation.
 A failed job reports a stable `error_code` and a user-safe `error_message`. When a stable
-sub-code refines the failure, the response also includes `error_detail`; it is `raw_html` when
-Markdown validation rejected raw HTML. Choose client behavior from `error_code` and
-`error_detail`, never from the message text. Template failures report only the template
-validation category, never template content such as font or style names.
+sub-code refines the failure, the response also includes `error_detail`. Raw HTML is reported as
+`raw_html` and invalid Pandoc document structure as `invalid_pandoc_ast`. Choose client behavior
+from `error_code` and `error_detail`. Under `template_integrity`, validation failures have a
+`template_` detail such as `template_required_styles` or `template_font_contract`. A message may
+name a missing product-required style or layout. Template-supplied names are kept private.
 Completed output is available from `/result`; `/result/manifest` returns its traceability manifest.
 Word and PDF jobs expose the effective `document_options` in the job response and traceability
 manifest. PDF/A-2b and tagged PDF use a version 4 manifest with a `pdf_profile_applied` boolean.
@@ -218,7 +219,14 @@ selected model, then supplies the same `approved_endpoint` and `approved_model` 
 response contains a step ID and content-free state. `GET .../model-steps/{step_id}` reads its
 owner-scoped state from the shared database, including `intent`, a pending `proposal_id`, or
 an assistant `question_id` after completion.
-`DELETE .../model-steps/{step_id}` durably cancels an in-flight step from any replica. A cancelled,
+`DELETE .../model-steps/{step_id}` durably cancels an in-flight step from any replica. If the
+replica is running the call, it waits up to 500 ms for that call to release its egress slot before
+returning success. On timeout it returns `503 COMPOSER_SERVICE_UNAVAILABLE`. The cancellation is
+already durable and the caller can retry the same DELETE after a short delay to confirm release.
+A connection attempt to an unresponsive provider cannot be interrupted, so the 503 can repeat
+until the provider connection timeout. When another replica runs the call, the DELETE returns
+success before that replica frees its slot, which takes about 150 ms; a new step started
+immediately on that replica can still return `COMPOSER_CAPACITY_EXHAUSTED`. A cancelled,
 stale, unauthorized, or invalid result cannot create a proposal; a successful result creates only
 a pending proposal for human review. A pending proposal holds no execution slot while awaiting a
 decision. Running steps abandoned by a process restart expire safely without publishing output.

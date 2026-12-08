@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from markweave.conversion.errors import ConversionErrorDetail
 from markweave.http.responses import conversion_response
 from markweave.jobs.models import (
     ConversionJob,
@@ -104,6 +105,30 @@ def test_job_accepts_pandoc_default_and_rejects_partial_template_pair() -> None:
 def test_job_rejects_invalid_snapshots(changes: dict[str, object]) -> None:
     with pytest.raises(ValueError):
         job(**changes)
+
+
+@pytest.mark.parametrize("detail", [None, *ConversionErrorDetail])
+def test_failed_job_accepts_registered_error_details(
+    detail: ConversionErrorDetail | None,
+) -> None:
+    value = detail.value if detail is not None else None
+    failed = job(
+        state=JobState.FAILED,
+        error_code="validation",
+        error_message="Conversion failed validation.",
+        error_detail=value,
+    )
+    assert failed.error_detail == value
+
+
+def test_failed_job_rejects_unregistered_error_detail() -> None:
+    with pytest.raises(ValueError, match="Job error detail is invalid"):
+        job(
+            state=JobState.FAILED,
+            error_code="validation",
+            error_message="Conversion failed validation.",
+            error_detail="unknown_detail",
+        )
 
 
 def test_attempt_result_identifiers_are_distinct_and_component_versions_are_strict() -> (

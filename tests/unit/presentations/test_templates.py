@@ -24,8 +24,11 @@ def test_required_layouts_must_have_the_expected_names():
         roots[f"ppt/slideLayouts/slideLayout{index}.xml"] = root
     inspect_layouts(roots)
     roots.pop(next(iter(roots)))
-    with pytest.raises(TemplateValidationError, match="missing required"):
+    with pytest.raises(
+        TemplateValidationError, match=r"Pandoc layouts: Blank\."
+    ) as caught:
         inspect_layouts(roots)
+    assert caught.value.safe_for_job
 
 
 def test_reference_fonts_ignore_theme_placeholders_and_empty_families():

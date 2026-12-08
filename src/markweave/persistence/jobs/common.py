@@ -14,6 +14,7 @@ from sqlalchemy.sql.dml import Update
 from sqlalchemy.sql.elements import ColumnElement
 
 from markweave.conversion.document_options import DocumentOptions
+from markweave.conversion.errors import ConversionErrorDetail
 from markweave.jobs.errors import (
     JobRepositoryError,
 )
@@ -104,9 +105,17 @@ def _job(row: ConversionJobRow) -> ConversionJob:
         ),
         error_code=row.error_code,
         error_message=row.error_message,
-        error_detail=row.error_detail,
+        error_detail=_known_error_detail(row.error_detail),
         expires_at=_utc(row.expires_at),
     )
+
+
+def _known_error_detail(value: str | None) -> str | None:
+    """Drop a detail this release does not know, so newer rows stay readable."""
+
+    if value is None or value not in ConversionErrorDetail:
+        return None
+    return value
 
 
 def _component_versions(value: str) -> tuple[tuple[str, str], ...]:

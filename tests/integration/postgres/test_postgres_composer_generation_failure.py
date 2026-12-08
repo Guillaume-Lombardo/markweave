@@ -4,16 +4,23 @@ import os
 from pathlib import Path
 
 import pytest
+from pytest_mock import MockerFixture
 
 from markweave.config import Settings
-from tests.composer_generation_contract import assert_generation_validation_failure
+from tests.composer_generation_contract import (
+    FAILURES,
+    assert_generation_validation_failure,
+)
 from tests.functional.test_presentation_api import settings_for
 
 
 @pytest.mark.integration
 @pytest.mark.requires_postgres
 @pytest.mark.requires_s3
-def test_raw_html_generation_failure_in_distributed_profile(tmp_path: Path) -> None:
+@pytest.mark.parametrize("detail", FAILURES)
+def test_generation_failure_in_distributed_profile(
+    tmp_path: Path, detail: str, mocker: MockerFixture
+) -> None:
     settings = Settings.model_validate(
         settings_for(tmp_path).model_dump()
         | {
@@ -27,4 +34,4 @@ def test_raw_html_generation_failure_in_distributed_profile(tmp_path: Path) -> N
             "s3_secret_access_key": os.environ["MARKWEAVE_TEST_S3_SECRET_ACCESS_KEY"],
         }
     )
-    assert_generation_validation_failure(settings)
+    assert_generation_validation_failure(settings, detail, mocker)

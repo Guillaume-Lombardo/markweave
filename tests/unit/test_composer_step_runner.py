@@ -177,12 +177,85 @@ def test_cancelled_in_flight_result_never_reaches_proposal_gate(
     assert entered.wait(1)
     cancelled = runner.cancel(actor.id, step.draft_id, step.id)
     assert cancelled.status == "cancelled"
-    assert completed.wait(1)
+    assert completed.is_set()
     runner.close()
 
     repository.finish_model_step.assert_not_called()
     assert connection.chat.call_args.kwargs["max_output_tokens"] == 8
     repository.cancel_model_step.assert_any_call(actor.id, step.draft_id, step.id)
+
+
+@pytest.mark.unit
+def test_worker_observes_durable_cancellation_before_dispatch(
+    mocker: MockerFixture,
+) -> None:
+    repository = mocker.Mock(spec=SqlComposerModelStepRepository)
+    connection = mocker.Mock(spec=ConnectionService)
+    step = _step()
+    cancelled = replace(step, state="cancelled")
+    repository.start_model_step.return_value = (step, True)
+    repository.get_model_step.return_value = cancelled
+    repository.cancel_model_step.return_value = cancelled
+    runner = ComposerStepRunner(
+        repository, connection, maximum_active=1, lease=timedelta(seconds=2)
+    )
+    actor = ConnectionActor(step.owner_id, is_admin=False, can_manage_personal=True)
+
+    try:
+        runner.start(actor, step.draft_id, _input())
+        assert runner.cancel(actor.id, step.draft_id, step.id) == cancelled
+    finally:
+        runner.close()
+
+    repository.get_model_step.assert_any_call(actor.id, step.draft_id, step.id)
+    connection.chat.assert_not_called()
+
+
+@pytest.mark.unit
+def test_cancel_can_be_retried_after_the_egress_wait_expires(
+    mocker: MockerFixture,
+) -> None:
+    repository = mocker.Mock(spec=SqlComposerModelStepRepository)
+    connection = mocker.Mock(spec=ConnectionService)
+    step = _step()
+    cancelled = replace(step, state="cancelled")
+    repository.start_model_step.return_value = (step, True)
+    repository.get_model_step.return_value = step
+    repository.cancel_model_step.return_value = cancelled
+    entered, release = Event(), Event()
+
+    def blocked_chat(*_args: object, cancel_event: Event, **_kwargs: object) -> dict:
+        entered.set()
+        assert release.wait(2)
+        assert cancel_event.is_set()
+        return {"choices": [{"message": {"content": "Late proposal"}}]}
+
+    connection.chat.side_effect = blocked_chat
+    runner = ComposerStepRunner(
+        repository, connection, maximum_active=1, lease=timedelta(seconds=2)
+    )
+    actor = ConnectionActor(step.owner_id, is_admin=False, can_manage_personal=True)
+
+    try:
+        runner.start(actor, step.draft_id, _input())
+        assert entered.wait(1)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(
+                "markweave.http.composer_step_runner._CANCELLATION_EGRESS_WAIT_SECONDS",
+                0,
+            )
+            with pytest.raises(ComposerUnavailableError):
+                runner.cancel(actor.id, step.draft_id, step.id)
+        repository.cancel_model_step.assert_called_once_with(
+            actor.id, step.draft_id, step.id
+        )
+        release.set()
+        assert runner.cancel(actor.id, step.draft_id, step.id) == cancelled
+    finally:
+        release.set()
+        runner.close()
+
+    repository.finish_model_step.assert_not_called()
 
 
 @pytest.mark.unit

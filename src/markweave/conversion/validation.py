@@ -25,7 +25,11 @@ from markweave.conversion import image_references as _references
 from markweave.conversion.archive import ApprovedDocument, ApprovedResource
 from markweave.conversion.citations import CitationInputs
 from markweave.conversion.document_options import DocumentOptions
-from markweave.conversion.errors import ConversionError, validation_error
+from markweave.conversion.errors import (
+    ConversionError,
+    invalid_pandoc_ast,
+    validation_error,
+)
 from markweave.conversion.html_policy import (
     HtmlPolicy,
     raw_html_error,
@@ -709,7 +713,7 @@ def validate_pandoc_ast(
 ) -> None:
     """Validate bounded JSON events without materializing blocks or metadata."""
     if next(events, None) != ("start_map", None):
-        raise raw_html_error()
+        raise invalid_pandoc_ast()
     validator = _PandocAstValidator(
         events,
         markdown.entrypoint,
@@ -723,11 +727,11 @@ def validate_pandoc_ast(
         member = next(events)
         if key in _AST_FIELDS:
             if key in fields or member[0] != _AST_FIELDS[key]:
-                raise raw_html_error()
+                raise invalid_pandoc_ast()
             fields.add(key)
         validator.value(member)
     if fields != _AST_FIELDS.keys() or next(events, None) is not None:
-        raise raw_html_error()
+        raise invalid_pandoc_ast()
 
 
 @dataclass(slots=True)
@@ -766,7 +770,7 @@ class _PandocAstValidator:
             member = next(self.events)
             if key in {"t", "c"}:
                 if key in seen:
-                    raise raw_html_error()
+                    raise invalid_pandoc_ast()
                 seen.add(key)
             if key == "t" and member[0] == "string":
                 kind = member[1]
@@ -778,7 +782,7 @@ class _PandocAstValidator:
                     target = value
         if kind in {"Image", "Link"}:
             if target is None:
-                raise raw_html_error()
+                raise invalid_pandoc_ast()
             if kind == "Image" or not self.defer_link_policy:
                 _validate_destination(
                     target,

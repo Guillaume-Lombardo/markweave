@@ -17,6 +17,7 @@ from markweave.conversion.citations import StyleResolver
 from markweave.conversion.errors import (
     ConversionError,
     ConversionErrorCode,
+    ConversionErrorDetail,
     validation_error,
 )
 from markweave.conversion.html_output import HTML_TEMPLATE_WARNING, PandocHtmlConverter
@@ -83,11 +84,40 @@ from markweave.templates.validation import (
 from markweave.version import VERSION
 
 CONVERSION_CONTRACT_VERSION = "2"
-# Job errors are shown to conversion and Composer authors who need not own the
-# template, so they carry fixed summaries rather than template-derived names,
-# plus the action those authors can take.
+# Conversion and Composer authors need not own the template. Use these summaries
+# whenever a validator's diagnostic can include template content.
 _REPLACE_TEMPLATE = "Choose another template or ask its owner to update it."
 _RETRY = "Retry later."
+TEMPLATE_FAILURE_DETAILS: dict[TemplateValidationErrorCode, ConversionErrorDetail] = {
+    TemplateValidationErrorCode.INVALID_PACKAGE: (
+        ConversionErrorDetail.TEMPLATE_INVALID_PACKAGE
+    ),
+    TemplateValidationErrorCode.LIMIT_EXCEEDED: (
+        ConversionErrorDetail.TEMPLATE_LIMIT_EXCEEDED
+    ),
+    TemplateValidationErrorCode.ACTIVE_CONTENT: (
+        ConversionErrorDetail.TEMPLATE_ACTIVE_CONTENT
+    ),
+    TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP: (
+        ConversionErrorDetail.TEMPLATE_EXTERNAL_RELATIONSHIP
+    ),
+    TemplateValidationErrorCode.REQUIRED_STYLES: (
+        ConversionErrorDetail.TEMPLATE_REQUIRED_STYLES
+    ),
+    TemplateValidationErrorCode.FONT_CONTRACT: (
+        ConversionErrorDetail.TEMPLATE_FONT_CONTRACT
+    ),
+    TemplateValidationErrorCode.ENGINE_UNAVAILABLE: (
+        ConversionErrorDetail.TEMPLATE_ENGINE_UNAVAILABLE
+    ),
+    TemplateValidationErrorCode.ENGINE_TIMEOUT: (
+        ConversionErrorDetail.TEMPLATE_ENGINE_TIMEOUT
+    ),
+    TemplateValidationErrorCode.ENGINE_FAILURE: (
+        ConversionErrorDetail.TEMPLATE_ENGINE_FAILURE
+    ),
+}
+
 _TEMPLATE_FAILURE_SUMMARIES: dict[TemplateValidationErrorCode, str] = {
     TemplateValidationErrorCode.INVALID_PACKAGE: (
         f"Template package is invalid. {_REPLACE_TEMPLATE}"
@@ -180,9 +210,15 @@ class ProductionTemplateAwareProcessor:
                     APPROVED_FONT_POLICY,
                 )
             except TemplateValidationError as error:
+                message = (
+                    f"{error} {_REPLACE_TEMPLATE}"
+                    if error.safe_for_job
+                    else _TEMPLATE_FAILURE_SUMMARIES[error.code]
+                )
                 raise ConversionError(
                     ConversionErrorCode.TEMPLATE_INTEGRITY,
-                    f"[{error.code.value}] {_TEMPLATE_FAILURE_SUMMARIES[error.code]}",
+                    f"[{error.code.value}] {message}",
+                    detail=TEMPLATE_FAILURE_DETAILS[error.code],
                 ) from None
             template_content = validated.engine_content or template_content
             warnings = validated.warnings
