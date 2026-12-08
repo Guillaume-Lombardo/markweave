@@ -1829,9 +1829,10 @@ reverse_worker_runtime=(
 )
 
 e2e_runtime_settings
-blockquote_line_visits=""
 if [[ "$profile" == standalone ]]; then
+  blockquote_line_visits=512
   E2E_SETTINGS+=(
+    --env "MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS=$blockquote_line_visits"
     --env MARKWEAVE_STORAGE_PROFILE=standalone
     --env MARKWEAVE_STANDALONE_DATA_DIRECTORY=/data
     --env MARKWEAVE_PUBLIC_ORIGIN=http://127.0.0.1:8080

@@ -1,7 +1,7 @@
 """Ordinary, quote-rich Markdown for forward-conversion regression tests."""
 
 _EXCERPTS = {
-    "technical": b"""+> The following measurements use the production configuration.
+    "technical": b"""> The following measurements use the production configuration.
 >
 > | Scenario | Result | Notes |
 > | --- | --- | --- |
@@ -17,7 +17,7 @@ _EXCERPTS = {
 > - Record the result in the runbook.
 
 """,
-    "email": b"""+> From: Operations
+    "email": b"""> From: Operations
 > Subject: Release handover
 >
 > The release is ready for validation. Please check the deployment and
@@ -29,7 +29,7 @@ _EXCERPTS = {
 > > to the handover. The next check is scheduled for Thursday morning.
 
 """,
-    "outline": b"""+> ### Release notes
+    "outline": b"""> ### Release notes
 >
 > The handover includes the checks from staging and the production rollout.
 >

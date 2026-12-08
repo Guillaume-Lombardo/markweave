@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import pytest
 from PIL import Image
 
+from markweave.conversion.markdown_blockquote import DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS
 from scripts.container.api_workflow_smoke import multipart
 from tests.blockquote_corpus import quoted_document
 from tests.e2e.service_workflow import (
@@ -282,9 +283,12 @@ def test_final_image_applies_blockquote_limits_to_previews_and_jobs() -> None:
     client = ServiceClient(os.environ["MARKWEAVE_E2E_CONVERSION_URL"])
     client.login("e2e-admin", "e2e-admin-password")
 
-    # The standalone image uses parser defaults. The distributed deployment
-    # sets a smaller limit to exercise both API and worker diagnostics.
-    reduced_limit = bool(os.environ.get("MARKWEAVE_E2E_BLOCKQUOTE_LINE_VISITS"))
+    # Standalone uses a raised visit limit. Distributed uses a reduced limit
+    # to exercise both API and worker diagnostics.
+    visits = int(
+        os.environ.get("MARKWEAVE_E2E_BLOCKQUOTE_LINE_VISITS")
+        or DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS
+    )
     text = b"## Example\n\n" + b"> " * 18 + b"<em>Private quotation</em>\n"
     body, media_type = multipart([], [("source", "example.md", text)])
     started = monotonic()
@@ -296,7 +300,7 @@ def test_final_image_applies_blockquote_limits_to_previews_and_jobs() -> None:
         mutate=True,
     )
     assert monotonic() - started < 10
-    if reduced_limit:
+    if visits < DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS:
         expect(response, 422, "bound blockquote presentation preview")
         error = error_payload(response)
         assert error["code"] == "CONVERSION_VALIDATION"
@@ -312,7 +316,7 @@ def test_final_image_applies_blockquote_limits_to_previews_and_jobs() -> None:
 
         text = b"> An ordinary quotation.\n"
     else:
-        expect(response, 200, "plan nested quotation with default parser limits")
+        expect(response, 200, "plan nested quotation")
         plan = decode_object(response, "read the quotation presentation plan")
         assert plan["titles"] == ["Example"]
 

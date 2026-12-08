@@ -19,7 +19,10 @@ from markweave.conversion.archive import (
 )
 from markweave.conversion.errors import ConversionError, ConversionErrorDetail
 from markweave.conversion.images import ImageLimits, normalize_image
-from markweave.conversion.markdown_blockquote import DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS
+from markweave.conversion.markdown_blockquote import (
+    DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS,
+    blockquote_limits,
+)
 from markweave.conversion.pandoc import PandocConfig, PandocDocxConverter
 from markweave.conversion.service import DocxConversionService
 from markweave.conversion.validation import validate_markdown
@@ -95,6 +98,27 @@ def test_blockquote_budget_and_pandoc_conversion(tmp_path: Path, mocker) -> None
         "Quoted example",
         "A second paragraph.",
     }
+
+
+def test_raised_blockquote_work_allowance_reaches_pandoc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = _service(tmp_path)
+    source = "> > <strong>Quoted example</strong>\n"
+    # Calibrate the work allowance for an ordinary nested quotation.
+    monkeypatch.setattr(markdown_blockquote, "_MAX_SCAN_FACTOR", 1)
+    monkeypatch.setattr(markdown_blockquote, "_MIN_SCAN_BUDGET", 0)
+    started = perf_counter()
+    with pytest.raises(ConversionError) as raised:
+        service.convert(source, None)
+    assert perf_counter() - started < DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS
+    assert raised.value.detail is ConversionErrorDetail.BLOCKQUOTE_COMPLEXITY
+    assert not list(tmp_path.iterdir())
+
+    with blockquote_limits(512, DEFAULT_BLOCKQUOTE_TIMEOUT_SECONDS):
+        result = service.convert(source, None)
+    with zipfile.ZipFile(io.BytesIO(result)) as docx:
+        assert b"Quoted example" in docx.read("word/document.xml")
 
 
 def test_html_pptx_golden(tmp_path: Path) -> None:

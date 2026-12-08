@@ -113,11 +113,16 @@ class _LineEnds(list[int]):
         self.scan = _Scan(0, 0)
         self.scan_count = 0
         self.limit = blockquote_max_line_visits.get()
-        self.remaining = max(_MIN_SCAN_BUDGET, _MAX_SCAN_FACTOR * len(state.src))
-        # Allow a minimum amount of work with the default visit limit. An
-        # operator's stricter limit applies immediately.
+        default_work = max(_MIN_SCAN_BUDGET, _MAX_SCAN_FACTOR * len(state.src))
+        self.remaining = (
+            default_work
+            * max(self.limit, DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS)
+            // DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS
+        )
+        # A stricter per-line limit applies immediately. Default and higher
+        # limits allow the same initial work before enforcing the per-line cap.
         self.line_limit_threshold = self.remaining
-        if self.limit == DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS:
+        if self.limit >= DEFAULT_BLOCKQUOTE_MAX_LINE_VISITS:
             self.line_limit_threshold -= _MIN_SCAN_BUDGET
         self.time_budget = _blockquote_time_budget.get() or _TimeBudget()
         self.deadline = 0.0
