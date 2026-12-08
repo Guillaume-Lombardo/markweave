@@ -46,6 +46,16 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 - Translate supported HTML in a setext heading, and after a leading line that holds only
   spaces such as U+00A0, instead of rejecting the document.
 - Reject named pipes (FIFOs) configured as Composer or webhook key files during startup.
+- The web client waits for `Retry-After`, at most 5 seconds, and retries a presentation preview
+  refused with `PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED` up to twice, so an abandoned preview
+  that the API is still stopping no longer blocks the next one.
+- A presentation preview that the kernel stops for lack of memory, or whose outline exceeds the
+  output bound, now returns HTTP 422 instead of a retryable HTTP 503. The memory messages tell the
+  user to split or shrink the document and name the setting or resource an administrator can
+  raise. The output bound of a ZIP preview follows its Markdown entry limit instead of its
+  compressed size, so a highly compressible archive with many slides is no longer refused.
+  [Configuration](docs/configuration.md) explains how to size
+  `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` below the container's free memory.
 
 ### Security
 

@@ -197,6 +197,35 @@ test("stable error envelopes become typed errors", async () => {
   });
 });
 
+test.each([
+  ["3", 3],
+  [null, undefined],
+  ["0", undefined],
+  ["1.5", undefined],
+  ["Wed, 21 Oct 2026 07:28:00 GMT", undefined],
+  ["9999999999", undefined],
+])(
+  "error envelopes keep only a canonical Retry-After (%s)",
+  async (retryAfter, expected) => {
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+    };
+    if (retryAfter !== null) headers["retry-after"] = retryAfter;
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      response('{"error":{"code":"BUSY","message":"Busy"}}', {
+        status: 429,
+        headers,
+      }),
+    );
+    const error = await new ApiTransport(fetcher)
+      .json("/api/v1/test", okSchema)
+      .catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).retryAfterSeconds).toBe(expected);
+    expect((error as ApiError).code).toBe("BUSY");
+  },
+);
+
 test("malformed JSON envelopes are never reflected", async () => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
     response('{"error":{"code":4,"message":"unsafe"}}', {

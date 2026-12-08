@@ -15,10 +15,18 @@ export class ApiError extends Error {
     public readonly status: number,
     public readonly code: string,
     message: string,
+    public readonly retryAfterSeconds?: number,
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+function retryAfterSeconds(response: Response): number | undefined {
+  const value = response.headers.get("retry-after");
+  return value !== null && /^[1-9][0-9]{0,8}$/.test(value)
+    ? Number(value)
+    : undefined;
 }
 
 export interface RequestOptions {
@@ -236,6 +244,7 @@ export class ApiTransport {
           response.status,
           parsed.output.error.code,
           parsed.output.error.message,
+          retryAfterSeconds(response),
         );
       }
     }

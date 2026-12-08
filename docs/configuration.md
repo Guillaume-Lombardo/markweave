@@ -100,7 +100,7 @@ row and its immutable audits in database backup, restore, and rollback procedure
 | `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PROCESSES` | Integer from 1 to 64, defaults to 1 | Presentation previews parsed at once per API process. Each preview runs in its own short-lived process outside the API process. Further previews wait while they hold a forward-upload slot |
 | `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PER_USER` | Positive integer, defaults to 1 | Presentation previews one user may have in flight per API process. Further previews from that user receive HTTP 429 with `Retry-After` |
 | `MARKWEAVE_PRESENTATION_PREVIEW_TIMEOUT_SECONDS` | Positive finite number, defaults to 120 | Deadline for the wait for a preview process and the preview itself. The process is killed and the API returns HTTP 503 with `Retry-After` |
-| `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` | Integer of at least 268435456, defaults to 1073741824 | Address-space cap for each preview process. A preview that reaches it receives HTTP 422 |
+| `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` | Integer of at least 268435456, defaults to 1073741824 | Address-space cap for each preview process. A preview that reaches it receives HTTP 422. Keep it below the API container's free memory |
 | `MARKWEAVE_CONVERSION_UPLOAD_BODY_TIMEOUT_SECONDS` | Positive finite number, defaults to 120 | Total time allowed to receive the authenticated forward-upload body once it has a slot |
 | `MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS` | Integer from 1 to 65,536, defaults to 256 | Per-line visit cap and control for the total work allowed per Markdown parse during forward job submission, presentation planning, worker jobs, and local conversion |
 | `MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS` | Positive finite number, defaults to 3 | Cumulative CPU time allowed for blockquote lookahead per forward submission, presentation preview, worker job, or local conversion |
@@ -231,22 +231,40 @@ body deadline does not cover this wait.
 `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PER_USER` bounds the previews one user may have in flight,
 from the malware scan of the upload to the end of the preview. A request over the cap is
 refused at once with HTTP 429, `PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED`, and `Retry-After`, so
-one user cannot fill the queue that every user shares.
+one user cannot fill the queue that every user shares. An earlier preview that the user abandoned
+can hold the slot briefly while the API process stops it, so the web client waits for
+`Retry-After`, at most 5 seconds, and retries a refused preview at most twice before it shows the
+refusal.
 
 `MARKWEAVE_PRESENTATION_PREVIEW_TIMEOUT_SECONDS` is one deadline for the wait for a process and the
 preview itself. The default of 120 seconds leaves wide margin for a 4 MB preview, which took
 about 10 seconds on a shared four-core machine. A preview that reaches the deadline has its
 process killed, and the API returns HTTP 503 with `PRESENTATION_PREVIEW_UNAVAILABLE` and
 `Retry-After`. The same response reports a process that stops, cannot start, or returns output
-the API cannot read. The API also kills the process when the client disconnects or the request is
+the API cannot read. Output larger than 1 MiB plus eight times the Markdown the source can hold
+fails with HTTP 422, because the same source would fail again. For a ZIP archive, that Markdown
+bound is the archive's Markdown entry limit, not its compressed size. The API also kills the process when the client disconnects or the request is
 cancelled. At shutdown, Uvicorn lets in-flight requests finish, so this deadline also bounds how
 long a preview can delay shutdown.
 
 `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` caps the address space of each preview process.
 The default of 1 GiB is more than twice the peak of a 4 MB preview. A preview that reaches the
-cap fails with HTTP 422 and a content-free message. Each preview process also sets its
+cap fails with HTTP 422 and a content-free message that asks the user to split or shrink the
+document, or an administrator to raise this setting. Each preview process also sets its
 out-of-memory score to the maximum, so if the container still runs out of memory, the kernel
-stops the preview before the API process.
+stops the preview before the API process. The API reports that kill, a `SIGKILL` it did not send,
+as HTTP 422 with a message that the preview ran out of memory, and logs it with the
+`killed` preview failure.
+
+Size the cap below the memory the API container has left for previews, or the container limit
+binds first. In the standalone profile, the API, the embedded worker, the document engines, and
+the preview process share one container: `compose.yaml` limits it to 1 GiB, so the default cap
+never binds there, and a preview that needs too much memory is stopped by the kernel instead. To
+get the configured-limit message, lower the cap below the container's free memory, for example to
+about 640 MiB (`671088640`) for a 1 GiB container, or raise the container limit. In the
+distributed profile, keep the cap below each API replica's own memory limit. If the runtime sets
+cgroup v2 `memory.oom.group`, as Kubernetes 1.28 and later do by default, an out-of-memory kill stops the
+whole container, whatever the preview's score, so size the cap below the container limit there.
 
 These limits apply per API process. With several API replicas, multiply them by the number of
 replicas when you size CPU and memory.

@@ -1,8 +1,9 @@
 """Authenticated, scanned presentation planning and default reference download."""
 
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from anyio import sleep
+from anyio import sleep, sleep_forever
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
@@ -21,6 +22,7 @@ from markweave.jobs.errors import JobRequestError
 from markweave.jobs.models import SourceKind, source_kind_for_filename
 from markweave.presentations.models import PresentationDialect
 from markweave.presentations.preview import (
+    PreviewFailure,
     PreviewLimits,
     PreviewProcesses,
     PreviewRequest,
@@ -30,18 +32,47 @@ from markweave.presentations.preview import (
 )
 from markweave.presentations.runtime import default_reference, preparation_limits
 
+_SPLIT_HINT = "Split the document or reduce its size"
 _PREVIEW_MEMORY_MESSAGE = (
-    "The presentation preview needs more memory than its configured limit."
+    "The presentation preview needs more memory than its configured limit. "
+    f"{_SPLIT_HINT}, or ask an administrator to raise "
+    "MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES."
 )
+_PREVIEW_KILLED_MESSAGE = (
+    "The presentation preview ran out of memory. "
+    f"{_SPLIT_HINT}, or ask an administrator to give the service more memory."
+)
+_PREVIEW_OUTPUT_MESSAGE = (
+    f"The presentation outline is too large to preview. {_SPLIT_HINT}."
+)
+# A retry of the same source would normally fail the same way.
+_DETERMINISTIC_FAILURES = {
+    PreviewFailure.KILLED: _PREVIEW_KILLED_MESSAGE,
+    PreviewFailure.OUTPUT_TOO_LARGE: _PREVIEW_OUTPUT_MESSAGE,
+}
 
 
-def _disconnect_waiter(receive: Receive | None):
+def _refusal_message(
+    error: PreviewWorkerUnavailable | PreviewWorkerFailed,
+) -> str | None:
+    """Return the validation message for a failure that a retry would repeat."""
+    if isinstance(error, PreviewWorkerFailed):
+        return (
+            _PREVIEW_MEMORY_MESSAGE if error.exception_type == "MemoryError" else None
+        )
+    return _DETERMINISTIC_FAILURES.get(error.reason)
+
+
+def _disconnect_waiter(
+    receive: Receive | None,
+) -> Callable[[], Awaitable[None]]:
     """Return a coroutine function that finishes when the client disconnects."""
+    if receive is None:
+        # Without the unwrapped channel nothing reports a disconnect; the
+        # preview deadline still bounds the request.
+        return sleep_forever
 
     async def disconnected() -> None:
-        if receive is None:
-            await sleep(float("inf"))
-            return
         while (await receive())["type"] != "http.disconnect":
             # The body is already consumed; avoid spinning on stray messages.
             await sleep(0.05)
@@ -115,13 +146,9 @@ def build_router(
                 )
             except (PreviewWorkerUnavailable, PreviewWorkerFailed) as error:
                 log_preview_failure(error, actor.id)
-                if (
-                    isinstance(error, PreviewWorkerFailed)
-                    and error.exception_type == "MemoryError"
-                ):
-                    raise ConversionValidationHTTPError(
-                        _PREVIEW_MEMORY_MESSAGE
-                    ) from None
+                message = _refusal_message(error)
+                if message is not None:
+                    raise ConversionValidationHTTPError(message) from None
                 raise
         if outcome.error is not None:
             raise ConversionValidationHTTPError(outcome.error)

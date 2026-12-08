@@ -11,6 +11,7 @@ from uuid import uuid4
 import anyio
 import pytest
 
+from markweave import observability
 from markweave.conversion import markdown_blockquote
 from markweave.http.routers import presentations as presentation_routes
 from markweave.presentations import preview, preview_process
@@ -25,6 +26,7 @@ from markweave.presentations.preview import (
     PreviewWorkerFailed,
     PreviewWorkerUnavailable,
     log_preview_failure,
+    output_limit,
     plan_preview,
     serve_one,
 )
@@ -207,6 +209,20 @@ def test_preview_process_main_limits_itself_then_serves_one_request(mocker) -> N
     assert json.loads(sink.getvalue())["titles"] == ["First", "Second"]
 
 
+def test_output_limit_follows_the_markdown_a_source_can_hold() -> None:
+    markdown = replace(REQUEST, content=b"x" * 1_000)
+    small_archive = replace(markdown, archive=True)
+    large_archive = replace(
+        small_archive, archive_limits=replace(LIMITS, max_markdown_bytes=100)
+    )
+
+    assert output_limit(markdown) == preview._OUTPUT_BASE_BYTES + 8 * 1_000
+    # A compressed archive can hold Markdown up to its limit, which is larger.
+    assert output_limit(small_archive) == preview._OUTPUT_BASE_BYTES + 8 * 50_000
+    # The archive's own size still applies when it is the larger bound.
+    assert output_limit(large_archive) == preview._OUTPUT_BASE_BYTES + 8 * 1_000
+
+
 def test_admit_limits_each_user_independently() -> None:
     processes = PreviewProcesses(PreviewLimits(max_per_user=1))
     first, second = uuid4(), uuid4()
@@ -253,6 +269,13 @@ def test_admit_counts_up_to_the_configured_limit() -> None:
             {"preview_failure": "exited", "exit_code": -9, "stderr_bytes": 12},
         ),
         (
+            PreviewWorkerUnavailable(
+                PreviewFailure.KILLED, exit_code=-9, stderr_bytes=0
+            ),
+            logging.WARNING,
+            {"preview_failure": "killed", "exit_code": -9, "stderr_bytes": 0},
+        ),
+        (
             PreviewWorkerUnavailable(PreviewFailure.DISCONNECTED),
             logging.INFO,
             {"preview_failure": "disconnected", "stderr_bytes": 0},
@@ -269,6 +292,12 @@ def test_log_preview_failure_records_content_free_fields(
 
     logged.assert_called_once_with(
         "presentation_preview_failed", level=level, owner_id=str(owner), **fields
+    )
+
+
+def test_every_preview_failure_reason_can_be_logged() -> None:
+    assert {reason.value for reason in PreviewFailure} == (
+        observability._PREVIEW_FAILURES
     )
 
 

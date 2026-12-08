@@ -1247,6 +1247,142 @@ test("presentation outline failures are safe and session expiry remains authorit
   controller.dispose();
 });
 
+const previewLimit = (retryAfterSeconds?: number) =>
+  new ApiError(
+    429,
+    "PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED",
+    "Your previous presentation preview is still running.",
+    retryAfterSeconds,
+  );
+
+async function previewController(multipart: ReturnType<typeof vi.fn>) {
+  const scheduled: { callback: () => void; delay: number }[] = [];
+  const cancelSchedule = vi.fn();
+  const transport = api({
+    multipart: multipart as unknown as ApiTransport["multipart"],
+    json: vi
+      .fn()
+      .mockResolvedValueOnce(options())
+      .mockResolvedValueOnce({ items: [] }),
+  });
+  const controller = await loadedController(transport, [
+    transport,
+    vi.fn(),
+    () => "key",
+    (callback, delay) => {
+      scheduled.push({ callback, delay });
+      return scheduled.length as unknown as ReturnType<typeof setTimeout>;
+    },
+    cancelSchedule,
+  ]);
+  controller.setSource([new File(["## Slide"], "slides.md")]);
+  return { cancelSchedule, controller, scheduled };
+}
+
+test("a preview refused by the per-user limit waits for Retry-After and retries", async () => {
+  const plan = {
+    dialect: "markdown",
+    slide_level: 2,
+    titles: ["Slide"],
+    warnings: [],
+    explicit_breaks: false,
+  };
+  const multipart = vi
+    .fn()
+    .mockRejectedValueOnce(previewLimit(3))
+    .mockResolvedValueOnce(plan);
+  const { controller, scheduled } = await previewController(multipart);
+
+  const pending = controller.preview();
+  await vi.waitFor(() => expect(scheduled).toHaveLength(1));
+  expect(scheduled[0]!.delay).toBe(3_000);
+  expect(multipart).toHaveBeenCalledOnce();
+  expect(controller.snapshot().planning).toBe(true);
+  expect(controller.snapshot().error).toBeUndefined();
+
+  scheduled[0]!.callback();
+  await pending;
+  expect(multipart).toHaveBeenCalledTimes(2);
+  expect(multipart.mock.calls[1]![1]).toBe(multipart.mock.calls[0]![1]);
+  expect(controller.snapshot().plan).toEqual(plan);
+  expect(controller.snapshot().planning).toBe(false);
+  controller.dispose();
+});
+
+test("preview retries stop after the documented bound with a capped delay", async () => {
+  const multipart = vi
+    .fn()
+    .mockRejectedValueOnce(previewLimit())
+    .mockRejectedValueOnce(previewLimit(30))
+    .mockRejectedValueOnce(previewLimit(1));
+  const { controller, scheduled } = await previewController(multipart);
+
+  const pending = controller.preview();
+  await vi.waitFor(() => expect(scheduled).toHaveLength(1));
+  scheduled[0]!.callback();
+  await vi.waitFor(() => expect(scheduled).toHaveLength(2));
+  scheduled[1]!.callback();
+  await pending;
+
+  // A missing Retry-After waits one second; a long one is capped at five.
+  expect(scheduled.map(({ delay }) => delay)).toEqual([1_000, 5_000]);
+  expect(multipart).toHaveBeenCalledTimes(3);
+  expect(controller.snapshot().planning).toBe(false);
+  expect(controller.snapshot().error).toBe(
+    "Your previous presentation preview is still running.",
+  );
+  controller.dispose();
+});
+
+test("changing the presentation options cancels a pending preview retry", async () => {
+  const multipart = vi.fn().mockRejectedValueOnce(previewLimit(1));
+  const { cancelSchedule, controller, scheduled } =
+    await previewController(multipart);
+
+  const pending = controller.preview();
+  await vi.waitFor(() => expect(scheduled).toHaveLength(1));
+  controller.setPresentationOptions("marp", 3);
+  await pending;
+
+  expect(cancelSchedule).toHaveBeenCalledWith(1);
+  expect(multipart).toHaveBeenCalledOnce();
+  expect(controller.snapshot().planning).toBe(false);
+  expect(controller.snapshot().error).toBeUndefined();
+  controller.dispose();
+});
+
+test("other refusals of a preview are not retried", async () => {
+  const multipart = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new ApiError(
+        413,
+        "ARCHIVE_SIZE_CONFIRMATION_REQUIRED",
+        "Confirm the large archive.",
+      ),
+    )
+    .mockRejectedValueOnce(
+      new ApiError(429, "RATE_LIMITED", "Too many requests.", 1),
+    )
+    .mockRejectedValueOnce(
+      new ApiError(503, "PRESENTATION_PREVIEW_UNAVAILABLE", "Retry later.", 1),
+    );
+  const { controller, scheduled } = await previewController(multipart);
+
+  await controller.preview();
+  expect(controller.snapshot().planConfirmation).toBe(
+    "Confirm the large archive.",
+  );
+  expect(controller.snapshot().planning).toBe(false);
+  await controller.preview();
+  expect(controller.snapshot().error).toBe("Too many requests.");
+  await controller.preview();
+  expect(controller.snapshot().error).toBe("Retry later.");
+  expect(scheduled).toEqual([]);
+  expect(multipart).toHaveBeenCalledTimes(3);
+  controller.dispose();
+});
+
 test.each([false, true])(
   "history requests one bounded server-filtered page (presentation=%s)",
   async (presentation) => {

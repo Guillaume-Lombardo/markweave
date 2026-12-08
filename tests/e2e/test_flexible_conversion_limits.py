@@ -525,16 +525,20 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
             started = monotonic()
             expect(prober.request("GET", "/api/v1/session"), 200, "read session")
             latencies.append(monotonic() - started)
-            if not child_seen and _preview_process_running():
+            if not child_seen and _signal_preview_process("SIGSTOP"):
                 child_seen = True
-                # The same user may not start a second preview meanwhile.
-                second_preview = previewer.request(
-                    "POST",
-                    "/api/v1/presentation-plan",
-                    body=small_body,
-                    content_type=small_media_type,
-                    mutate=True,
-                )
+                # The paused child cannot finish, so the first preview is still
+                # in flight and the same user may not start a second one.
+                try:
+                    second_preview = previewer.request(
+                        "POST",
+                        "/api/v1/presentation-plan",
+                        body=small_body,
+                        content_type=small_media_type,
+                        mutate=True,
+                    )
+                finally:
+                    _signal_preview_process("SIGCONT")
             sleep(0.2)
         planned = preview.result()
 
@@ -568,18 +572,42 @@ def test_final_image_previews_4_mb_without_delaying_other_requests() -> None:
     )
 
 
-def _preview_process_running() -> bool:
-    listed = subprocess.run(
+# Runs inside the API container as the API user, so it may signal the preview.
+_SIGNAL_PREVIEW_PROCESS = """
+import os, signal, sys
+
+found = False
+for pid in filter(str.isdigit, os.listdir("/proc")):
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as command:
+            arguments = command.read().split(b"\\0")
+    except OSError:
+        continue
+    if b"markweave.presentations.preview_process" in arguments:
+        try:
+            os.kill(int(pid), getattr(signal, sys.argv[1]))
+        except ProcessLookupError:
+            continue
+        found = True
+print("signalled" if found else "absent")
+"""
+
+
+def _signal_preview_process(signal_name: str) -> bool:
+    """Send ``signal_name`` to the running preview process, if there is one."""
+    signalled = subprocess.run(
         [
             "podman",
-            "top",
+            "exec",
             os.environ["MARKWEAVE_E2E_CONVERSION_CONTAINER"],
-            "pid",
-            "args",
+            "python",
+            "-c",
+            _SIGNAL_PREVIEW_PROCESS,
+            signal_name,
         ],
-        check=False,
+        check=True,
         capture_output=True,
         text=True,
         timeout=30,
     )
-    return "markweave.presentations.preview_process" in listed.stdout
+    return signalled.stdout.strip() == "signalled"

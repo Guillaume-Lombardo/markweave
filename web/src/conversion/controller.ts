@@ -34,6 +34,10 @@ const TERMINAL_STATES = new Set([
 ]);
 const POLL_START_MS = 1_000;
 const POLL_MAX_MS = 10_000;
+// An abandoned preview can hold the user's only server slot for a moment.
+const PREVIEW_RETRY_LIMIT = 2;
+const PREVIEW_RETRY_DEFAULT_MS = 1_000;
+const PREVIEW_RETRY_MAX_MS = 5_000;
 const RECENT_LIMIT = 8;
 export const SOURCE_REQUIRED = "Choose a Markdown file, ZIP, or folder.";
 const SAFE_FAILURE = "The request could not be completed. Try again.";
@@ -558,39 +562,70 @@ export class ConversionController {
       planConfirmation: undefined,
       error: undefined,
     });
-    try {
-      const plan = await this.api.multipart(
-        "/api/v1/presentation-plan",
-        form,
-        vPreviewPresentationApiV1PresentationPlanPostResponse,
-        { csrf: true, signal: request.signal },
-      );
-      if (generation !== this.planGeneration) return;
-      this.publish({ ...this.state, planning: false, plan });
-    } catch (error) {
-      if (generation !== this.planGeneration || isAbort(error)) return;
-      if (this.authoritativeExpiry(error)) return;
-      if (
-        error instanceof ApiError &&
-        error.status === 413 &&
-        error.code === "ARCHIVE_SIZE_CONFIRMATION_REQUIRED"
-      ) {
-        this.publish({
-          ...this.state,
-          planning: false,
-          planConfirmation: error.message,
-        });
+    for (let retries = 0; ; retries += 1) {
+      try {
+        const plan = await this.api.multipart(
+          "/api/v1/presentation-plan",
+          form,
+          vPreviewPresentationApiV1PresentationPlanPostResponse,
+          { csrf: true, signal: request.signal },
+        );
+        if (generation !== this.planGeneration) return;
+        this.publish({ ...this.state, planning: false, plan });
+        return;
+      } catch (error) {
+        if (generation !== this.planGeneration || isAbort(error)) return;
+        if (retries < PREVIEW_RETRY_LIMIT && isPreviewUserLimit(error)) {
+          if (
+            !(await this.waitToRetry(previewRetryDelay(error), request.signal))
+          )
+            return;
+          continue;
+        }
+        this.previewFailed(error);
         return;
       }
+    }
+  }
+
+  private previewFailed(error: unknown): void {
+    if (this.authoritativeExpiry(error)) return;
+    if (
+      error instanceof ApiError &&
+      error.status === 413 &&
+      error.code === "ARCHIVE_SIZE_CONFIRMATION_REQUIRED"
+    ) {
       this.publish({
         ...this.state,
         planning: false,
-        error: errorMessage(
-          error,
-          "The presentation outline could not be prepared.",
-        ),
+        planConfirmation: error.message,
       });
+      return;
     }
+    this.publish({
+      ...this.state,
+      planning: false,
+      error: errorMessage(
+        error,
+        "The presentation outline could not be prepared.",
+      ),
+    });
+  }
+
+  /** Resolve true after `delay`, or false as soon as `signal` aborts. */
+  private waitToRetry(delay: number, signal: AbortSignal): Promise<boolean> {
+    return new Promise((resolve) => {
+      const abort = () => {
+        const cancelSchedule = this.cancelSchedule;
+        cancelSchedule(timer);
+        resolve(false);
+      };
+      const timer = this.schedule(() => {
+        signal.removeEventListener("abort", abort);
+        resolve(true);
+      }, delay);
+      signal.addEventListener("abort", abort, { once: true });
+    });
   }
 
   async submit(confirmArchive = false): Promise<void> {
@@ -1101,6 +1136,23 @@ function errorMessage(error: unknown, fallback = SAFE_FAILURE): string {
 
 function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
+}
+
+function isPreviewUserLimit(error: unknown): error is ApiError {
+  return (
+    error instanceof ApiError &&
+    error.status === 429 &&
+    error.code === "PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED"
+  );
+}
+
+function previewRetryDelay(error: ApiError): number {
+  return Math.min(
+    error.retryAfterSeconds === undefined
+      ? PREVIEW_RETRY_DEFAULT_MS
+      : error.retryAfterSeconds * 1_000,
+    PREVIEW_RETRY_MAX_MS,
+  );
 }
 
 function isDefinitiveSubmissionRejection(error: unknown): boolean {

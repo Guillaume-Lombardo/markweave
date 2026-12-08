@@ -2,7 +2,7 @@
 ticket: T222
 linear_id: G1L-995
 linear_url: https://linear.app/g1lom/issue/G1L-995/t222-address-the-t208-presentation-preview-review-notes
-status: Backlog
+status: In Progress
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -45,6 +45,32 @@ Security review round 2 of PR #447, low-severity notes.
 
 - 2026-12-08: Created in Linear (G1L-995) from the 2026-12-08 review and CI follow-up list.
   Not started.
+- 2026-12-08: Implemented on `fix/t222-preview-review-notes`. Every item is fixed; none is
+  declined.
+  1. The web controller retries a preview refused with HTTP 429
+     `PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED` at most twice. It waits for `Retry-After`, or 1 s
+     if the header is missing, capped at 5 s. Changing the source or options, a new preview, or
+     disposal cancels the wait. `ApiError` now carries a canonical `Retry-After` from error
+     responses. Web unit tests cover the retry, the bound, the cap, cancellation, and refusals
+     that are not retried.
+  2. Both fixes are in. A `SIGKILL` that the API process did not send is reported as the new
+     `killed` preview failure and returns HTTP 422 with a memory message. Every kill the parent
+     sends ends its run with a failure or a cancellation first. `docs/configuration.md` explains
+     how to size the cap below the container's free memory in each profile, including
+     `memory.oom.group`. The 1 GiB default is unchanged because changing it is an owner decision.
+  3. The output bound of an archive preview uses the larger of the upload size and the
+     archive's Markdown entry limit. That bound equals the one for a direct Markdown upload, so no
+     resource bound is loosened. An oversized outline now returns a non-retryable HTTP 422
+     instead of HTTP 503.
+  4. The cap message tells the user to split or shrink the document, and names
+     `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` for an administrator.
+  5. The integration tests for the per-user 429 and client disconnect run a real child that
+     waits for an explicit gate or for a kill, so neither depends on how fast parsing runs. The
+     final-image E2E test sends `SIGSTOP` to the preview process inside the container before the
+     second request and `SIGCONT` after it.
+  6. The `receive is None` fallback returns `anyio.sleep_forever`, so the line after the
+     infinite sleep no longer exists. A real-child integration test covers the re-raise of an
+     unexpected read failure. `preview.py` and `preview_process.py` have 100 % branch coverage.
 
 ## Synchronization
 

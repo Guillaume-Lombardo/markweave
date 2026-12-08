@@ -4,11 +4,12 @@ import math
 import os
 import socket
 import time
+import zipfile
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
-from threading import Barrier, Event, Thread
+from threading import Barrier, Thread
 from time import perf_counter
 from typing import Any
 
@@ -32,7 +33,7 @@ from markweave.presentations.preview import (
 )
 from tests.blockquote_corpus import quoted_document
 from tests.functional.test_presentation_api import authenticate, settings_for
-from tests.unit.conversion.test_archive import LIMITS
+from tests.unit.conversion.test_archive import LIMITS, archive_bytes
 from tests.unit.presentations.test_preview import REQUEST
 
 pytestmark = [pytest.mark.integration, pytest.mark.light_coverage]
@@ -73,6 +74,50 @@ def _record_processes(mocker) -> list[Any]:
     return started
 
 
+# A child that reads its request, then waits until the API process kills it.
+WAIT_FOR_KILL = "import sys, time; sys.stdin.buffer.read(); time.sleep(300)"
+# A child that reads its request, then stops the way the kernel's out-of-memory
+# killer stops it.
+KILLED_BY_KERNEL = "import os, signal, sys; sys.stdin.buffer.read(); os.kill(os.getpid(), signal.SIGKILL)"
+
+
+def _gated_child(gate) -> str:
+    """Serve the request for real, but only once ``gate`` exists."""
+    return (
+        "import io, os, sys, time\n"
+        "from markweave.presentations.preview import serve_one\n"
+        "request = io.BytesIO(sys.stdin.buffer.read())\n"
+        "deadline = time.monotonic() + 60\n"
+        f"while not os.path.exists({str(gate)!r}):\n"
+        "    if time.monotonic() > deadline:\n"
+        "        sys.exit(3)\n"
+        "    time.sleep(0.01)\n"
+        "serve_one(request, sys.stdout.buffer)\n"
+    )
+
+
+def _substitute_child(mocker, script: str, *, first_only: bool = False) -> list[Any]:
+    """Run ``script`` in the real preview child instead of the preview module.
+
+    The child keeps the real interpreter, isolation flags, memory argument,
+    pipes, and environment, so the API process treats it like a preview. With
+    ``first_only``, later previews run the real preview module.
+    """
+    started: list[Any] = []
+    open_process = preview.open_process
+
+    async def substitute(command, **kwargs):
+        if not (first_only and started):
+            interpreter, isolated, _module_flag, _module, *arguments = command
+            command = [interpreter, isolated, "-c", script, *arguments]
+        process = await open_process(command, **kwargs)
+        started.append(process)
+        return process
+
+    mocker.patch.object(preview, "open_process", side_effect=substitute)
+    return started
+
+
 def test_preview_runs_in_a_separate_process() -> None:
     first = _plan(_processes())
     second = _plan(_processes())
@@ -96,7 +141,7 @@ def test_preview_process_returns_safe_validation_errors() -> None:
 def test_preview_process_reports_internal_failures_without_detail() -> None:
     broken: Any = None
     with pytest.raises(PreviewWorkerFailed):
-        _plan(_processes(), replace(REQUEST, archive=True, archive_limits=broken))
+        _plan(_processes(), replace(REQUEST, footnote_expansion_max_bytes=broken))
 
 
 @pytest.mark.parametrize("source", [REQUEST.content, SLOW_SOURCE])
@@ -344,6 +389,64 @@ def test_oversized_preview_output_is_refused_and_killed(mocker) -> None:
     assert started[0].returncode is not None
 
 
+# Highly compressible slides: the plan is far larger than the compressed archive.
+COMPRESSIBLE_SLIDES = b"# Repeated slide title\n\n" * 2_000
+COMPRESSIBLE_ARCHIVE_LIMITS = replace(
+    LIMITS, max_compression_ratio=1_000.0, max_markdown_bytes=len(COMPRESSIBLE_SLIDES)
+)
+
+
+def test_archive_preview_output_is_bounded_by_its_markdown_limit(mocker) -> None:
+    started = _record_processes(mocker)
+    # Small enough that a cap derived from the compressed archive refuses this
+    # legitimate plan.
+    mocker.patch.object(preview, "_OUTPUT_BASE_BYTES", 1_024)
+    archive = archive_bytes(
+        [("slides.md", COMPRESSIBLE_SLIDES)], compression=zipfile.ZIP_DEFLATED
+    )
+    request = replace(
+        REQUEST,
+        content=archive,
+        archive=True,
+        archive_limits=COMPRESSIBLE_ARCHIVE_LIMITS,
+    )
+    plan_bytes = len(
+        preview.PreviewOutcome(
+            REQUEST.dialect, ("Repeated slide title",) * 2_000
+        ).to_json()
+    )
+    assert plan_bytes > 1_024 + 8 * len(archive)
+
+    outcome = _plan(_processes(), request)
+
+    assert outcome.titles == ("Repeated slide title",) * 2_000
+    assert started[0].returncode == 0
+
+
+def test_preview_killed_by_the_kernel_is_reported_as_killed(mocker) -> None:
+    started = _substitute_child(mocker, KILLED_BY_KERNEL)
+
+    with pytest.raises(PreviewWorkerUnavailable) as raised:
+        _plan(_processes())
+
+    assert raised.value.reason is PreviewFailure.KILLED
+    assert raised.value.exit_code == -9
+    assert started[0].returncode == -9
+
+
+def test_unexpected_failure_while_reading_kills_the_preview(mocker) -> None:
+    started = _substitute_child(mocker, WAIT_FOR_KILL)
+    mocker.patch.object(
+        preview, "_read_bounded", side_effect=RuntimeError("unexpected")
+    )
+
+    with pytest.raises(RuntimeError, match="unexpected"):
+        _plan(_processes())
+
+    # The child would have waited five minutes; it was killed instead.
+    assert started[0].returncode == -9
+
+
 def test_preview_over_its_memory_cap_fails_with_memory_error() -> None:
     with pytest.raises(PreviewWorkerFailed) as raised:
         _plan(
@@ -393,23 +496,52 @@ def test_preview_over_its_memory_cap_returns_a_validation_error(
         response = _post_preview(client, authenticate(client), SLOW_SOURCE)
 
     assert response.status_code == 422
-    assert "memory" in response.json()["error"]["message"]
+    message = response.json()["error"]["message"]
+    assert "memory" in message
+    # The message names the next step and the setting that raises the cap.
+    assert "Split the document" in message
+    assert "MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES" in message
+
+
+def test_preview_killed_by_the_kernel_returns_a_validation_error(
+    tmp_path, mocker
+) -> None:
+    started = _substitute_child(mocker, KILLED_BY_KERNEL)
+    with _client(tmp_path) as client:
+        response = _post_preview(client, authenticate(client), b"# One\n")
+
+    assert response.status_code == 422
+    assert "Retry-After" not in response.headers
+    error = response.json()["error"]
+    assert error["code"] == "CONVERSION_VALIDATION"
+    assert error["message"].startswith("The presentation preview ran out of memory.")
+    assert "give the service more memory" in error["message"]
+    assert started[0].returncode == -9
+
+
+def test_oversized_preview_output_returns_a_validation_error(tmp_path, mocker) -> None:
+    mocker.patch.object(preview, "_OUTPUT_BASE_BYTES", 16)
+    mocker.patch.object(preview, "_OUTPUT_BYTES_PER_SOURCE_BYTE", 0)
+    with _client(tmp_path) as client:
+        response = _post_preview(client, authenticate(client), b"# One\n")
+
+    assert response.status_code == 422
+    assert "Retry-After" not in response.headers
+    assert response.json()["error"] == {
+        "code": "CONVERSION_VALIDATION",
+        "message": "The presentation outline is too large to preview. "
+        "Split the document or reduce its size.",
+    }
 
 
 def test_second_preview_from_one_user_is_refused_while_others_proceed(
     tmp_path, mocker
 ) -> None:
-    started = Event()
-    open_process = preview.open_process
-
-    async def record(*args, **kwargs):
-        process = await open_process(*args, **kwargs)
-        started.set()
-        return process
-
-    mocker.patch.object(preview, "open_process", side_effect=record)
+    gate = tmp_path / "release-first-preview"
+    started = _substitute_child(mocker, _gated_child(gate), first_only=True)
     with (
-        _client(tmp_path) as client,
+        # A second process slot lets Alice preview while the first one is held.
+        _client(tmp_path, presentation_preview_max_processes=2) as client,
         ThreadPoolExecutor(max_workers=1) as pool,
     ):
         admin = authenticate(client)
@@ -421,22 +553,32 @@ def test_second_preview_from_one_user_is_refused_while_others_proceed(
             ).status_code
             == 201
         )
-        first = pool.submit(_post_preview, client, admin, CONCURRENT_SOURCE)
-        assert started.wait(30)
-
-        refused = _post_preview(client, admin, b"# One\n")
-        alice = client.post(
-            "/api/v1/login", json={"username": "alice", "password": "alice-password"}
-        )
-        accepted = _post_preview(
-            client, {"X-CSRF-Token": alice.json()["csrf_token"]}, b"# One\n"
-        )
-        assert first.result().status_code == 200
+        first = pool.submit(_post_preview, client, admin, b"# Held\n")
+        try:
+            # The first preview's child waits for the gate, so it is still in
+            # flight for every request below.
+            assert _wait_until(lambda: bool(started), 30)
+            refused = _post_preview(client, admin, b"# One\n")
+            alice = client.post(
+                "/api/v1/login",
+                json={"username": "alice", "password": "alice-password"},
+            )
+            accepted = _post_preview(
+                client, {"X-CSRF-Token": alice.json()["csrf_token"]}, b"# One\n"
+            )
+        finally:
+            gate.touch()
+        held = first.result()
 
     assert refused.status_code == 429
     assert refused.headers["Retry-After"] == "1"
     assert refused.json()["error"]["code"] == "PRESENTATION_PREVIEW_USER_LIMIT_EXCEEDED"
     assert accepted.status_code == 200
+    assert accepted.json()["titles"] == ["One"]
+    assert held.status_code == 200
+    assert held.json()["titles"] == ["Held"]
+    # The held preview and Alice's preview each ran in their own child.
+    assert [process.returncode for process in started] == [0, 0]
 
 
 @contextmanager
@@ -472,7 +614,8 @@ def _wait_until(condition, timeout: float) -> bool:
 
 
 def test_client_disconnect_kills_the_preview_process(tmp_path, mocker) -> None:
-    started = _record_processes(mocker)
+    # This child never finishes on its own, so only the disconnect can stop it.
+    started = _substitute_child(mocker, WAIT_FOR_KILL, first_only=True)
     app = create_app(settings_for(tmp_path), scanner=TrustingUploadScanner())
     with _running_server(app) as (host, port):
         base_url = f"http://{host}:{port}"
@@ -491,7 +634,7 @@ def test_client_disconnect_kills_the_preview_process(tmp_path, mocker) -> None:
                 "POST",
                 "/api/v1/presentation-plan",
                 headers=headers,
-                files={"source": ("handover.md", SLOW_SOURCE)},
+                files={"source": ("handover.md", b"# Abandoned\n")},
             )
             body = upload.read()
             head = "".join(
@@ -505,9 +648,7 @@ def test_client_disconnect_kills_the_preview_process(tmp_path, mocker) -> None:
                     + body
                 )
                 assert _wait_until(lambda: bool(started), 30)
-                time.sleep(0.2)
-            # The client is gone; its preview must stop well before it would end.
-            # A killed child exits by signal; a finished preview would exit 0.
+            # The client is gone, so the API process kills its preview.
             assert _wait_until(lambda: started[0].returncode is not None, 60)
             assert started[0].returncode < 0
 
