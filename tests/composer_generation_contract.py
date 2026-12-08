@@ -168,10 +168,15 @@ def assert_generation_validation_failure(
         assert "Confidential" not in response.text
         job = client.get(f"/api/v1/conversions/{failed['job_id']}")
         assert job.status_code == 200, job.text
-        assert job.json()["error_code"] == failed["error_code"]
-        assert job.json()["error_message"] == failed["error_message"]
-        assert job.json()["error_detail"] == failed["error_detail"]
-        assert client.get(f"{base}/generations").json()["generations"] == [failed]
+        assert {
+            key: job.json()[key]
+            for key in ("error_code", "error_message", "error_detail")
+        } == {
+            key: failed[key] for key in ("error_code", "error_message", "error_detail")
+        }
+        generations = client.get(f"{base}/generations")
+        assert "Confidential" not in job.text + generations.text
+        assert generations.json()["generations"] == [failed]
 
         other_password = "other-test-" + "password"
         created = client.post(

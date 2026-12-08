@@ -1,13 +1,13 @@
 """Job error detail and legacy message contracts shared by both SQL profiles."""
 
 from dataclasses import replace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import Engine, event, update
 
 from markweave.auth.models import Role, User
-from markweave.jobs.models import JobFailure, JobState
+from markweave.jobs.models import ConversionJob, JobFailure, JobState
 from markweave.persistence.jobs import SqlJobRepository
 from markweave.persistence.migrations import (
     downgrade_database,
@@ -114,3 +114,25 @@ def exercise_job_error_detail_contract(engine: Engine) -> None:
     assert failed.error_detail == failure.detail
     assert failed.error_message == failure.message
     assert SqlJobRepository(engine).get(failed.id) == failed
+
+    _assert_unknown_detail_stays_readable(engine, repository, owner.id, failed)
+
+
+def _assert_unknown_detail_stays_readable(
+    engine: Engine, repository: SqlJobRepository, owner_id: UUID, failed: ConversionJob
+) -> None:
+    """A detail written by a newer release must not make the job unreadable."""
+
+    with engine.begin() as connection:
+        connection.execute(
+            update(ConversionJobRow)
+            .where(ConversionJobRow.id == str(failed.id))
+            .values(error_detail="detail_from_a_newer_release")
+        )
+    newer = repository.get(failed.id)
+    assert newer is not None
+    assert newer.error_detail is None
+    assert newer.error_message == failed.error_message
+    page = repository.list_owner(owner_id, offset=0, limit=100)
+    listed = {job.id: job for job in page.items}
+    assert listed[failed.id].error_detail is None

@@ -88,6 +88,36 @@ CONVERSION_CONTRACT_VERSION = "2"
 # whenever a validator's diagnostic can include template content.
 _REPLACE_TEMPLATE = "Choose another template or ask its owner to update it."
 _RETRY = "Retry later."
+TEMPLATE_FAILURE_DETAILS: dict[TemplateValidationErrorCode, ConversionErrorDetail] = {
+    TemplateValidationErrorCode.INVALID_PACKAGE: (
+        ConversionErrorDetail.TEMPLATE_INVALID_PACKAGE
+    ),
+    TemplateValidationErrorCode.LIMIT_EXCEEDED: (
+        ConversionErrorDetail.TEMPLATE_LIMIT_EXCEEDED
+    ),
+    TemplateValidationErrorCode.ACTIVE_CONTENT: (
+        ConversionErrorDetail.TEMPLATE_ACTIVE_CONTENT
+    ),
+    TemplateValidationErrorCode.EXTERNAL_RELATIONSHIP: (
+        ConversionErrorDetail.TEMPLATE_EXTERNAL_RELATIONSHIP
+    ),
+    TemplateValidationErrorCode.REQUIRED_STYLES: (
+        ConversionErrorDetail.TEMPLATE_REQUIRED_STYLES
+    ),
+    TemplateValidationErrorCode.FONT_CONTRACT: (
+        ConversionErrorDetail.TEMPLATE_FONT_CONTRACT
+    ),
+    TemplateValidationErrorCode.ENGINE_UNAVAILABLE: (
+        ConversionErrorDetail.TEMPLATE_ENGINE_UNAVAILABLE
+    ),
+    TemplateValidationErrorCode.ENGINE_TIMEOUT: (
+        ConversionErrorDetail.TEMPLATE_ENGINE_TIMEOUT
+    ),
+    TemplateValidationErrorCode.ENGINE_FAILURE: (
+        ConversionErrorDetail.TEMPLATE_ENGINE_FAILURE
+    ),
+}
+
 _TEMPLATE_FAILURE_SUMMARIES: dict[TemplateValidationErrorCode, str] = {
     TemplateValidationErrorCode.INVALID_PACKAGE: (
         f"Template package is invalid. {_REPLACE_TEMPLATE}"
@@ -188,7 +218,7 @@ class ProductionTemplateAwareProcessor:
                 raise ConversionError(
                     ConversionErrorCode.TEMPLATE_INTEGRITY,
                     f"[{error.code.value}] {message}",
-                    detail=ConversionErrorDetail(f"template_{error.code.value}"),
+                    detail=TEMPLATE_FAILURE_DETAILS[error.code],
                 ) from None
             template_content = validated.engine_content or template_content
             warnings = validated.warnings
