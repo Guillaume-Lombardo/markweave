@@ -484,8 +484,14 @@ def test_ci_uses_only_github_hosted_runners() -> None:
             "ephemeral read-only GitHub API token",
         ),
         (
-            "          GITHUB_API_TOKEN: ${{ github.repository == 'Guillaume-Lombardo/markweave'",
+            "          GITHUB_API_TOKEN: >-",
             "          GITHUB_API_TOKEN: attacker-controlled",
+            "public alignment must receive the exact event commits and only the "
+            "ephemeral read-only GitHub API token",
+        ),
+        (
+            "github.event_name == 'workflow_dispatch' ||",
+            "",
             "public alignment must receive the exact event commits and only the "
             "ephemeral read-only GitHub API token",
         ),

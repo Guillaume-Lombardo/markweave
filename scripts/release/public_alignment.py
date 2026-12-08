@@ -14,6 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from http import HTTPStatus
 from pathlib import Path
 from time import sleep
 from typing import TYPE_CHECKING, Any, Protocol
@@ -68,7 +69,13 @@ HTTP_TIMEOUT_SECONDS = 10.0
 HTTP_RETRY_ATTEMPTS = 3
 HTTP_RETRY_DELAY_SECONDS = 1.0
 HTTP_OK = 200
+HTTP_SERVER_ERROR_LIMIT = 600
 TRANSIENT_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
+GITHUB_FORBIDDEN_HEADERS = (
+    "x-ratelimit-remaining",
+    "x-ratelimit-resource",
+    "x-github-request-id",
+)
 OCI_SCHEMA_VERSION = 2
 CUTOVER_FRONTEND_ROLES = ("frontend", "router")
 QUICKSTARTS = ("scripts/quickstart.sh", "scripts/quickstart-simple.sh")
@@ -98,6 +105,11 @@ class Transport(Protocol):
         """Return one response without following redirects."""
 
 
+def _is_github_api(url: str) -> bool:
+    endpoint = urllib.parse.urlsplit(url)
+    return (endpoint.scheme, endpoint.hostname) == ("https", "api.github.com")
+
+
 class _TrustedRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(  # noqa: PLR0913, PLR0917 - required stdlib override
         self, req, fp, code, msg, headers, newurl
@@ -119,33 +131,53 @@ class UrlLibTransport:
         self, *, maximum_bytes: int = MAX_JSON_BYTES, github_token: str | None = None
     ) -> None:
         self._maximum_bytes = maximum_bytes
-        # Hosted runners share egress addresses, so anonymous GitHub API calls hit
-        # the shared rate limit intermittently. Only api.github.com gets the token.
+        # Use the job token to avoid the anonymous GitHub API rate limit.
+        # Only api.github.com gets the token.
         self._github_token = github_token
         self._opener = urllib.request.build_opener(_TrustedRedirect)
 
     def request(self, url: str, *, headers: Mapping[str, str]) -> HttpResponse:
+        github_api = _is_github_api(url)
         for attempt in range(HTTP_RETRY_ATTEMPTS):
+            retries_left = attempt + 1 < HTTP_RETRY_ATTEMPTS
+            delay = HTTP_RETRY_DELAY_SECONDS * 2**attempt
             try:
                 response = self._request_once(url, headers=headers)
             except (OSError, urllib.error.URLError) as error:
-                if (
-                    self._is_transient_network_error(error)
-                    and attempt + 1 < HTTP_RETRY_ATTEMPTS
-                ):
-                    sleep(HTTP_RETRY_DELAY_SECONDS)
+                if retries_left and self._is_transient_network_error(error):
+                    sleep(delay)
                     continue
                 raise AlignmentError(
                     f"public endpoint request failed: {url}"
                 ) from error
-            if (
+            if retries_left and (
                 response.status in TRANSIENT_HTTP_STATUSES
-                and attempt + 1 < HTTP_RETRY_ATTEMPTS
+                or (github_api and self._is_transient_github_response(response))
             ):
-                sleep(HTTP_RETRY_DELAY_SECONDS)
+                sleep(delay)
                 continue
             return response
         raise AssertionError("bounded public endpoint retry loop did not return")
+
+    @staticmethod
+    def _is_transient_github_response(response: HttpResponse) -> bool:
+        if response.status == HTTPStatus.FORBIDDEN:
+            return (
+                "retry-after" in response.headers
+                or response.headers.get("x-ratelimit-remaining") != "0"
+            )
+        if (
+            HTTPStatus.INTERNAL_SERVER_ERROR
+            <= response.status
+            < HTTP_SERVER_ERROR_LIMIT
+        ):
+            return True
+        if response.status == HTTP_OK:
+            try:
+                json.loads(response.body)
+            except UnicodeDecodeError, json.JSONDecodeError:
+                return True
+        return False
 
     @staticmethod
     def _is_transient_network_error(error: OSError | urllib.error.URLError) -> bool:
@@ -160,7 +192,7 @@ class UrlLibTransport:
         request_headers = dict(headers)
         if (
             self._github_token is not None
-            and urllib.parse.urlsplit(url).hostname == "api.github.com"
+            and _is_github_api(url)
             and "Authorization" not in request_headers
         ):
             request_headers["Authorization"] = f"Bearer {self._github_token}"
@@ -314,7 +346,18 @@ def _json_response(
 def _json_object(
     response: HttpResponse, url: str, *, maximum_bytes: int
 ) -> dict[str, Any]:
-    if response.status != HTTP_OK or len(response.body) > maximum_bytes:
+    if response.status != HTTP_OK:
+        message = f"public endpoint returned HTTP {response.status}: {url}"
+        if response.status == HTTPStatus.FORBIDDEN and _is_github_api(url):
+            details = [
+                f"{name}={response.headers[name]!r}"
+                for name in GITHUB_FORBIDDEN_HEADERS
+                if name in response.headers
+            ]
+            if details:
+                message += f" ({', '.join(details)})"
+        raise AlignmentError(message)
+    if len(response.body) > maximum_bytes:
         raise AlignmentError(f"public endpoint returned an invalid response: {url}")
     try:
         value = json.loads(response.body)
