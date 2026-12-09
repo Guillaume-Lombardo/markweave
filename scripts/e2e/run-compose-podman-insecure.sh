@@ -4,8 +4,8 @@ umask 0077
 
 repository="$(pwd)"
 readonly repository
-readonly backend_image="ghcr.io/guillaume-lombardo/md-converter:0.10.0@sha256:3acdca288ee88d89460d805c273dfe83a2a53f62914fbd603347e70a2e919b91"
-readonly frontend_image="ghcr.io/guillaume-lombardo/md-converter-web:0.10.0@sha256:319550319d4d839f775ec30b84975efb2f5fa519e3719496724ad05470749539"
+readonly backend_image="ghcr.io/guillaume-lombardo/md-converter:0.11.0@sha256:0f168aa4af5c02896fea6c9e0e4e94ae02b5d55e5f80b572f9ec19d6e98916a0"
+readonly frontend_image="ghcr.io/guillaume-lombardo/md-converter-web:0.11.0@sha256:48bf93b1597d20804ba31fa808671b3ac5e85cb2286a5758320018e432c80a83"
 readonly suffix="${GITHUB_RUN_ID:-local}-$$-$RANDOM"
 readonly project="markweave-insecure-e2e-${suffix,,}"
 readonly work_volume="${project}_markweave-work"

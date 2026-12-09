@@ -31,7 +31,7 @@ runs:
         MARKWEAVE_ACTION_SOURCE_DIRECTORY: ${{ inputs.source-directory }}
         MARKWEAVE_ACTION_SOURCE: ${{ inputs.source }}
         MARKWEAVE_ACTION_FORMATS: ${{ inputs.formats }}
-        MARKWEAVE_ACTION_IMAGE: ghcr.io/guillaume-lombardo/md-converter:0.10.0@sha256:3acdca288ee88d89460d805c273dfe83a2a53f62914fbd603347e70a2e919b91
+        MARKWEAVE_ACTION_IMAGE: ghcr.io/guillaume-lombardo/md-converter:0.11.0@sha256:0f168aa4af5c02896fea6c9e0e4e94ae02b5d55e5f80b572f9ec19d6e98916a0
       run: python3 "$GITHUB_ACTION_PATH/scripts/container/github_action.py"
     - name: Upload converted documents
       id: upload
