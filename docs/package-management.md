@@ -76,7 +76,7 @@ T104 (owner decision B2, 2026-10-10) adds these exact production dependencies to
 | Package | Version | Licence | Reason |
 | --- | --- | --- | --- |
 | `markdown-it` | 15.0.3 | MIT | JavaScript original of the service's markdown-it-py parser. Since 15.0.2 its entity decoding matches the service (14.x decodes legacy entity prefixes such as `&not` inside `&notanentity;`). Ships its own types. |
-| `markdown-it-footnote` | 4.0.0 | MIT | Original of the service's footnote plugin; images inside footnote definitions are validated by the service. Its `footnote_ref` rule is replaced by `web/src/conversion/markdown-footnote-ref.ts`, the port of the service's linear rule (T225, T230). |
+| `markdown-it-footnote` | 4.0.0 | MIT | Original of the service's footnote plugin; images inside footnote definitions are validated by the service. Its `footnote_ref` rule is replaced by `web/src/conversion/markdown-footnote-ref.ts`, the port of the service's linear rule (T225, T230). Its `footnote_inline` rule and `footnote_tail` are replaced by `web/src/conversion/markdown-footnote-inline.ts`, which reserves each inline note's id before its content and appends notes in linear time, as mdit-py-plugins does (T232). |
 | `yaml` | 2.9.1 | ISC | Reads front-matter metadata as a node graph without constructing tagged values, like PyYAML's `compose`, so images in metadata scalars are found. |
 
 The service's front-matter rule (mdit-py-plugins) is ported in `web/src/conversion/packaging.ts`
