@@ -279,6 +279,30 @@ bounded by `MARKWEAVE_CONVERSION_HTML_MAX_BYTES`, which defaults to
 To roll back to `0.9.1` after the migration starts, stop admission and all writers, then restore
 the pre-upgrade backup with the `0.9.1` version of `markweave restore` into isolated targets.
 
+## Upgrading to 0.11.0
+
+When upgrading from `0.10.0`, migration `20261208_39` follows `20261207_38`. It adds a column that
+counts graceful lease releases separately from conversion attempts. Close admission, drain jobs,
+and stop all application writers before creating the profile-consistent database and object
+backup with `0.10.0`. Prove the backup can be restored with `0.10.0` into isolated targets, deploy
+the matched images from the verified `0.11.0` receipts, then let one controlled component migrate
+the database and report readiness before starting the rest.
+
+The API contract has no incompatible change from `0.10.0`. Invalid Pandoc document structure now
+fails under `pandoc_failure` with `error_detail` `invalid_pandoc_ast` instead of `validation`;
+update clients that branch on that `error_code`. New bounds apply with their defaults, so no
+configuration change is required. Before reopening admission, review them against your largest
+expected documents and worker memory: the Pandoc heap cap
+(`MARKWEAVE_CONVERSION_PANDOC_HEAP_MAX_BYTES`), the blockquote parsing bounds
+(`MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS` and
+`MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS`, set to the same values on the API and the
+workers), and the presentation preview process limits (`MARKWEAVE_PRESENTATION_PREVIEW_*`). See
+[conversion and engine limits](configuration.md#conversion-and-engine-limits). Keep the clocks of
+every API replica and worker synchronized. `MARKWEAVE_PUBLIC_BASE_PATH` is optional; leave it
+empty to keep serving at the root.
+To roll back to `0.10.0` after the migration starts, stop admission and all writers, then restore
+the pre-upgrade backup with the `0.10.0` version of `markweave restore` into isolated targets.
+
 ## Stable links
 
 - [Upgrade guide top](#upgrading)
@@ -290,6 +314,7 @@ the pre-upgrade backup with the `0.9.1` version of `markweave restore` into isol
 - [Upgrading to 0.9.0](#upgrading-to-090)
 - [Upgrading to 0.9.1](#upgrading-to-091)
 - [Upgrading to 0.10.0](#upgrading-to-0100)
+- [Upgrading to 0.11.0](#upgrading-to-0110)
 - [Configuration migration for 0.8.0](#configuration-compatibility)
 
 ## Related guidance
