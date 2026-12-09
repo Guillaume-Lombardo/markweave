@@ -278,7 +278,7 @@ READ_ONLY_WORKFLOW_POLICIES = {
                 "Retry the artifact download by ID",
             ): ACTION_SMOKE_RETRY_CONDITION,
         },
-        canonical_digest="1297a16be5d4e47422d48906549078b33e51dbd5c5de7bf416efa159cba84740",
+        canonical_digest="f43b9ef5cb73cd099008a4bf7fd092d0f8e02ba6c866b8c3f5bc5e8b398678fe",
         local_references=frozenset({"./"}),
     ),
     "ci.yml": WorkflowPolicy(
