@@ -150,6 +150,15 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   escaped every metadata check; such front matter now fails with `yaml_front_matter`.
 - The local CLI converts UTF-16 Markdown files with a byte-order mark instead of failing after
   validation.
+- Markdown validation reads footnote references in linear time. A long run of `[^` without
+  spaces, such as `[^[^[^…`, in a document that defines a footnote once took quadratic time: a
+  20 KB source held a worker for about 23 seconds. A footnote label now ends at an unescaped `[`,
+  as Pandoc reads it, so no reference that Pandoc reads as a live footnote changes.
+- A footnote label can no longer hide a link or an image from the link and image policy. With a
+  definition such as `[^a[x]: n`, validation read `[^a[x](javascript:alert(1))` as a footnote
+  reference and accepted it, while Pandoc rendered the link. Such links and images are now
+  refused, kept as text, or replaced with their description, like the same link or image
+  written directly.
 - The web client matches raw HTML opening tags in linear time when it packages a selected
   Markdown file with its local images, which bounds HTML tag matching time in the browser tab.
 - Presentation previews parse Markdown in a short-lived process outside the API process, so large

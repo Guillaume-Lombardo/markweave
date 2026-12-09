@@ -20,7 +20,6 @@ from markdown_it.rules_inline.autolink import AUTOLINK_RE, EMAIL_RE
 from markdown_it.token import Token
 from markdown_it.utils import EnvType
 from mdit_py_plugins.dollarmath.index import math_inline_dollar
-from mdit_py_plugins.footnote import footnote_plugin
 from mdit_py_plugins.footnote.index import footnote_inline
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
@@ -37,6 +36,7 @@ from markweave.conversion.image_references import (
     yaml_mapping,
 )
 from markweave.conversion.markdown_blockquote import bounded_blockquote_plugin
+from markweave.conversion.markdown_footnote_ref import linear_footnote_plugin
 from markweave.conversion.markdown_footnotes import pandoc_footnote_blocks
 from markweave.conversion.markdown_html import (
     html_inline_linear,
@@ -785,7 +785,7 @@ def _block_end(positions: list[int | None], fallback: int) -> int:
 def _source_parser(*, metadata: bool) -> MarkdownIt:
     parser = type(MARKDOWN)("commonmark", {"html": True, "inline_definitions": True})
     parser.use(bounded_blockquote_plugin, report_line=not metadata)
-    parser.enable("table").use(footnote_plugin).use(pandoc_footnote_blocks)
+    parser.enable("table").use(linear_footnote_plugin).use(pandoc_footnote_blocks)
     parser.use(pandoc_html_block_boundaries)
     if not metadata:
         parser.use(pandoc_front_matter_plugin)
