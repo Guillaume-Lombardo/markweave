@@ -351,17 +351,32 @@ describe("footnote reference runs", () => {
     );
 
   it.each(Object.entries(REFERENCE_RUN_UNITS))(
-    "do not hold the packager at 1 MB for %s",
+    "package %s in linear time",
     (_, unit) => {
-      const source = referenceRun(unit, 1_000_000) + "\n![a](after-run.png)\n";
-      let found: ReturnType<typeof imageReferences> | undefined;
-      // The plugin's rule took about 20 minutes on a 1 MB caret run.
-      expect(
-        bestMilliseconds(() => {
+      const packaged = (size: number) => {
+        const source = referenceRun(unit, size) + "\n![a](after-run.png)\n";
+        let found: ReturnType<typeof imageReferences> | undefined;
+        const time = bestMilliseconds(() => {
           found = imageReferences(source);
-        }, 1),
-      ).toBeLessThan(5_000);
-      expect(found!.required).toEqual(["after-run.png"]);
+        });
+        expect(found!.required).toEqual(["after-run.png"]);
+        return time;
+      };
+      // A growth ratio, not an absolute bound, so a slow or instrumented
+      // runner does not fail it. Four times the input; the plugin's rule took
+      // about fifteen times longer.
+      const small = packaged(16_000);
+      const large = packaged(64_000);
+      expect(large).toBeLessThan(Math.max(small, 10) * 8);
     },
   );
+
+  it("packages a 1 MB run without overflowing the stack", () => {
+    // About 286,000 inline tokens on one line. The plugin's rule reads this
+    // shape in linear time too, so a regression of the rule cannot hang here.
+    const source =
+      referenceRun(REFERENCE_RUN_UNITS["closed-run"]!, 1_000_000) +
+      "\n![a](after-run.png)\n";
+    expect(imageReferences(source).required).toEqual(["after-run.png"]);
+  });
 });

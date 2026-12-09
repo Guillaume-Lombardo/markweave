@@ -51,10 +51,16 @@ T225 security review round 1, finding 3.
   and registration, token parity with the plugin on the ordinary footnote documents and the
   repository's footnote documents, a seeded 4,000-document fuzz against the plugin's rule
   restricted to bracket-free labels, the service's bracket-label cases and Pandoc note counts,
-  linear-time tests on seven run shapes with and without a definition, and 1 MB packaging runs.
+  linear-time tests on seven run shapes with and without a definition, packaging growth-ratio
+  tests, and a 1 MB packaging run for stack safety.
   The service-generated parity fixture gains seven bracket-label and run cases; the hidden-label
   case fails with the plugin's rule restored, as do the fuzz, bracket-label, and linear-time
   tests. Service behavior is unchanged.
+- 2026-12-09: CI `light` failed on PR #471: under coverage instrumentation, two 1 MB packaging
+  runs took 5.4 s and 5.6 s against an absolute 5-second bound. The packaging tests now compare
+  growth over four times the input (16 KB and 64 KB, best of three runs); the plugin's rule fails
+  them for the five quadratic shapes. The 1 MB run keeps only the stack-safety check, on a shape
+  the plugin's rule also reads in linear time.
 
 ## Synchronization
 
