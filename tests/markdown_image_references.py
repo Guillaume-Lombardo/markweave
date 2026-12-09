@@ -263,6 +263,12 @@ MARKDOWN_CASES = (
     "---\ntagged: !custom '![c](tag.png)'\nplain: '![p](plain.png)'\n---\n",
     "---\ndup: '![a](one.png)'\ndup: '![b](two.png)'\n'![k](key.png)': 1\n---\n",
     "---\na: [\n---\n![x](after-invalid.png)\n",
+    # A first list item or block quote never opens front matter (T233).
+    "- a--b ![x](list-item.png)\nnext line\n",
+    "-\ta--b ![x](tab-item.png)\nnext line\n",
+    "- > a--b ![x](quoted-item.png)\nnext line\n",
+    "- - a--b ![x](nested-item.png)\nnext line\n",
+    "- ---\n  logo: ![x](item-break.png)\n  ---\n",
     # Review round 2: multiline Markdown inside YAML block, folded, quoted, and
     # escaped scalars, next to tags the browser's YAML 1.2 parser rejects.
     "---\nlogo: |\n  ![l][ref]\n\n  [ref]: logo.png\nother: ![t](tag.png)\n---\n",

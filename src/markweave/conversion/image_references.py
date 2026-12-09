@@ -54,9 +54,14 @@ class _ResourceParser(MarkdownIt):
 def _pandoc_front_matter_rule(
     state: StateBlock, start: int, end: int, silent: bool
 ) -> bool:
+    # Front matter opens only at the first character of the document. Inside a
+    # first list item or block quote the rule also runs on line 0, but there it
+    # would count the container's leading marker as a delimiter dash.
+    if start != 0 or state.bMarks[0] + state.tShift[0] != 0:
+        return False
     # Pandoc reads the initial delimiter as a thematic break if a blank line
     # follows it, even when another delimiter occurs later in the document.
-    if start == 0 and end > 1 and state.isEmpty(1):
+    if end > 1 and state.isEmpty(1):
         return False
     return _front_matter_rule(state, start, end, silent)
 
