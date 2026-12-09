@@ -161,6 +161,11 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   written directly.
 - The web client matches raw HTML opening tags in linear time when it packages a selected
   Markdown file with its local images, which bounds HTML tag matching time in the browser tab.
+- The web client reads footnote references in linear time when it packages a selected Markdown
+  file with its local images. A long run of `[^` without spaces, such as `[^[^[^…`, in a file
+  that defines a footnote once froze the browser tab: 160 KB took about 32 seconds. A footnote
+  label now ends at an unescaped `[`, as the service reads it, so the browser no longer omits an
+  image that such a label hid, such as `![x](image.png)` after a definition `[^a![x]: n`.
 - Presentation previews parse Markdown in a short-lived process outside the API process, so large
   or concurrent previews no longer slow down other API requests.
   `MARKWEAVE_PRESENTATION_PREVIEW_MAX_PROCESSES` (default 1) bounds how many run at once, and

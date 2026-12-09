@@ -316,6 +316,41 @@
       ]
     },
     {
+      "markdown": "[^a![x]: n\n\nText [^a![x](hidden-label.png) end\n",
+      "destinations": [
+        "hidden-label.png"
+      ]
+    },
+    {
+      "markdown": "[^a[x]: n\n\nT [^a[x](u) ![i](after-label.png)\n",
+      "destinations": [
+        "after-label.png"
+      ]
+    },
+    {
+      "markdown": "[^a\\[x]: ![d](escaped-definition.png)\n\nText [^a\\[x] ![e](after-escaped.png)\n",
+      "destinations": [
+        "after-escaped.png",
+        "escaped-definition.png"
+      ]
+    },
+    {
+      "markdown": "a[^x[^y]]\n\n[^y]: ![n](nested-note.png)\n",
+      "destinations": [
+        "nested-note.png"
+      ]
+    },
+    {
+      "markdown": "a[^[^[^y]\n\n[^y]: ![n](run-note.png)\n",
+      "destinations": []
+    },
+    {
+      "markdown": "[^1]: x\n\n[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^![r](after-run.png)\n",
+      "destinations": [
+        "after-run.png"
+      ]
+    },
+    {
       "markdown": "<img src=\"html.png\">",
       "destinations": [
         "html.png"

@@ -8,6 +8,7 @@ import MarkdownIt, {
 } from "markdown-it";
 import footnote from "markdown-it-footnote";
 import { isAlias, isMap, isScalar, isSeq, parseDocument } from "yaml";
+import { linearFootnoteRef } from "./markdown-footnote-ref";
 import { htmlBlockLinear, linearHtml } from "./markdown-html";
 
 /**
@@ -21,7 +22,8 @@ import { htmlBlockLinear, linearHtml } from "./markdown-html";
  * markdown-it-py parser, configured like the service: the CommonMark preset with
  * HTML tokens, every link destination tokenized, footnotes, and the service's
  * front-matter rule. Raw HTML tags are matched in linear time (T197), with the
- * same tokens as markdown-it. YAML metadata scalars are parsed as Markdown like the
+ * same tokens as markdown-it. Footnote references are read in linear time and
+ * end at an unescaped "[", like the service's rule (T230). YAML metadata scalars are parsed as Markdown like the
  * service does. Intentional difference: the browser's YAML 1.2
  * parser is stricter than the service's PyYAML (for example an unquoted value
  * starting with "![" is an unseparated tag). When it reports errors, image
@@ -179,6 +181,7 @@ type HtmlSourceState = {
 function resourceParser(): Parser {
   const parser = new MarkdownIt("commonmark", { html: true })
     .use(footnote)
+    .use(linearFootnoteRef)
     .use(linearHtml);
   // Tokenize every destination so validation, not the parser, decides policy.
   parser.validateLink = () => true;
@@ -252,11 +255,12 @@ function frontMatterRule(
   return true;
 }
 
-function walk(tokens: Token[]): Token[] {
-  const all: Token[] = [];
+function walk(tokens: Token[], all: Token[] = []): Token[] {
+  // Push one token at a time: spreading a line's inline tokens as arguments
+  // overflows the stack once a line holds a few hundred thousand of them.
   for (const token of tokens) {
     all.push(token);
-    if (token.children) all.push(...walk(token.children));
+    if (token.children) walk(token.children, all);
   }
   return all;
 }
