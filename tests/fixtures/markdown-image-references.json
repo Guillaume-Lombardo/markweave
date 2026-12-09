@@ -798,6 +798,233 @@
       ]
     },
     {
+      "markdown": "- - -\n\n    <img src=\"spaced-bullet.png\">",
+      "destinations": [
+        "spaced-bullet.png"
+      ]
+    },
+    {
+      "markdown": "- - -\n\n    ![a](spaced-bullet-native.png)",
+      "destinations": [
+        "spaced-bullet-native.png"
+      ]
+    },
+    {
+      "markdown": "> * ***\n>\n>     <img src=\"quoted-spaced-bullet.png\">",
+      "destinations": [
+        "quoted-spaced-bullet.png"
+      ]
+    },
+    {
+      "markdown": "> Quotation `\n[^n]: <img src=\"note-after-quote.png\">\ncontinued`\n\nRead[^n].",
+      "destinations": [
+        "note-after-quote.png"
+      ]
+    },
+    {
+      "markdown": "> Quotation `\n[^n]: ![n](native-note-after-quote.png)\ncontinued`\n\nRead[^n].",
+      "destinations": [
+        "native-note-after-quote.png"
+      ]
+    },
+    {
+      "markdown": "Read[^a b].\n\n[^a b]:\n\n    <img src=\"spaced-label.png\">\n",
+      "destinations": []
+    },
+    {
+      "markdown": "> - Quoted list `\n> <div>\n> <img src=\"type-six.png\">\n> </div>\n> ending`",
+      "destinations": [
+        "type-six.png"
+      ]
+    },
+    {
+      "markdown": "> Quotation `\n<img src=\"type-seven.png\">\nend`",
+      "destinations": [
+        "type-seven.png"
+      ]
+    },
+    {
+      "markdown": "> - Quoted list `\n> <img src=\"type-seven-in-list.png\">\n> end`",
+      "destinations": [
+        "type-seven-in-list.png"
+      ]
+    },
+    {
+      "markdown": "IV) Roman numeral\nV) Following\n\n    <img src=\"roman.png\">",
+      "destinations": [
+        "roman.png"
+      ]
+    },
+    {
+      "markdown": "IV) Roman numeral\n\n    ![r](roman-native.png)",
+      "destinations": [
+        "roman-native.png"
+      ]
+    },
+    {
+      "markdown": "(a) Letter\n\n    <img src=\"parenthesized.png\">",
+      "destinations": [
+        "parenthesized.png"
+      ]
+    },
+    {
+      "markdown": "α) Greek\n\n    ![g](greek.png)",
+      "destinations": [
+        "greek.png"
+      ]
+    },
+    {
+      "markdown": "A. Ordinary text\n\n    ![c](upper-period-code.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "Iv) Ordinary text\n\n    ![c](mixed-case-code.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "甲) Ordinary text\n\n    ![c](uncased-code.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "Title\n---\n\n    ![c](setext-code.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "> Quote\n---\n\n    ![c](rule-code.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "Term\n:   Definition\n\n      <img src=\"definition.png\">",
+      "destinations": [
+        "definition.png"
+      ]
+    },
+    {
+      "markdown": "Term\n: Narrow\n\n    ![n](narrow.png)\n\n      ![c](narrow-code.png)",
+      "destinations": [
+        "narrow.png"
+      ]
+    },
+    {
+      "markdown": "Term\n~ Tilde ![t](tilde.png)\n\n# After\n\n    ![c](after-list-code.png)",
+      "destinations": [
+        "tilde.png"
+      ]
+    },
+    {
+      "markdown": "   ii. x\n\t> <img src=\"lazy-roman.png\">",
+      "destinations": [
+        "lazy-roman.png"
+      ]
+    },
+    {
+      "markdown": "   - x\n\t> ![l](lazy-bullet.png) <b>x</b>",
+      "destinations": [
+        "lazy-bullet.png"
+      ]
+    },
+    {
+      "markdown": "   1. x\n\t> - ![l](lazy-number.png)",
+      "destinations": [
+        "lazy-number.png"
+      ]
+    },
+    {
+      "markdown": "> > a\n    - <img src=\"lazy-nested-quote.png\">",
+      "destinations": [
+        "lazy-nested-quote.png"
+      ]
+    },
+    {
+      "markdown": "\t1. code\n  2. item\n\t<img src=\"lazy-tag.png\">",
+      "destinations": [
+        "lazy-tag.png"
+      ]
+    },
+    {
+      "markdown": "   1. x\n  > ![q](interrupting-quote.png)",
+      "destinations": [
+        "interrupting-quote.png"
+      ]
+    },
+    {
+      "markdown": "Term <img src=\"term.png\">\n: Definition <img src=\"definition-line.png\">",
+      "destinations": [
+        "term.png",
+        "definition-line.png"
+      ]
+    },
+    {
+      "markdown": "Term\n\n:\t![t](tab-definition.png)\n\n\t  ![c](tab-continuation.png)",
+      "destinations": [
+        "tab-definition.png",
+        "tab-continuation.png"
+      ]
+    },
+    {
+      "markdown": "IV)\t<img src=\"tab-marker.png\">\n\n\t <img src=\"tab-marker-continuation.png\">",
+      "destinations": [
+        "tab-marker.png",
+        "tab-marker-continuation.png"
+      ]
+    },
+    {
+      "markdown": "(a)\n\n    ![e](empty-item.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "ⅳ) Roman numeral character\n\n    ![n](number-letter.png)",
+      "destinations": [
+        "number-letter.png"
+      ]
+    },
+    {
+      "markdown": "①) Circled digit\n\n    ![n](circled-digit-code.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "ǅ) Titlecase letter\n\n    ![n](titlecase-code.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "𝐚) Mathematical letter\n\n    ![n](astral-letter.png)",
+      "destinations": [
+        "astral-letter.png"
+      ]
+    },
+    {
+      "markdown": "B.  Wide padding\n\n     ![b](wide-upper.png)",
+      "destinations": [
+        "wide-upper.png"
+      ]
+    },
+    {
+      "markdown": "1. Item\n   ii. Nested roman\n\n       ![n](nested-roman.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "> Quotation\n<div>\n![d](after-outdented-div.png)\n</div>",
+      "destinations": [
+        "after-outdented-div.png"
+      ]
+    },
+    {
+      "markdown": "Paragraph\n[^a b]: ![s](spaced-definition.png)\n\nRead[^a b].",
+      "destinations": []
+    },
+    {
+      "markdown": "> > a\n    [^n]: ![n](lazy-note.png)\n\nRead[^n].",
+      "destinations": [
+        "lazy-note.png"
+      ]
+    },
+    {
+      "markdown": "> > a\n[^n]: ![n](note-after-nested-quote.png)\n\nRead[^n].",
+      "destinations": [
+        "note-after-nested-quote.png"
+      ]
+    },
+    {
       "markdown": "<span title=x>![a](nbsp-inline.png)</span>",
       "destinations": [
         "nbsp-inline.png"

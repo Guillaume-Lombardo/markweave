@@ -2,6 +2,7 @@
 
 import io
 import os
+import re
 import subprocess
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -39,6 +40,7 @@ from markweave.presentations.preparation import plan_presentation
 from tests.blockquote_corpus import alternating_fence_quotes
 from tests.golden.html_block_boundaries import (
     BOUNDARY_CASES,
+    LAZY_CONTINUATIONS,
     BoundaryCase,
     assert_boundary_docx,
 )
@@ -136,6 +138,36 @@ def test_block_boundary_corpus_rejects_complete_active_tags(
         ConversionError, match=rf"html_active_attribute at {line}:{column}"
     ):
         _service(tmp_path).convert(source, None)
+
+
+@pytest.mark.parametrize(("source", "expected"), LAZY_CONTINUATIONS)
+def test_lazy_continuations_reach_pandoc_without_raw_nodes(
+    source: str, expected: str
+) -> None:
+    # Unsanitized, the reader keeps raw HTML that the AST guard would refuse.
+    assert re.search(rb'"t":"Raw(?:Inline|Block)"', _boundary_ast(source))
+    approved = validate_markdown(source)
+    assert approved.text == expected
+    after = _boundary_ast(approved.text)
+    assert b'"RawBlock"' not in after
+    assert b'"RawInline"' not in after
+    validate_pandoc_ast(ijson.basic_parse(io.BytesIO(after)), approved)
+
+
+def test_joined_block_boundary_corpus_renders_in_word(tmp_path: Path) -> None:
+    # The rootless service workflow submits the corpus as one document.
+    source = "\n\n".join(case.source().rstrip() for case in BOUNDARY_CASES)
+    approved = validate_markdown(source)
+    after = _boundary_ast(approved.text)
+    assert b'"RawBlock"' not in after
+    assert b'"RawInline"' not in after
+
+    warnings: list[str] = []
+    docx = _service(tmp_path).convert(source, None, warnings=warnings)
+    assert_boundary_docx(docx, BOUNDARY_CASES)
+    assert {"html_unwrapped", "html_literal"} <= {
+        warning.split()[0] for warning in warnings
+    }
 
 
 def test_html_image_in_spaced_list_continuation_is_discovered_and_rendered(
