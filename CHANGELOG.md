@@ -50,9 +50,9 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 ### Fixed
 
 - Convert a document that starts with a `-` list item whose first line holds two more hyphens,
-  such as `- a--b item` or `- ---`, instead of refusing it as invalid YAML front matter or
-  hiding the item from validation. Front matter is recognized only at the start of the document,
-  as Pandoc reads it, and the web client packages images in such an item.
+  such as `- a--b item` or `- ---`, instead of refusing it as invalid YAML front matter.
+  Front matter is recognized only at the start of the document, as Pandoc reads it, and the web
+  client now packages images in such an item.
 - Convert Markdown with HTML after spaced bullet markers, inside footnotes or definition lists,
   and at the edge of a quotation or list. Supported formatting is kept and unknown tags are
   displayed as text with a located warning. Complete active markup still fails validation.

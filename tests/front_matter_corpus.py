@@ -18,5 +18,10 @@ CONTAINER_LEAD_DOCUMENTS = {
     "nested-items": ("- - a--b item\nnext line\n", "BulletList", "a\u2013b item"),
     "item-dashes": ("- ---- item\nnext line\n", "BulletList", "\u2013\u2013 item"),
     "item-thematic-break": ("- ---\n  title: x\n  ---\n", "BulletList", "title: x"),
+    "item-thematic-break-unindented": (
+        "- ---\ntitle: x\n---\n",
+        "BulletList",
+        "title: x",
+    ),
     "quote-thematic-break": ("> ---\n> title: x\n> ---\n", "BlockQuote", "title: x"),
 }
