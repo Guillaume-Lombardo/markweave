@@ -2,7 +2,7 @@
 ticket: T221
 linear_id: G1L-994
 linear_url: https://linear.app/g1lom/issue/G1L-994/t221-reduce-sanitizer-rejections-from-pandoc-and-markdown-it-block
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -63,6 +63,7 @@ cases and when a multiline code span keeps its list or quote prefixes.
 - 2026-12-08: Review round 1 added coverage for non-ASCII ordered markers and consecutive
   definitions with different indentation. [T231](T231-align-browser-images-and-late-ast-rejections.md)
   tracks browser image discovery and remaining late AST rejections.
+- 2026-12-09: Merged in PR #470 (`b947b148`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

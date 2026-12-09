@@ -2,7 +2,7 @@
 ticket: T170
 linear_id: G1L-932
 linear_url: https://linear.app/g1lom/issue/G1L-932
-status: In Progress
+status: Done
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -26,6 +26,7 @@ Record the security and integration decisions from the council review requested 
 ## Progress
 
 - 2026-12-06: Started the specification and ticket updates from the council decisions.
+- 2026-12-06: Merged in PR #385 (`981dbded`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

@@ -2,7 +2,7 @@
 ticket: T164
 linear_id: G1L-856
 linear_url: https://linear.app/g1lom/issue/G1L-856
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -49,6 +49,7 @@ budgets.
   traced Python allocations were 3.2 MB during spooling and 16.9 MB while all four scans held
   their sources. All spool files were closed by the scan phase. The measurement excludes
   native allocations and socket buffers.
+- 2026-11-27: Merged in PR #367 (`6b86ebfd`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

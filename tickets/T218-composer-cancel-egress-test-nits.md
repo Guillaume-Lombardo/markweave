@@ -2,7 +2,7 @@
 ticket: T218
 linear_id: G1L-991
 linear_url: https://linear.app/g1lom/issue/G1L-991/t218-tighten-the-composer-cancellation-egress-tests-from-the-t202
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -49,6 +49,7 @@ Review round 1 of PR #446, nits 6 to 8.
 - 2026-12-08: Addressed PR #461 review R1 by checking the egress permit at runner return and
   verifying that the configured positive wait expires before HTTP 503. Reproduced both
   regressions in memory and confirmed their tests fail in both storage profiles.
+- 2026-12-08: Merged in PR #461 (`9bed0e3e`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

@@ -2,7 +2,7 @@
 ticket: T222
 linear_id: G1L-995
 linear_url: https://linear.app/g1lom/issue/G1L-995/t222-address-the-t208-presentation-preview-review-notes
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -138,6 +138,7 @@ Security review round 2 of PR #447, low-severity notes.
   `podman exec cat /proc/<pid>/stat` calls that the child is in state `T` both before and after
   the timed session read. Its cleanup sends `SIGCONT` to the child and `SIGTERM` to the script
   inside the container, each with a 10 s timeout, and then kills the `podman exec` client.
+- 2026-12-08: Merged in PR #457 (`8e9400da`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

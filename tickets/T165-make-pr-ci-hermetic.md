@@ -2,7 +2,8 @@
 ticket: T165
 linear_id: G1L-857
 linear_url: https://linear.app/g1lom/issue/G1L-857
-status: In Progress
+status: Done
+priority: High
 project: Markdown to DOCX and PDF Converter
 ---
 
@@ -41,3 +42,4 @@ adoption gates. Restore main CI alerts after a repository rename.
   Compose file and both quickstarts. Each quickstart must match the Compose pair.
 - 2026-11-27: Added a real Git integration test for the stale event base during a pending release.
   Documented the standalone quickstart declaration format shared with receipt adoption.
+- 2026-11-27: Merged in PR #369 (`cc4437a0`) and verified on `main`. Done in Linear.

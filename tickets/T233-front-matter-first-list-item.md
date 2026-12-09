@@ -2,7 +2,7 @@
 ticket: T233
 linear_id: G1L-1009
 linear_url: https://linear.app/g1lom/issue/G1L-1009/t233-stop-the-front-matter-rule-from-firing-inside-a-first-list-item
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -37,3 +37,4 @@ T231 review round 1 (PR #472), finding R3.
   tab, ordered, quote, and nested containers, and `- ---` thematic breaks) as the container with
   no metadata. Document-start front matter keeps its delimiter, alias, and YAML checks. The parity
   fixture gains five image cases, and the change leaves every existing fixture answer unchanged.
+- 2026-12-09: Merged in PR #474 (`b84e46d8`) and verified on `main`. Done in Linear.

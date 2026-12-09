@@ -2,7 +2,7 @@
 ticket: T213
 linear_id: G1L-986
 linear_url: https://linear.app/g1lom/issue/G1L-986/t213-stabilize-the-broker-integration-tests-under-ci-load
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -110,6 +110,7 @@ CI run 48071862772 on `main` (`10fcec9f`).
   a refused status (`PodmanCommandExitError`) triggers the second marker copy, while exceeded
   bounds, an expired budget and a rejected archive fail at once. `response.json` and
   `result.bin` are copied exactly once, with tests for each case.
+- 2026-12-08: Merged in PR #454 (`a52ebc92`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

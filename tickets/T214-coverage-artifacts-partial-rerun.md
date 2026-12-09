@@ -2,7 +2,7 @@
 ticket: T214
 linear_id: G1L-987
 linear_url: https://linear.app/g1lom/issue/G1L-987/t214-keep-python-coverage-artifacts-valid-across-partial-ci-reruns
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -59,6 +59,7 @@ Observed during the partial rerun of CI run 48071862772 on `main` (`10fcec9f`).
   produced by this repository's CI jobs in the same run. Adversarial database validation and
   per-shard context integrity are outside this scope. An overlapping measurement can be
   supplied by another shard.
+- 2026-12-08: Merged in PR #460 (`54c9ed4f`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

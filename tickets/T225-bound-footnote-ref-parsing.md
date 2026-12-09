@@ -107,6 +107,9 @@ T223 security review round 4, finding 1 (pre-existing since #448/T210, outside t
   > a definition either. A label can then never contain the start of a later reference, the
   > scans are disjoint, and the rule is linear. markdown-it-footnote (JavaScript) has the same
   > rule shape.
+- 2026-12-09: Merged in PR #468 (`27431337`); the validation fix is on `main`. The ticket stays
+  In Progress in Linear (G1L-998): acceptance criterion 4, filing the upstream mdit-py-plugins
+  issue, awaits the owner decision.
 
 ## Synchronization
 

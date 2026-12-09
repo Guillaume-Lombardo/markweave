@@ -2,7 +2,7 @@
 ticket: T191
 linear_id: G1L-962
 linear_url: https://linear.app/g1lom/issue/G1L-962/t191-stabilize-the-github-release-read-in-the-public-alignment-check
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -64,6 +64,7 @@ This follows the CI and release evidence requirements of T22 and the candidate p
 - 2026-12-08: Addressed review findings on bounded GitHub API 403 retries and diagnostics.
   Added regression coverage for oversized receipts and the retry boundary between services.
   Ruff formatting and lint, ty, and 579 release and CI policy tests passed.
+- 2026-12-08: Merged in PR #451 (`a302fcd8`) and verified on `main`. Done in Linear.
 
 [PR #451]: https://github.com/Guillaume-Lombardo/markweave/pull/451
 [48092601140]: https://github.com/Guillaume-Lombardo/markweave/actions/runs/48092601140

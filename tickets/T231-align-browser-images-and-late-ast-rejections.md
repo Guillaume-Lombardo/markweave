@@ -2,7 +2,7 @@
 ticket: T231
 linear_id: G1L-1007
 linear_url: https://linear.app/g1lom/issue/G1L-1007/t231-align-browser-image-discovery-and-late-ast-rejections-with-t221
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -56,4 +56,5 @@ T221 security review round 1, findings F1 and F2.
   (Unicode 16.0) reads as one. Pandoc 3.10.2 agrees with the service on all 56. The generator
   fails when Python's Unicode version changes, and the web test derives the client set at
   runtime and fails when it changes.
+- 2026-12-09: Merged in PR #472 (`0017e8db`) and verified on `main`. Done in Linear.
 
