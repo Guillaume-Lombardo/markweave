@@ -2,7 +2,7 @@
 ticket: T111
 linear_id: G1L-636
 linear_url: https://linear.app/g1lom/issue/G1L-636/t111-add-table-of-contents-section-numbering-and-page-breaks
-status: In Progress
+status: Done
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -41,6 +41,7 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-11-27: Pinned Pandoc and LibreOffice tests verified the editable Word TOC field, numbered
   headings, a real page break, and populated PDF entries with page numbers. Review follow-ups
   cover explicit false overrides, an owner-only UNO socket directory, and legacy manifests.
+- 2026-11-27: Merged in PR #370 (`040a4aa4`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

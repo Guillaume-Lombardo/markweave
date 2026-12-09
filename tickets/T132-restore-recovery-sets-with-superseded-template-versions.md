@@ -2,7 +2,7 @@
 ticket: T132
 linear_id: G1L-685
 linear_url: https://linear.app/g1lom/issue/G1L-685/t132-restore-distributed-recovery-sets-with-jobs-on-superseded
-status: In Progress
+status: Done
 priority: High
 project: Markdown to DOCX and PDF Converter
 ---
@@ -59,6 +59,7 @@ must accept historical jobs.
   template fields were omitted. Restore now checks every job row against the recorded schema
   before grouping inserts. PostgreSQL/S3 and the final-image smoke exercise rollback for this
   case and for missing versions, wrong templates, and mismatched object owners.
+- 2026-11-27: Merged in PR #366 (`fda7e04f`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

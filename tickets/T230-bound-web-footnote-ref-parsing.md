@@ -2,7 +2,7 @@
 ticket: T230
 linear_id: G1L-1006
 linear_url: https://linear.app/g1lom/issue/G1L-1006/t230-bound-footnote-reference-parsing-time-in-the-web-client
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -61,6 +61,7 @@ T225 security review round 1, finding 3.
   growth over four times the input (16 KB and 64 KB, best of three runs); the plugin's rule fails
   them for the five quadratic shapes. The 1 MB run keeps only the stack-safety check, on a shape
   the plugin's rule also reads in linear time.
+- 2026-12-09: Merged in PR #471 (`00d16330`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

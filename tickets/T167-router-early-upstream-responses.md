@@ -2,7 +2,8 @@
 ticket: T167
 linear_id: G1L-874
 linear_url: https://linear.app/g1lom/issue/G1L-874
-status: In Progress
+status: Done
+priority: High
 project: Markdown to DOCX and PDF Converter
 ---
 
@@ -55,6 +56,7 @@ never forwarded, and the upstream socket times out.
   body slower than the upstream timeout, and a slow client reader. The upstream timeout is
   suspended while the client body uploads and never truncates a response that is already
   complete. Contract tests cover each case.
+- 2026-11-28: Merged in PR #371 (`950cdede`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

@@ -2,7 +2,7 @@
 ticket: T232
 linear_id: G1L-1008
 linear_url: https://linear.app/g1lom/issue/G1L-1008/t232-fix-the-browser-inline-footnote-rule-quadratic-runs-and-nested
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -60,6 +60,7 @@ T230 review round 1, findings 1 and 2.
   run shapes, with and without a definition, at the parser and packaging levels. With the
   plugin's rules restored, 19 of these tests fail. The service-generated parity fixture gains
   five nested-note and run cases. Service behavior is unchanged.
+- 2026-12-09: Merged in PR #473 (`c5080bed`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

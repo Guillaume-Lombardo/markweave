@@ -2,7 +2,7 @@
 ticket: T227
 linear_id: G1L-1000
 linear_url: https://linear.app/g1lom/issue/G1L-1000/t227-ignore-an-empty-gh-token-in-the-release-receipt-adoption-script
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -46,6 +46,7 @@ T191 review round 1, finding F6 ([PR #451](https://github.com/Guillaume-Lombardo
 - 2026-12-08: Added reader tests for redirect refusal, status-only reads, connection and
   response failures, response size limits, and malformed credentials. Reader branch coverage
   reached 95%. Interrupted HTTP responses now produce a fixed diagnostic.
+- 2026-12-08: Merged in PR #464 (`f3c73301`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

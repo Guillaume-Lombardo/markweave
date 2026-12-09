@@ -2,7 +2,7 @@
 ticket: T217
 linear_id: G1L-990
 linear_url: https://linear.app/g1lom/issue/G1L-990/t217-address-the-t199-job-error-detail-review-notes
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -69,6 +69,7 @@ Review rounds 1 and 2 of PR #444, informational notes.
      `inspect_layouts`, and checks the full job message and error code, and that the source is never read.
   5. Fixed. `JobFailure` detail validation is unit-tested in `tests/unit/jobs/test_job_models.py`;
      the SQL contract no longer repeats it.
+- 2026-12-08: Merged in PR #458 (`de2c792c`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

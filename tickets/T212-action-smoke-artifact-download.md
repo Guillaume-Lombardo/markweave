@@ -2,7 +2,7 @@
 ticket: T212
 linear_id: G1L-985
 linear_url: https://linear.app/g1lom/issue/G1L-985/t212-make-the-action-smoke-artifact-download-reliable
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -46,6 +46,7 @@ CI flake observed on PR #433 and PR #435.
   verification step names any missing file. `scripts/ci/validate_ci.py` allows
   `continue-on-error` only on the first smoke download and pins both retry conditions; the
   canonical digest and tests are updated.
+- 2026-12-08: Merged in PR #455 (`ef2fd640`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

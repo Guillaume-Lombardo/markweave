@@ -2,7 +2,8 @@
 ticket: T166
 linear_id: G1L-858
 linear_url: https://linear.app/g1lom/issue/G1L-858
-status: In Progress
+status: Done
+priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
 
@@ -36,6 +37,7 @@ for serverless conversion, and keep current delivery status in the project track
   the simple quickstart and multipage conversion in the bundled CLI. Documented Linux isolation
   for local conversion and removed the dated ticket table once the specification linked to the
   live tracker.
+- 2026-11-27: Merged in PR #368 (`e4747502`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

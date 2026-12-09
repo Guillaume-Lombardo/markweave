@@ -2,8 +2,8 @@
 ticket: T223
 linear_id: G1L-996
 linear_url: https://linear.app/g1lom/issue/G1L-996/t223-align-footnote-region-and-front-matter-scanning-with-pandoc
-status: In Progress
-priority: Low
+status: Done
+priority: High
 project: Markdown to DOCX and PDF Converter
 ---
 
@@ -85,6 +85,7 @@ Review round 2 (finding F3) and round 4 (nit) of PR #448.
   reuses each label run; it matches the regex on 20,000 random strings. Added long-label cycle
   and bomb tests with real-Pandoc cases, linear-time cases, and a note-size invariant and long
   labels in the seeded differential fuzz test.
+- 2026-12-08: Merged in PR #456 (`f7e2eb99`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 
