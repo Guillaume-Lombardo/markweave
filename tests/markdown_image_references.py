@@ -107,6 +107,14 @@ MARKDOWN_CASES = (
     # The last "^[^y]" is an inline note, so no reference keeps the definition.
     "a[^[^[^y]\n\n[^y]: ![n](run-note.png)\n",
     "[^1]: x\n\n" + "[^" * 64 + "![r](after-run.png)\n",
+    # An inline note nested in another keeps its own id and image (T232).
+    "^[a ^[![j](nested-inline.png)] b]\n",
+    "^[a ^[b ^[![j](deep-inline.png)]] ^[![k](sibling-inline.png)] [^1]]\n\n"
+    "[^1]: ![d](inline-reference.png)\n",
+    # Space-free runs of inline notes (T232).
+    "[^1]: x\n\n" + "[x][^" * 64 + "![r](after-inline-run.png)\n",
+    "[^1]: x\n\n" + "[^1][^" * 64 + "![r](after-ref-run.png)\n",
+    "[^1][x][^" * 64 + "![r](after-undefined-run.png)\n",
     '<img src="html.png">',
     '<p align="center"><img src="assets/logo.png" width=320></p>',
     '<div>\n<img src="assets/a&amp;b.png" alt="Logo">\n</div>',

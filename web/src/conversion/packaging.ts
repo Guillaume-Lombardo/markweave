@@ -12,6 +12,7 @@ import {
   pandocBlockBoundaries,
   pandocFootnoteBlocks,
 } from "./markdown-block-boundaries";
+import { linearFootnoteInline } from "./markdown-footnote-inline";
 import { linearFootnoteRef } from "./markdown-footnote-ref";
 import { htmlBlockLinear, linearHtml } from "./markdown-html";
 
@@ -27,7 +28,9 @@ import { htmlBlockLinear, linearHtml } from "./markdown-html";
  * HTML tokens, every link destination tokenized, footnotes, and the service's
  * front-matter rule. Raw HTML tags are matched in linear time (T197), with the
  * same tokens as markdown-it. Footnote references are read in linear time and
- * end at an unescaped "[", like the service's rule (T230). Block boundaries
+ * end at an unescaped "[", like the service's rule (T230). Inline notes reserve
+ * their id before their content and the footnote tail appends notes in linear
+ * time, as in mdit-py-plugins (T232). Block boundaries
  * follow Pandoc where markdown-it reads them differently, like the service's
  * rules (T221, T231): spaced bullets, fancy list markers, definition lists,
  * spaced footnote labels, outdented HTML, and lazy continuation lines. YAML
@@ -192,6 +195,7 @@ function resourceParser(): Parser {
   const parser = new MarkdownIt("commonmark", { html: true })
     .use(footnote)
     .use(linearFootnoteRef)
+    .use(linearFootnoteInline)
     .use(linearHtml)
     .use(pandocFootnoteBlocks)
     .use(pandocBlockBoundaries);
