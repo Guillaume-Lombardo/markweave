@@ -1174,6 +1174,36 @@
       ]
     },
     {
+      "markdown": "- a--b ![x](list-item.png)\nnext line\n",
+      "destinations": [
+        "list-item.png"
+      ]
+    },
+    {
+      "markdown": "-\ta--b ![x](tab-item.png)\nnext line\n",
+      "destinations": [
+        "tab-item.png"
+      ]
+    },
+    {
+      "markdown": "- > a--b ![x](quoted-item.png)\nnext line\n",
+      "destinations": [
+        "quoted-item.png"
+      ]
+    },
+    {
+      "markdown": "- - a--b ![x](nested-item.png)\nnext line\n",
+      "destinations": [
+        "nested-item.png"
+      ]
+    },
+    {
+      "markdown": "- ---\n  logo: ![x](item-break.png)\n  ---\n",
+      "destinations": [
+        "item-break.png"
+      ]
+    },
+    {
       "markdown": "---\nlogo: |\n  ![l][ref]\n\n  [ref]: logo.png\nother: ![t](tag.png)\n---\n",
       "destinations": [
         "logo.png"

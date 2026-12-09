@@ -10,6 +10,7 @@ from mdit_py_plugins.front_matter import front_matter_plugin
 from mdit_py_plugins.front_matter import index as front_matter_index
 from PIL import Image
 
+from markweave.conversion import image_references
 from markweave.conversion.archive import ApprovedDocument, ApprovedResource
 from markweave.conversion.errors import (
     ConversionError,
@@ -24,6 +25,7 @@ from markweave.conversion.validation import (
     validate_document,
     validate_markdown,
 )
+from tests.front_matter_corpus import CONTAINER_LEAD_DOCUMENTS
 
 IMAGE_LIMITS = ImageLimits(100_000, 256, 256, 65_536, 1_000, 64)
 
@@ -505,6 +507,46 @@ def test_leading_thematic_break_is_not_parsed_as_yaml(blank: str) -> None:
         "<b>bold</b>", "[bold]{.markweave-html-strong}"
     )
     assert approved.warnings == ()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "markdown",
+    [document for document, *_ in CONTAINER_LEAD_DOCUMENTS.values()],
+    ids=list(CONTAINER_LEAD_DOCUMENTS),
+)
+def test_first_container_line_never_opens_front_matter(markdown: str) -> None:
+    # A first list item or block quote also starts on line 0; its marker is
+    # not a delimiter dash, and Pandoc reads the document as that container.
+    tokens = image_references.MARKDOWN.parse(markdown)
+    assert all(token.type != "front_matter" for token in tokens)
+    approved = validate_markdown(markdown)
+    assert approved.text == markdown
+    assert approved.warnings == ()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("markdown", "message"),
+    [
+        (
+            "---\na: &x 1\nb: *x\n---\n- a--b item\n",
+            image_references.YAML_ALIAS_MESSAGE,
+        ),
+        (
+            "---\ntitle: [invalid\n---\n- a--b item\n",
+            image_references.INVALID_METADATA,
+        ),
+    ],
+    ids=["alias", "malformed"],
+)
+def test_document_start_front_matter_keeps_its_yaml_checks(
+    markdown: str, message: str
+) -> None:
+    with pytest.raises(ConversionError) as captured:
+        validate_markdown(markdown)
+    assert captured.value.code is ConversionErrorCode.VALIDATION
+    assert message in str(captured.value)
 
 
 @pytest.mark.unit

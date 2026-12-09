@@ -204,7 +204,10 @@ function resourceParser(): Parser {
   return parser;
 }
 
-/** The service's front-matter block rule with Pandoc's blank-line exception. */
+/**
+ * The service's front-matter block rule with Pandoc's blank-line exception,
+ * recognized only at the first character of the document.
+ */
 function frontMatter(parser: Parser): void {
   parser.block.ruler.before("table", "front_matter", frontMatterRule, {
     alt: ["paragraph", "reference", "blockquote", "list"],
@@ -220,7 +223,10 @@ function frontMatterRule(
   const marker = "-";
   let start = state.bMarks[startLine]! + state.tShift[startLine]!;
   let maximum = state.eMarks[startLine]!;
-  if (startLine !== 0 || state.src[0] !== marker) return false;
+  // Front matter opens only at the first character of the document. Inside a
+  // first list item or block quote the rule also runs on line 0, but there it
+  // would count the container's leading marker as a delimiter dash.
+  if (startLine !== 0 || start !== 0 || state.src[0] !== marker) return false;
   if (endLine > 1 && state.isEmpty(1)) return false;
   let position = start + 1;
   while (position <= maximum && position < state.src.length) {

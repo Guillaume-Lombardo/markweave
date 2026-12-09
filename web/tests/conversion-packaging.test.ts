@@ -267,6 +267,22 @@ test("metadata images are packaged and unloadable metadata adds nothing", async 
   expect(imageDestinations("---\na: [\n---\n# Title\n")).toEqual([]);
 });
 
+test("a first list item or block quote never opens front matter (T233)", () => {
+  for (const markdown of [
+    "- a--b ![x](item.png)\nnext line\n",
+    "-\ta--b ![x](item.png)\nnext line\n",
+    "- > a--b ![x](item.png)\nnext line\n",
+    "> - a--b ![x](item.png)\nnext line\n",
+    "- - a--b ![x](item.png)\nnext line\n",
+    "- ---\n  logo: ![x](item.png)\n  ---\n",
+  ])
+    expect(imageDestinations(markdown)).toEqual(["item.png"]);
+  // Front matter at the first character of the document is still metadata.
+  expect(
+    imageDestinations("---\nlogo: '![l](meta.png)'\n---\n- a--b item\n"),
+  ).toEqual(["meta.png"]);
+});
+
 const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 
 function entry(path: string, content: BlobPart = png): SelectedFile {
