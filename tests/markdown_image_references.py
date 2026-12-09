@@ -97,6 +97,15 @@ MARKDOWN_CASES = (
     # Containers, footnotes, raw HTML, links.
     "> ![q](quote.png)",
     "Text[^1]\n\n[^1]: ![f](footnote.png)",
+    # A footnote label ends at an unescaped "[" (T225, T230), so a definition
+    # such as "[^a![x]:" never hides the image of a matching reference.
+    "[^a![x]: n\n\nText [^a![x](hidden-label.png) end\n",
+    "[^a[x]: n\n\nT [^a[x](u) ![i](after-label.png)\n",
+    "[^a\\[x]: ![d](escaped-definition.png)\n\nText [^a\\[x] ![e](after-escaped.png)\n",
+    "a[^x[^y]]\n\n[^y]: ![n](nested-note.png)\n",
+    # The last "^[^y]" is an inline note, so no reference keeps the definition.
+    "a[^[^[^y]\n\n[^y]: ![n](run-note.png)\n",
+    "[^1]: x\n\n" + "[^" * 64 + "![r](after-run.png)\n",
     '<img src="html.png">',
     '<p align="center"><img src="assets/logo.png" width=320></p>',
     '<div>\n<img src="assets/a&amp;b.png" alt="Logo">\n</div>',
