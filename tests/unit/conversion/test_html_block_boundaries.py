@@ -9,7 +9,11 @@ from mdit_py_plugins.footnote import footnote_plugin
 from markweave.conversion.errors import ConversionError, ConversionErrorDetail
 from markweave.conversion.html_policy import sanitize_html
 from markweave.conversion.validation import validate_markdown
-from tests.golden.html_block_boundaries import BOUNDARY_CASES, BoundaryCase
+from tests.golden.html_block_boundaries import (
+    BOUNDARY_CASES,
+    LAZY_CONTINUATIONS,
+    BoundaryCase,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -86,6 +90,39 @@ def test_definition_list_restores_indentation_between_bodies_and_after_list() ->
     )
 
     assert validate_markdown(source, strict=True).text == expected
+
+
+@pytest.mark.parametrize(("source", "expected"), LAZY_CONTINUATIONS)
+def test_lazy_continuations_are_sanitized_like_paragraph_text(
+    source: str, expected: str
+) -> None:
+    assert validate_markdown(source).text == expected
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # Less than four columns past the item's parent: a quote starts.
+        "   1. x\n  > <b>y</b>\n",
+        "   ii. x\n   > <b>y</b>\n",
+        # Inside the item, the quote belongs to the item.
+        "1. x\n   > <b>y</b>\n",
+    ],
+)
+def test_quotes_that_interrupt_an_item_paragraph_still_start(source: str) -> None:
+    after = validate_markdown(source).text
+    assert after.endswith("> [y]{.markweave-html-strong}\n")
+    assert [token.type for token in _COMMONMARK.parse(after)].count(
+        "blockquote_open"
+    ) == 1
+
+
+@pytest.mark.parametrize("source", [case[0] for case in LAZY_CONTINUATIONS])
+def test_active_markup_in_lazy_continuations_is_located(source: str) -> None:
+    line = source.count("\n", 0, source.rindex("<"))
+    unsafe = source[: source.rindex("<")] + "<b onclick=sample>"
+    with pytest.raises(ConversionError, match=rf"html_active_attribute at {line + 1}:"):
+        validate_markdown(unsafe + "\n")
 
 
 @pytest.mark.slow

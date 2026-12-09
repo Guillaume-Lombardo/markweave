@@ -325,7 +325,7 @@ def test_every_module_parser_uses_the_linear_rules() -> None:
     }
     for name, parser in parsers:
         inline_rules = [unwrap(rule) for rule in parser.inline.ruler.getRules("")]
-        block_rules = parser.block.ruler.getRules("")
+        block_rules = [unwrap(rule) for rule in parser.block.ruler.getRules("")]
         assert html_inline not in inline_rules, name
         assert html_block not in block_rules, name
         assert (
@@ -333,8 +333,10 @@ def test_every_module_parser_uses_the_linear_rules() -> None:
             or html_policy._source_markup in inline_rules
         ), name
     # The source parsers still parse block structure without HTML blocks.
-    assert html_block_linear not in html_policy._SOURCE.block.ruler.getRules("")
-    assert html_block_linear in image_references.MARKDOWN.block.ruler.getRules("")
+    source_rules = html_policy._SOURCE.block.ruler.getRules("")
+    resource_rules = image_references.MARKDOWN.block.ruler.getRules("")
+    assert html_block_linear not in [unwrap(rule) for rule in source_rules]
+    assert html_block_linear in [unwrap(rule) for rule in resource_rules]
 
 
 def _payloads(space: str) -> dict[str, str]:

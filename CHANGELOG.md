@@ -52,6 +52,10 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 - Convert Markdown with HTML after spaced bullet markers, inside footnotes or definition lists,
   and at the edge of a quotation or list. Supported formatting is kept and unknown tags are
   displayed as text with a located warning. Complete active markup still fails validation.
+- Convert HTML on a line that only lazily continues a list item or quotation paragraph, such as
+  a tab-indented `> <b>x</b>` after `   ii. x`, instead of rejecting the document without a
+  location. Browser uploads now find images in spaced bullet items, fancy list markers,
+  definition lists, spaced footnote labels, and outdented HTML blocks the way the service does.
 - Invalid 2md attempt output fails that conversion while the isolation broker continues
   serving other attempts. Runtime and inventory faults still require reconciliation.
 - Stop combined local document and PowerPoint conversion before preparing the slides when the

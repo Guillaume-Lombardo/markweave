@@ -1,6 +1,8 @@
 """Pandoc block boundaries that can hide HTML from the source sanitizer."""
 
 import re
+from collections.abc import Callable
+from functools import wraps
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_block import StateBlock, hr
@@ -15,13 +17,68 @@ _FANCY_MARKER = re.compile(
     rf"(?:\((?P<wrapped>[0-9]{{1,9}}|{_ALPHA_OR_ROMAN})\)"
     rf"|(?P<bare>{_ALPHA_OR_ROMAN})(?P<delimiter>[.)]))(?=[ \t]|$)"
 )
+_INDENTED_CODE = 4
 _ROMAN = re.compile(r"M{0,8}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})")
+
+
+type _BlockRule = Callable[[StateBlock, int, int, bool], bool]
+
+
+def _lazy_line(state: StateBlock, line: int) -> bool:
+    """Whether a line can only continue a paragraph lazily, as Pandoc reads it.
+
+    An outer quote marks its lazy continuation lines with a negative indent.
+    It has already found that no block starts there; markdown-it's paragraph
+    rule skips such lines, but the rules of a nested quote test them again.
+
+    CommonMark also tests block starts on a line left of a list item relative
+    to the last matched container. Indented code cannot interrupt a paragraph,
+    so Pandoc reads such a line as a lazy continuation. markdown-it measures
+    from the unmatched item instead and lets a quote, an HTML block, or
+    another block interrupt the paragraph.
+    """
+    columns = state.sCount[line]
+    return columns < 0 or (
+        state.listIndent >= 0
+        and columns < state.blkIndent
+        and columns - state.listIndent >= _INDENTED_CODE
+    )
+
+
+def _guard_lazy_line(rule: _BlockRule) -> _BlockRule:
+    @wraps(rule)
+    def guarded(state: StateBlock, start: int, end: int, silent: bool) -> bool:
+        # Rules run silently only to test whether a block starts and ends
+        # the current paragraph, quote line, or list.
+        if silent and _lazy_line(state, start):
+            return False
+        return rule(state, start, end, silent)
+
+    return guarded
 
 
 def _thematic_break(state: StateBlock, start: int, end: int, silent: bool) -> bool:
     """Give Pandoc's fancy-list rule precedence over spaced bullet breaks."""
     offset = state.bMarks[start] + state.tShift[start]
     return not _SPACED_BULLET.match(state.src, offset) and hr(state, start, end, silent)
+
+
+def _list_label(label: str) -> bool:
+    cased = label.islower() or label.isupper()
+    return label.isdecimal() or (
+        cased and (len(label) == 1 or _ROMAN.fullmatch(label.upper()) is not None)
+    )
+
+
+def fancy_list_marker(text: str) -> bool:
+    """Whether text starts with a list marker that only Pandoc reads.
+
+    These are Roman, alphabetic, and parenthesized ordered list markers. A
+    single-letter marker follows Python's Unicode tables; the image-reference
+    parity fixture records where the browser's tables differ.
+    """
+    marker = _FANCY_MARKER.match(text)
+    return marker is not None and _list_label(marker["wrapped"] or marker["bare"])
 
 
 def _fancy_item(state: StateBlock, start: int, end: int, silent: bool) -> bool:
@@ -35,10 +92,7 @@ def _fancy_item(state: StateBlock, start: int, end: int, silent: bool) -> bool:
         return False
     label = marker["wrapped"] or marker["bare"]
     decimal = label.isdecimal()
-    cased = label.islower() or label.isupper()
-    if not (
-        decimal or (cased and (len(label) == 1 or _ROMAN.fullmatch(label.upper())))
-    ):
+    if not _list_label(label):
         return False
     after_marker = marker.end()
     content = state.skipSpaces(after_marker)
@@ -138,3 +192,9 @@ def pandoc_html_block_boundaries(parser: MarkdownIt) -> None:
     )
     parser.use(deflist_plugin)
     ruler.before("table", "pandoc_definition_indent", _definition_list_indent)
+    # Guard every rule that can end a paragraph, including those of earlier
+    # plugins. Apply this plugin after any other plugin that adds such a rule.
+    for rule in ruler.__rules__:
+        if rule.alt:
+            rule.fn = _guard_lazy_line(rule.fn)
+    ruler.__cache__ = None

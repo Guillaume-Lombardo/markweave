@@ -8,6 +8,10 @@ import MarkdownIt, {
 } from "markdown-it";
 import footnote from "markdown-it-footnote";
 import { isAlias, isMap, isScalar, isSeq, parseDocument } from "yaml";
+import {
+  pandocBlockBoundaries,
+  pandocFootnoteBlocks,
+} from "./markdown-block-boundaries";
 import { linearFootnoteRef } from "./markdown-footnote-ref";
 import { htmlBlockLinear, linearHtml } from "./markdown-html";
 
@@ -23,7 +27,11 @@ import { htmlBlockLinear, linearHtml } from "./markdown-html";
  * HTML tokens, every link destination tokenized, footnotes, and the service's
  * front-matter rule. Raw HTML tags are matched in linear time (T197), with the
  * same tokens as markdown-it. Footnote references are read in linear time and
- * end at an unescaped "[", like the service's rule (T230). YAML metadata scalars are parsed as Markdown like the
+ * end at an unescaped "[", like the service's rule (T230). Block boundaries
+ * follow Pandoc where markdown-it reads them differently, like the service's
+ * rules (T221, T231): spaced bullets, fancy list markers, definition lists,
+ * spaced footnote labels, outdented HTML, and lazy continuation lines. YAML
+ * metadata scalars are parsed as Markdown like the
  * service does. Intentional difference: the browser's YAML 1.2
  * parser is stricter than the service's PyYAML (for example an unquoted value
  * starting with "![" is an unseparated tag). When it reports errors, image
@@ -175,6 +183,8 @@ type HtmlSourceState = {
   commentsExhausted: boolean;
   terminators: Map<string, number>;
   htmlBlockStarts: Set<number>;
+  // Standalone HTML block starts that end a lazy continuation, by line.
+  outdentedHtml: Map<number, number>;
   rejected: boolean;
 };
 
@@ -182,7 +192,9 @@ function resourceParser(): Parser {
   const parser = new MarkdownIt("commonmark", { html: true })
     .use(footnote)
     .use(linearFootnoteRef)
-    .use(linearHtml);
+    .use(linearHtml)
+    .use(pandocFootnoteBlocks)
+    .use(pandocBlockBoundaries);
   // Tokenize every destination so validation, not the parser, decides policy.
   parser.validateLink = () => true;
   return parser;
@@ -476,7 +488,9 @@ function collectHtmlSource(state: StateCore): void {
       (!token.content.includes("<") && !token.content.includes("-->"))
     )
       continue;
-    const [first, last] = sourceMap;
+    const first = sourceMap[0];
+    // The definition-list rule maps the whole term to its start line.
+    const last = Math.max(sourceMap[1], first + 1);
     const partialTabs = context.paragraphTabs.get(token);
     context.scope = scope;
     context.terminators.clear();
@@ -894,6 +908,7 @@ function normalizeImageMarkup(markdown: string, parser: Parser): string {
     commentsExhausted: false,
     terminators: new Map(),
     htmlBlockStarts: new Set(),
+    outdentedHtml: new Map(),
     rejected: false,
   };
   parser.parse(source, context);
@@ -942,7 +957,41 @@ function normalizeImageMarkup(markdown: string, parser: Parser): string {
     });
   }
   keepEmptiedLines(context, edits);
-  return applyHtmlSourceEdits(source, escapeUnusedBlockStarts(context, edits));
+  return applyHtmlSourceEdits(
+    source,
+    escapeUnusedBlockStarts(context, separateOutdentedHtml(context, edits)),
+  );
+}
+
+function separateOutdentedHtml(
+  context: HtmlSourceState,
+  edits: HtmlSourceEdit[],
+): HtmlSourceEdit[] {
+  // Removing a block start would let its line rejoin the prior paragraph
+  // lazily. Preserve the separation with a blank in the same outer container.
+  if (!context.outdentedHtml.size) return edits;
+  const edited = new Set(edits.map((edit) => edit.start));
+  const blanks: HtmlSourceEdit[] = [];
+  for (const token of context.markup) {
+    const line = context.outdentedHtml.get(token.start);
+    if (
+      line !== undefined &&
+      edited.has(token.start) &&
+      (token.tag !== undefined || token.comment)
+    ) {
+      const begin = context.lines[line]!;
+      blanks.push({
+        start: begin,
+        end: begin,
+        replacement: context.source.slice(begin, token.start) + "\n",
+        preserveLine: true,
+      });
+    }
+  }
+  // Order like the service: by start, then an insertion before an edit.
+  return [...edits, ...blanks].sort(
+    (left, right) => left.start - right.start || left.end - right.end,
+  );
 }
 
 function escapeUnusedBlockStarts(

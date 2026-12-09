@@ -127,6 +127,67 @@ BOUNDARY_CASES = (
         "RawInline",
         ("Term in a definition list", "Definition list continuation"),
     ),
+    # A line left of a list item and indented as code for the item's parent
+    # cannot start a block. Pandoc continues the item's paragraph lazily (T231).
+    BoundaryCase(
+        "lazy-quote-after-bullet",
+        "code_block",
+        "BulletList",
+        "RawInline",
+        ("Lazy quote after a bullet item",),
+    ),
+    BoundaryCase(
+        "lazy-quote-after-number",
+        "code_block",
+        "OrderedList",
+        "RawInline",
+        ("Lazy quote after a numbered item",),
+    ),
+    BoundaryCase(
+        "lazy-quote-after-roman",
+        "html_inline",
+        "OrderedList",
+        "RawInline",
+        ("Lazy quote after a roman item",),
+    ),
+    BoundaryCase(
+        "lazy-tag-after-item",
+        "html_inline",
+        "OrderedList",
+        "RawInline",
+        ("<item-sample>",),
+        plain=True,
+    ),
+    # An outer quote's lazy line also continues the nested quote's paragraph.
+    BoundaryCase(
+        "lazy-nested-quote",
+        "code_block",
+        "BlockQuote",
+        "RawInline",
+        ("Lazy list marker in a nested quotation",),
+    ),
+)
+
+
+# Review shapes that Pandoc reads as lazy paragraph continuations (T231).
+LAZY_CONTINUATIONS = (
+    ("   ii. x\n\t> <b>x</b>\n", "   ii. x\n\t> [x]{.markweave-html-strong}\n"),
+    ("   1. x\n\t> <b>x</b>\n", "   1. x\n\t> [x]{.markweave-html-strong}\n"),
+    ("   - x\n\t> <b>x</b>\n", "   - x\n\t> [x]{.markweave-html-strong}\n"),
+    ("   - x\n\t> - <div>\n", "   - x\n\t> - \n"),
+    ("\t1. * * *\n  2. ?>\n\t</pre>\n", "\t1. * * *\n  2. ?>\n\t&lt;/pre>\n"),
+    (
+        "IV) a\n   ii. <pre>\n \t> - <pre>\n",
+        "IV) a\n   ii. &lt;pre>\n \t> - &lt;pre>\n",
+    ),
+    (
+        "  ~ ===\n > > ===\n     IV) <span>z</span>\n      ii. <b>x</b>\n",
+        "  ~ ===\n > > ===\n     IV) z\n      ii. [x]{.markweave-html-strong}\n",
+    ),
+    (
+        "> > a\n    - <b>x</b>\n    # <i>y</i>\n",
+        "> > a\n    - [x]{.markweave-html-strong}\n    # [y]{.markweave-html-emphasis}\n",
+    ),
 )
 
 

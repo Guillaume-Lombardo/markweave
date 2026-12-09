@@ -20,6 +20,7 @@ import {
   type SelectedFile,
 } from "../src/conversion/packaging";
 import { openTagEnd } from "../src/conversion/markdown-html";
+import { fancyListMarker } from "../src/conversion/markdown-block-boundaries";
 
 type References = {
   markdown: {
@@ -50,6 +51,19 @@ type References = {
         service_destinations: string[];
         client_destinations: string[];
       }[];
+    }[];
+  };
+  list_markers: {
+    service_unicode: string;
+    service: string[];
+    divergences: {
+      character: string;
+      list_marker: { service: boolean; client: boolean };
+      case: {
+        markdown: string;
+        service_destinations: string[];
+        client_destinations: string[];
+      };
     }[];
   };
 };
@@ -157,6 +171,54 @@ describe("HTML whitespace divergences (T216)", () => {
       },
     );
   });
+});
+
+const codeOf = (point: string) => Number.parseInt(point.slice(2), 16);
+
+function expandRanges(ranges: string[]): string[] {
+  const label = (value: number) =>
+    `U+${value.toString(16).toUpperCase().padStart(4, "0")}`;
+  return ranges.flatMap((range) => {
+    const [first, last = first] = range.split("..") as [string, string?];
+    return Array.from(
+      { length: codeOf(last) - codeOf(first) + 1 },
+      (_, index) => label(codeOf(first) + index),
+    );
+  });
+}
+
+describe("List-marker divergences (T231)", () => {
+  const { service, divergences } = references.list_markers;
+
+  it("records every letter the client reads differently as a list marker", () => {
+    // The client reads letter case from the JavaScript engine's Unicode
+    // tables, which a browser or Node upgrade can change; this fails until
+    // the generator records the new divergences.
+    const client = codePoints((character) => fancyListMarker(`${character})`));
+    const serviceMarkers = new Set(expandRanges(service));
+    const clientMarkers = new Set(client);
+    const divergent = [
+      ...[...serviceMarkers].filter((point) => !clientMarkers.has(point)),
+      ...client.filter((point) => !serviceMarkers.has(point)),
+    ].sort((left, right) => codeOf(left) - codeOf(right));
+    expect(divergences.map(({ character }) => character)).toEqual(divergent);
+    for (const { character, list_marker } of divergences) {
+      expect(list_marker.service).toBe(serviceMarkers.has(character));
+      expect(list_marker.client).toBe(clientMarkers.has(character));
+      expect(list_marker.service).not.toBe(list_marker.client);
+    }
+  });
+
+  it.each(divergences)(
+    "finds the recorded client destinations after $character",
+    ({ case: { markdown, service_destinations, client_destinations } }) => {
+      expect(imageReferences(markdown)).toEqual({
+        required: client_destinations,
+        optional: [],
+      });
+      expect(client_destinations).not.toEqual(service_destinations);
+    },
+  );
 });
 
 test.each([

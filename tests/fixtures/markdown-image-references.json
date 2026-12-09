@@ -798,6 +798,233 @@
       ]
     },
     {
+      "markdown": "- - -\n\n    <img src=\"spaced-bullet.png\">",
+      "destinations": [
+        "spaced-bullet.png"
+      ]
+    },
+    {
+      "markdown": "- - -\n\n    ![a](spaced-bullet-native.png)",
+      "destinations": [
+        "spaced-bullet-native.png"
+      ]
+    },
+    {
+      "markdown": "> * ***\n>\n>     <img src=\"quoted-spaced-bullet.png\">",
+      "destinations": [
+        "quoted-spaced-bullet.png"
+      ]
+    },
+    {
+      "markdown": "> Quotation `\n[^n]: <img src=\"note-after-quote.png\">\ncontinued`\n\nRead[^n].",
+      "destinations": [
+        "note-after-quote.png"
+      ]
+    },
+    {
+      "markdown": "> Quotation `\n[^n]: ![n](native-note-after-quote.png)\ncontinued`\n\nRead[^n].",
+      "destinations": [
+        "native-note-after-quote.png"
+      ]
+    },
+    {
+      "markdown": "Read[^a b].\n\n[^a b]:\n\n    <img src=\"spaced-label.png\">\n",
+      "destinations": []
+    },
+    {
+      "markdown": "> - Quoted list `\n> <div>\n> <img src=\"type-six.png\">\n> </div>\n> ending`",
+      "destinations": [
+        "type-six.png"
+      ]
+    },
+    {
+      "markdown": "> Quotation `\n<img src=\"type-seven.png\">\nend`",
+      "destinations": [
+        "type-seven.png"
+      ]
+    },
+    {
+      "markdown": "> - Quoted list `\n> <img src=\"type-seven-in-list.png\">\n> end`",
+      "destinations": [
+        "type-seven-in-list.png"
+      ]
+    },
+    {
+      "markdown": "IV) Roman numeral\nV) Following\n\n    <img src=\"roman.png\">",
+      "destinations": [
+        "roman.png"
+      ]
+    },
+    {
+      "markdown": "IV) Roman numeral\n\n    ![r](roman-native.png)",
+      "destinations": [
+        "roman-native.png"
+      ]
+    },
+    {
+      "markdown": "(a) Letter\n\n    <img src=\"parenthesized.png\">",
+      "destinations": [
+        "parenthesized.png"
+      ]
+    },
+    {
+      "markdown": "α) Greek\n\n    ![g](greek.png)",
+      "destinations": [
+        "greek.png"
+      ]
+    },
+    {
+      "markdown": "A. Ordinary text\n\n    ![c](upper-period-code.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "Iv) Ordinary text\n\n    ![c](mixed-case-code.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "甲) Ordinary text\n\n    ![c](uncased-code.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "Title\n---\n\n    ![c](setext-code.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "> Quote\n---\n\n    ![c](rule-code.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "Term\n:   Definition\n\n      <img src=\"definition.png\">",
+      "destinations": [
+        "definition.png"
+      ]
+    },
+    {
+      "markdown": "Term\n: Narrow\n\n    ![n](narrow.png)\n\n      ![c](narrow-code.png)",
+      "destinations": [
+        "narrow.png"
+      ]
+    },
+    {
+      "markdown": "Term\n~ Tilde ![t](tilde.png)\n\n# After\n\n    ![c](after-list-code.png)",
+      "destinations": [
+        "tilde.png"
+      ]
+    },
+    {
+      "markdown": "   ii. x\n\t> <img src=\"lazy-roman.png\">",
+      "destinations": [
+        "lazy-roman.png"
+      ]
+    },
+    {
+      "markdown": "   - x\n\t> ![l](lazy-bullet.png) <b>x</b>",
+      "destinations": [
+        "lazy-bullet.png"
+      ]
+    },
+    {
+      "markdown": "   1. x\n\t> - ![l](lazy-number.png)",
+      "destinations": [
+        "lazy-number.png"
+      ]
+    },
+    {
+      "markdown": "> > a\n    - <img src=\"lazy-nested-quote.png\">",
+      "destinations": [
+        "lazy-nested-quote.png"
+      ]
+    },
+    {
+      "markdown": "\t1. code\n  2. item\n\t<img src=\"lazy-tag.png\">",
+      "destinations": [
+        "lazy-tag.png"
+      ]
+    },
+    {
+      "markdown": "   1. x\n  > ![q](interrupting-quote.png)",
+      "destinations": [
+        "interrupting-quote.png"
+      ]
+    },
+    {
+      "markdown": "Term <img src=\"term.png\">\n: Definition <img src=\"definition-line.png\">",
+      "destinations": [
+        "term.png",
+        "definition-line.png"
+      ]
+    },
+    {
+      "markdown": "Term\n\n:\t![t](tab-definition.png)\n\n\t  ![c](tab-continuation.png)",
+      "destinations": [
+        "tab-definition.png",
+        "tab-continuation.png"
+      ]
+    },
+    {
+      "markdown": "IV)\t<img src=\"tab-marker.png\">\n\n\t <img src=\"tab-marker-continuation.png\">",
+      "destinations": [
+        "tab-marker.png",
+        "tab-marker-continuation.png"
+      ]
+    },
+    {
+      "markdown": "(a)\n\n    ![e](empty-item.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "ⅳ) Roman numeral character\n\n    ![n](number-letter.png)",
+      "destinations": [
+        "number-letter.png"
+      ]
+    },
+    {
+      "markdown": "①) Circled digit\n\n    ![n](circled-digit-code.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "ǅ) Titlecase letter\n\n    ![n](titlecase-code.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "𝐚) Mathematical letter\n\n    ![n](astral-letter.png)",
+      "destinations": [
+        "astral-letter.png"
+      ]
+    },
+    {
+      "markdown": "B.  Wide padding\n\n     ![b](wide-upper.png)",
+      "destinations": [
+        "wide-upper.png"
+      ]
+    },
+    {
+      "markdown": "1. Item\n   ii. Nested roman\n\n       ![n](nested-roman.png)",
+      "destinations": []
+    },
+    {
+      "markdown": "> Quotation\n<div>\n![d](after-outdented-div.png)\n</div>",
+      "destinations": [
+        "after-outdented-div.png"
+      ]
+    },
+    {
+      "markdown": "Paragraph\n[^a b]: ![s](spaced-definition.png)\n\nRead[^a b].",
+      "destinations": []
+    },
+    {
+      "markdown": "> > a\n    [^n]: ![n](lazy-note.png)\n\nRead[^n].",
+      "destinations": [
+        "lazy-note.png"
+      ]
+    },
+    {
+      "markdown": "> > a\n[^n]: ![n](note-after-nested-quote.png)\n\nRead[^n].",
+      "destinations": [
+        "note-after-nested-quote.png"
+      ]
+    },
+    {
       "markdown": "<span title=x>![a](nbsp-inline.png)</span>",
       "destinations": [
         "nbsp-inline.png"
@@ -1319,6 +1546,958 @@
             ]
           }
         ]
+      }
+    ]
+  },
+  "list_markers": {
+    "service_unicode": "16.0.0",
+    "service": [
+      "U+0041..U+005A",
+      "U+0061..U+007A",
+      "U+00AA",
+      "U+00B5",
+      "U+00BA",
+      "U+00C0..U+00D6",
+      "U+00D8..U+00F6",
+      "U+00F8..U+01BA",
+      "U+01BC..U+01BF",
+      "U+01C4",
+      "U+01C6..U+01C7",
+      "U+01C9..U+01CA",
+      "U+01CC..U+01F1",
+      "U+01F3..U+0293",
+      "U+0295..U+02B8",
+      "U+02C0..U+02C1",
+      "U+02E0..U+02E4",
+      "U+0370..U+0373",
+      "U+0376..U+0377",
+      "U+037A..U+037D",
+      "U+037F",
+      "U+0386",
+      "U+0388..U+038A",
+      "U+038C",
+      "U+038E..U+03A1",
+      "U+03A3..U+03F5",
+      "U+03F7..U+0481",
+      "U+048A..U+052F",
+      "U+0531..U+0556",
+      "U+0560..U+0588",
+      "U+10A0..U+10C5",
+      "U+10C7",
+      "U+10CD",
+      "U+10D0..U+10FA",
+      "U+10FC..U+10FF",
+      "U+13A0..U+13F5",
+      "U+13F8..U+13FD",
+      "U+1C80..U+1C8A",
+      "U+1C90..U+1CBA",
+      "U+1CBD..U+1CBF",
+      "U+1D00..U+1DBF",
+      "U+1E00..U+1F15",
+      "U+1F18..U+1F1D",
+      "U+1F20..U+1F45",
+      "U+1F48..U+1F4D",
+      "U+1F50..U+1F57",
+      "U+1F59",
+      "U+1F5B",
+      "U+1F5D",
+      "U+1F5F..U+1F7D",
+      "U+1F80..U+1F87",
+      "U+1F90..U+1F97",
+      "U+1FA0..U+1FA7",
+      "U+1FB0..U+1FB4",
+      "U+1FB6..U+1FBB",
+      "U+1FBE",
+      "U+1FC2..U+1FC4",
+      "U+1FC6..U+1FCB",
+      "U+1FD0..U+1FD3",
+      "U+1FD6..U+1FDB",
+      "U+1FE0..U+1FEC",
+      "U+1FF2..U+1FF4",
+      "U+1FF6..U+1FFB",
+      "U+2071",
+      "U+207F",
+      "U+2090..U+209C",
+      "U+2102",
+      "U+2107",
+      "U+210A..U+2113",
+      "U+2115",
+      "U+2119..U+211D",
+      "U+2124",
+      "U+2126",
+      "U+2128",
+      "U+212A..U+212D",
+      "U+212F..U+2134",
+      "U+2139",
+      "U+213C..U+213F",
+      "U+2145..U+2149",
+      "U+214E",
+      "U+2160..U+217F",
+      "U+2183..U+2184",
+      "U+2C00..U+2CE4",
+      "U+2CEB..U+2CEE",
+      "U+2CF2..U+2CF3",
+      "U+2D00..U+2D25",
+      "U+2D27",
+      "U+2D2D",
+      "U+A640..U+A66D",
+      "U+A680..U+A69D",
+      "U+A722..U+A787",
+      "U+A78B..U+A78E",
+      "U+A790..U+A7CD",
+      "U+A7D0..U+A7D1",
+      "U+A7D3",
+      "U+A7D5..U+A7DC",
+      "U+A7F2..U+A7F6",
+      "U+A7F8..U+A7FA",
+      "U+AB30..U+AB5A",
+      "U+AB5C..U+AB69",
+      "U+AB70..U+ABBF",
+      "U+FB00..U+FB06",
+      "U+FB13..U+FB17",
+      "U+FF21..U+FF3A",
+      "U+FF41..U+FF5A",
+      "U+10400..U+1044F",
+      "U+104B0..U+104D3",
+      "U+104D8..U+104FB",
+      "U+10570..U+1057A",
+      "U+1057C..U+1058A",
+      "U+1058C..U+10592",
+      "U+10594..U+10595",
+      "U+10597..U+105A1",
+      "U+105A3..U+105B1",
+      "U+105B3..U+105B9",
+      "U+105BB..U+105BC",
+      "U+10780",
+      "U+10783..U+10785",
+      "U+10787..U+107B0",
+      "U+107B2..U+107BA",
+      "U+10C80..U+10CB2",
+      "U+10CC0..U+10CF2",
+      "U+10D50..U+10D65",
+      "U+10D70..U+10D85",
+      "U+118A0..U+118DF",
+      "U+16E40..U+16E7F",
+      "U+1D400..U+1D454",
+      "U+1D456..U+1D49C",
+      "U+1D49E..U+1D49F",
+      "U+1D4A2",
+      "U+1D4A5..U+1D4A6",
+      "U+1D4A9..U+1D4AC",
+      "U+1D4AE..U+1D4B9",
+      "U+1D4BB",
+      "U+1D4BD..U+1D4C3",
+      "U+1D4C5..U+1D505",
+      "U+1D507..U+1D50A",
+      "U+1D50D..U+1D514",
+      "U+1D516..U+1D51C",
+      "U+1D51E..U+1D539",
+      "U+1D53B..U+1D53E",
+      "U+1D540..U+1D544",
+      "U+1D546",
+      "U+1D54A..U+1D550",
+      "U+1D552..U+1D6A5",
+      "U+1D6A8..U+1D6C0",
+      "U+1D6C2..U+1D6DA",
+      "U+1D6DC..U+1D6FA",
+      "U+1D6FC..U+1D714",
+      "U+1D716..U+1D734",
+      "U+1D736..U+1D74E",
+      "U+1D750..U+1D76E",
+      "U+1D770..U+1D788",
+      "U+1D78A..U+1D7A8",
+      "U+1D7AA..U+1D7C2",
+      "U+1D7C4..U+1D7CB",
+      "U+1DF00..U+1DF09",
+      "U+1DF0B..U+1DF1E",
+      "U+1DF25..U+1DF2A",
+      "U+1E030..U+1E06D",
+      "U+1E900..U+1E943"
+    ],
+    "divergences": [
+      {
+        "character": "U+0295",
+        "list_marker": {
+          "service": true,
+          "client": false
+        },
+        "case": {
+          "markdown": "ʕ) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [
+            "list-marker.png"
+          ],
+          "client_destinations": []
+        }
+      },
+      {
+        "character": "U+A7CE",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ua7ce) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+A7CF",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ua7cf) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+A7D2",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ua7d2) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+A7D4",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ua7d4) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+A7F1",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ua7f1) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EA0",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udea0) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EA1",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udea1) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EA2",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udea2) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EA3",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udea3) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EA4",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udea4) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EA5",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udea5) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EA6",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udea6) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EA7",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udea7) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EA8",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udea8) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EA9",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udea9) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EAA",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udeaa) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EAB",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udeab) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EAC",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udeac) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EAD",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udead) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EAE",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udeae) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EAF",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udeaf) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EB0",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udeb0) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EB1",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udeb1) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EB2",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udeb2) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EB3",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udeb3) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EB4",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udeb4) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EB5",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udeb5) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EB6",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udeb6) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EB7",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udeb7) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EB8",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udeb8) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EBB",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udebb) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EBC",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udebc) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EBD",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udebd) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EBE",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udebe) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EBF",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udebf) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EC0",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udec0) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EC1",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udec1) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EC2",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udec2) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EC3",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udec3) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EC4",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udec4) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EC5",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udec5) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EC6",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udec6) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EC7",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udec7) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EC8",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udec8) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16EC9",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udec9) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16ECA",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udeca) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16ECB",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udecb) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16ECC",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udecc) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16ECD",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udecd) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16ECE",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udece) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16ECF",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\udecf) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16ED0",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\uded0) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16ED1",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\uded1) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16ED2",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\uded2) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
+      },
+      {
+        "character": "U+16ED3",
+        "list_marker": {
+          "service": false,
+          "client": true
+        },
+        "case": {
+          "markdown": "\ud81b\uded3) item\n\n    ![marker](list-marker.png)\n",
+          "service_destinations": [],
+          "client_destinations": [
+            "list-marker.png"
+          ]
+        }
       }
     ]
   }

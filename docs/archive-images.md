@@ -31,7 +31,14 @@ divergences in HTML tag matching (T216): Python's `\s`, which the service uses, 
 to U+001F and U+0085, and JavaScript's `\s`, which the browser uses, also accepts U+FEFF. A tag
 separated by one of them is a tag on only one side, so the browser can miss or add an HTML image
 reference; the service repeats every check, so either difference fails safe. The parity tests on
-both sides fail when the set changes. Client pre-checks reuse the stable messages
+both sides fail when the set changes. The fixture also records the known list-marker divergences
+(T231): a single letter followed by `)` or `.` starts a Pandoc list item when it is cased, and
+each side reads letter case from its own Unicode tables. The service uses Python's Unicode 16.0,
+which Pandoc agrees with; the browser uses its JavaScript engine's, which varies with the browser
+and its version. Node 24, which runs the tests, implements Unicode 17.0, which reads 55 more letters
+as markers and no longer reads U+0295 as one. The browser can therefore package an indented image
+the service reads as code, or miss one it reads as list content; the service decides and reports a
+missing image with its location. Client pre-checks reuse the stable messages
 below for missing, escaping, and invalid references and fire only when the service would reject
 the document too; the service treats the resulting package like any other upload and repeats
 every check. See

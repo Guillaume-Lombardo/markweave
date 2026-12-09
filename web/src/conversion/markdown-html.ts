@@ -255,6 +255,33 @@ function isType7Start(line: string): boolean {
   return end !== undefined && TRAILING_SPACE.test(line.slice(end));
 }
 
+// markdown-it's close_tag, which matches in linear time.
+const CLOSE_TAG = /^<\/[A-Za-z][A-Za-z0-9-]*\s*>/;
+
+/** Whether a line at a block start is a standalone opening or closing tag. */
+export function isType7Line(line: string): boolean {
+  if (line.charCodeAt(0) !== 0x3c) return false;
+  if (isAsciiLetter(line.charCodeAt(1))) return isType7Start(line);
+  const closing = CLOSE_TAG.exec(line);
+  return closing !== null && TRAILING_SPACE.test(line.slice(closing[0].length));
+}
+
+/**
+ * Whether `line` starts an HTML block that can interrupt a paragraph. Only
+ * the start conditions before type 7 can interrupt one.
+ */
+export function interruptsParagraph(state: StateBlock, line: number): boolean {
+  if (state.sCount[line]! - state.blkIndent >= 4) return false;
+  const pos = state.bMarks[line]! + state.tShift[line]!;
+  const text = state.src.slice(pos, state.eMarks[line]);
+  if (text.charCodeAt(0) !== 0x3c) return false;
+  if (isAsciiLetter(text.charCodeAt(1)))
+    return LETTER_BLOCK_STARTS.some((start) => start.test(text));
+  // Without a letter after "<", markdown-it's type-7 pattern fails at once and
+  // its silent mode answers whether an earlier condition interrupts.
+  return STOCK.htmlBlock(state, line, line + 1, true);
+}
+
 /** Run markdown-it's `html_block` rule with a linear type-7 start test. */
 export function htmlBlockLinear(
   state: StateBlock,
