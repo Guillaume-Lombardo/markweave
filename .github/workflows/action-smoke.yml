@@ -43,6 +43,7 @@ jobs:
         with:
           source-directory: .
           source: examples/quickstart-source.md
+          formats: docx,pptx
           artifact-name: markweave-action-smoke
       - name: Require the uploaded artifact ID
         env:
@@ -72,9 +73,9 @@ jobs:
         with:
           artifact-ids: ${{ steps.convert.outputs.artifact-id }}
           path: ${{ runner.temp }}/markweave-action-smoke
-      - name: Verify the document and traceability manifest
+      - name: Verify the documents and traceability manifest
         run: |
-          for file in quickstart-source.docx quickstart-source.traceability.json; do
+          for file in quickstart-source.docx quickstart-source.pptx quickstart-source.traceability.json; do
             if [[ ! -s "$RUNNER_TEMP/markweave-action-smoke/$file" ]]; then
               echo "::error::The downloaded artifact does not contain a non-empty $file."
               exit 1
