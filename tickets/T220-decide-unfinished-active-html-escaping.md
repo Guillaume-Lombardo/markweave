@@ -2,7 +2,7 @@
 ticket: T220
 linear_id: G1L-993
 linear_url: https://linear.app/g1lom/issue/G1L-993/t220-decide-whether-to-escape-unfinished-active-html-constructs
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -51,6 +51,7 @@ Review round 1 of PR #445, finding F3.
 - 2026-12-08: Recorded the approved D3 decision and started implementation.
 - 2026-12-08: Implemented paragraph-scoped escaping, browser image-reference parity, and Marp
   speaker-note preservation. Added sanitizer, writer, and rootless-image regressions.
+- 2026-12-08: Merged in PR #459 (`0032899c`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

@@ -2,7 +2,7 @@
 ticket: T224
 linear_id: G1L-997
 linear_url: https://linear.app/g1lom/issue/G1L-997/t224-share-one-blockquote-budget-per-cli-validation-and-remote
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -48,6 +48,7 @@ T207 optional scope, recorded in its mirror.
 - 2026-12-08: Addressed review R1 by sharing the service's Pydantic field definitions with
   the CLI and preserving the blockquote complexity code in packaging. Verified shared CPU
   time and per-parse accounting, 514 targeted tests, Ruff, ty, and an isolated packaging install.
+- 2026-12-08: Merged in PR #462 (`bdf35734`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

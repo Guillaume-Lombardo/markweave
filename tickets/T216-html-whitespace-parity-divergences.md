@@ -2,7 +2,7 @@
 ticket: T216
 linear_id: G1L-989
 linear_url: https://linear.app/g1lom/issue/G1L-989/t216-record-client-and-service-html-whitespace-divergences-in-the
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -60,6 +60,7 @@ Security review of PR #436, informational note.
   equal the engine's `\s`, so a matching change on a shared character fails too. The fixture writer
   escapes characters outside the BMP as surrogate pairs. Tests cover stale and unrecorded
   divergences.
+- 2026-12-08: Merged in PR #469 (`6e0bf027`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

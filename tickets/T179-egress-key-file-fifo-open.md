@@ -2,7 +2,7 @@
 ticket: T179
 linear_id: G1L-950
 linear_url: https://linear.app/g1lom/issue/G1L-950/t179-open-egress-key-files-without-blocking-on-fifos
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -49,6 +49,7 @@ opened descriptor and check `stat.S_ISREG` before reading.
   checks, a bounded filesystem test with a regular file and a FIFO with no writer, and a
   rootless final-image startup check that expects readiness and disables Composer connections
   and webhook delivery when both configured keys are FIFOs.
+- 2026-12-08: Merged in PR #452 (`85b5a314`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

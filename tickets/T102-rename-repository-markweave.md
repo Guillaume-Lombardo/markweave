@@ -2,7 +2,7 @@
 ticket: T102
 linear_id: G1L-621
 linear_url: https://linear.app/g1lom/issue/G1L-621/t102-rename-the-github-repository-to-markweave
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -47,6 +47,8 @@ Created from the repository analysis accepted by the owner on 2026-10-09 (sectio
 - 2026-11-26: The repository was renamed on 2026-11-26. #362 merged as fac2dda and the main CI on fac2dda (run 45728741404) passed. The second PyPI Trusted Publisher was added by the owner. Remaining before Done: the first successful release from Guillaume-Lombardo/markweave, then removal of the old PyPI publisher.
 - 2026-11-27: 0.9.0 is the first release prepared from the renamed repository. Publication
   and verification are pending.
+- 2026-11-30: Done in Linear (G1L-621). The rename changes merged in PR #362 (`fac2ddaf`),
+  and 0.9.0 was the first release published from the renamed repository.
 
 ## Synchronization
 

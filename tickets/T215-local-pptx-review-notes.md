@@ -2,7 +2,7 @@
 ticket: T215
 linear_id: G1L-988
 linear_url: https://linear.app/g1lom/issue/G1L-988/t215-address-the-t196-local-pptx-security-review-notes
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -50,6 +50,7 @@ Security review of PR #435, informational notes.
   passed.
 - 2026-12-08: The default Python suite passed 9,372 tests. Two tests affected by the
   temporary-directory layout passed on replay. Application branch coverage reached 90.60%.
+- 2026-12-08: Merged in PR #463 (`facf498b`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

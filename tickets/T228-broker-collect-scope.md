@@ -2,7 +2,7 @@
 ticket: T228
 linear_id: G1L-1001
 linear_url: https://linear.app/g1lom/issue/G1L-1001/t228-scope-broker-collect-failures-to-the-attempt-instead-of-the
-status: In Progress
+status: Done
 priority: Medium
 project: Markdown to DOCX and PDF Converter
 ---
@@ -47,6 +47,7 @@ termination-proof and reconciliation rules.
   `-1` exit code and keeps the existing 250 ms margin for exit code `137`. A broker service
   regression test rejects a rollback of the `timed_out` response allowlist. Ruff, ty, 339 targeted
   unit tests, and six real-broker integration tests passed.
+- 2026-12-08: Merged in PR #466 (`bc876611`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 

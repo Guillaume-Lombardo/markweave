@@ -2,7 +2,7 @@
 ticket: T226
 linear_id: G1L-999
 linear_url: https://linear.app/g1lom/issue/G1L-999/t226-stabilize-the-admin-template-row-menu-delete-focus-test
-status: In Progress
+status: Done
 priority: Low
 project: Markdown to DOCX and PDF Converter
 ---
@@ -46,6 +46,7 @@ the [T63](T63-nextjs-administration-session-settings.md) migration.
 - The fixed test passed 30 consecutive Vitest runs with `--maxWorkers=1`. The test runner and a
   busy process shared one CPU. The original test passed 10 runs under the same local load. All
   40 tests in the three targeted administration suites passed with one worker.
+- 2026-12-08: Merged in PR #465 (`3e951ced`) and verified on `main`. Done in Linear.
 
 ## Synchronization
 
