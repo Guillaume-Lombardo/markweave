@@ -19,12 +19,12 @@ ROOT = Path(__file__).resolve().parents[2]
 CANDIDATE_BACKEND = "localhost/markweave-backend:t64"
 CANDIDATE_FRONTEND = "localhost/markweave-frontend:t64"
 PUBLISHED_BACKEND = (
-    "ghcr.io/guillaume-lombardo/md-converter:0.10.0@"
-    "sha256:3acdca288ee88d89460d805c273dfe83a2a53f62914fbd603347e70a2e919b91"
+    "ghcr.io/guillaume-lombardo/md-converter:0.11.0@"
+    "sha256:0f168aa4af5c02896fea6c9e0e4e94ae02b5d55e5f80b572f9ec19d6e98916a0"
 )
 PUBLISHED_FRONTEND = (
-    "ghcr.io/guillaume-lombardo/md-converter-web:0.10.0@"
-    "sha256:319550319d4d839f775ec30b84975efb2f5fa519e3719496724ad05470749539"
+    "ghcr.io/guillaume-lombardo/md-converter-web:0.11.0@"
+    "sha256:48bf93b1597d20804ba31fa808671b3ac5e85cb2286a5758320018e432c80a83"
 )
 
 
