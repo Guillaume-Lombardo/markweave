@@ -110,6 +110,28 @@ function thematicBreak(hr: BlockRule): BlockRule {
   };
 }
 
+function listLabel(label: string): boolean {
+  const cased = UPPERCASE.test(label) || LOWERCASE.test(label);
+  return (
+    DECIMAL.test(label) ||
+    (cased && ([...label].length === 1 || ROMAN.test(label.toUpperCase())))
+  );
+}
+
+/**
+ * Whether text starts with a list marker that only Pandoc reads: a Roman,
+ * alphabetic, or parenthesized ordered list marker. A single-letter marker
+ * follows the runtime's Unicode tables; the image-reference parity fixture
+ * records where they differ from the service's.
+ */
+export function fancyListMarker(text: string): boolean {
+  FANCY_MARKER.lastIndex = 0;
+  const marker = FANCY_MARKER.exec(text);
+  return (
+    marker !== null && listLabel(marker.groups!.wrapped ?? marker.groups!.bare!)
+  );
+}
+
 /** Project one of Pandoc's non-CommonMark ordered list items. */
 function fancyItem(
   state: StateBlock,
@@ -124,14 +146,9 @@ function fancyItem(
   const marker = FANCY_MARKER.exec(state.src);
   if (!marker || marker.index + marker[0].length > stop) return false;
   const label = marker.groups!.wrapped ?? marker.groups!.bare!;
+  if (!listLabel(label)) return false;
   const decimal = DECIMAL.test(label);
   const upper = UPPERCASE.test(label);
-  const cased = upper || LOWERCASE.test(label);
-  if (!(
-    decimal ||
-    (cased && ([...label].length === 1 || ROMAN.test(label.toUpperCase())))
-  ))
-    return false;
   const afterMarker = marker.index + marker[0].length;
   const content = state.skipSpaces(afterMarker);
   if (marker.groups!.delimiter === "." && upper && content - afterMarker === 1)

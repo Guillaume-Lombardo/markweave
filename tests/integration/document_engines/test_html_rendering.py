@@ -58,6 +58,7 @@ from tests.integration.document_engines.test_libreoffice_pdf import (
     _trace,
     _workspace,
 )
+from tests.markdown_image_references import LIST_MARKER_DIVERGENCES
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_pandoc]
 
@@ -152,6 +153,44 @@ def test_lazy_continuations_reach_pandoc_without_raw_nodes(
     assert b'"RawBlock"' not in after
     assert b'"RawInline"' not in after
     validate_pandoc_ast(ijson.basic_parse(io.BytesIO(after)), approved)
+
+
+# Known residual (T231): the lazy-line guard measures from the parent of the
+# innermost list, but CommonMark measures from the last container the line
+# reaches. Under a list nested in an item whose content starts at column 5 or
+# more, a line indented from 4 columns up to that column reaches neither item,
+# so markdown-it starts a quote that Pandoc reads as lazy paragraph text. The
+# sanitizer then reads the HTML as indented code. These documents must fail
+# closed at the AST guard; a fix would let them convert instead.
+WIDE_ITEM_LAZY_LINES = (
+    "10.  x\n     - y\n\t> <b>z</b>\n",
+    "-    x\n     - y\n    > <b>z</b>\n",
+    "1.   x\n     - y\n    > <img src=x onerror=y>\n",
+    "10.  x\n     - y\n\t> <img src=x onerror=y>\n",
+)
+
+
+@pytest.mark.parametrize("source", WIDE_ITEM_LAZY_LINES)
+def test_lazy_lines_under_wide_nested_items_fail_closed(
+    tmp_path: Path, source: str
+) -> None:
+    assert re.search(rb'"t":"Raw(?:Inline|Block)"', _boundary_ast(source))
+    with pytest.raises(ConversionError, match=r"^Markdown input contains raw HTML\.$"):
+        _service(tmp_path).convert(source, None, warnings=[])
+
+
+@pytest.mark.parametrize(
+    ("character", "side"),
+    sorted(LIST_MARKER_DIVERGENCES.items()),
+    ids=lambda value: f"U+{ord(value):04X}" if len(value) == 1 else value,
+)
+def test_pandoc_reads_divergent_list_markers_like_the_service(
+    character: str, side: str
+) -> None:
+    """T231: on letters whose case differs between Unicode versions, Pandoc
+    agrees with the service's reading, which the parity fixture records."""
+    ast = _boundary_ast(f"{character}) item\n")
+    assert (b'"OrderedList"' in ast) is (side == "service")
 
 
 def test_joined_block_boundary_corpus_renders_in_word(tmp_path: Path) -> None:

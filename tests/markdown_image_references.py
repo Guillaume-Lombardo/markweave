@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from markweave.conversion.errors import ConversionError
+from markweave.conversion.html_block_boundaries import fancy_list_marker
 from markweave.conversion.image_references import (
     MARKDOWN,
     image_destinations,
@@ -347,8 +348,57 @@ DIVERGENCE_CASES = (
 )
 
 
+# Known single-letter list-marker divergences (T231). A letter followed by ")"
+# or "." is a Pandoc list marker when it is cased; each side reads the case
+# from its own Unicode tables. The service uses Python's, pinned here, and
+# Pandoc agrees with it. The browser uses its JavaScript engine's: Node 24
+# implements Unicode 17.0, which adds cased letters and makes U+0295 uncased.
+# Each value names the only side that reads the character as a marker. Both
+# directions fail safe: the browser only chooses which selected images to
+# package, and the service validates every image it reads. A change of Python's
+# Unicode version makes the generator fail until the divergences are recorded
+# again; the web test fails when the browser's set changes.
+LIST_MARKER_UNICODE = "16.0.0"
+LIST_MARKER_DIVERGENCES = {
+    "\u0295": "service",
+    **dict.fromkeys(
+        map(
+            chr,
+            (
+                0xA7CE,
+                0xA7CF,
+                0xA7D2,
+                0xA7D4,
+                0xA7F1,
+                *range(0x16EA0, 0x16EB9),
+                *range(0x16EBB, 0x16ED4),
+            ),
+        ),
+        "client",
+    ),
+}
+
+# Indented text after a list item belongs to the item and is code otherwise.
+LIST_MARKER_CASE = "{c}) item\n\n    ![marker](list-marker.png)\n"
+
+
 def _code_point(character: str) -> str:
     return f"U+{ord(character):04X}"
+
+
+def _code_point_ranges(characters: tuple[str, ...]) -> list[str]:
+    ranges: list[list[int]] = []
+    for code in map(ord, characters):
+        if ranges and code == ranges[-1][1] + 1:
+            ranges[-1][1] = code
+        else:
+            ranges.append([code, code])
+    return [
+        _code_point(chr(first))
+        if first == last
+        else f"{_code_point(chr(first))}..{_code_point(chr(last))}"
+        for first, last in ranges
+    ]
 
 
 @cache
@@ -409,6 +459,46 @@ def _whitespace() -> dict[str, Any]:
     }
 
 
+def _list_marker_divergence(character: str) -> dict[str, Any]:
+    client = LIST_MARKER_DIVERGENCES[character] == "client"
+    markdown = LIST_MARKER_CASE.format(c=character)
+    service_destinations = list(image_destinations(markdown))
+    return {
+        "character": _code_point(character),
+        "list_marker": {"service": not client, "client": client},
+        "case": {
+            "markdown": markdown,
+            "service_destinations": service_destinations,
+            "client_destinations": [] if service_destinations else ["list-marker.png"],
+        },
+    }
+
+
+def _list_markers() -> dict[str, Any]:
+    if unicodedata.unidata_version != LIST_MARKER_UNICODE:
+        message = (
+            "Python's Unicode version changed; record the list-marker divergences."
+        )
+        raise RuntimeError(message)
+    service = tuple(
+        character
+        for character in map(chr, range(0x110000))
+        if fancy_list_marker(f"{character})")
+    )
+    for character, side in LIST_MARKER_DIVERGENCES.items():
+        if (character in service) != (side == "service"):
+            message = f"{_code_point(character)} no longer diverges as recorded."
+            raise RuntimeError(message)
+    return {
+        "service_unicode": LIST_MARKER_UNICODE,
+        "service": _code_point_ranges(service),
+        "divergences": [
+            _list_marker_divergence(character)
+            for character in sorted(LIST_MARKER_DIVERGENCES)
+        ],
+    }
+
+
 def _resolution(destination: str) -> dict[str, Any]:
     if is_remote_destination(destination):
         return {"destination": destination, "remote": True}
@@ -443,18 +533,19 @@ def build() -> dict[str, Any]:
         "markdown": [_destinations(markdown) for markdown in MARKDOWN_CASES],
         "resolutions": [_resolution(value) for value in RESOLUTION_CASES],
         "whitespace": _whitespace(),
+        "list_markers": _list_markers(),
     }
 
 
 def escape_invisible(text: str) -> str:
-    """Write control and format characters as JSON escapes, except newlines.
+    """Write control, format, and unassigned characters as JSON escapes, except newlines.
 
     ``json.dumps`` of one character yields its escape, as a surrogate pair
     outside the Basic Multilingual Plane.
     """
     return "".join(
         json.dumps(character)[1:-1]
-        if unicodedata.category(character) in {"Cc", "Cf"} and character != "\n"
+        if unicodedata.category(character) in {"Cc", "Cf", "Cn"} and character != "\n"
         else character
         for character in text
     )

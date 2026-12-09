@@ -63,6 +63,24 @@ def _thematic_break(state: StateBlock, start: int, end: int, silent: bool) -> bo
     return not _SPACED_BULLET.match(state.src, offset) and hr(state, start, end, silent)
 
 
+def _list_label(label: str) -> bool:
+    cased = label.islower() or label.isupper()
+    return label.isdecimal() or (
+        cased and (len(label) == 1 or _ROMAN.fullmatch(label.upper()) is not None)
+    )
+
+
+def fancy_list_marker(text: str) -> bool:
+    """Whether text starts with a list marker that only Pandoc reads.
+
+    These are Roman, alphabetic, and parenthesized ordered list markers. A
+    single-letter marker follows Python's Unicode tables; the image-reference
+    parity fixture records where the browser's tables differ.
+    """
+    marker = _FANCY_MARKER.match(text)
+    return marker is not None and _list_label(marker["wrapped"] or marker["bare"])
+
+
 def _fancy_item(state: StateBlock, start: int, end: int, silent: bool) -> bool:
     """Project one of Pandoc's non-CommonMark ordered list items."""
     if state.is_code_block(start):
@@ -74,10 +92,7 @@ def _fancy_item(state: StateBlock, start: int, end: int, silent: bool) -> bool:
         return False
     label = marker["wrapped"] or marker["bare"]
     decimal = label.isdecimal()
-    cased = label.islower() or label.isupper()
-    if not (
-        decimal or (cased and (len(label) == 1 or _ROMAN.fullmatch(label.upper())))
-    ):
+    if not _list_label(label):
         return False
     after_marker = marker.end()
     content = state.skipSpaces(after_marker)

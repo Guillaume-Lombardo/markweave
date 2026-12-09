@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import unicodedata
 import zipfile
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
@@ -40,10 +41,12 @@ from markweave.conversion import (
 )
 from markweave.conversion.archive import ArchiveLimits
 from markweave.conversion.errors import ConversionError
+from markweave.conversion.html_block_boundaries import fancy_list_marker
 from markweave.conversion.image_references import (
     ESCAPING_IMAGE_PATH,
     INVALID_IMAGE_PATH,
     INVALID_METADATA,
+    image_destinations,
     missing_image_message,
 )
 from markweave.conversion.images import SUPPORTED_IMAGE_SUFFIXES, ImageLimits
@@ -105,15 +108,15 @@ def test_parity_fixture_follows_the_service_tag_matcher(
 
 
 def test_parity_fixture_escapes_invisible_characters_as_valid_json() -> None:
-    """Control and format characters, even outside the BMP, round-trip."""
-    text = "a\x85\ufeff\U000e0001\u00e9\n"
+    """Control, format, and unassigned characters, even outside the BMP, round-trip."""
+    text = "a\x85\ufeff\U000e0001\u0378\u00e9\n"
     escaped = markdown_image_references.escape_invisible(json.dumps(text))
-    assert escaped == '"a\\u0085\\ufeff\\udb40\\udc01\\u00e9\\n"'
+    assert escaped == '"a\\u0085\\ufeff\\udb40\\udc01\\u0378\\u00e9\\n"'
     assert json.loads(escaped) == text
     raw = markdown_image_references.escape_invisible(
         json.dumps(text, ensure_ascii=False)
     )
-    assert raw == '"a\\u0085\\ufeff\\udb40\\udc01\u00e9\\n"'
+    assert raw == '"a\\u0085\\ufeff\\udb40\\udc01\\u0378\u00e9\\n"'
     assert json.loads(raw) == text
 
 
@@ -131,6 +134,48 @@ def test_parity_fixture_records_the_service_side_of_each_whitespace_divergence()
         tag = divergence["tag"]
         assert (open_tag_end(tag["source"], 0) is not None) is is_space
         assert tag["service_end"] == open_tag_end(tag["source"], 0)
+
+
+def test_parity_fixture_pins_the_service_unicode_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T231: another Unicode version fails until list markers are recorded again."""
+    monkeypatch.setattr(markdown_image_references, "LIST_MARKER_UNICODE", "15.1.0")
+    with pytest.raises(RuntimeError, match="record the list-marker divergences"):
+        render()
+
+
+@pytest.mark.parametrize(
+    ("character", "side"), [("\u0295", "client"), ("a", "client"), ("1", "service")]
+)
+def test_parity_fixture_rejects_a_stale_list_marker_divergence(
+    monkeypatch: pytest.MonkeyPatch, character: str, side: str
+) -> None:
+    """T231: a recorded divergence the service contradicts fails the generator."""
+    monkeypatch.setitem(
+        markdown_image_references.LIST_MARKER_DIVERGENCES, character, side
+    )
+    with pytest.raises(RuntimeError, match="no longer diverges as recorded"):
+        render()
+
+
+def test_parity_fixture_records_the_service_side_of_each_list_marker_divergence() -> (
+    None
+):
+    """T231: the service reads a divergent letter as a list marker or not."""
+    markers = REFERENCES["list_markers"]
+    assert markers["service_unicode"] == unicodedata.unidata_version
+    assert len(markers["divergences"]) == 56
+    for divergence in markers["divergences"]:
+        character = chr(int(divergence["character"].removeprefix("U+"), 16))
+        is_marker = divergence["list_marker"]["service"]
+        assert fancy_list_marker(f"{character})") is is_marker
+        assert divergence["list_marker"]["client"] is not is_marker
+        case = divergence["case"]
+        destinations = list(image_destinations(case["markdown"]))
+        assert case["service_destinations"] == destinations
+        assert bool(destinations) is is_marker
+        assert case["client_destinations"] != destinations
 
 
 def test_service_validation_uses_the_shared_reference_module() -> None:

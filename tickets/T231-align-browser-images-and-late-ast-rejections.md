@@ -42,6 +42,18 @@ T221 security review round 1, findings F1 and F2.
   continuation line: a line code-indented relative to the parent of the current list item, or a
   lazy line of an enclosing quotation. The F2 shapes and their bullet and numbered variants now
   convert; integration tests check the Pandoc AST has no raw node. A seeded T221 fuzz run went
-  from 31 to 9 late rejections. The remaining shapes, such as `>` continuation markers indented
-  by four or more columns inside deep nests, still fail closed with the unlocated AST message.
+  from 31 to 9 late rejections.
+* 2026-12-09: Known residual, pinned as failing closed. The guard measures a line from the parent
+  of the innermost list, but CommonMark measures it from the last container the line reaches.
+  Two levels suffice: under a list nested in an item whose content starts at column 5 or more, a
+  line indented from 4 columns up to that column reaches neither item, for example
+  `"10.  x\n     - y\n\t> <b>z</b>\n"`. markdown-it starts a quote there while Pandoc reads lazy
+  paragraph text, so the sanitizer reads the HTML as indented code and the AST guard rejects the
+  document without a location, active payloads such as `onerror` included. A fix would track a
+  stack of container indents across the list, fancy-item, footnote, and definition-list rules.
+* 2026-12-09: The parity fixture pins the 56 single-letter list-marker divergences: 55 letters
+  that only Node 24 (Unicode 17.0) reads as markers, and U+0295, which only the service
+  (Unicode 16.0) reads as one. Pandoc 3.10.2 agrees with the service on all 56. The generator
+  fails when Python's Unicode version changes, and the web test derives the client set at
+  runtime and fails when it changes.
 
