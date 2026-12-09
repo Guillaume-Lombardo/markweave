@@ -12,7 +12,14 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ## [Unreleased]
 
+<a id="release-0-11-0"></a>
+
+## [0.11.0] - 2026-12-09
+
 ### Added
+
+- The browser **2docx** workspace offers **HTML** and **ODT** outputs alongside DOCX, PDF, and
+  DOCX + PDF. Word template styles do not apply to HTML.
 
 - `MARKWEAVE_PUBLIC_BASE_PATH` serves Markweave below a path prefix such as `/markweave` on a
   shared host, behind a reverse proxy that either forwards or strips the prefix. Set the same
@@ -32,6 +39,11 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 - The local traceability manifest records the template `kind` (`docx` or `pptx`).
 - The GitHub Action exposes the uploaded artifact's ID as the `artifact-id` output, so a later
   step can download that exact upload with `actions/download-artifact` `artifact-ids`.
+- `MARKWEAVE_REVERSION_WORKER_MAX_LEASE_RECOVERIES` (from 0 to 1,000, provisional default 3) caps
+  how many times an experimental 2md job is requeued after losing its lease. The last allowed
+  attempt that loses its lease ends the job as `failed` with `lease_recovery_exhausted`. The
+  broker termination proof is still required before an attempt that reserved a create intent is
+  requeued or failed, and a durable cancellation request still wins.
 
 ### Changed
 
@@ -46,6 +58,20 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   `template_engine_unavailable`, `template_engine_timeout`, and `template_engine_failure`. A
   `template_required_styles` message names the missing product-required Word style or PowerPoint
   layout; names taken from the template are never included.
+- A worker that shuts down gracefully stops processing and hands its job back to the queue
+  without using the job's lease recovery allowance; only a lease left to expire uses it. Forward
+  processing leases use database time for claim, renewal, fencing, and recovery. Keep the clocks
+  of every API replica and worker synchronized, since result retention, cleanup claims, and
+  webhook delivery deadlines still use host time. Migration `20261208_39` records these graceful
+  releases separately from conversion attempts.
+- Cancelling an in-flight Composer model step waits up to 500 ms for the call to release its
+  egress slot on the same replica. When that wait times out, the `DELETE` returns
+  `503 COMPOSER_SERVICE_UNAVAILABLE`; the cancellation is already durable and the same request
+  can be retried to confirm the release.
+- The Composer preview toolbar keeps a stable layout across revisions, disables zoom until a
+  preview is displayed and at each zoom bound, gives phone controls 40 px touch targets, and
+  shows which revision is being prepared or failed. DOCX previews use Letter size and one-inch
+  margins when the document omits them.
 
 ### Fixed
 
@@ -82,6 +108,9 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   warning.
 - Authenticate GitHub release metadata reads in manual, scheduled, and release CI runs.
   Retry transient responses with bounded backoff and report the HTTP status when a read fails.
+  The release workflow makes anonymous public reads when its job token is absent or blank.
+- When `markweave mcp` runs with `--allow-dir` from a working directory that was deleted, the
+  error no longer claims that `--allow-dir` is required.
 - Display an unfinished HTML tag, such as `<b onclick=x` without a closing `>`, literally with a
   warning instead of rejecting the document. Complete tags with event handlers or prohibited URIs
   are still rejected.
@@ -119,6 +148,16 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
 
 ### Security
 
+- Markdown blockquote parsing is bounded. Some quotation shapes took quadratic time: a 44 KB
+  document could hold a parser for about 24 seconds. Each parse now limits visits to each line
+  and the total work, and a shared CPU-time budget covers the parses of one submission, worker
+  job, presentation preview, or local conversion. A document that exceeds either bound fails
+  with `markdown_blockquote_complexity`. `MARKWEAVE_CONVERSION_BLOCKQUOTE_MAX_LINE_VISITS`
+  (default 256, up to 65,536) and `MARKWEAVE_CONVERSION_BLOCKQUOTE_TIMEOUT_SECONDS` (default 3)
+  raise the bounds for quote-heavy documents; set the same values on the API and the workers.
+  See [conversion and engine limits](docs/configuration.md#conversion-and-engine-limits).
+- The frontend's `404` for `/_next/image` sends `X-Content-Type-Options: nosniff` and the
+  standard `Referrer-Policy`.
 - Every Pandoc process runs with a heap cap. A document that reaches it fails at once with
   `pandoc_failure` and the new `memory_limit` error detail instead of exhausting the worker's
   memory and being retried. The writer cap defaults to half the worker memory budget, clamped
@@ -189,6 +228,16 @@ private reporting, and the [support policy](SUPPORT.md) for help with a publishe
   and `MARKWEAVE_PRESENTATION_PREVIEW_MEMORY_LIMIT_BYTES` (default 1 GiB) caps each process. A
   preview that times out, stops early, or whose client disconnects has its process killed; the
   first two return HTTP 503 `PRESENTATION_PREVIEW_UNAVAILABLE` with `Retry-After`.
+
+### Release notes
+
+- Migration `20261208_39` follows `20261207_38`. See the
+  [upgrade guide](docs/upgrading.md#upgrading-to-0110) before upgrading.
+- The OpenAPI contract has no incompatible change from `0.10.0`; no API compatibility exception
+  applies. Clients that branch on `error_code` should expect invalid Pandoc document structure
+  under `pandoc_failure` with `error_detail` `invalid_pandoc_ast` instead of `validation`.
+- Repository Compose and quickstart defaults use the verified `0.10.0` backend and frontend
+  digests until the `0.11.0` images are published and their exact receipts are adopted.
 
 <a id="release-0-10-0"></a>
 
