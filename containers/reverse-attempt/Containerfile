@@ -10,7 +10,7 @@ ARG ANYDOC_CARGO_SBOM_SHA256=9f53b69716ae227bdc67e30b177ced3c855d9f28e451e65bfc3
 
 RUN test "$(rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' cairo)" = \
         "${CAIRO_NEVRA}" \
-    && dnf upgrade -y ca-certificates mod_http2 \
+    && dnf upgrade -y ca-certificates httpd mod_http2 \
     && dnf clean all \
     && rm -rf /var/cache/dnf \
     && curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 \
