@@ -12,7 +12,6 @@ from urllib.parse import quote
 
 import yaml
 from markdown_it import MarkdownIt
-from markdown_it.common.utils import MD_TRIM_CHARS
 from markdown_it.rules_block import StateBlock, lheading, paragraph
 from markdown_it.rules_core import StateCore
 from markdown_it.rules_inline import StateInline, image, link
@@ -571,12 +570,14 @@ def _map_inline_lines(state: StateBlock, item: Token | None, first: int) -> None
     end_line = token.map[1] if token.map else state.line
     begin = state.bMarks[first] + state.tShift[first]
     lead_character = state.src[begin : begin + 1]
-    if lead_character and lead_character in MD_TRIM_CHARS:
-        # The native rule trims its content with markdown-it's own set, so a
-        # leading line holding only such spaces, such as U+00A0, is not part
-        # of its inline text. Python's ``isspace`` set is larger.
+    if lead_character.isspace():
+        # The native rule trims its content, so a leading line holding only
+        # trimmed spaces is not part of its inline text. The trimmed set depends
+        # on the markdown-it-py version: 4.4 keeps Unicode spaces that earlier
+        # versions strip. The content starts with a character outside that set,
+        # so its first occurrence is where the trimmed lead ends.
         content = state.getLines(first, end_line, state.blkIndent, False)
-        lead = len(content) - len(content.lstrip(MD_TRIM_CHARS))
+        lead = content.index(token.content)
         token.meta["skipped_lines"] = content.count("\n", 0, lead)
     if "<" not in token.content:
         return

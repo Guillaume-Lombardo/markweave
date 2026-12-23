@@ -1397,7 +1397,7 @@ def test_inert_active_html_like_text_needs_no_warning(source: str) -> None:
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
-        # markdown-it strips a leading line of Unicode spaces from a paragraph.
+        # markdown-it-py before 4.4 strips these leading lines from the paragraph.
         ("\u00a0\n<i>x</i>", "\u00a0\n[x]{.markweave-html-emphasis}"),
         ("\u00a0\n\u00a0\n<i>x</i>", "\u00a0\n\u00a0\n[x]{.markweave-html-emphasis}"),
     ],
@@ -1473,8 +1473,9 @@ def test_a_block_ends_after_its_last_mapped_character(
     assert html_policy._block_end(positions, 7) == expected
 
 
-# Python's ``isspace`` set is larger than markdown-it's trim set: U+001C to
-# U+001F and U+0085 stay in the paragraph text, the others are trimmed.
+# markdown-it-py 4.4 trims only ASCII whitespace from a paragraph; earlier versions
+# also trim every space listed here except U+001C to U+001F and U+0085. The
+# projection must not depend on which of them stay in the paragraph text.
 _LEADING_SPACES = [
     "\x1c",
     "\x1d",
