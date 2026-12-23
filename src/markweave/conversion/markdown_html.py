@@ -7,10 +7,14 @@ replaces the ``html_inline`` rule and the type-7 start condition of the
 ``html_block`` rule with an automaton that follows every state of the same
 grammar at once. Every other HTML construct keeps markdown-it's own matching.
 
-The automaton encodes markdown-it-py's ``open_tag``, ``close_tag``, and
-``HTML_SEQUENCES`` as they were verified. A unit test compares them with those
-literals, so a markdown-it-py update that changes them fails until this module
-is reviewed against the new patterns.
+Since 4.4, markdown-it-py avoids the backtracking by accepting only ASCII
+whitespace inside a tag. The automaton deliberately keeps the wider ``\\s``
+grammar of earlier versions: the sanitizer and the browser packager share it, and
+reading more text as a tag only escapes or rejects more.
+
+A unit test compares markdown-it-py's ``open_tag``, ``close_tag``, and
+``HTML_SEQUENCES`` with the literals this module was verified against, so an
+update that changes them fails until the module is reviewed.
 
 The module depends only on markdown-it-py, so the lightweight packaging client
 can share it with the service.
@@ -36,7 +40,7 @@ _IS_SPACE, _IS_NAME_START, _IS_NAME, _IS_UNQUOTED = 1, 2, 4, 8
 _IS_EQUALS, _IS_APOSTROPHE, _IS_QUOTE, _IS_SLASH, _IS_GREATER = 16, 32, 64, 128, 256
 _NOT_APOSTROPHE, _NOT_QUOTE = 512, 1024
 _CAN_END = _AFTER_VALUE | _SPACE | _NAME | _NAME_SPACE | _UNQUOTED
-# markdown-it's open_tag: name, then (\s+ name (\s* = \s* value)?)*, \s* /? >.
+# The open tag, with Unicode \s: name, then (\s+ name (\s* = \s* value)?)*, \s* /? >.
 _OPEN_TAG_MOVES = (
     (_CAN_END, _IS_SPACE, _SPACE),
     (_NAME | _NAME_SPACE, _IS_SPACE, _NAME_SPACE),
@@ -102,7 +106,7 @@ def _open_tag_step(states: int, kind: int) -> int:
 
 
 def open_tag_end(text: str, start: int) -> int | None:
-    """Return where markdown-it's ``open_tag`` match at ``start`` ends, if any.
+    """Return where the open tag at ``start`` ends, if any.
 
     Follow every state of the grammar at once, so the work is linear in the
     length of the candidate. Every successful path agrees on which quotes open
@@ -124,7 +128,7 @@ def open_tag_end(text: str, start: int) -> int | None:
 
 
 def is_open_tag(text: str, start: int) -> bool:
-    """Match markdown-it's ``open_tag`` at ``start`` in linear time."""
+    """Whether an open tag starts at ``start``, in linear time."""
     return open_tag_end(text, start) is not None
 
 

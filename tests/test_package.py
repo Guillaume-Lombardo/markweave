@@ -58,7 +58,7 @@ def test_distribution_metadata_declares_the_supported_dependency_matrix() -> Non
     }
     assert extras["packaging"] == [
         "markdown-it-py>=4,<5",
-        "mdit-py-plugins>=0.5,<0.8",
+        "mdit-py-plugins>=0.5,<0.9",
         "pydantic>=2.10,<3",
         "pyyaml>=6,<7",
     ]

@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 from markdown_it import MarkdownIt
 from markdown_it.common import html_re
-from markdown_it.common.html_re import HTML_TAG_RE, open_tag
+from markdown_it.common.html_re import HTML_TAG_RE
 from markdown_it.rules_block import StateBlock, html_block
 from markdown_it.rules_block.html_block import HTML_SEQUENCES
 from markdown_it.rules_inline import html_inline
@@ -36,7 +36,15 @@ from markweave.conversion.markdown_html import (
 
 pytestmark = pytest.mark.unit
 
-_OPEN_TAG = re.compile(open_tag)
+# The grammar of the automaton (T174): markdown-it-py's ``open_tag`` before 4.4,
+# whose ``\s`` also accepts Unicode spaces. markdown-it-py 4.4 accepts only ASCII.
+_SERVICE_OPEN_TAG = (
+    r"<[A-Za-z][A-Za-z0-9\-]*"
+    r"(?:\s+[a-zA-Z_:][a-zA-Z0-9:._-]*"
+    r"""(?:\s*=\s*(?:[^"'=<>`\x00-\x20]+|'[^']*'|"[^"]*"))?)*"""
+    r"\s*\/?>"
+)
+_OPEN_TAG = re.compile(_SERVICE_OPEN_TAG)
 # Spaces that Python's ``\s`` accepts, some of which an unquoted value accepts too.
 _SPACES = ("\u00a0", "\u3000", "\u2028", "\u0085", "\x0b", "\x1c", " ", "\t")
 _TAG_ALPHABET = (*_SPACES, "'", '"', "=", "/", ">", "<", "-", "a", "b", "1", ":", "`")
@@ -81,6 +89,22 @@ def _linear(options: dict[str, bool] | None = None) -> MarkdownIt:
     return _stock(options).use(linear_html_plugin)
 
 
+@pytest.fixture
+def stock_reads_service_tags(mocker: MockerFixture) -> None:
+    """Give markdown-it's own rules the service's open-tag grammar."""
+    inline = importlib.import_module("markdown_it.rules_inline.html_inline")
+    block = importlib.import_module("markdown_it.rules_block.html_block")
+    tag = HTML_TAG_RE.pattern.replace(html_re.open_tag, _SERVICE_OPEN_TAG)
+    *earlier, (last, end, terminates) = HTML_SEQUENCES
+    type_7 = last.pattern.replace(html_re.open_tag, _SERVICE_OPEN_TAG)
+    assert _SERVICE_OPEN_TAG in tag
+    assert _SERVICE_OPEN_TAG in type_7
+    mocker.patch.object(inline, "HTML_TAG_RE", re.compile(tag))
+    mocker.patch.object(
+        block, "HTML_SEQUENCES", [*earlier, (re.compile(type_7), end, terminates)]
+    )
+
+
 def _tokens(parser: MarkdownIt, source: str) -> list[MutableMapping[str, Any]]:
     return [token.as_dict() for token in parser.parse(source)]
 
@@ -109,7 +133,7 @@ def _tokens(parser: MarkdownIt, source: str) -> list[MutableMapping[str, Any]]:
         "<1>",
     ],
 )
-def test_open_tag_automaton_matches_the_markdown_it_grammar(source: str) -> None:
+def test_open_tag_automaton_matches_the_service_grammar(source: str) -> None:
     expected = _OPEN_TAG.match(source)
     assert open_tag_end(source, 0) == (expected.end() if expected else None)
     assert is_open_tag(source, 0) is (expected is not None)
@@ -127,6 +151,7 @@ def test_open_tag_automaton_matches_the_regex_on_seeded_fuzz() -> None:
         assert actual == (expected.end() if expected else None), repr(source)
 
 
+@pytest.mark.usefixtures("stock_reads_service_tags")
 def test_linear_rules_match_markdown_it_tokens_on_seeded_fuzz() -> None:
     generator = random.Random(939)  # noqa: S311 - reproducible fuzz input
     stock, linear = _stock(), _linear()
@@ -158,11 +183,26 @@ def test_linear_rules_match_markdown_it_tokens_on_seeded_fuzz() -> None:
         "[x <b a=x>](u)",
         "t <",
         "t <b",
-        "<a\u00a0b>",
     ],
 )
 def test_linear_rules_match_markdown_it_on_block_and_inline_cases(source: str) -> None:
     assert _tokens(_linear(), source) == _tokens(_stock(), source)
+
+
+@pytest.mark.parametrize("source", ["<a\u00a0b>", "t <a\u3000b>", "t <a b\u0085>"])
+def test_linear_rules_read_unicode_spaces_in_tags_unlike_markdown_it(
+    source: str,
+) -> None:
+    def html(parser: MarkdownIt) -> list[str]:
+        return [
+            token.content
+            for block in parser.parse(source)
+            for token in (block, *(block.children or ()))
+            if token.type.startswith("html")
+        ]
+
+    assert html(_linear()) == [source.removeprefix("t ")]
+    assert html(_stock()) == []
 
 
 def test_linear_rules_leave_html_disabled_parsers_unchanged() -> None:
@@ -207,15 +247,17 @@ def test_linear_block_rule_requires_the_known_markdown_it_sequences(
 
 
 # The markdown-it-py patterns the automaton and the block rule were verified
-# against (T174). A markdown-it-py update that changes any of them fails here, so
-# the update is reviewed before the linear rules silently diverge (T183).
+# against (T174, updated for 4.4.0). A markdown-it-py update that changes any of
+# them fails here, so the update is reviewed before the linear rules silently
+# diverge (T183).
 _VERIFIED_OPEN_TAG = (
     r"<[A-Za-z][A-Za-z0-9\-]*"
-    r"(?:\s+[a-zA-Z_:][a-zA-Z0-9:._-]*"
-    r"""(?:\s*=\s*(?:[^"'=<>`\x00-\x20]+|'[^']*'|"[^"]*"))?)*"""
-    r"\s*\/?>"
+    r"(?:[ \t\n\r]+[a-zA-Z_:][a-zA-Z0-9:._-]*"
+    r"(?:[ \t\n\r]*=[ \t\n\r]*"
+    r"""(?:[^"'=<>`\x00-\x20]+|'[^']*'|"[^"]*"))?)*"""
+    r"[ \t\n\r]*\/?>"
 )
-_VERIFIED_CLOSE_TAG = r"<\/[A-Za-z][A-Za-z0-9\-]*\s*>"
+_VERIFIED_CLOSE_TAG = r"<\/[A-Za-z][A-Za-z0-9\-]*[ \t\n\r]*>"
 _VERIFIED_BLOCK_NAMES = (
     "address|article|aside|base|basefont|blockquote|body|caption|center|col|"
     "colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|"
@@ -435,8 +477,9 @@ def test_open_tag_backtracking_payloads_finish_quickly(
     assert payload_seconds[_case(entry, path, space)] < _BOUND_SECONDS
 
 
+@pytest.mark.usefixtures("stock_reads_service_tags")
 def test_open_tag_backtracking_payload_still_parses_as_markdown_it_would() -> None:
-    # The stock regex needs exponential time here, so compare a small size.
+    # The service grammar's regex needs exponential time, so compare a small size.
     source = "t <b" + _UNIT * 6 + " zz=foo=bar>"
     assert _tokens(_linear(), source) == _tokens(_stock(), source)
     assert HTML_TAG_RE.match(source, 2) is None
