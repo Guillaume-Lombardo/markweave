@@ -16,8 +16,8 @@ Both Python images inherit Apache RPMs flagged for CVE-2026-137827.
 
 ## Acceptance criteria
 
-- Upgrade the affected RPMs in the application and reverse-attempt images without adding an exception or changing the base digest.
-- Check both build recipes and verify the installed package versions.
+- Remove the unused Apache RPMs in the application and reverse-attempt images without adding an exception or changing the base digest.
+- Check both build recipes and verify the installed package inventory.
 - Pass the supply-chain gate for both images and verify main CI.
 
 ## Dependencies
@@ -26,5 +26,8 @@ T20, T134.
 
 ## Progress
 
-The targeted upgrade on the pinned base updated all nine affected RPMs to 2.4.62-18.el9_9.1.
+The initial upgrade pulled in redhat-logos-httpd and failed the reviewed license inventory.
+Neither image runs Apache. Removing httpd-filesystem and httpd-tools with automatic removal
+of unused dependencies disabled removed exactly eleven Apache packages on the pinned base.
+The RPM dependency check passed and Python could still load its SSL module.
 Final image scans and main CI remain pending.

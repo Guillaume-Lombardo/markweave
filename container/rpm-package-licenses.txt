@@ -121,11 +121,6 @@ harfbuzz-devel|x86_64|MIT
 harfbuzz-icu|x86_64|MIT
 harfbuzz|x86_64|MIT
 hostname|x86_64|GPLv2+
-httpd-core|x86_64|ASL 2.0
-httpd-devel|x86_64|ASL 2.0
-httpd-filesystem|noarch|ASL 2.0
-httpd-tools|x86_64|ASL 2.0
-httpd|x86_64|ASL 2.0
 hunspell-en-GB|noarch|LGPLv2+ and LGPLv2 and BSD
 hunspell-en-US|noarch|LGPLv2+ and LGPLv2 and BSD
 hunspell-en|noarch|LGPLv2+ and LGPLv2 and BSD
@@ -328,12 +323,6 @@ mariadb-connector-c-config|noarch|LGPLv2+
 mariadb-connector-c-devel|x86_64|LGPLv2+
 mariadb-connector-c|x86_64|LGPLv2+
 mesa-libgbm|x86_64|MIT AND BSD-3-Clause AND SGI-B-2.0
-mod_auth_gssapi|x86_64|MIT
-mod_http2|x86_64|ASL 2.0
-mod_ldap|x86_64|ASL 2.0
-mod_lua|x86_64|ASL 2.0
-mod_session|x86_64|ASL 2.0
-mod_ssl|x86_64|ASL 2.0
 mpdecimal|x86_64|BSD
 mpfr|x86_64|LGPLv3+
 ncurses-base|noarch|MIT

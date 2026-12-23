@@ -10,7 +10,8 @@ ARG ANYDOC_CARGO_SBOM_SHA256=9f53b69716ae227bdc67e30b177ced3c855d9f28e451e65bfc3
 
 RUN test "$(rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' cairo)" = \
         "${CAIRO_NEVRA}" \
-    && dnf upgrade -y ca-certificates httpd mod_http2 \
+    && dnf remove -y --noautoremove httpd-filesystem httpd-tools \
+    && dnf upgrade -y ca-certificates \
     && dnf clean all \
     && rm -rf /var/cache/dnf \
     && curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 \
@@ -65,7 +66,7 @@ RUN mkdir -p /work \
     && chmod -R g=u /opt/markweave /work \
     && rm -rf /usr/lib/node_modules/npm \
     && rm -f /usr/bin/curl /usr/bin/node /usr/bin/npm /usr/bin/npx \
-        /usr/bin/openssl /usr/sbin/httpd
+        /usr/bin/openssl
 
 FROM scratch
 COPY --from=build / /
