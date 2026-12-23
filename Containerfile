@@ -14,7 +14,8 @@ ARG UV_SHA256=90b2f223fb69d19db49e117da601f64978593417988530aa733d456141b4bcbb
 ARG GOOGLE_RPM_KEY_SHA256=54dea5f6c2a26091578cf52a999cebc6b64df478d37ad4dce96376b711e3b27c
 ARG APPLICATION_VERSION
 
-RUN dnf upgrade -y ca-certificates mod_http2 \
+RUN dnf remove -y --noautoremove httpd-filesystem httpd-tools \
+    && dnf upgrade -y ca-certificates \
     && dnf install -y \
         alsa-lib at-spi2-atk at-spi2-core atk cups-libs curl-minimal findutils \
         fontconfig libXcomposite libXdamage libXfixes libXinerama libXrandr \
@@ -119,7 +120,7 @@ RUN --mount=type=bind,source=container,target=/tmp/container-policy,ro \
     && mkdir -p /data /work /tmp/md-converter \
     && chgrp -R 0 /data /work /tmp/md-converter \
     && chmod -R g=u /data /work /tmp/md-converter \
-    && rm -f /usr/bin/curl /usr/bin/openssl /usr/sbin/httpd \
+    && rm -f /usr/bin/curl /usr/bin/openssl \
     && find /opt/md-converter -xdev -type d -exec chmod g=u {} + \
     && find /opt/md-converter -xdev -type f -exec chmod g=u {} +
 
