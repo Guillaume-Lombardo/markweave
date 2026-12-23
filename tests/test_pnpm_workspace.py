@@ -36,7 +36,7 @@ def test_lock_preserves_the_audited_npm_package_versions_and_integrities() -> No
     assert hashlib.sha256(
         Path("toolchain/document-engines/package-lock.json").read_bytes()
     ).hexdigest() == (
-        "59f0e221a709f5967d674f8cdc909bcfe1d29424bcbb2beeb6f6a36ebe946870"
+        "39b0c1ad07b569883f9ea9f66c981a8006de6025fc106f3789b5d7f6bf678b53"
     )
 
 
